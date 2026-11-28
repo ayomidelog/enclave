@@ -117,6 +117,13 @@ fn paths() -> Value {
         ("/v1/daemon/health", "getDaemonHealth"),
         ("/v1/daemon/wait-ready", "waitDaemonReady"),
         ("/v1/host/preflight", "hostPreflight"),
+        ("/v1/health", "healthDetailed"),
+        ("/v1/health/live", "healthLive"),
+        ("/v1/health/ready", "healthReady"),
+        ("/v1/audit", "listAudit"),
+        ("/v1/audit/verify", "verifyAudit"),
+        ("/v1/leases", "listLeases"),
+        ("/v1/leases/{id}", "getLease"),
         ("/v1/operations", "listOperations"),
         ("/v1/operations/{id}", "getOperation"),
         ("/v1/events", "streamEvents"),
@@ -310,7 +317,7 @@ fn paths() -> Value {
 
 fn path_parameters(path: &str) -> Vec<Value> {
     let mut parameters = Vec::new();
-    for name in ["sandbox", "workspace", "id", "name"] {
+    for name in ["sandbox", "workspace", "id", "name", "pid", "job"] {
         let marker = format!("{{{name}}}");
         if path.contains(&marker) {
             parameters.push(json!({

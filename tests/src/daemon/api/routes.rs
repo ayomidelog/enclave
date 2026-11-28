@@ -18,6 +18,22 @@ fn parses_the_control_surface() {
         Route::parse(Method::Post, "/v1/sandboxes/demo/workspaces/app/snapshots").unwrap(),
         Route::WorkspaceAction("demo".into(), "app".into(), WorkspaceAction::SnapshotCreate)
     );
+    assert_eq!(
+        Route::parse(Method::Get, "/v1/sandboxes/demo/workspaces/app/processes").unwrap(),
+        Route::Processes("demo".into(), "app".into())
+    );
+    assert_eq!(
+        Route::parse(
+            Method::Post,
+            "/v1/sandboxes/demo/workspaces/app/processes/3/signal"
+        )
+        .unwrap(),
+        Route::ProcessSignal("demo".into(), "app".into(), 3)
+    );
+    assert_eq!(
+        Route::parse(Method::Get, "/v1/health/live").unwrap(),
+        Route::HealthLive
+    );
 }
 
 #[test]

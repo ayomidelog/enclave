@@ -71,6 +71,17 @@ enclave service print-unit
 See [runtime.md](runtime.md) for verification, prefix layout, and the systemd
 unit.
 
+## Audit
+
+```bash
+enclave audit list [--since SEQ] [--action ACTION]
+enclave audit verify
+```
+
+The audit log is a SHA-256 hash chain under `<state-dir>/audit.log`; every
+mutating lifecycle operation appends an entry with its operation id, actor,
+target, result, and error code.
+
 ## Enclavefile Lifecycle
 
 ```bash

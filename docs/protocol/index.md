@@ -78,6 +78,25 @@ A gap is announced with a `stream_gap` event. Filters are `sandbox`,
 `GET .../ls?path=/home/...&recursive=` returns typed directory entries. Paths are
 confined to the workspace `/home` view.
 
+## Processes, jobs, and leases
+
+`GET .../processes` returns namespace PIDs with their host PID, parent, group,
+command, age, CPU, RSS, thread count, and tracked job. `POST
+.../processes/{pid}/signal` accepts a whitelisted signal, and `POST
+.../processes/{pid}/kill` sends `SIGKILL`. `GET .../jobs` lists durable commands;
+`POST .../jobs/{id}/cancel` signals the tracked process group.
+
+`POST /v1/leases` acquires a TTL lease on a sandbox or workspace. A live lease
+blocks stop and destroy with `SANDBOX_BUSY`. `DELETE /v1/leases/{id}` releases it
+and applies `on_release` (`keep`, `stop`, `pause`, `destroy`, optionally
+`if_last`). `POST /v1/leases/{id}/renew` extends the TTL.
+
+## Audit
+
+Every mutating operation appends to a SHA-256 hash-chained audit log.
+`GET /v1/audit?since=&action=` lists entries and `GET /v1/audit/verify` verifies
+the chain. `enclave audit list|verify` exposes the same surface.
+
 ## Versioning
 
 Protocol v1 only accepts additive changes. Breaking changes require `/v2/`

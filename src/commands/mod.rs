@@ -14,6 +14,7 @@
 //! - `internal` is the helper entry points the daemon re-executes itself into.
 //! - `config_defaults`, `send`, and `confirm` are what every command group shares.
 
+mod audit;
 mod auth;
 mod config_defaults;
 mod confirm;
@@ -194,6 +195,7 @@ pub fn run() -> Result<()> {
         Commands::Policy { command } => policy::run_policy_command(&cli.socket, command),
         Commands::Runtime { command } => runtime::run_runtime_command(command),
         Commands::Service { command } => service::run_service_command(command),
+        Commands::Audit { command } => audit::run_audit_command(&cli.socket, command),
     }
 }
 

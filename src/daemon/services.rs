@@ -17,11 +17,13 @@ pub(crate) struct DaemonServices {
     pub(crate) rate_limiter: Arc<RateLimiter>,
     pub(crate) port_publisher: Arc<PortPublisher>,
     pub(crate) leases: Arc<LifecycleLeases>,
+    pub(crate) lease_manager: Arc<super::lease_manager::LeaseManager>,
     /// Lifecycle operations in flight, so shutdown can report what it
     /// interrupted instead of exiting silently.
     pub(crate) active_operations: Arc<ActiveOperations>,
     pub(crate) activity: Arc<crate::workspace::ActivityService>,
     pub(crate) policy: Arc<super::policy::IdlePolicy>,
     pub(crate) events: Arc<super::events::EventBroker>,
+    pub(crate) audit: Arc<crate::audit::AuditLog>,
     pub(crate) started_at: Instant,
 }

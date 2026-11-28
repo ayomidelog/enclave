@@ -9,6 +9,15 @@ pub(super) enum Route {
     Health,
     WaitReady,
     Preflight,
+    HealthLive,
+    HealthReady,
+    DetailedHealth,
+    Audit,
+    AuditVerify,
+    Leases,
+    AcquireLease,
+    Lease(String),
+    RenewLease(String),
     Operations,
     Operation(String),
     OperationWait(String),
@@ -24,6 +33,11 @@ pub(super) enum Route {
     EnsureWorkspace(String, String),
     DeleteWorkspace(String, String),
     WorkspaceAction(String, String, WorkspaceAction),
+    Processes(String, String),
+    ProcessSignal(String, String, u32),
+    ProcessKill(String, String, u32),
+    Jobs(String, String),
+    JobCancel(String, String, String),
     Up,
     Down,
     Doctor,
@@ -75,6 +89,16 @@ impl Route {
             (Method::Get, ["daemon", "health"]) => Ok(Self::Health),
             (Method::Get, ["daemon", "wait-ready"]) => Ok(Self::WaitReady),
             (Method::Get, ["host", "preflight"]) => Ok(Self::Preflight),
+            (Method::Get, ["health", "live"]) => Ok(Self::HealthLive),
+            (Method::Get, ["health", "ready"]) => Ok(Self::HealthReady),
+            (Method::Get, ["health"]) => Ok(Self::DetailedHealth),
+            (Method::Get, ["audit"]) => Ok(Self::Audit),
+            (Method::Get, ["audit", "verify"]) => Ok(Self::AuditVerify),
+            (Method::Get, ["leases"]) => Ok(Self::Leases),
+            (Method::Post, ["leases"]) => Ok(Self::AcquireLease),
+            (Method::Get, ["leases", id]) => Ok(Self::Lease(decode(id))),
+            (Method::Delete, ["leases", id]) => Ok(Self::Lease(decode(id))),
+            (Method::Post, ["leases", id, "renew"]) => Ok(Self::RenewLease(decode(id))),
             (Method::Get, ["operations"]) => Ok(Self::Operations),
             (Method::Get, ["operations", id]) => Ok(Self::Operation(decode(id))),
             (Method::Get, ["operations", id, "wait"]) => Ok(Self::OperationWait(decode(id))),
@@ -160,6 +184,36 @@ impl Route {
                 decode(workspace),
                 WorkspaceAction::SnapshotDelete,
             )),
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "processes"]) => {
+                Ok(Self::Processes(decode(sandbox), decode(workspace)))
+            }
+            (
+                Method::Post,
+                ["sandboxes", sandbox, "workspaces", workspace, "processes", pid, "signal"],
+            ) => Ok(Self::ProcessSignal(
+                decode(sandbox),
+                decode(workspace),
+                parse_pid(pid)?,
+            )),
+            (
+                Method::Post,
+                ["sandboxes", sandbox, "workspaces", workspace, "processes", pid, "kill"],
+            ) => Ok(Self::ProcessKill(
+                decode(sandbox),
+                decode(workspace),
+                parse_pid(pid)?,
+            )),
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "jobs"]) => {
+                Ok(Self::Jobs(decode(sandbox), decode(workspace)))
+            }
+            (
+                Method::Post,
+                ["sandboxes", sandbox, "workspaces", workspace, "jobs", job, "cancel"],
+            ) => Ok(Self::JobCancel(
+                decode(sandbox),
+                decode(workspace),
+                decode(job),
+            )),
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "files"]) => Ok(
                 Self::WorkspaceAction(decode(sandbox), decode(workspace), WorkspaceAction::Files),
             ),
@@ -178,11 +232,20 @@ impl Route {
 
     pub(super) fn policy_action(&self) -> &'static str {
         match self {
-            Self::DaemonInfo | Self::Health | Self::WaitReady | Self::Preflight | Self::Events => {
-                "daemon.health"
-            }
+            Self::DaemonInfo
+            | Self::Health
+            | Self::DetailedHealth
+            | Self::HealthLive
+            | Self::HealthReady
+            | Self::WaitReady
+            | Self::Preflight
+            | Self::Audit
+            | Self::AuditVerify
+            | Self::Leases
+            | Self::Events => "daemon.health",
             Self::Operations | Self::Operation(_) | Self::OperationWait(_) => "daemon.health",
             Self::CancelOperation(_) => "daemon.doctor",
+            Self::AcquireLease | Self::Lease(_) | Self::RenewLease(_) => "daemon.health",
             Self::Sandboxes => "sandbox.list",
             Self::Sandbox(_) => "sandbox.status",
             Self::EnsureSandbox(_) => "sandbox.create",
@@ -199,6 +262,9 @@ impl Route {
             Self::Workspace(_, _) => "workspace.status",
             Self::EnsureWorkspace(_, _) => "workspace.create",
             Self::DeleteWorkspace(_, _) => "workspace.destroy",
+            Self::Processes(_, _) | Self::Jobs(_, _) => "workspace.status",
+            Self::ProcessSignal(_, _, _) | Self::ProcessKill(_, _, _) => "workspace.exec",
+            Self::JobCancel(_, _, _) => "workspace.exec",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",
                 WorkspaceAction::Stop => "workspace.stop",
@@ -238,7 +304,12 @@ impl Route {
             | Self::Workspace(_, _)
             | Self::EnsureWorkspace(_, _)
             | Self::DeleteWorkspace(_, _)
-            | Self::WorkspaceAction(_, _, _) => Target::Workspace,
+            | Self::WorkspaceAction(_, _, _)
+            | Self::Processes(_, _)
+            | Self::ProcessSignal(_, _, _)
+            | Self::ProcessKill(_, _, _)
+            | Self::Jobs(_, _)
+            | Self::JobCancel(_, _, _) => Target::Workspace,
             Self::Operations | Self::Operation(_) | Self::OperationWait(_) => Target::Operation,
             _ => Target::Daemon,
         }
@@ -254,7 +325,12 @@ impl Route {
             | Self::Workspace(sandbox, _)
             | Self::EnsureWorkspace(sandbox, _)
             | Self::DeleteWorkspace(sandbox, _)
-            | Self::WorkspaceAction(sandbox, _, _) => Some(sandbox),
+            | Self::WorkspaceAction(sandbox, _, _)
+            | Self::Processes(sandbox, _)
+            | Self::ProcessSignal(sandbox, _, _)
+            | Self::ProcessKill(sandbox, _, _)
+            | Self::Jobs(sandbox, _)
+            | Self::JobCancel(sandbox, _, _) => Some(sandbox),
             _ => None,
         }
     }
@@ -264,7 +340,12 @@ impl Route {
             Self::Workspace(_, workspace)
             | Self::EnsureWorkspace(_, workspace)
             | Self::DeleteWorkspace(_, workspace)
-            | Self::WorkspaceAction(_, workspace, _) => Some(workspace),
+            | Self::WorkspaceAction(_, workspace, _)
+            | Self::Processes(_, workspace)
+            | Self::ProcessSignal(_, workspace, _)
+            | Self::ProcessKill(_, workspace, _)
+            | Self::Jobs(_, workspace)
+            | Self::JobCancel(_, workspace, _) => Some(workspace),
             _ => None,
         }
     }
@@ -277,6 +358,9 @@ impl Route {
                 | Self::SandboxAction(_, _)
                 | Self::EnsureWorkspace(_, _)
                 | Self::DeleteWorkspace(_, _)
+                | Self::ProcessSignal(_, _, _)
+                | Self::ProcessKill(_, _, _)
+                | Self::JobCancel(_, _, _)
                 | Self::WorkspaceAction(
                     _,
                     _,
@@ -295,6 +379,9 @@ impl Route {
                 | Self::Down
                 | Self::Doctor
                 | Self::CancelOperation(_)
+                | Self::AcquireLease
+                | Self::Lease(_)
+                | Self::RenewLease(_)
         )
     }
 
@@ -304,6 +391,15 @@ impl Route {
             Self::Health => "daemon.health",
             Self::WaitReady => "daemon.wait_ready",
             Self::Preflight => "host.preflight",
+            Self::HealthLive => "health.live",
+            Self::HealthReady => "health.ready",
+            Self::DetailedHealth => "health.detailed",
+            Self::Audit => "audit.list",
+            Self::AuditVerify => "audit.verify",
+            Self::Leases => "lease.list",
+            Self::AcquireLease => "lease.acquire",
+            Self::Lease(_) => "lease.get",
+            Self::RenewLease(_) => "lease.renew",
             Self::Operations | Self::Operation(_) => "operation.read",
             Self::OperationWait(_) => "operation.wait",
             Self::CancelOperation(_) => "operation.cancel",
@@ -324,6 +420,11 @@ impl Route {
             Self::Workspace(_, _) => "workspace.get",
             Self::EnsureWorkspace(_, _) => "workspace.ensure",
             Self::DeleteWorkspace(_, _) => "workspace.delete",
+            Self::Processes(_, _) => "workspace.processes",
+            Self::ProcessSignal(_, _, _) => "workspace.process.signal",
+            Self::ProcessKill(_, _, _) => "workspace.process.kill",
+            Self::Jobs(_, _) => "workspace.jobs",
+            Self::JobCancel(_, _, _) => "workspace.job.cancel",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",
                 WorkspaceAction::Stop => "workspace.stop",
@@ -357,6 +458,15 @@ impl Route {
 
 fn decode(raw: &str) -> String {
     raw.replace("%20", " ").replace("%2F", "/")
+}
+
+fn parse_pid(raw: &str) -> Result<u32, ApiError> {
+    raw.parse().map_err(|_| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid process id {raw}"),
+        )
+    })
 }
 
 fn sandbox_action(raw: &str) -> Result<SandboxAction, ApiError> {

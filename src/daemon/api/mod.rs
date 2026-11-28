@@ -3,7 +3,9 @@ mod error;
 mod files;
 mod handlers;
 mod idempotency;
+mod leases;
 mod operations;
+mod processes;
 mod project;
 mod routes;
 mod stream;
@@ -206,6 +208,31 @@ fn process(
     };
 
     publish_outcome(&route, &operation_id, &services.events, &outcome);
+    if route.is_mutating() {
+        if let Ok((_, value, replayed)) = &outcome {
+            if !replayed {
+                let code = value
+                    .get("error")
+                    .and_then(|error| error.get("code"))
+                    .and_then(Value::as_str);
+                let result = if code.is_some() {
+                    "failed"
+                } else {
+                    "succeeded"
+                };
+                if let Err(error) = services.audit.append(
+                    peer_uid,
+                    route.operation_kind(),
+                    &target_label,
+                    Some(&operation_id),
+                    result,
+                    code,
+                ) {
+                    tracing::warn!("failed to append audit entry: {error:#}");
+                }
+            }
+        }
+    }
 
     match outcome {
         Ok((status, value, _)) => match serde_json::to_vec(&value) {

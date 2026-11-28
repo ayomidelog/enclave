@@ -123,7 +123,7 @@ pub fn remove_cgroup_path(path: &Path) -> Result<()> {
             Err(err) if cgroup_removal_is_retryable(&err) => {
                 last_error = Some(err);
                 if attempt + 1 < CGROUP_REMOVE_ATTEMPTS {
-                    let delay = Duration::from_millis(10 * (u64::from(attempt) + 1));
+                    let delay = Duration::from_millis((10_u64 << attempt.min(5)).min(200));
                     crate::perf::record_cleanup_retry();
                     crate::perf::record_cleanup_retry_delay(delay.as_micros() as u64);
                     thread::sleep(delay);
@@ -156,9 +156,10 @@ pub fn remove_cgroup_path(path: &Path) -> Result<()> {
 
 /// How many times a cgroup removal is retried while the cgroup is draining.
 ///
-/// The backoff doubles from ten milliseconds, so the whole schedule is a bounded
-/// 150 ms that only a genuinely busy cgroup pays.
-const CGROUP_REMOVE_ATTEMPTS: u32 = 5;
+/// The backoff starts at ten milliseconds and caps at two hundred, so a genuinely
+/// busy cgroup is given about a second to drain instead of failing a stop that had
+/// already released its processes.
+const CGROUP_REMOVE_ATTEMPTS: u32 = 10;
 
 /// Whether the kernel's refusal to remove a cgroup is a state that clears itself.
 fn cgroup_removal_is_retryable(error: &std::io::Error) -> bool {

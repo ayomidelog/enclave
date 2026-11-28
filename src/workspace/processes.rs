@@ -279,3 +279,74 @@ pub fn process_matches(pid: u32, starttime_ticks: Option<u64>) -> bool {
 #[cfg(test)]
 #[path = "../../tests/src/workspace/processes.rs"]
 mod tests;
+
+/// The PID a process has inside its own PID namespace.
+pub fn namespace_pid(host_pid: u32) -> Option<u32> {
+    let status = fs::read_to_string(format!("/proc/{host_pid}/status")).ok()?;
+    let line = status.lines().find(|line| line.starts_with("NSpid:"))?;
+    line.split_whitespace().skip(1).last()?.parse().ok()
+}
+
+/// Signal one process after proving it is inside the workspace namespace and
+/// that the host pid still names the process the namespace lookup described.
+pub fn signal_workspace_process(
+    state_dir: &std::path::Path,
+    sandbox: &str,
+    workspace: &str,
+    namespace_pid_value: u32,
+    signal: i32,
+) -> anyhow::Result<u32> {
+    let metadata = crate::workspace::workspace_metadata(state_dir, sandbox, workspace)?;
+    if !metadata.status.is_running() {
+        anyhow::bail!("workspace {} is not running", metadata.name);
+    }
+    let runtime_pid = metadata
+        .runtime_pid
+        .ok_or_else(|| anyhow::anyhow!("workspace {} has no runtime pid", metadata.name))?;
+    let host_pid = pids_in_namespace(runtime_pid)?
+        .into_iter()
+        .find(|pid| namespace_pid(*pid) == Some(namespace_pid_value))
+        .ok_or_else(|| anyhow::anyhow!("process {namespace_pid_value} not found in workspace"))?;
+    if host_pid == 1 {
+        anyhow::bail!("the workspace init process cannot be signalled directly");
+    }
+    let started = read_starttime(host_pid)?;
+    if let Some(fd) = crate::pidfd::open_pidfd(host_pid) {
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                fd,
+                signal,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        };
+        unsafe { libc::close(fd) };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error())
+                .with_context(|| format!("failed to signal process {namespace_pid_value}"));
+        }
+    } else {
+        if read_starttime(host_pid)? != started {
+            anyhow::bail!("process {namespace_pid_value} changed before it could be signalled");
+        }
+        let result = unsafe { libc::kill(host_pid as i32, signal) };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error())
+                .with_context(|| format!("failed to signal process {namespace_pid_value}"));
+        }
+    }
+    Ok(host_pid)
+}
+
+fn read_starttime(pid: u32) -> anyhow::Result<u64> {
+    let raw = fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    let rest = raw
+        .rsplit_once(") ")
+        .map(|(_, rest)| rest)
+        .ok_or_else(|| anyhow::anyhow!("invalid stat for {pid}"))?;
+    rest.split_whitespace()
+        .nth(19)
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| anyhow::anyhow!("invalid start time for {pid}"))
+}

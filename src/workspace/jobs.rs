@@ -235,6 +235,30 @@ pub fn finish_if_running(
     Ok(true)
 }
 
+/// Cancel one tracked job after proving its process group still belongs to it.
+pub fn cancel(state_dir: &Path, job_id: &str, reason: &str) -> Result<(JobRecord, bool)> {
+    let mut job = load(state_dir, job_id)?;
+    if job.status.is_terminal() {
+        return Ok((job, false));
+    }
+    if let Some(pgid) = job.process_group {
+        if super::processes::process_group_alive(pgid, job.starttime_ticks) {
+            let result = unsafe { libc::kill(-pgid, libc::SIGTERM) };
+            if result != 0 {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ESRCH) {
+                    return Err(error).with_context(|| format!("failed to cancel job {job_id}"));
+                }
+            }
+        }
+    }
+    job.status = JobStatus::Cancelled;
+    job.finished_at = Some(now());
+    job.error = Some(reason.to_string());
+    persist(state_dir, &job)?;
+    Ok((job, true))
+}
+
 /// Mark every running job owned by a workspace as cancelled.
 ///
 /// A workspace stop kills the runtime cgroup, including detached jobs. Their

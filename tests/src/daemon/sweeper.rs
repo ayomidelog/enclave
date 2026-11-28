@@ -49,6 +49,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         )),
         port_publisher: Arc::new(PortPublisher::new()),
         leases: Arc::new(LifecycleLeases::default()),
+        lease_manager: Arc::new(crate::daemon::lease_manager::LeaseManager::default()),
         active_operations: Arc::new(ActiveOperations::default()),
         activity: Arc::new(ActivityService::new()),
         policy: Arc::new(IdlePolicy {
@@ -64,6 +65,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
             evict_idle: true,
         }),
         events: crate::daemon::events::EventBroker::new(),
+        audit: Arc::new(crate::audit::AuditLog::open(&state_dir).expect("audit log")),
         started_at: std::time::Instant::now(),
     };
     (state_dir, config, services)

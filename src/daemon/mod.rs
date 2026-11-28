@@ -17,6 +17,7 @@ pub(crate) mod active_operations;
 mod api;
 mod dispatch;
 mod events;
+pub(crate) mod lease_manager;
 pub(crate) mod leases;
 mod notify;
 pub(crate) mod policy;
@@ -158,6 +159,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         )),
         port_publisher: Arc::new(crate::network::publish::PortPublisher::new()),
         leases: Arc::new(leases::LifecycleLeases::default()),
+        lease_manager: Arc::new(lease_manager::LeaseManager::default()),
         active_operations: Arc::new(active_operations::ActiveOperations::default()),
         activity: Arc::new(crate::workspace::ActivityService::new()),
         policy: Arc::new(policy::IdlePolicy {
@@ -173,6 +175,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             evict_idle: config.evict_idle,
         }),
         events: events::EventBroker::new(),
+        audit: Arc::new(crate::audit::AuditLog::open(&config.state_dir)?),
         started_at: std::time::Instant::now(),
     };
     if let Err(error) = services.activity.load_live_jobs(&config.state_dir) {

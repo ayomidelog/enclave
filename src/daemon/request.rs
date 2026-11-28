@@ -127,6 +127,27 @@ pub(super) fn handle_client(
         write_response(&mut stream, &response)?;
         return Ok(());
     }
+    if matches!(
+        request.action.as_str(),
+        "sandbox.stop" | "sandbox.destroy" | "workspace.stop" | "workspace.destroy"
+    ) {
+        let (sandbox, workspace) = target_names(&request.params);
+        if let Some(lease) = services
+            .lease_manager
+            .blocking_lease(sandbox.as_deref(), workspace.as_deref())
+        {
+            let response = Response::err_code(
+                ErrorCode::Conflict,
+                format!(
+                    "target is held by lease {} ({}); release it before stopping",
+                    lease.lease_id, lease.holder
+                ),
+                operation_id,
+            );
+            write_response(&mut stream, &response)?;
+            return Ok(());
+        }
+    }
 
     let request_action = request.action.clone();
     let request_target = operation_target(&request.params);
@@ -201,6 +222,16 @@ pub(super) fn handle_client(
             response.ok,
             response.error.as_deref(),
         );
+        if let Err(error) = services.audit.append(
+            peer_uid,
+            &request_action,
+            &request_target,
+            Some(&operation_id),
+            if response.ok { "succeeded" } else { "failed" },
+            response.code.map(|code| code.as_str()),
+        ) {
+            tracing::warn!("failed to append audit entry: {error:#}");
+        }
     }
 
     write_response(&mut stream, &response)?;

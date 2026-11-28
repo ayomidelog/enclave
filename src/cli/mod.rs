@@ -1,4 +1,5 @@
 mod admin;
+mod audit;
 mod auth;
 mod common;
 mod daemon;
@@ -19,6 +20,7 @@ pub use admin::{
     PolicyClearArgs, PolicyDefaultArgs, PolicyRuleArgs, RegistryRepairArgs, RootfsExportArgs,
     RootfsFetchArgs, RootfsImportArgs,
 };
+pub use audit::{AuditCommands, AuditListArgs};
 pub use auth::{AuthListArgs, AuthStoreArgs, AuthTokenArgs};
 pub use common::{
     CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, UpArgs, WipeArgs,
@@ -162,6 +164,10 @@ pub enum Commands {
     Service {
         #[command(subcommand)]
         command: ServiceCommands,
+    },
+    Audit {
+        #[command(subcommand)]
+        command: AuditCommands,
     },
 }
 

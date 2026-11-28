@@ -89,3 +89,19 @@ pub(super) fn dispatch_shutdown(shutdown: &Arc<AtomicBool>) -> Result<Value> {
     crate::daemon::shutdown::wake_shutdown_wait();
     Ok(json!({"status": "shutting_down"}))
 }
+
+pub(super) fn dispatch_audit_list(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let since = params.get("since").and_then(Value::as_u64);
+    let action = params.get("action").and_then(Value::as_str);
+    Ok(serde_json::to_value(crate::audit::list(
+        &config.state_dir,
+        since,
+        action,
+    )?)?)
+}
+
+pub(super) fn dispatch_audit_verify(config: &DaemonConfig) -> Result<Value> {
+    Ok(serde_json::to_value(crate::audit::verify(
+        &config.state_dir,
+    )?)?)
+}

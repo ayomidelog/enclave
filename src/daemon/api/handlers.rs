@@ -35,6 +35,33 @@ impl Env<'_> {
         action: &str,
         params: Value,
     ) -> Result<Value, ApiError> {
+        if matches!(
+            action,
+            "sandbox.stop" | "sandbox.destroy" | "workspace.stop" | "workspace.destroy"
+        ) {
+            if let Some(lease) = self
+                .services
+                .lease_manager
+                .blocking_lease(sandbox, workspace)
+            {
+                return Err(ApiError::new(
+                    ErrorCode::SandboxBusy,
+                    format!(
+                        "{} is held by lease {} ({})",
+                        workspace.unwrap_or(sandbox.unwrap_or("target")),
+                        lease.lease_id,
+                        lease.holder
+                    ),
+                )
+                .with_details(json!({
+                    "lease_id": lease.lease_id,
+                    "holder": lease.holder,
+                    "sandbox": sandbox,
+                    "workspace": workspace,
+                }))
+                .with_hint("release the lease or wait for it to expire"));
+            }
+        }
         let request = protocol::Request {
             action: action.to_string(),
             params,
@@ -77,6 +104,35 @@ pub(super) fn execute(
             env.call(Target::Daemon, None, None, "ping", json!({}))?;
             Ok(json!({ "ready": true }))
         }
+        Route::HealthLive => Ok(json!({ "status": "pass" })),
+        Route::HealthReady => {
+            env.call(Target::Daemon, None, None, "ping", json!({}))?;
+            Ok(json!({ "status": "pass" }))
+        }
+        Route::DetailedHealth => {
+            let health = env.call(Target::Daemon, None, None, "daemon.health", json!({}))?;
+            Ok(json!({ "state": "ready", "checks": health }))
+        }
+        Route::Leases => super::leases::list(env),
+        Route::AcquireLease => super::leases::acquire(body, env),
+        Route::Lease(id) => match request.method {
+            enclave_protocol::http::Method::Delete => super::leases::release(id, env),
+            _ => super::leases::get(id, env),
+        },
+        Route::RenewLease(id) => super::leases::renew(id, env),
+        Route::Audit => {
+            let since = request.query_u64("since");
+            let entries = crate::audit::list(
+                &env.config.state_dir,
+                since,
+                request.query.get("action").map(String::as_str),
+            )
+            .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
+            serde_json::to_value(entries).map_err(internal)
+        }
+        Route::AuditVerify => crate::audit::verify(&env.config.state_dir)
+            .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))
+            .and_then(|report| serde_json::to_value(report).map_err(internal)),
         Route::Preflight => {
             let checks = crate::doctor::preflight(&env.config.state_dir, &env.config.socket_path);
             let ok = !crate::doctor::failed(&checks);
@@ -146,6 +202,17 @@ pub(super) fn execute(
         Route::WorkspaceAction(sandbox, workspace, action) => {
             workspace_action(sandbox, workspace, *action, request, body, env)
         }
+        Route::Processes(sandbox, workspace) => super::processes::list(sandbox, workspace, env),
+        Route::ProcessSignal(sandbox, workspace, pid) => {
+            super::processes::signal(sandbox, workspace, *pid, body, env)
+        }
+        Route::ProcessKill(sandbox, workspace, pid) => {
+            super::processes::kill(sandbox, workspace, *pid, env)
+        }
+        Route::Jobs(sandbox, workspace) => super::processes::jobs(sandbox, workspace, env),
+        Route::JobCancel(sandbox, workspace, job) => {
+            super::processes::cancel_job(sandbox, workspace, job, env)
+        }
         Route::Up => super::project::up(body, env),
         Route::Down => super::project::down(body, env),
         Route::Doctor => {
@@ -177,7 +244,8 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     }
     capabilities.streaming = false;
     capabilities.leases = false;
-    capabilities.process_api = false;
+    capabilities.process_api = true;
+    capabilities.leases = true;
     capabilities.templates = false;
     capabilities.network_policy = false;
     capabilities.audit_chain = false;
@@ -512,6 +580,58 @@ pub(super) fn with_identity(body: &Value, key: &str, value: &str, extra: &[(&str
         object.insert((*name).to_string(), Value::String((*value).to_string()));
     }
     Value::Object(object)
+}
+
+pub(super) fn run_release_action(
+    env: &Env<'_>,
+    action: &str,
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+) -> Result<Value, ApiError> {
+    match (action, sandbox, workspace) {
+        ("stop", Some(sandbox), Some(workspace)) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.stop",
+            json!({ "sandbox": sandbox, "workspace": workspace }),
+        ),
+        ("stop", Some(sandbox), None) => env.call(
+            Target::Sandbox,
+            Some(sandbox),
+            None,
+            "sandbox.stop",
+            json!({ "sandbox": sandbox }),
+        ),
+        ("destroy", Some(sandbox), Some(workspace)) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.destroy",
+            json!({ "sandbox": sandbox, "workspace": workspace }),
+        ),
+        ("destroy", Some(sandbox), None) => env.call(
+            Target::Sandbox,
+            Some(sandbox),
+            None,
+            "sandbox.destroy",
+            json!({ "sandbox": sandbox }),
+        ),
+        ("pause", Some(sandbox), None) => env.call(
+            Target::Sandbox,
+            Some(sandbox),
+            None,
+            "sandbox.pause",
+            json!({ "sandbox": sandbox }),
+        ),
+        ("pause", _, Some(_)) => Err(error::unsupported(
+            "workspace pause is not available; stop the workspace instead",
+        )),
+        _ => Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("lease release action {action} has no target"),
+        )),
+    }
 }
 
 pub(super) fn body_object(body: &Value) -> Map<String, Value> {

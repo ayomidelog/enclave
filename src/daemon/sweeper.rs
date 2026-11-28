@@ -67,6 +67,24 @@ pub(crate) fn sweep_at(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
     let policy = &services.policy;
+    for lease in services.lease_manager.expire() {
+        tracing::info!(
+            lease = %lease.lease_id,
+            holder = %lease.holder,
+            "lease expired"
+        );
+        services.events.publish(
+            enclave_protocol::EventType::DaemonStateChanged,
+            lease.target.sandbox.clone(),
+            lease.target.workspace.clone(),
+            None,
+            serde_json::json!({
+                "lease_id": lease.lease_id,
+                "holder": lease.holder,
+                "state": "expired",
+            }),
+        );
+    }
     for workspace in activity_service::running_workspaces(&config.state_dir, None)? {
         if let Err(error) = activity_service::reconcile_workspace_jobs(
             &config.state_dir,
@@ -127,6 +145,17 @@ pub(crate) fn sweep_at(
             Ok(workspace) => workspace,
             Err(_) => continue,
         };
+        if services
+            .lease_manager
+            .blocking_workspace_name(&current.name)
+            .is_some()
+        {
+            tracing::info!(
+                workspace = %current.name,
+                "idle stop skipped because the workspace is leased"
+            );
+            continue;
+        }
         if current.status != WorkspaceStatus::Running
             || services
                 .activity

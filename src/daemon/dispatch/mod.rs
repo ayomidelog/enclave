@@ -36,8 +36,8 @@ pub(super) fn action_is_lifecycle(action: &str) -> bool {
     Action::parse(action).is_ok_and(Action::is_lifecycle)
 }
 use daemon_handlers::{
-    dispatch_daemon_doctor, dispatch_daemon_doctor_repair, dispatch_daemon_health, dispatch_init,
-    dispatch_shutdown,
+    dispatch_audit_list, dispatch_audit_verify, dispatch_daemon_doctor,
+    dispatch_daemon_doctor_repair, dispatch_daemon_health, dispatch_init, dispatch_shutdown,
 };
 use params::{
     parse_cleanup_mode, parse_optional_bool_field, parse_optional_disk_bytes,
@@ -104,6 +104,8 @@ pub(crate) fn dispatch(
     match action {
         Action::Ping => Ok(json!({"status": "pong"})),
         Action::DaemonHealth => dispatch_daemon_health(config, services),
+        Action::AuditList => dispatch_audit_list(&request.params, config),
+        Action::AuditVerify => dispatch_audit_verify(config),
         Action::DaemonDoctor => dispatch_daemon_doctor(config, port_publisher, services),
         Action::DaemonDoctorRepair => dispatch_daemon_doctor_repair(config, services),
         Action::Init => dispatch_init(config),

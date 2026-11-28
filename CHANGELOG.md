@@ -26,6 +26,14 @@
   with a hardened systemd unit and daemon `READY=1` notification.
 - `enclave daemon start --ephemeral` creates a fresh state directory and removes
   it on stop.
+- Process and job API: namespace/host PID listing, whitelisted signals, kill,
+  durable job listing, and per-job cancellation.
+- TTL leases with `on_release` for stop/destroy/pause, lease blocking on
+  teardown, renewal, and expiry sweeps.
+- SHA-256 hash-chained audit log with `GET /v1/audit`, audit verification, and
+  `enclave audit list|verify`.
+- Structured JSON daemon logs when stderr is not a terminal or
+  `ENCLAVE_LOG_FORMAT=json`; the systemd unit selects JSON.
 
 ### Changed
 

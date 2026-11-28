@@ -20,7 +20,7 @@ pub mod jobs;
 mod logs;
 mod orphans;
 mod ports;
-mod processes;
+pub(crate) mod processes;
 pub mod ps;
 mod runtime;
 mod runtime_limits;

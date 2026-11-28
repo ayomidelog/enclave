@@ -67,6 +67,42 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     .expect("decode stdout");
     assert!(String::from_utf8_lossy(&stdout).contains("api-live"));
 
+    let background = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-lc", "sleep 300"],
+                "background": true
+            })),
+        )
+        .expect("background exec");
+    let job_id = background["job_id"].as_str().expect("job id").to_string();
+
+    let processes = client
+        .get("/v1/sandboxes/api-test/workspaces/app/processes")
+        .expect("process list");
+    let process = processes
+        .as_array()
+        .expect("processes")
+        .iter()
+        .find(|process| process["job_id"] == job_id.as_str())
+        .expect("background process");
+    let pid = process["pid"].as_u64().expect("namespace pid");
+    assert!(process["host_pid"].as_u64().is_some());
+
+    client
+        .post(
+            &format!("/v1/sandboxes/api-test/workspaces/app/processes/{pid}/signal"),
+            Some(&json!({ "signal": "TERM" })),
+        )
+        .expect("signal process");
+    client
+        .post(
+            &format!("/v1/sandboxes/api-test/workspaces/app/jobs/{job_id}/cancel"),
+            Some(&json!({})),
+        )
+        .expect("cancel job");
+
     client
         .write_file("api-test", "app", "/home/api.txt", b"hello file api", true)
         .expect("write file");
@@ -120,6 +156,32 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .expect("status");
     assert_eq!(status["status"], "running");
     assert_eq!(status["limits"]["memory_bytes"], 256 * 1024 * 1024);
+
+    let lease = client
+        .post(
+            "/v1/leases",
+            Some(&json!({
+                "target": { "sandbox": "api-test", "workspace": "app" },
+                "holder": "integration",
+                "ttl_ms": 60000,
+                "on_release": { "workspaces": "keep" }
+            })),
+        )
+        .expect("acquire lease");
+    let lease_id = lease["lease_id"].as_str().expect("lease id");
+    let busy = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/stop",
+            Some(&json!({})),
+        )
+        .expect_err("lease blocks stop");
+    assert_eq!(busy.code(), Some(enclave_protocol::ErrorCode::SandboxBusy));
+    client
+        .delete(&format!("/v1/leases/{lease_id}"))
+        .expect("release lease");
+
+    let audit = client.get("/v1/audit/verify").expect("audit verify");
+    assert_eq!(audit["ok"], true);
 
     let cli = daemon.cli(&["--json", "workspace", "status", "api-test", "app"]);
     assert!(cli.status.success(), "cli json status failed: {cli:?}");

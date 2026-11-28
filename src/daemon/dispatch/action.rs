@@ -2,6 +2,8 @@
 pub(super) enum Action {
     Ping,
     DaemonHealth,
+    AuditList,
+    AuditVerify,
     DaemonDoctor,
     DaemonDoctorRepair,
     Init,
@@ -128,6 +130,8 @@ impl Action {
         let action = match raw {
             "ping" => Self::Ping,
             "daemon.health" => Self::DaemonHealth,
+            "audit.list" => Self::AuditList,
+            "audit.verify" => Self::AuditVerify,
             "daemon.doctor" => Self::DaemonDoctor,
             "daemon.doctor.repair" => Self::DaemonDoctorRepair,
             "init" => Self::Init,
