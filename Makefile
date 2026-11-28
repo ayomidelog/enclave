@@ -1,28 +1,35 @@
 .DEFAULT_GOAL := build
 
-.PHONY: build test test-unit test-integration test-stress check clippy install update uninstall uninstall-purge
+.PHONY: build test test-unit test-integration test-stress check schemas check-schemas clippy install update uninstall uninstall-purge
 
 build:
-	cargo build --release
+	cargo build --release -p enclave
 
 test:
-	cargo test
+	cargo test --workspace
 
 test-unit:
-	cargo test --test unit_suite
+	cargo test --workspace --test unit_suite
 
 test-integration:
-	cargo test --test integration_suite -- --ignored
+	cargo test -p enclave --test integration_suite -- --ignored
 
 test-stress:
-	cargo test --test stress_suite -- --ignored
+	cargo test -p enclave --test stress_suite -- --ignored
 
 check:
-	cargo fmt --check
-	cargo check
+	cargo fmt --all --check
+	cargo check --workspace --all-targets
+
+schemas:
+	cargo run --quiet -p enclave-protocol --bin generate-schemas -- schemas/v1
+
+check-schemas:
+	$(MAKE) schemas
+	git diff --exit-code -- schemas
 
 clippy:
-	cargo clippy --all-targets -- -D warnings
+	cargo clippy --workspace --all-targets -- -D warnings
 
 install:
 	./scripts/install.sh

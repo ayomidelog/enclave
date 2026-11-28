@@ -1,0 +1,143 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "properties": {
+    "apparmor": {
+      "type": "boolean"
+    },
+    "audit_chain": {
+      "type": "boolean"
+    },
+    "cancellation": {
+      "type": "boolean"
+    },
+    "cgroup_v2": {
+      "type": "boolean"
+    },
+    "clone": {
+      "type": "boolean"
+    },
+    "clone_reflink": {
+      "type": "boolean"
+    },
+    "ensure": {
+      "type": "boolean"
+    },
+    "events": {
+      "type": "boolean"
+    },
+    "files": {
+      "type": "boolean"
+    },
+    "health_detailed": {
+      "type": "boolean"
+    },
+    "idempotency": {
+      "type": "boolean"
+    },
+    "idmapped_mounts": {
+      "type": "boolean"
+    },
+    "iptables_backend": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "json": {
+      "type": "boolean"
+    },
+    "leases": {
+      "type": "boolean"
+    },
+    "network_fqdn": {
+      "type": "boolean"
+    },
+    "network_policy": {
+      "type": "boolean"
+    },
+    "operations": {
+      "type": "boolean"
+    },
+    "plugins": {
+      "type": "boolean"
+    },
+    "process_api": {
+      "type": "boolean"
+    },
+    "projects": {
+      "type": "boolean"
+    },
+    "pty": {
+      "type": "boolean"
+    },
+    "quota_images": {
+      "type": "boolean"
+    },
+    "quotas": {
+      "type": "boolean"
+    },
+    "remote_mtls": {
+      "type": "boolean"
+    },
+    "resource_api": {
+      "type": "boolean"
+    },
+    "rootless_profile": {
+      "type": "boolean"
+    },
+    "seccomp": {
+      "type": "boolean"
+    },
+    "selinux": {
+      "type": "boolean"
+    },
+    "snapshot_diff": {
+      "type": "boolean"
+    },
+    "snapshots": {
+      "type": "boolean"
+    },
+    "streaming": {
+      "type": "boolean"
+    },
+    "templates": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "apparmor",
+    "audit_chain",
+    "cancellation",
+    "cgroup_v2",
+    "clone",
+    "clone_reflink",
+    "ensure",
+    "events",
+    "files",
+    "health_detailed",
+    "idempotency",
+    "idmapped_mounts",
+    "json",
+    "leases",
+    "network_fqdn",
+    "network_policy",
+    "operations",
+    "plugins",
+    "process_api",
+    "projects",
+    "pty",
+    "quota_images",
+    "quotas",
+    "remote_mtls",
+    "resource_api",
+    "rootless_profile",
+    "seccomp",
+    "selinux",
+    "snapshot_diff",
+    "snapshots",
+    "streaming",
+    "templates"
+  ],
+  "title": "Capabilities",
+  "type": "object"
+}

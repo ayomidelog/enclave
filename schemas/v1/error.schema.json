@@ -1,0 +1,104 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ErrorCode": {
+      "enum": [
+        "DAEMON_ABSENT",
+        "DAEMON_STARTING",
+        "DAEMON_BUSY",
+        "DAEMON_DRAINING",
+        "DAEMON_WEDGED",
+        "STATE_LOCK_HELD",
+        "QUEUE_FULL",
+        "RATE_LIMITED",
+        "PERMISSION_DENIED",
+        "UNAUTHENTICATED",
+        "POLICY_DENIED",
+        "PROJECT_FORBIDDEN",
+        "SANDBOX_NOT_FOUND",
+        "SANDBOX_ALREADY_EXISTS",
+        "SANDBOX_ALREADY_RUNNING",
+        "SANDBOX_NOT_RUNNING",
+        "SANDBOX_BUSY",
+        "SANDBOX_AT_CAPACITY",
+        "WORKSPACE_NOT_FOUND",
+        "WORKSPACE_ALREADY_EXISTS",
+        "WORKSPACE_ALREADY_RUNNING",
+        "WORKSPACE_STOPPED",
+        "WORKSPACE_STARTING",
+        "WORKSPACE_STOPPING",
+        "WORKSPACE_PAUSED",
+        "WORKSPACE_AT_CAPACITY",
+        "WORKSPACE_QUOTA_TOO_SMALL",
+        "WORKSPACE_CGROUP_BUSY",
+        "RESTART_REQUIRED",
+        "EXEC_TIMEOUT",
+        "EXEC_CANCELLED",
+        "EXEC_OUTPUT_LIMIT",
+        "PROCESS_NOT_FOUND",
+        "INVALID_CWD",
+        "INVALID_SIGNAL",
+        "PATH_NOT_FOUND",
+        "PATH_EXISTS",
+        "PATH_NOT_ALLOWED",
+        "NOT_A_DIRECTORY",
+        "DISK_QUOTA_EXCEEDED",
+        "OPERATION_NOT_FOUND",
+        "OPERATION_TIMEOUT",
+        "OPERATION_DECLINED",
+        "OPERATION_IN_PROGRESS",
+        "IDEMPOTENCY_CONFLICT",
+        "INVALID_ARGUMENT",
+        "UNSUPPORTED_CAPABILITY",
+        "UNSUPPORTED_SCHEMA_VERSION",
+        "PAYLOAD_TOO_LARGE",
+        "TEMPLATE_NOT_FOUND",
+        "SNAPSHOT_NOT_FOUND",
+        "SNAPSHOT_IN_USE",
+        "CLONE_SOURCE_BUSY",
+        "NETWORK_POLICY_INVALID",
+        "NETWORK_POLICY_UNSUPPORTED",
+        "PLUGIN_UNAVAILABLE",
+        "RUNTIME_VERIFICATION_FAILED",
+        "STREAM_INTERRUPTED",
+        "CLEANUP_INCOMPLETE",
+        "INTERNAL"
+      ],
+      "type": "string"
+    }
+  },
+  "properties": {
+    "code": {
+      "$ref": "#/definitions/ErrorCode"
+    },
+    "details": true,
+    "hint": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "message": {
+      "type": "string"
+    },
+    "retry_after_ms": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "retryable": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "code",
+    "details",
+    "message",
+    "retryable"
+  ],
+  "title": "ApiError",
+  "type": "object"
+}

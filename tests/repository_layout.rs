@@ -127,9 +127,9 @@ fn release_workflow_runs_verification_before_release() {
         .expect("read the verification script");
     for check in [
         "cargo fmt --all -- --check",
-        "cargo check --all-targets --locked",
-        "cargo clippy --all-targets --locked -- -D warnings",
-        "cargo test --all-targets --locked",
+        "cargo check --workspace --all-targets --locked",
+        "cargo clippy --workspace --all-targets --locked -- -D warnings",
+        "cargo test --workspace --all-targets --locked",
         "--skip integration:: --skip stress::",
         "RUSTDOCFLAGS",
         "shellcheck",

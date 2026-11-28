@@ -1,0 +1,324 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use enclave_protocol::envelope::{ApiError, Envelope};
+use enclave_protocol::{Capabilities, Event, Operation};
+use schemars::schema_for;
+use serde_json::{json, Value};
+
+fn main() {
+    let output = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "schemas/v1".to_string());
+    let output = Path::new(&output);
+    fs::create_dir_all(output).expect("create schema directory");
+
+    let mut schemas = BTreeMap::new();
+    schemas.insert("envelope", schema_for!(Envelope<Value>));
+    schemas.insert("error", schema_for!(ApiError));
+    schemas.insert("capabilities", schema_for!(Capabilities));
+    schemas.insert("event", schema_for!(Event));
+    schemas.insert("operation", schema_for!(Operation));
+
+    let mut components = serde_json::Map::new();
+    for (name, schema) in &schemas {
+        let file = output.join(format!("{name}.schema.json"));
+        write_json(&file, &serde_json::to_value(schema).expect("schema value"));
+        let (root, definitions) =
+            split_definitions(serde_json::to_value(schema).expect("schema value"));
+        for (definition, value) in definitions {
+            components.entry(definition).or_insert(value);
+        }
+        components.insert(display_name(name).to_string(), root);
+    }
+
+    let openapi = json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Enclave Control API",
+            "version": "1.0.0",
+            "description": "HTTP/JSON control API served over the daemon Unix socket."
+        },
+        "paths": paths(),
+        "components": { "schemas": components }
+    });
+    write_json(&output.join("openapi.json"), &openapi);
+}
+
+fn display_name(file: &str) -> &'static str {
+    match file {
+        "envelope" => "Envelope",
+        "error" => "ApiError",
+        "capabilities" => "Capabilities",
+        "event" => "Event",
+        "operation" => "Operation",
+        _ => unreachable!(),
+    }
+}
+
+fn split_definitions(mut schema: Value) -> (Value, Vec<(String, Value)>) {
+    let definitions = schema
+        .as_object_mut()
+        .and_then(|object| object.remove("definitions"));
+    let mut collected = Vec::new();
+    if let Some(Value::Object(definitions)) = definitions {
+        for (name, mut value) in definitions {
+            rewrite_refs(&mut value);
+            collected.push((name, value));
+        }
+    }
+    rewrite_refs(&mut schema);
+    (schema, collected)
+}
+
+fn rewrite_refs(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            if let Some(Value::String(reference)) = object.get_mut("$ref") {
+                if let Some(name) = reference.strip_prefix("#/definitions/") {
+                    *reference = format!("#/components/schemas/{name}");
+                }
+            }
+            for child in object.values_mut() {
+                rewrite_refs(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                rewrite_refs(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn write_json(path: &Path, value: &Value) {
+    let mut text = serde_json::to_string_pretty(value).expect("serialize schema");
+    text.push('\n');
+    fs::write(path, text).expect("write schema");
+}
+
+fn envelope_response(description: &str) -> Value {
+    json!({
+        "description": description,
+        "content": {
+            "application/json": {
+                "schema": { "$ref": "#/components/schemas/Envelope" }
+            }
+        }
+    })
+}
+
+fn paths() -> Value {
+    let mut paths = serde_json::Map::new();
+    let gets = [
+        ("/v1/daemon", "getDaemon"),
+        ("/v1/daemon/health", "getDaemonHealth"),
+        ("/v1/daemon/wait-ready", "waitDaemonReady"),
+        ("/v1/operations", "listOperations"),
+        ("/v1/operations/{id}", "getOperation"),
+        ("/v1/events", "streamEvents"),
+        ("/v1/sandboxes", "listSandboxes"),
+        ("/v1/sandboxes/{sandbox}", "getSandbox"),
+        ("/v1/sandboxes/{sandbox}/workspaces", "listWorkspaces"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}",
+            "getWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/status",
+            "getWorkspaceStatus",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/stats",
+            "getWorkspaceStats",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/wait",
+            "waitWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/ports",
+            "listPorts",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots",
+            "listSnapshots",
+        ),
+    ];
+    for (path, operation_id) in gets {
+        let parameters = path_parameters(path);
+        paths.insert(
+            path.to_string(),
+            json!({
+                "get": {
+                    "operationId": operation_id,
+                    "parameters": parameters,
+                    "responses": { "200": envelope_response("Successful response") }
+                }
+            }),
+        );
+    }
+
+    let mut daemon = paths
+        .get("/v1/daemon")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    daemon["get"]["description"] = json!("Daemon version, protocol range, and capabilities.");
+    paths.insert("/v1/daemon".to_string(), daemon);
+
+    let puts = [
+        ("/v1/sandboxes/{sandbox}", "ensureSandbox"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}",
+            "ensureWorkspace",
+        ),
+    ];
+    for (path, operation_id) in puts {
+        let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
+        entry["put"] = json!({
+            "operationId": operation_id,
+            "parameters": path_parameters(path),
+            "requestBody": {
+                "required": true,
+                "content": { "application/json": { "schema": { "type": "object" } } }
+            },
+            "responses": { "200": envelope_response("Converged resource") }
+        });
+    }
+
+    let deletes = [
+        ("/v1/sandboxes/{sandbox}", "deleteSandbox"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}",
+            "deleteWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/ports",
+            "unpublishPort",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots",
+            "deleteSnapshot",
+        ),
+    ];
+    for (path, operation_id) in deletes {
+        let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
+        entry["delete"] = json!({
+            "operationId": operation_id,
+            "parameters": path_parameters(path),
+            "responses": { "200": envelope_response("Successful response") }
+        });
+    }
+
+    let posts = [
+        ("/v1/daemon/drain", "drainDaemon"),
+        ("/v1/daemon/stop", "stopDaemon"),
+        ("/v1/doctor", "runDoctor"),
+        ("/v1/up", "up"),
+        ("/v1/down", "down"),
+        ("/v1/sandboxes/{sandbox}/start", "startSandbox"),
+        ("/v1/sandboxes/{sandbox}/stop", "stopSandbox"),
+        ("/v1/sandboxes/{sandbox}/pause", "pauseSandbox"),
+        ("/v1/sandboxes/{sandbox}/resume", "resumeSandbox"),
+        ("/v1/sandboxes/{sandbox}/resize", "resizeSandbox"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/start",
+            "startWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/stop",
+            "stopWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/pause",
+            "pauseWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/resume",
+            "resumeWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/resize",
+            "resizeWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/keep",
+            "keepWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/exec",
+            "execWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/cp",
+            "copyFiles",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/ports",
+            "publishPort",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots",
+            "createSnapshot",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/{name}/restore",
+            "restoreSnapshot",
+        ),
+        ("/v1/operations/{id}/cancel", "cancelOperation"),
+    ];
+    for (path, operation_id) in posts {
+        let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
+        entry["post"] = json!({
+            "operationId": operation_id,
+            "parameters": path_parameters(path),
+            "requestBody": {
+                "required": false,
+                "content": { "application/json": { "schema": { "type": "object" } } }
+            },
+            "responses": { "200": envelope_response("Successful response") }
+        });
+    }
+
+    for path in ["/v1/files", "/v1/ls"] {
+        paths.insert(
+            format!("/v1/sandboxes/{{sandbox}}/workspaces/{{workspace}}{path}"),
+            json!({
+                "get": {
+                    "operationId": if path == "/v1/files" { "readFile" } else { "listFiles" },
+                    "parameters": path_parameters(path),
+                    "responses": { "200": envelope_response("Successful response") }
+                },
+                "put": {
+                    "operationId": "writeFile",
+                    "parameters": path_parameters(path),
+                    "requestBody": {
+                        "required": true,
+                        "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+                    },
+                    "responses": { "200": envelope_response("Successful response") }
+                }
+            }),
+        );
+    }
+
+    Value::Object(paths)
+}
+
+fn path_parameters(path: &str) -> Vec<Value> {
+    let mut parameters = Vec::new();
+    for name in ["sandbox", "workspace", "id", "name"] {
+        let marker = format!("{{{name}}}");
+        if path.contains(&marker) {
+            parameters.push(json!({
+                "name": name,
+                "in": "path",
+                "required": true,
+                "schema": { "type": "string" }
+            }));
+        }
+    }
+    parameters
+}

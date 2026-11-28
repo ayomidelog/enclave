@@ -56,20 +56,25 @@ jobs:
       - name: Formatting
         run: cargo fmt --all -- --check
 
+      - name: Protocol schemas are current
+        run: |
+          make schemas
+          git diff --exit-code -- schemas
+
       # `check` before `clippy` on purpose: a type error reported by rustc is
       # easier to read than the same error reported through a lint, and the second
       # command is cheap once the first has built the crate.
       - name: Compiles, all targets
-        run: cargo check --all-targets --locked
+        run: cargo check --workspace --all-targets --locked
 
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # Documentation is code here: the module docs are where the decisions and the
       # measurements behind them are recorded, so an unclosed tag or a broken
       # intra-doc link is a defect rather than a cosmetic one.
       - name: Documentation
-        run: cargo doc --no-deps --locked
+        run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -94,7 +99,7 @@ jobs:
       # skipped prefixes are the suites that need root; they run below.
       - name: Tests
         run: |
-          cargo test --all-targets --locked --no-fail-fast \
+          cargo test --workspace --all-targets --locked --no-fail-fast \
             -- --skip integration:: --skip stress::
 
   # The performance gate and the published report. The gate fails on a regression
