@@ -37,6 +37,7 @@ use anyhow::{bail, Result};
 
 use clap::{CommandFactory, FromArgMatches};
 pub use exit::exit_code_of;
+pub(crate) use output::{assume_yes, declined, non_interactive, set_confirmation_policy};
 pub use output::{emit as emit_json, emit_failure, is_json, process_exit_code, set_json};
 use serde_json::json;
 
@@ -67,6 +68,9 @@ pub fn run() -> Result<()> {
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches)?;
     set_json(cli.json);
+    let non_interactive =
+        cli.non_interactive || !std::io::IsTerminal::is_terminal(&std::io::stdin());
+    set_confirmation_policy(non_interactive, cli.yes);
     crate::perf::set_verbose(cli.verbose);
     let _config_load = crate::perf::Timer::new("cli.config_load");
     let file_config = crate::config::load_config(cli.config.as_deref())?;

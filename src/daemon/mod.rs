@@ -16,6 +16,7 @@
 pub(crate) mod active_operations;
 mod api;
 mod dispatch;
+mod events;
 pub(crate) mod leases;
 pub(crate) mod policy;
 mod ports;
@@ -153,6 +154,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             sweep_enabled: config.sweep_enabled,
             evict_idle: config.evict_idle,
         }),
+        events: events::EventBroker::new(),
         started_at: std::time::Instant::now(),
     };
     if let Err(error) = services.activity.load_live_jobs(&config.state_dir) {

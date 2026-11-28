@@ -27,6 +27,12 @@ impl OperationStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordedPhase {
+    pub name: String,
+    pub ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OperationRecord {
     pub id: String,
     pub kind: String,
@@ -37,6 +43,10 @@ pub struct OperationRecord {
     pub updated_at: String,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub actor_uid: u32,
+    #[serde(default)]
+    pub phases: Vec<RecordedPhase>,
 }
 
 impl OperationRecord {
@@ -51,6 +61,8 @@ impl OperationRecord {
             started_at: now.clone(),
             updated_at: now,
             error: None,
+            actor_uid: current::actor().unwrap_or(0),
+            phases: Vec::new(),
         }
     }
 

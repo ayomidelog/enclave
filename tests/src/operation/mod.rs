@@ -19,6 +19,8 @@ fn write_record(root: &std::path::Path, id: &str, status: OperationStatus, updat
         started_at: updated_at.to_string(),
         updated_at: updated_at.to_string(),
         error: None,
+        actor_uid: 0,
+        phases: Vec::new(),
     };
     fs::create_dir_all(root).expect("create journal directory");
     fs::write(

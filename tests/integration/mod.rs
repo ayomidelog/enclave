@@ -8,6 +8,7 @@ mod cleanup_safety;
 mod concurrency;
 mod concurrent_exec;
 mod concurrent_ops;
+mod conformance;
 mod crash_recovery;
 mod destroy_contract;
 mod detached_commands;

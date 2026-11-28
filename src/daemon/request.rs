@@ -107,6 +107,7 @@ pub(super) fn handle_client(
     }
 
     let peer_uid = peer_uid(&stream).context("failed to resolve peer uid")?;
+    operation::set_actor(Some(peer_uid));
     if !services.rate_limiter.allow(peer_uid) {
         let response = Response::err_code(
             ErrorCode::RateLimited,
@@ -129,9 +130,20 @@ pub(super) fn handle_client(
 
     let request_action = request.action.clone();
     let request_target = operation_target(&request.params);
+    let (event_sandbox, event_workspace) = target_names(&request.params);
+    let lifecycle = dispatch::action_is_lifecycle(&request_action);
+    if lifecycle {
+        super::events::operation_started(
+            &services.events,
+            &operation_id,
+            &request_action,
+            event_sandbox.as_deref(),
+            event_workspace.as_deref(),
+        );
+    }
     let _dispatch = crate::perf::Timer::new("daemon.dispatch");
     let response = match dispatch::dispatch(request, config, shutdown, services, Some(&stream)) {
-        Ok(result) => Response::ok(result, operation_id),
+        Ok(result) => Response::ok(result, operation_id.clone()),
         Err(err) => {
             // A lifecycle failure is the one place the id is worth repeating at
             // the default log level: it is how an operator finds the journal
@@ -152,14 +164,60 @@ pub(super) fn handle_client(
             Response::err_code(
                 crate::error::code_of(&err),
                 format!("{err:#}"),
-                operation_id,
+                operation_id.clone(),
             )
         }
     };
     drop(_dispatch);
 
+    if lifecycle {
+        if let Some(result) = response.result.as_ref() {
+            if let (Some(previous), Some(current)) = (
+                result
+                    .get("previous_state")
+                    .and_then(serde_json::Value::as_str),
+                result
+                    .get("current_state")
+                    .and_then(serde_json::Value::as_str),
+            ) {
+                if previous != current {
+                    super::events::state_changed(
+                        &services.events,
+                        event_sandbox.as_deref(),
+                        event_workspace.as_deref(),
+                        &operation_id,
+                        previous,
+                        current,
+                    );
+                }
+            }
+        }
+        super::events::operation_finished(
+            &services.events,
+            &operation_id,
+            &request_action,
+            event_sandbox.as_deref(),
+            event_workspace.as_deref(),
+            response.ok,
+            response.error.as_deref(),
+        );
+    }
+
     write_response(&mut stream, &response)?;
     Ok(())
+}
+
+fn target_names(params: &serde_json::Value) -> (Option<String>, Option<String>) {
+    let field = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|name| params.get(*name).and_then(serde_json::Value::as_str))
+            .map(str::to_string)
+    };
+    (
+        field(&["sandbox", "sandbox_id", "name"]),
+        field(&["workspace", "workspace_id"]),
+    )
 }
 
 /// A short human label for what a request acts on, for shutdown reporting.
@@ -192,6 +250,7 @@ struct ClearOperationOnDrop;
 impl Drop for ClearOperationOnDrop {
     fn drop(&mut self) {
         operation::set_current(None);
+        operation::set_actor(None);
     }
 }
 

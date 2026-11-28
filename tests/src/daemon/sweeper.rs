@@ -62,6 +62,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
             sweep_enabled: true,
             evict_idle: true,
         }),
+        events: crate::daemon::events::EventBroker::new(),
         started_at: std::time::Instant::now(),
     };
     (state_dir, config, services)

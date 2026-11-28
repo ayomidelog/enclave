@@ -22,5 +22,6 @@ pub(crate) struct DaemonServices {
     pub(crate) active_operations: Arc<ActiveOperations>,
     pub(crate) activity: Arc<crate::workspace::ActivityService>,
     pub(crate) policy: Arc<super::policy::IdlePolicy>,
+    pub(crate) events: Arc<super::events::EventBroker>,
     pub(crate) started_at: Instant,
 }

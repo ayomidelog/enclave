@@ -61,11 +61,12 @@ fn an_unanswerable_prompt_fails_the_command_and_names_a_way_forward() {
     assert!(message.contains("Run it from a terminal."), "{message}");
 }
 
-/// The operator saying no is the operator getting what they asked for.
 #[test]
-fn a_decline_succeeds_without_acting() {
-    require_confirmation(Confirmation::Declined, "wipe", "unused")
-        .expect("a decline is a normal outcome");
+fn a_decline_is_a_non_zero_outcome() {
+    let error = require_confirmation(Confirmation::Declined, "wipe", "unused")
+        .expect_err("a decline must not report success");
+    assert_eq!(crate::commands::process_exit_code(&error), 8);
+    assert!(format!("{error:#}").contains("wipe"));
 }
 
 #[test]

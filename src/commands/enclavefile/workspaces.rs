@@ -2,7 +2,13 @@
 
 use super::*;
 
-pub(super) fn bring_up_workspaces(socket: &Path, ef: &Enclavefile, ef_path: &Path) -> Result<()> {
+pub(super) fn bring_up_workspaces(
+    socket: &Path,
+    ef: &Enclavefile,
+    ef_path: &Path,
+    selected: &[String],
+    start: bool,
+) -> Result<()> {
     let definitions = ef
         .workspace
         .iter()
@@ -25,9 +31,63 @@ pub(super) fn bring_up_workspaces(socket: &Path, ef: &Enclavefile, ef_path: &Pat
             Ok::<_, anyhow::Error>((index, key.as_str(), workspace, workspace_dir))
         })
         .collect::<Result<Vec<_>>>()?;
+    let definitions = definitions
+        .into_iter()
+        .filter(|(_, _, workspace, _)| selected.contains(&workspace.name))
+        .collect::<Vec<_>>();
 
-    start_workspace_definitions_bulk(socket, &ef.sandbox.name, &definitions)?;
+    if start {
+        start_workspace_definitions_bulk(socket, &ef.sandbox.name, &definitions)?;
+    } else {
+        create_workspace_definitions_bulk(socket, &ef.sandbox.name, &definitions)?;
+    }
 
+    Ok(())
+}
+
+fn create_workspace_definitions_bulk(
+    socket: &Path,
+    sandbox_name: &str,
+    definitions: &[(
+        usize,
+        &str,
+        &crate::enclavefile::WorkspaceSection,
+        Option<String>,
+    )],
+) -> Result<()> {
+    let existing = send(
+        socket,
+        "workspace.list",
+        json!({ "sandbox_id": sandbox_name }),
+    )
+    .ok()
+    .and_then(|value| value.as_array().cloned())
+    .unwrap_or_default();
+    for (_, _, workspace, workspace_dir) in definitions {
+        if existing.iter().any(|item| item["name"] == workspace.name) {
+            continue;
+        }
+        let request = json!({
+            "sandbox_id": sandbox_name,
+            "name": workspace.name,
+            "path": workspace_dir,
+            "cpu_seconds": workspace.cpu_seconds,
+            "cpu_percent": workspace.cpu_percent,
+            "memory_mb": workspace.memory_mb,
+            "max_procs": workspace.max_procs,
+            "max_open_files": workspace.max_open_files,
+            "disk_mb": workspace.disk_mb,
+            "clear_tmp_on_restart": workspace.clear_tmp_on_restart,
+            "keep_running": workspace.keep_running,
+            "idle_stop_after_secs": workspace.idle_stop_after_secs,
+            "destroy_after_secs": workspace.destroy_after_secs,
+            "auth": workspace.auth,
+            "owner": workspace.owner,
+            "env_tokens": workspace.env_tokens,
+            "ports": workspace.ports,
+        });
+        send_managed(socket, "workspace.create", request)?;
+    }
     Ok(())
 }
 

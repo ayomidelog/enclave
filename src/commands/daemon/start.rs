@@ -38,6 +38,13 @@ const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(super) fn start_daemon(socket: &Path, args: StartArgs) -> Result<()> {
     if send(socket, "ping", json!({})).is_ok() {
+        if crate::commands::is_json() {
+            return crate::commands::emit_json(json!({
+                "state": "running",
+                "socket": socket,
+                "started": false,
+            }));
+        }
         println!("daemon already running on {}", socket.display());
         return Ok(());
     }
@@ -100,6 +107,15 @@ pub(super) fn start_daemon(socket: &Path, args: StartArgs) -> Result<()> {
 
     while started_at.elapsed() < timeout {
         if send(socket, "ping", json!({})).is_ok() {
+            if crate::commands::is_json() {
+                return crate::commands::emit_json(json!({
+                    "state": "running",
+                    "socket": socket,
+                    "pid": child.id(),
+                    "log": log_path,
+                    "started": true,
+                }));
+            }
             println!(
                 "daemon started (pid {}), logs: {}",
                 child.id(),

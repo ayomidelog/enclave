@@ -50,6 +50,34 @@ The closed error set is defined in `crates/enclave-protocol/src/error.rs`. Each
 code has a stable HTTP status, retryability default, CLI exit code, and
 category. Unknown future codes are terminal and non-retryable for v1 clients.
 
+## Lifecycle and ensure
+
+`PUT /v1/sandboxes/{name}` and
+`PUT /v1/sandboxes/{name}/workspaces/{workspace}` converge to a desired state.
+An absent field is left alone, a present field is converged, and an explicit
+`null` removes a limit. The response reports `changed` and the applied changes.
+A disk change to a running workspace returns `RESTART_REQUIRED` unless
+`allow_restart` is true.
+
+## Operations
+
+Every mutation returns an `operation_id`. `GET /v1/operations` lists the durable
+journal, `GET /v1/operations/{id}` reads one, and
+`GET /v1/operations/{id}/wait?timeout_ms=` long-polls until it is terminal.
+`Idempotency-Key` scopes a key to the caller, method, and path; replay returns
+the original envelope and a different request under the same key returns
+`IDEMPOTENCY_CONFLICT`.
+
+## Events and files
+
+`GET /v1/events?since=` streams server-sent events with monotonic `seq`.
+A gap is announced with a `stream_gap` event. Filters are `sandbox`,
+`workspace`, and `type`.
+
+`GET .../files?path=/home/...` streams file bytes, `PUT` writes atomically, and
+`GET .../ls?path=/home/...&recursive=` returns typed directory entries. Paths are
+confined to the workspace `/home` view.
+
 ## Versioning
 
 Protocol v1 only accepts additive changes. Breaking changes require `/v2/`

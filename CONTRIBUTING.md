@@ -7,6 +7,18 @@ process that made it. Read the [architecture](docs/architecture.md) page and the
 [limitations](docs/limitations.md) page before your first change, so you know what
 the product promises and what it deliberately does not.
 
+## Repository layout
+
+The root package is the CLI and daemon. Shared wire code lives in the Cargo
+workspace:
+
+- `crates/enclave-protocol`: v1 envelopes, errors, capabilities, events, HTTP,
+  and frame types. `make schemas` regenerates `schemas/v1/`.
+- `crates/enclave-client`: typed v1 client and the legacy transport.
+- `schemas/v1`: generated JSON Schema and OpenAPI; never edit by hand.
+- `conformance/v1`: language-neutral protocol fixtures; the Rust reference
+  runner lives in `tests/integration/conformance.rs`.
+
 ## Getting set up
 
 The toolchain is pinned in `rust-toolchain.toml` to Rust 1.85.0 with `clippy` and

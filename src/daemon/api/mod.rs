@@ -1,9 +1,12 @@
 mod ensure;
 mod error;
+mod files;
 mod handlers;
 mod idempotency;
 mod operations;
+mod project;
 mod routes;
+mod stream;
 
 use std::io::{BufReader, Cursor, Read};
 use std::os::unix::net::UnixStream;
@@ -11,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use enclave_protocol::http::{HttpRequest, HttpResponse};
+use enclave_protocol::http::{HttpRequest, HttpResponse, Method};
 use enclave_protocol::version::{
     DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_HEADER_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION,
 };
@@ -21,7 +24,12 @@ use serde_json::Value;
 use crate::operation;
 
 use super::services::DaemonServices;
-use super::DaemonConfig;
+use super::{events, DaemonConfig};
+
+enum Processed {
+    Buffered(HttpResponse),
+    Streamed,
+}
 
 pub(super) fn handle_http(
     stream: &mut UnixStream,
@@ -52,8 +60,10 @@ pub(super) fn handle_http(
         }
     };
 
-    let response = process(&request, config, shutdown, services, stream);
-    write_response(stream, response)
+    match process(&request, config, shutdown, services, stream) {
+        Processed::Buffered(response) => write_response(stream, response),
+        Processed::Streamed => Ok(()),
+    }
 }
 
 fn process(
@@ -61,65 +71,39 @@ fn process(
     config: &DaemonConfig,
     shutdown: &Arc<AtomicBool>,
     services: &DaemonServices,
-    stream: &UnixStream,
-) -> HttpResponse {
+    stream: &mut UnixStream,
+) -> Processed {
     let operation_id = operation::new_id();
     operation::set_current(Some(operation_id.clone()));
     let _clear = ClearOperationOnDrop;
 
     if let Some(version) = request.header(PROTOCOL_HEADER) {
         if version.trim() != PROTOCOL_VERSION.to_string() {
-            return failure(
+            return Processed::Buffered(failure(
                 operation_id,
                 ApiError::new(
                     ErrorCode::UnsupportedSchemaVersion,
                     format!("unsupported protocol version {version}; this daemon serves v1"),
                 ),
-            );
+            ));
         }
     }
 
     let body = match parse_body(request) {
         Ok(body) => body,
-        Err(error) => return failure(operation_id, error),
+        Err(error) => return Processed::Buffered(failure(operation_id, error)),
     };
 
     let route = match routes::Route::parse(request.method, &request.path) {
         Ok(route) => route,
-        Err(error) => return failure(operation_id, error),
+        Err(error) => return Processed::Buffered(failure(operation_id, error)),
     };
 
-    let peer_uid = match super::request::peer_uid(stream) {
+    let peer_uid = match authorize(&route, stream, config, services, &operation_id) {
         Ok(uid) => uid,
-        Err(error) => {
-            return failure(
-                operation_id,
-                ApiError::new(
-                    ErrorCode::Internal,
-                    format!("failed to resolve caller identity: {error:#}"),
-                ),
-            )
-        }
+        Err(response) => return Processed::Buffered(response),
     };
-    if !services.rate_limiter.allow(peer_uid) {
-        return failure(
-            operation_id,
-            ApiError::new(
-                ErrorCode::RateLimited,
-                format!("request rate exceeded for uid {peer_uid}"),
-            )
-            .with_retry_after_ms(1_000),
-        );
-    }
-    if let Err(error) = crate::policy::authorize(&config.state_dir, peer_uid, route.policy_action())
-    {
-        return failure(
-            operation_id,
-            ApiError::new(ErrorCode::PolicyDenied, error.to_string()).with_details(
-                serde_json::json!({ "action": route.policy_action(), "uid": peer_uid }),
-            ),
-        );
-    }
+    operation::set_actor(Some(peer_uid));
 
     let target_label = match (route.sandbox(), route.workspace()) {
         (Some(sandbox), Some(workspace)) => format!("{sandbox}/{workspace}"),
@@ -131,6 +115,14 @@ fn process(
             .active_operations
             .begin(&operation_id, route.operation_kind(), &target_label)
     });
+
+    if matches!(route, routes::Route::Events) {
+        if let Err(error) = stream::stream(stream, request, &services.events) {
+            tracing::warn!("event stream ended: {error}");
+        }
+        return Processed::Streamed;
+    }
+
     if route.is_mutating() {
         tracing::info!(
             operation_id = %operation_id,
@@ -140,14 +132,47 @@ fn process(
         );
     }
 
+    if request.method == Method::Get
+        && matches!(
+            route,
+            routes::Route::WorkspaceAction(_, _, routes::WorkspaceAction::Files)
+        )
+    {
+        let Some(sandbox) = route.sandbox() else {
+            return Processed::Buffered(failure(
+                operation_id,
+                ApiError::new(ErrorCode::Internal, "file route without a sandbox"),
+            ));
+        };
+        let Some(workspace) = route.workspace() else {
+            return Processed::Buffered(failure(
+                operation_id,
+                ApiError::new(ErrorCode::Internal, "file route without a workspace"),
+            ));
+        };
+        return match files::send_file(stream, request, sandbox, workspace, &config.state_dir) {
+            Ok(()) => Processed::Streamed,
+            Err(error) => Processed::Buffered(failure(operation_id, error)),
+        };
+    }
+
     let env = handlers::Env {
         config,
         shutdown,
         services,
-        stream,
+        stream: &*stream,
     };
 
     let build = || -> Result<(u16, Value), ApiError> {
+        if route.is_mutating() {
+            events::operation_started(
+                &services.events,
+                &operation_id,
+                route.operation_kind(),
+                route.sandbox(),
+                route.workspace(),
+            );
+        }
         let envelope = match handlers::execute(&route, request, &body, &env) {
             Ok(data) => Envelope::success(operation_id.clone(), data),
             Err(error) => Envelope::failure(operation_id.clone(), error),
@@ -175,27 +200,116 @@ fn process(
                 &fingerprint,
                 build,
             )
-            .map(|outcome| (outcome.status, outcome.body))
+            .map(|outcome| (outcome.status, outcome.body, outcome.replayed))
         }
-        _ => build(),
+        _ => build().map(|(status, value)| (status, value, false)),
     };
 
+    publish_outcome(&route, &operation_id, &services.events, &outcome);
+
     match outcome {
-        Ok((status, value)) => match serde_json::to_vec(&value) {
-            Ok(body) => HttpResponse::json(status, body),
-            Err(error) => failure(
+        Ok((status, value, _)) => match serde_json::to_vec(&value) {
+            Ok(body) => Processed::Buffered(HttpResponse::json(status, body)),
+            Err(error) => Processed::Buffered(failure(
                 operation_id,
                 ApiError::new(
                     ErrorCode::Internal,
                     format!("failed to encode response envelope: {error}"),
                 ),
-            ),
+            )),
         },
-        Err(error) => failure(operation_id, error),
+        Err(error) => Processed::Buffered(failure(operation_id, error)),
     }
 }
 
+fn authorize(
+    route: &routes::Route,
+    stream: &UnixStream,
+    config: &DaemonConfig,
+    services: &DaemonServices,
+    operation_id: &str,
+) -> Result<u32, HttpResponse> {
+    let peer_uid = super::request::peer_uid(stream).map_err(|error| {
+        failure(
+            operation_id.to_string(),
+            ApiError::new(
+                ErrorCode::Internal,
+                format!("failed to resolve caller identity: {error:#}"),
+            ),
+        )
+    })?;
+    if !services.rate_limiter.allow(peer_uid) {
+        return Err(failure(
+            operation_id.to_string(),
+            ApiError::new(
+                ErrorCode::RateLimited,
+                format!("request rate exceeded for uid {peer_uid}"),
+            )
+            .with_retry_after_ms(1_000),
+        ));
+    }
+    if let Err(error) = crate::policy::authorize(&config.state_dir, peer_uid, route.policy_action())
+    {
+        return Err(failure(
+            operation_id.to_string(),
+            ApiError::new(ErrorCode::PolicyDenied, error.to_string()).with_details(
+                serde_json::json!({ "action": route.policy_action(), "uid": peer_uid }),
+            ),
+        ));
+    }
+    Ok(peer_uid)
+}
+
+fn publish_outcome(
+    route: &routes::Route,
+    operation_id: &str,
+    broker: &events::EventBroker,
+    outcome: &Result<(u16, Value, bool), ApiError>,
+) {
+    let Ok((_, value, replayed)) = outcome else {
+        return;
+    };
+    if *replayed {
+        return;
+    }
+    let envelope = value.get("data");
+    let previous = envelope
+        .and_then(|data| data.get("previous_state"))
+        .and_then(Value::as_str);
+    let current = envelope
+        .and_then(|data| data.get("current_state"))
+        .and_then(Value::as_str);
+    if let (Some(previous), Some(current)) = (previous, current) {
+        if previous != current {
+            events::state_changed(
+                broker,
+                route.sandbox(),
+                route.workspace(),
+                operation_id,
+                previous,
+                current,
+            );
+        }
+    }
+    let error = value
+        .get("error")
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str);
+    events::operation_finished(
+        broker,
+        operation_id,
+        route.operation_kind(),
+        route.sandbox(),
+        route.workspace(),
+        error.is_none(),
+        error,
+    );
+}
+
 fn parse_body(request: &HttpRequest) -> Result<Value, ApiError> {
+    if request.method == Method::Put && request.path.ends_with("/files") {
+        return Ok(Value::Null);
+    }
     if request.body.is_empty() {
         return Ok(Value::Null);
     }
@@ -226,5 +340,6 @@ struct ClearOperationOnDrop;
 impl Drop for ClearOperationOnDrop {
     fn drop(&mut self) {
         operation::set_current(None);
+        operation::set_actor(None);
     }
 }

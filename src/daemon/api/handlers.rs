@@ -139,9 +139,8 @@ pub(super) fn execute(
         Route::WorkspaceAction(sandbox, workspace, action) => {
             workspace_action(sandbox, workspace, *action, request, body, env)
         }
-        Route::Up | Route::Down => Err(error::unsupported(
-            "project-file reconciliation over the control API is not available yet",
-        )),
+        Route::Up => super::project::up(body, env),
+        Route::Down => super::project::down(body, env),
         Route::Doctor => {
             let repair = body.get("repair").and_then(Value::as_bool).unwrap_or(false);
             env.call(
@@ -165,10 +164,10 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.quota_images = crate::doctor::disk_backend_available();
     capabilities.idmapped_mounts = crate::doctor::idmapped_mounts_available();
     capabilities.seccomp = true;
+    capabilities.events = true;
     if crate::doctor::iptables_available() {
         capabilities.iptables_backend = Some(iptables_backend());
     }
-    capabilities.events = false;
     capabilities.streaming = false;
     capabilities.leases = false;
     capabilities.process_api = false;
@@ -353,9 +352,8 @@ fn workspace_action(
         WorkspaceAction::SnapshotDelete => Err(error::unsupported(
             "deleting one named snapshot is not available; use snapshot GC",
         )),
-        WorkspaceAction::Files | WorkspaceAction::Ls => Err(error::unsupported(
-            "the binary file endpoint is not available in this build",
-        )),
+        WorkspaceAction::Files => super::files::write_file(request, sandbox, workspace, env),
+        WorkspaceAction::Ls => super::files::list(request, sandbox, workspace, env),
     }
 }
 

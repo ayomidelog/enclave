@@ -14,8 +14,8 @@ graph LR
     CLI -->|"JSON over Unix socket"| Daemon
 ```
 
-- **CLI** serializes commands as JSON requests: `{ "action": "...", "params": { ... } }`
-- **Daemon** processes them and responds: `{ "ok": bool, "result"?: ..., "error"?: "...", "code"?: "...", "operation_id": "..." }`
+- **CLI** uses the shared client crate. The v1 control API is HTTP/1.1 JSON over the Unix socket, with typed envelopes, capability discovery, idempotency keys, operations, events, and file endpoints.
+- The pre-v1 newline-JSON transport remains for compatibility: `{ "action": "...", "params": { ... } }` in, `{ "ok": bool, "result"?: ..., "error"?: "...", "code"?: "...", "operation_id": "..." }` out.
 - Every failure carries a stable machine-readable `code` beside the human `error` message, so a client can tell a missing sandbox from a conflict, an unsupported host, a timeout, or a cleanup that could not release every resource without matching on wording. The code is attached where the failure is raised and carried through the error chain; a failure nobody categorized is `internal`. Successful responses omit it.
 - The daemon uses separate bounded control, transfer, and exec worker pools so lifecycle calls, large copies, and caller-supplied commands cannot starve one another. The default pool sizes are 6 control, 2 transfer, and 16 exec workers, configurable with `ENCLAVE_CONTROL_WORKERS`, `ENCLAVE_TRANSFER_WORKERS`, and `ENCLAVE_EXEC_WORKERS`.
 - A request is classified by parsing its JSON `action`, not by matching text in the payload. The dispatcher waits briefly for a complete line when a client splits a write, then leaves the bytes on the socket for the worker that serves it.

@@ -20,9 +20,9 @@ mod journal;
 mod record;
 mod store;
 
-pub use current::{current, is_valid_id, new_id, set_current};
+pub use current::{actor, current, is_valid_id, new_id, set_actor, set_current};
 pub use journal::Journal;
-pub use record::{OperationRecord, OperationStatus};
+pub use record::{OperationRecord, OperationStatus, RecordedPhase};
 #[cfg(test)]
 pub(crate) use store::JOURNAL_TERMINAL_LIMIT;
 pub use store::{close_unfinished_records, latest, list, load, prune_terminal_records};

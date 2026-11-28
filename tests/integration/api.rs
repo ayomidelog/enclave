@@ -1,5 +1,9 @@
 //! The v1 HTTP control API against a live daemon.
 
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
 use enclave_client::Client;
 use enclave_protocol::http::Method;
 use serde_json::json;
@@ -60,6 +64,54 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .as_str()
         .unwrap_or_default()
         .contains("api-live"));
+
+    client
+        .write_file("api-test", "app", "/home/api.txt", b"hello file api", true)
+        .expect("write file");
+    assert_eq!(
+        client
+            .read_file("api-test", "app", "/home/api.txt")
+            .expect("read file"),
+        b"hello file api"
+    );
+    let listing = client
+        .list_files("api-test", "app", "/home", false)
+        .expect("list files");
+    assert!(listing
+        .as_array()
+        .expect("entries")
+        .iter()
+        .any(|entry| entry["name"] == "api.txt"));
+
+    let mut events = UnixStream::connect(socket_dir.join("manager.sock")).expect("connect events");
+    events
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("event timeout");
+    events
+        .write_all(
+            b"GET /v1/events?since=0 HTTP/1.1\r\nEnclave-Protocol: 1\r\nConnection: close\r\n\r\n",
+        )
+        .expect("write event request");
+    client
+        .post("/v1/sandboxes/api-test/start", Some(&json!({})))
+        .expect("start for events");
+    let mut stream_text = String::new();
+    let mut buffer = [0_u8; 4096];
+    while !stream_text.contains("operation_finished") {
+        let read = events.read(&mut buffer).expect("read event stream");
+        if read == 0 {
+            break;
+        }
+        stream_text.push_str(&String::from_utf8_lossy(&buffer[..read]));
+    }
+    assert!(
+        stream_text.contains("operation_started"),
+        "event stream did not deliver operation events: {stream_text}"
+    );
+    assert!(
+        stream_text.contains("event: operation_finished"),
+        "event stream did not deliver the finish event: {stream_text}"
+    );
 
     let status = client
         .get("/v1/sandboxes/api-test/workspaces/app/status")

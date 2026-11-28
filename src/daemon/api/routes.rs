@@ -161,6 +161,9 @@ impl Route {
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "files"]) => Ok(
                 Self::WorkspaceAction(decode(sandbox), decode(workspace), WorkspaceAction::Files),
             ),
+            (Method::Put, ["sandboxes", sandbox, "workspaces", workspace, "files"]) => Ok(
+                Self::WorkspaceAction(decode(sandbox), decode(workspace), WorkspaceAction::Files),
+            ),
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "ls"]) => Ok(
                 Self::WorkspaceAction(decode(sandbox), decode(workspace), WorkspaceAction::Ls),
             ),

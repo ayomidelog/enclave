@@ -137,6 +137,33 @@ workspace had before 2.1.0. If you might roll back, keep the token in the shared
 namespace as well, or re-set the bindings afterwards with `enclave up` from an
 Enclavefile that declares them.
 
+## Control API
+
+The daemon serves a versioned HTTP/1.1 JSON API on its Unix socket. It is the
+same surface the CLI uses, and every response is a typed envelope with a stable
+`operation_id`:
+
+```bash
+SOCK=/run/enclave/manager.sock
+curl --unix-socket $SOCK http://enclave/v1/daemon
+curl --unix-socket $SOCK -X PUT http://enclave/v1/sandboxes/devbox/workspaces/api \
+  -H 'Enclave-Protocol: 1' -H 'Content-Type: application/json' \
+  -d '{"limits":{"memory_mb":1024},"wait":{"condition":"running"}}'
+curl --unix-socket $SOCK -X POST http://enclave/v1/sandboxes/devbox/workspaces/api/exec \
+  -H 'Enclave-Protocol: 1' -H 'Content-Type: application/json' \
+  -d '{"argv":["/bin/sh","-lc","node --version"]}'
+```
+
+`GET /v1/events` streams server-sent events, and `GET/PUT .../files?path=/home/...`
+plus `GET .../ls?path=/home` operate on workspace files. The generated OpenAPI
+document is [schemas/v1/openapi.json](schemas/v1/openapi.json), and the narrative
+reference is [docs/protocol/index.md](docs/protocol/index.md).
+
+For automation, every CLI command accepts `--json` (alias `--porcelain`). It
+prints one envelope on stdout, sends progress and logs to stderr, and uses the
+protocol exit codes (`4` not found, `5` conflict, `6` permission, `7` timeout,
+`8` declined, `9` cleanup incomplete).
+
 ## Quickstart
 
 **Every command here needs root.** Enclave starts its daemon on first use, so there

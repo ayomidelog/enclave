@@ -1,0 +1,17 @@
+{
+  "name": "missing-sandbox",
+  "request": {
+    "method": "GET",
+    "path": "/v1/sandboxes/conformance-missing",
+    "headers": { "Enclave-Protocol": "1" }
+  },
+  "expect": {
+    "status": 404,
+    "json": {
+      "schema_version": 1,
+      "ok": false,
+      "error.code": "SANDBOX_NOT_FOUND",
+      "error.details.sandbox": "conformance-missing"
+    }
+  }
+}

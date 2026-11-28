@@ -20,6 +20,9 @@ pub(crate) fn run_policy_command(socket: &Path, command: PolicyCommands) -> Resu
 
 fn run_policy_show(socket: &Path) -> Result<()> {
     let response = send_managed(socket, "policy.get", json!({}))?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }
@@ -33,6 +36,9 @@ fn run_policy_default(socket: &Path, args: PolicyDefaultArgs) -> Result<()> {
             "default_allow": args.mode == "allow",
         }),
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }
@@ -47,6 +53,9 @@ fn run_policy_allow(socket: &Path, args: PolicyRuleArgs) -> Result<()> {
             "action": args.action,
         }),
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }
@@ -61,6 +70,9 @@ fn run_policy_deny(socket: &Path, args: PolicyRuleArgs) -> Result<()> {
             "action": args.action,
         }),
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }
@@ -74,6 +86,9 @@ fn run_policy_clear(socket: &Path, args: PolicyClearArgs) -> Result<()> {
             "uid": args.uid,
         }),
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }

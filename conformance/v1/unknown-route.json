@@ -1,0 +1,17 @@
+{
+  "name": "unknown-route",
+  "request": {
+    "method": "GET",
+    "path": "/v1/does-not-exist",
+    "headers": { "Enclave-Protocol": "1" }
+  },
+  "expect": {
+    "status": 404,
+    "json": {
+      "schema_version": 1,
+      "ok": false,
+      "error.code": "PATH_NOT_FOUND",
+      "error.retryable": false
+    }
+  }
+}

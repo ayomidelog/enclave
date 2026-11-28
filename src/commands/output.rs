@@ -5,9 +5,31 @@ use enclave_protocol::{ApiError, Envelope, ErrorCode};
 use serde_json::Value;
 
 static JSON_MODE: AtomicBool = AtomicBool::new(false);
+static NON_INTERACTIVE: AtomicBool = AtomicBool::new(false);
+static ASSUME_YES: AtomicBool = AtomicBool::new(false);
 
 pub fn set_json(enabled: bool) {
     JSON_MODE.store(enabled, Ordering::Relaxed);
+}
+
+pub(crate) fn set_confirmation_policy(non_interactive: bool, assume_yes: bool) {
+    NON_INTERACTIVE.store(non_interactive, Ordering::Relaxed);
+    ASSUME_YES.store(assume_yes, Ordering::Relaxed);
+}
+
+pub(crate) fn non_interactive() -> bool {
+    NON_INTERACTIVE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn assume_yes() -> bool {
+    ASSUME_YES.load(Ordering::Relaxed)
+}
+
+pub(crate) fn declined(message: impl Into<String>) -> Error {
+    Error::new(
+        ApiError::new(ErrorCode::OperationDeclined, message)
+            .with_hint("pass --yes to confirm without a prompt"),
+    )
 }
 
 pub fn is_json() -> bool {

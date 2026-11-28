@@ -20,6 +20,7 @@ struct Record {
 pub(super) struct Outcome {
     pub status: u16,
     pub body: Value,
+    pub replayed: bool,
 }
 
 pub(super) fn execute<F>(
@@ -67,6 +68,7 @@ where
             return Ok(Outcome {
                 status: record.status,
                 body: record.body,
+                replayed: true,
             });
         }
 
@@ -90,7 +92,11 @@ where
                 format!("failed to persist idempotency record: {error:#}"),
             )
         })?;
-        Ok(Outcome { status, body })
+        Ok(Outcome {
+            status,
+            body,
+            replayed: false,
+        })
     })
     .map_err(|error| {
         error.downcast::<ApiError>().unwrap_or_else(|error| {

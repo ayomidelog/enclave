@@ -43,6 +43,13 @@ pub(super) fn run(manager: &AuthManager, args: AuthStoreArgs) -> Result<()> {
             ),
         ));
     }
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(serde_json::json!({
+            "provider": args.provider,
+            "user": args.user,
+            "stored": true,
+        }));
+    }
     println!(
         "stored token \"{}\" for user \"{}\"",
         args.provider, args.user

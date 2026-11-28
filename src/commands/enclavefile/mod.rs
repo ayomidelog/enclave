@@ -14,7 +14,7 @@ use crate::cli::{RestartArgs, UpArgs};
 use crate::enclavefile::{self, Enclavefile, ENCLAVEFILE_NAME};
 use crate::sandbox::{SandboxListItem, SandboxStatus, DEFAULT_DEBIAN_MIRROR};
 
-use super::{daemon, print_operation_id, send, send_managed};
+use super::{daemon, emit_json, is_json, print_operation_id, send, send_managed};
 
 mod rollback;
 mod sandbox;
@@ -38,6 +38,9 @@ pub(crate) fn run_init() -> Result<()> {
     let content = enclavefile::scaffold_enclavefile();
     std::fs::write(&path, content)
         .with_context(|| format!("failed to write {}", path.display()))?;
+    if is_json() {
+        return emit_json(json!({ "path": path }));
+    }
     println!("created {}", path.display());
     Ok(())
 }
@@ -71,13 +74,25 @@ pub(crate) fn run_up(socket: &Path, args: UpArgs) -> Result<()> {
         } else {
             create_and_setup_sandbox(socket, &ef, args.cache_setup)?;
         }
-        bring_up_workspaces(socket, &ef, &ef_path)
+        if args.sandbox_only {
+            return Ok(());
+        }
+        let selected = selected_workspaces(&ef, args.workspaces.as_deref())?;
+        bring_up_workspaces(socket, &ef, &ef_path, &selected, !args.no_start_workspaces)
     })();
     if let Err(error) = operation {
         let target = failed_up_rollback_target(initial_status.as_ref(), args.rebuild);
         return Err(rollback_failed_up(socket, &ef.sandbox.name, target, error));
     }
 
+    if is_json() {
+        return emit_json(json!({
+            "environment": "up",
+            "sandbox": ef.sandbox.name,
+            "sandbox_only": args.sandbox_only,
+            "started_workspaces": !args.no_start_workspaces,
+        }));
+    }
     println!("environment is up");
     print_operation_id();
     Ok(())
@@ -96,6 +111,13 @@ pub(crate) fn run_down(socket: &Path) -> Result<()> {
     daemon::ensure_daemon_running(socket)?;
 
     if !sandbox_exists_by_name(socket, &ef.sandbox.name)? {
+        if is_json() {
+            return emit_json(json!({
+                "environment": "down",
+                "sandbox": ef.sandbox.name,
+                "changed": false,
+            }));
+        }
         println!(
             "sandbox '{}' does not exist, nothing to stop",
             ef.sandbox.name
@@ -104,6 +126,13 @@ pub(crate) fn run_down(socket: &Path) -> Result<()> {
     }
 
     teardown_sandbox(socket, &ef.sandbox.name)?;
+    if is_json() {
+        return emit_json(json!({
+            "environment": "down",
+            "sandbox": ef.sandbox.name,
+            "changed": true,
+        }));
+    }
     println!("environment is down");
     print_operation_id();
     Ok(())
@@ -138,7 +167,11 @@ pub(crate) fn run_restart(socket: &Path, args: RestartArgs) -> Result<()> {
         } else {
             create_and_setup_sandbox(socket, &ef, args.cache_setup)?;
         }
-        bring_up_workspaces(socket, &ef, &ef_path)
+        if args.sandbox_only {
+            return Ok(());
+        }
+        let selected = selected_workspaces(&ef, args.workspaces.as_deref())?;
+        bring_up_workspaces(socket, &ef, &ef_path, &selected, !args.no_start_workspaces)
     })();
     if let Err(error) = operation {
         return Err(rollback_failed_up(
@@ -149,7 +182,38 @@ pub(crate) fn run_restart(socket: &Path, args: RestartArgs) -> Result<()> {
         ));
     }
 
+    if is_json() {
+        return emit_json(json!({
+            "environment": "restarted",
+            "sandbox": ef.sandbox.name,
+        }));
+    }
     println!("environment restarted");
     print_operation_id();
     Ok(())
+}
+
+fn selected_workspaces(ef: &Enclavefile, selector: Option<&str>) -> Result<Vec<String>> {
+    let Some(selector) = selector else {
+        return Ok(ef.workspace.values().map(|ws| ws.name.clone()).collect());
+    };
+    let mut selected = Vec::new();
+    for name in selector
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        let matched = ef
+            .workspace
+            .iter()
+            .find(|(key, workspace)| key.as_str() == name || workspace.name == name)
+            .map(|(_, workspace)| workspace.name.clone())
+            .ok_or_else(|| {
+                anyhow::anyhow!("workspace '{name}' is not declared in the Enclavefile")
+            })?;
+        if !selected.contains(&matched) {
+            selected.push(matched);
+        }
+    }
+    Ok(selected)
 }

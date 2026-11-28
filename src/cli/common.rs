@@ -20,6 +20,15 @@ pub struct UpArgs {
     /// makes the command run again.
     #[arg(long)]
     pub cache_setup: bool,
+    /// Reconcile the sandbox only; do not create or start workspaces.
+    #[arg(long)]
+    pub sandbox_only: bool,
+    /// Reconcile only these workspace names (comma separated).
+    #[arg(long, value_name = "NAMES")]
+    pub workspaces: Option<String>,
+    /// Create selected workspaces without starting their runtimes.
+    #[arg(long)]
+    pub no_start_workspaces: bool,
 }
 
 #[derive(Args, Debug)]
@@ -29,6 +38,15 @@ pub struct RestartArgs {
     /// Skip a setup command whose result is already recorded for this sandbox.
     #[arg(long)]
     pub cache_setup: bool,
+    /// Reconcile the sandbox only; do not create or start workspaces.
+    #[arg(long)]
+    pub sandbox_only: bool,
+    /// Reconcile only these workspace names (comma separated).
+    #[arg(long, value_name = "NAMES")]
+    pub workspaces: Option<String>,
+    /// Create selected workspaces without starting their runtimes.
+    #[arg(long)]
+    pub no_start_workspaces: bool,
 }
 
 #[derive(Args, Debug)]

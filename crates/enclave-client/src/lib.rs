@@ -90,7 +90,7 @@ impl Client {
                 .map_err(|error| ClientError::Protocol(format!("invalid request body: {error}")))?,
             None => Vec::new(),
         };
-        let response = self.send(method, path, &payload, idempotency_key)?;
+        let response = self.send(method, path, &payload, "application/json", idempotency_key)?;
         let envelope: Envelope<Value> =
             serde_json::from_slice(&response.body).map_err(|error| {
                 ClientError::Protocol(format!(
@@ -121,11 +121,74 @@ impl Client {
         Ok(envelope.data.unwrap_or(Value::Null))
     }
 
+    pub fn read_file(
+        &self,
+        sandbox: &str,
+        workspace: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, ClientError> {
+        let target = format!(
+            "/v1/sandboxes/{}/workspaces/{}/files?path={}",
+            encode(sandbox),
+            encode(workspace),
+            encode(path)
+        );
+        let response = self.send(Method::Get, &target, &[], "application/octet-stream", None)?;
+        if (200..300).contains(&response.status) {
+            Ok(response.body)
+        } else {
+            Err(api_error(response))
+        }
+    }
+
+    pub fn write_file(
+        &self,
+        sandbox: &str,
+        workspace: &str,
+        path: &str,
+        bytes: &[u8],
+        overwrite: bool,
+    ) -> Result<Value, ClientError> {
+        let target = format!(
+            "/v1/sandboxes/{}/workspaces/{}/files?path={}&overwrite={}",
+            encode(sandbox),
+            encode(workspace),
+            encode(path),
+            overwrite
+        );
+        self.send(
+            Method::Put,
+            &target,
+            bytes,
+            "application/octet-stream",
+            None,
+        )
+        .and_then(envelope_data)
+    }
+
+    pub fn list_files(
+        &self,
+        sandbox: &str,
+        workspace: &str,
+        path: &str,
+        recursive: bool,
+    ) -> Result<Value, ClientError> {
+        let target = format!(
+            "/v1/sandboxes/{}/workspaces/{}/ls?path={}&recursive={}",
+            encode(sandbox),
+            encode(workspace),
+            encode(path),
+            recursive
+        );
+        self.get(&target)
+    }
+
     fn send(
         &self,
         method: Method,
         path: &str,
         body: &[u8],
+        content_type: &str,
         idempotency_key: Option<&str>,
     ) -> Result<RawResponse, ClientError> {
         if !self.config.socket_path.exists() {
@@ -151,15 +214,18 @@ impl Client {
             })?;
 
         let mut request = format!(
-            "{} {} HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+            "{} {} HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\nConnection: close\r\n",
             method.as_str(),
             path,
             PROTOCOL_HEADER,
             PROTOCOL_VERSION,
             CLIENT_HEADER,
             self.config.client_name,
-            body.len()
         );
+        request.push_str(&format!(
+            "Content-Type: {content_type}\r\nContent-Length: {}\r\n",
+            body.len()
+        ));
         if let Some(key) = idempotency_key {
             request.push_str(&format!("{IDEMPOTENCY_HEADER}: {key}\r\n"));
         }
@@ -180,6 +246,64 @@ impl Client {
         })?;
         read_response(stream, self.config.max_response_bytes)
     }
+}
+
+fn envelope_data(response: RawResponse) -> Result<Value, ClientError> {
+    let envelope: Envelope<Value> = serde_json::from_slice(&response.body).map_err(|error| {
+        ClientError::Protocol(format!(
+            "invalid control response (status {}): {}",
+            response.status, error
+        ))
+    })?;
+    if envelope.schema_version != PROTOCOL_VERSION {
+        return Err(ClientError::Protocol(format!(
+            "unsupported response schema version {}",
+            envelope.schema_version
+        )));
+    }
+    if !envelope.ok {
+        return Err(ClientError::Api(envelope.error.unwrap_or_else(|| {
+            enclave_protocol::ApiError::new(
+                enclave_protocol::ErrorCode::Internal,
+                "daemon reported failure without an error body",
+            )
+        })));
+    }
+    if !(200..300).contains(&response.status) {
+        return Err(ClientError::Protocol(format!(
+            "daemon returned success envelope with HTTP status {}",
+            response.status
+        )));
+    }
+    Ok(envelope.data.unwrap_or(Value::Null))
+}
+
+fn api_error(response: RawResponse) -> ClientError {
+    match serde_json::from_slice::<Envelope<Value>>(&response.body) {
+        Ok(envelope) => ClientError::Api(envelope.error.unwrap_or_else(|| {
+            enclave_protocol::ApiError::new(
+                enclave_protocol::ErrorCode::Internal,
+                format!("daemon returned HTTP status {}", response.status),
+            )
+        })),
+        Err(error) => ClientError::Protocol(format!(
+            "invalid error response (status {}): {error}",
+            response.status
+        )),
+    }
+}
+
+fn encode(raw: &str) -> String {
+    let mut encoded = String::new();
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                encoded.push(byte as char)
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
 }
 
 #[derive(Debug)]

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- A versioned HTTP/1.1 control API served on the daemon Unix socket. It exposes
+  typed envelopes, capability discovery, sandbox and workspace lifecycle,
+  `ensure`, buffered exec, operations, idempotent mutations, server-sent events,
+  file read/write/list, and project `up`/`down` from an Enclavefile body.
+- `enclave-protocol` and `enclave-client` crates, generated JSON Schema and
+  OpenAPI documents under `schemas/v1/`, and a CI check that the committed
+  schemas match the Rust types.
+- `--json`/`--porcelain` on the CLI, with one typed envelope on stdout and
+  protocol exit codes. `--non-interactive` and `--yes` make destructive commands
+  deterministic in automation; a declined action exits 8.
+- `enclave up --sandbox-only`, `--workspaces`, and `--no-start-workspaces`.
+
+### Changed
+
+- Rust wire types and the legacy transport now live in shared crates instead of
+  the CLI crate. The file layout is a Cargo workspace.
+- Lifecycle journal records carry the caller UID and measured phase durations.
+- A declined confirmation is a failure (exit 8) instead of successful output.
+
 ## 2.4.2 - 2026-10-24
 
 ### Fixed

@@ -58,6 +58,19 @@ pub struct Cli {
         help = "emit one typed JSON envelope on stdout"
     )]
     pub json: bool,
+    #[arg(
+        long,
+        global = true,
+        help = "never prompt; destructive commands fail unless --yes is given"
+    )]
+    pub non_interactive: bool,
+    #[arg(
+        long,
+        short = 'y',
+        global = true,
+        help = "answer yes to confirmation prompts"
+    )]
+    pub yes: bool,
     #[command(subcommand)]
     pub command: Commands,
 }

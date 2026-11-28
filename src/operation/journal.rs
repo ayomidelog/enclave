@@ -12,6 +12,7 @@ use super::record::{record_for, OperationRecord};
 pub struct Journal {
     root: PathBuf,
     record: OperationRecord,
+    phase_started: std::time::Instant,
 }
 
 impl Journal {
@@ -28,7 +29,11 @@ impl Journal {
         // file and the directory on every operation.
         let mut record = record_for(kind, target);
         record.begin("starting");
-        let journal = Self { root, record };
+        let journal = Self {
+            root,
+            record,
+            phase_started: std::time::Instant::now(),
+        };
         journal.persist(Durability::Required)?;
         Ok(journal)
     }
@@ -42,6 +47,7 @@ impl Journal {
     }
 
     pub fn phase(&mut self, phase: impl Into<String>) -> Result<()> {
+        self.close_phase();
         self.record.phase(phase);
         // A phase is a progress note, not a recovery input: what recovery needs
         // is the record's existence and its terminal status, and the registry
@@ -52,15 +58,26 @@ impl Journal {
     }
 
     pub fn succeed(mut self) -> Result<OperationRecord> {
+        self.close_phase();
         self.record.succeed();
         self.persist(Durability::Required)?;
         Ok(self.record)
     }
 
     pub fn fail(mut self, error: impl Into<String>) -> Result<OperationRecord> {
+        self.close_phase();
         self.record.fail(error);
         self.persist(Durability::Required)?;
         Ok(self.record)
+    }
+
+    fn close_phase(&mut self) {
+        let elapsed = self.phase_started.elapsed().as_millis() as u64;
+        self.record.phases.push(super::record::RecordedPhase {
+            name: self.record.phase.clone(),
+            ms: elapsed,
+        });
+        self.phase_started = std::time::Instant::now();
     }
 
     fn persist(&self, durability: Durability) -> Result<()> {

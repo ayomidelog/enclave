@@ -1,0 +1,235 @@
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+
+use chrono::{SecondsFormat, TimeZone, Utc};
+use enclave_protocol::http::HttpRequest;
+use enclave_protocol::{ApiError, ErrorCode};
+use serde_json::{json, Value};
+
+use crate::fsutil;
+use crate::workspace;
+
+use super::handlers::Env;
+
+pub(super) fn write_file(
+    request: &HttpRequest,
+    sandbox: &str,
+    workspace: &str,
+    env: &Env<'_>,
+) -> Result<Value, ApiError> {
+    let path = required_path(request)?;
+    let root = workspace_root(&env.config.state_dir, sandbox, workspace)?;
+    let target = resolve(&root, &path)?;
+    let overwrite = request
+        .query
+        .get("overwrite")
+        .is_none_or(|value| value != "false");
+    if target.exists() {
+        let metadata = fs::symlink_metadata(&target).map_err(|error| io_error(&path, error))?;
+        if metadata.is_dir() {
+            return Err(ApiError::new(
+                ErrorCode::PathNotAllowed,
+                format!("{path} is a directory"),
+            ));
+        }
+        if !overwrite {
+            return Err(
+                ApiError::new(ErrorCode::PathExists, format!("{path} already exists"))
+                    .with_details(json!({ "path": path })),
+            );
+        }
+    }
+    if let Some(parent) = target.parent() {
+        if !parent.is_dir() {
+            return Err(ApiError::new(
+                ErrorCode::PathNotFound,
+                format!("parent directory of {path} does not exist"),
+            )
+            .with_details(json!({ "path": path })));
+        }
+    }
+    let mode = target
+        .metadata()
+        .map(|metadata| metadata.permissions().mode() & 0o777)
+        .unwrap_or(0o644);
+    fsutil::write_file_atomic(&target, &request.body, mode).map_err(|error| {
+        ApiError::new(
+            ErrorCode::Internal,
+            format!("failed to write {path}: {error:#}"),
+        )
+    })?;
+    Ok(json!({ "path": path, "bytes_written": request.body.len() }))
+}
+
+pub(super) fn list(
+    request: &HttpRequest,
+    sandbox: &str,
+    workspace: &str,
+    env: &Env<'_>,
+) -> Result<Value, ApiError> {
+    let path = required_path(request)?;
+    let root = workspace_root(&env.config.state_dir, sandbox, workspace)?;
+    let target = resolve(&root, &path)?;
+    let metadata = fs::metadata(&target).map_err(|error| io_error(&path, error))?;
+    if !metadata.is_dir() {
+        return Err(ApiError::new(
+            ErrorCode::NotADirectory,
+            format!("{path} is not a directory"),
+        ));
+    }
+    let recursive = request
+        .query
+        .get("recursive")
+        .is_some_and(|value| value == "true");
+    let mut entries = Vec::new();
+    collect_entries(&target, &path, recursive, &mut entries)
+        .map_err(|error| io_error(&path, error))?;
+    Ok(Value::Array(entries))
+}
+
+pub(super) fn send_file(
+    stream: &mut UnixStream,
+    request: &HttpRequest,
+    sandbox: &str,
+    workspace: &str,
+    state_dir: &Path,
+) -> Result<(), ApiError> {
+    let path = required_path(request)?;
+    let root = workspace_root(state_dir, sandbox, workspace)?;
+    let target = resolve(&root, &path)?;
+    let metadata = fs::metadata(&target).map_err(|error| io_error(&path, error))?;
+    if metadata.is_dir() {
+        return Err(ApiError::new(
+            ErrorCode::PathNotAllowed,
+            format!("{path} is a directory; directory archives are not enabled"),
+        )
+        .with_details(json!({ "path": path })));
+    }
+    let mut file = File::open(&target).map_err(|error| io_error(&path, error))?;
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        metadata.len()
+    );
+    if let Err(error) = stream.write_all(header.as_bytes()) {
+        tracing::warn!("file response header failed for {path}: {error}");
+        return Ok(());
+    }
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                if let Err(error) = stream.write_all(&buffer[..read]) {
+                    tracing::warn!("file response body failed for {path}: {error}");
+                    return Ok(());
+                }
+            }
+            Err(error) => {
+                tracing::warn!("file read failed for {path}: {error}");
+                return Ok(());
+            }
+        }
+    }
+    let _ = stream.flush();
+    Ok(())
+}
+
+fn workspace_root(state_dir: &Path, sandbox: &str, workspace: &str) -> Result<PathBuf, ApiError> {
+    let metadata =
+        workspace::workspace_metadata(state_dir, sandbox, workspace).map_err(|error| {
+            ApiError::new(
+                ErrorCode::WorkspaceNotFound,
+                format!("workspace {workspace} in sandbox {sandbox} was not found: {error:#}"),
+            )
+        })?;
+    Ok(metadata
+        .home_mount_source_path
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(metadata.filesystem_path)))
+}
+
+fn required_path(request: &HttpRequest) -> Result<String, ApiError> {
+    request
+        .query
+        .get("path")
+        .cloned()
+        .ok_or_else(|| ApiError::new(ErrorCode::InvalidArgument, "missing 'path' query parameter"))
+}
+
+fn resolve(root: &Path, path: &str) -> Result<PathBuf, ApiError> {
+    if !path.starts_with('/') {
+        return Err(
+            ApiError::new(ErrorCode::InvalidArgument, "file path must be absolute")
+                .with_details(json!({ "path": path })),
+        );
+    }
+    let relative = if path == "/home" {
+        ""
+    } else {
+        path.strip_prefix("/home/").ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::PathNotAllowed,
+                "the file API exposes /home inside a workspace",
+            )
+            .with_details(json!({ "path": path }))
+        })?
+    };
+    let candidate = root.join(relative);
+    fsutil::ensure_path_within(root, &candidate, "workspace path").map_err(|error| {
+        ApiError::new(
+            ErrorCode::PathNotAllowed,
+            format!("path {path} is outside the workspace: {error:#}"),
+        )
+        .with_details(json!({ "path": path }))
+    })
+}
+
+fn io_error(path: &str, error: std::io::Error) -> ApiError {
+    let code = match error.kind() {
+        std::io::ErrorKind::NotFound => ErrorCode::PathNotFound,
+        std::io::ErrorKind::PermissionDenied => ErrorCode::PathNotAllowed,
+        std::io::ErrorKind::AlreadyExists => ErrorCode::PathExists,
+        _ => ErrorCode::Internal,
+    };
+    ApiError::new(code, format!("{path}: {error}")).with_details(json!({ "path": path }))
+}
+
+fn collect_entries(
+    directory: &Path,
+    display: &str,
+    recursive: bool,
+    entries: &mut Vec<Value>,
+) -> std::io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        let relative = format!("{}/{}", display.trim_end_matches('/'), name);
+        let metadata = fs::symlink_metadata(&path)?;
+        let kind = if metadata.file_type().is_symlink() {
+            "symlink"
+        } else if metadata.is_dir() {
+            "directory"
+        } else if metadata.is_file() {
+            "file"
+        } else {
+            "other"
+        };
+        entries.push(json!({
+            "name": name,
+            "path": relative,
+            "kind": kind,
+            "size": metadata.len(),
+            "mode": metadata.permissions().mode() & 0o7777,
+            "mtime": Utc.timestamp_opt(metadata.mtime(), 0).single()
+                .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true)),
+        }));
+        if recursive && metadata.is_dir() {
+            collect_entries(&path, &relative, true, entries)?;
+        }
+    }
+    Ok(())
+}
