@@ -60,10 +60,12 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         )
         .expect("exec");
     assert_eq!(result["exit_code"], 0);
-    assert!(result["stdout"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("api-live"));
+    let stdout = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        result["stdout_base64"].as_str().expect("stdout base64"),
+    )
+    .expect("decode stdout");
+    assert!(String::from_utf8_lossy(&stdout).contains("api-live"));
 
     client
         .write_file("api-test", "app", "/home/api.txt", b"hello file api", true)

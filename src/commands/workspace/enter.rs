@@ -97,9 +97,24 @@ pub(super) fn run_workspace_exec_direct(
             "scrub": !args.no_scrub,
         }),
     )?;
-    let result: crate::workspace::WorkspaceExecResult = serde_json::from_value(response.clone())?;
+    let result: crate::workspace::WorkspaceExecResult = serde_json::from_value(response)?;
     if is_json() {
-        emit_json(response)?;
+        let engine = base64::Engine::encode;
+        emit_json(serde_json::json!({
+            "exit_code": result.exit_code,
+            "signal": serde_json::Value::Null,
+            "stdout_base64": engine(
+                &base64::engine::general_purpose::STANDARD,
+                result.stdout.as_bytes()
+            ),
+            "stderr_base64": engine(
+                &base64::engine::general_purpose::STANDARD,
+                result.stderr.as_bytes()
+            ),
+            "truncated": false,
+            "effective_cwd": args.cwd,
+            "job_id": result.job_id,
+        }))?;
         if result.exit_code != 0 {
             std::process::exit(result.exit_code);
         }

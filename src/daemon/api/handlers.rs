@@ -2,6 +2,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+
 use enclave_protocol::capabilities::{DaemonInfo, HostInfo, ProtocolRange};
 use enclave_protocol::http::HttpRequest;
 use enclave_protocol::{ApiError, Capabilities, ErrorCode};
@@ -259,12 +261,52 @@ fn workspace_action(
             } else if let Some(command) = body.get("command").and_then(Value::as_str) {
                 params["command"] = json!(["/bin/sh", "-lc", command]);
             }
-            env.call(
+            if let Some(stdin) = body.get("stdin") {
+                if !stdin.is_null() && !stdin.get("inline_base64").is_some_and(Value::is_null) {
+                    return Err(error::unsupported(
+                        "stdin delivery is not available in this build",
+                    ));
+                }
+            }
+            if body
+                .get("secrets")
+                .and_then(Value::as_array)
+                .is_some_and(|secrets| !secrets.is_empty())
+            {
+                return Err(error::unsupported(
+                    "per-call secret references are not available; declare them on the workspace",
+                ));
+            }
+            let cwd = body
+                .get("cwd")
+                .and_then(Value::as_str)
+                .unwrap_or("/home")
+                .to_string();
+            let strict_cwd = body
+                .get("strict_cwd")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if strict_cwd && cwd != "/home" && !cwd.starts_with("/home/") {
+                return Err(ApiError::new(
+                    ErrorCode::InvalidCwd,
+                    format!("cwd {cwd} is outside the workspace /home view"),
+                )
+                .with_details(json!({ "requested": cwd, "effective": "/home" })));
+            }
+            params["cwd"] = Value::String(cwd.clone());
+            let started = Instant::now();
+            let result = env.call(
                 Target::Exec,
                 Some(sandbox),
                 Some(workspace),
                 "workspace.exec",
                 params,
+            )?;
+            exec_result(
+                result,
+                &cwd,
+                started,
+                body.get("max_output_bytes").and_then(Value::as_u64),
             )
         }
         WorkspaceAction::Cp => env.call(
@@ -355,6 +397,49 @@ fn workspace_action(
         WorkspaceAction::Files => super::files::write_file(request, sandbox, workspace, env),
         WorkspaceAction::Ls => super::files::list(request, sandbox, workspace, env),
     }
+}
+
+fn exec_result(
+    result: Value,
+    cwd: &str,
+    started: Instant,
+    max_output_bytes: Option<u64>,
+) -> Result<Value, ApiError> {
+    let mut stdout = result
+        .get("stdout")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .as_bytes()
+        .to_vec();
+    let mut stderr = result
+        .get("stderr")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .as_bytes()
+        .to_vec();
+    let mut truncated = false;
+    if let Some(limit) = max_output_bytes {
+        let limit = limit as usize;
+        if stdout.len() > limit {
+            stdout.truncate(limit);
+            truncated = true;
+        }
+        if stderr.len() > limit {
+            stderr.truncate(limit);
+            truncated = true;
+        }
+    }
+    let engine = base64::engine::general_purpose::STANDARD;
+    Ok(json!({
+        "exit_code": result.get("exit_code").cloned().unwrap_or(json!(0)),
+        "signal": Value::Null,
+        "stdout_base64": engine.encode(stdout),
+        "stderr_base64": engine.encode(stderr),
+        "truncated": truncated,
+        "duration_ms": started.elapsed().as_millis() as u64,
+        "effective_cwd": cwd,
+        "job_id": result.get("job_id").cloned(),
+    }))
 }
 
 fn wait_workspace(
