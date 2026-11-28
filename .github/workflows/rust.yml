@@ -102,6 +102,29 @@ jobs:
           cargo test --workspace --all-targets --locked --no-fail-fast \
             -- --skip integration:: --skip stress::
 
+  sdk:
+    name: typescript-sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/sdk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: packages/sdk/package-lock.json
+      - name: Install
+        run: npm ci --ignore-scripts
+      - name: Generated protocol types are current
+        run: |
+          npm run generate
+          git diff --exit-code -- src/generated.ts
+      - name: Build and test
+        run: npm test
+
   # The performance gate and the published report. The gate fails on a regression
   # rather than requiring an improvement. The report check compares commit times,
   # so it needs full history.
@@ -215,7 +238,7 @@ jobs:
   summary:
     name: summary
     if: always()
-    needs: [workflows, checks, perf, privileged, stress]
+    needs: [workflows, checks, sdk, perf, privileged, stress]
     runs-on: ubuntu-latest
     steps:
       - name: Write the job table
@@ -227,6 +250,7 @@ jobs:
             echo '| --- | --- |'
             echo '| workflows | ${{ needs.workflows.result }} |'
             echo '| checks | ${{ needs.checks.result }} |'
+            echo '| typescript-sdk | ${{ needs.sdk.result }} |'
             echo '| perf | ${{ needs.perf.result }} |'
             echo '| privileged | ${{ needs.privileged.result }} |'
             echo '| stress | ${{ needs.stress.result }} |'

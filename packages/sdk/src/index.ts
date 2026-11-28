@@ -1,0 +1,41 @@
+export { Enclave, defaultSocketPath } from "./resources.js";
+export type { ConnectOptions } from "./resources.js";
+export {
+  SandboxResource,
+  SandboxesResource,
+  WorkspaceResource,
+  WorkspacesResource,
+  FilesResource,
+  PortsResource,
+  SnapshotsResource,
+  OperationsResource,
+} from "./resources.js";
+export {
+  EnclaveError,
+  EnclaveConnectionError,
+  EnclaveProtocolError,
+  isRetryable,
+  withRetry,
+} from "./errors.js";
+export type { ApiErrorPayload, RetryOptions } from "./errors.js";
+export { Transport, newIdempotencyKey } from "./transport.js";
+export type { TransportOptions, RawResponse } from "./transport.js";
+export type {
+  Change,
+  DaemonInfo,
+  EnsureResult,
+  Event,
+  EventFilter,
+  ExecOptions,
+  ExecResult,
+  FileEntry,
+  Limits,
+  Lifecycle,
+  Operation,
+  PreflightCheck,
+  SandboxInfo,
+  SandboxSpec,
+  WorkspaceInfo,
+  WorkspaceSpec,
+} from "./types.js";
+export type { ErrorCode, EventType } from "./generated.js";

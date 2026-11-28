@@ -680,6 +680,25 @@ These numbers are all for the stop-and-start tier. Pausing a running sandbox is 
 fast tier, and it keeps the processes and their memory; see the lifecycle tiers
 section above.
 
+## TypeScript SDK
+
+`packages/sdk` is the TypeScript client for the control API. It has no runtime
+dependencies and supports sandboxes, workspaces, `ensure`, buffered exec, files,
+operations, and event streams:
+
+```ts
+import { Enclave } from "@enclave/sdk";
+
+const enc = await Enclave.connect({ socketPath: "/run/enclave/manager.sock" });
+const ws = enc.sandbox("devbox").workspace("app");
+await ws.ensure({ limits: { memoryMb: 1024 } });
+const result = await ws.exec(["node", "--version"]);
+console.log(result.stdout.toString());
+```
+
+Run its tests with `make sdk-test`. Python and Rust SDKs follow from the same
+schemas.
+
 ## Development
 
 ```bash
@@ -701,6 +720,7 @@ benchmarks. See [CONTRIBUTING.md](CONTRIBUTING.md) for the conventions.
 
 - [Architecture](docs/architecture.md)
 - [Runtime Details](docs/runtime-details.md)
+- [Runtime, Preflight, and Services](docs/runtime.md)
 - [Storage Layout](docs/storage.md)
 - [Command Reference](docs/commands.md)
 - [Enclavefile Reference](docs/enclavefile.md)

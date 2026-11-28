@@ -7,7 +7,9 @@ mod hostcmd;
 pub mod logging;
 pub mod policy;
 pub mod registry;
+pub mod runtime;
 pub mod sandbox;
+pub mod service;
 pub mod workspace;
 
 mod client;

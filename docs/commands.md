@@ -53,6 +53,24 @@ enclave --start-daemon workspace destroy mybox agent1
 enclave --start-daemon doctor --repair
 ```
 
+## Runtime, Preflight, and Service
+
+```bash
+enclave runtime install [--version V] [--channel stable|next] [--prefix DIR] [--from PATH] [--force]
+enclave runtime list|verify|path [--prefix DIR]
+enclave runtime use VERSION [--prefix DIR]
+enclave runtime remove VERSION [--prefix DIR] [--force]
+enclave runtime upgrade [--channel stable|next] [--prefix DIR] [--dry-run]
+enclave doctor --host
+enclave service install [--no-enable] [--no-start]
+enclave service start|stop|restart|status|uninstall
+enclave service logs [--lines N] [--follow]
+enclave service print-unit
+```
+
+See [runtime.md](runtime.md) for verification, prefix layout, and the systemd
+unit.
+
 ## Enclavefile Lifecycle
 
 ```bash

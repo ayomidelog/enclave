@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: build test test-unit test-integration test-stress check schemas check-schemas clippy install update uninstall uninstall-purge
+.PHONY: build test test-unit test-integration test-stress check schemas check-schemas sdk-test clippy install update uninstall uninstall-purge
 
 build:
 	cargo build --release -p enclave
@@ -27,6 +27,9 @@ schemas:
 check-schemas:
 	$(MAKE) schemas
 	git diff --exit-code -- schemas
+
+sdk-test:
+	cd packages/sdk && npm ci --ignore-scripts && npm test
 
 clippy:
 	cargo clippy --workspace --all-targets -- -D warnings

@@ -669,6 +669,24 @@
         }
       }
     },
+    "/v1/host/preflight": {
+      "get": {
+        "operationId": "hostPreflight",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
     "/v1/operations": {
       "get": {
         "operationId": "listOperations",

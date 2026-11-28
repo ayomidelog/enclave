@@ -23,10 +23,14 @@ use crate::registry::{ensure_registry, repair_registry, with_registry};
 
 mod activity;
 mod capabilities;
+mod preflight;
 
 pub(crate) use capabilities::{
     cgroup_v2_available, disk_backend_available, idmapped_mounts_available, iptables_available,
+    overlay_available,
 };
+pub(crate) use preflight::failed;
+pub use preflight::preflight;
 mod cgroups;
 mod firewall;
 mod journal;

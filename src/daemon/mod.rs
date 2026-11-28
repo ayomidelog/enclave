@@ -18,6 +18,7 @@ mod api;
 mod dispatch;
 mod events;
 pub(crate) mod leases;
+mod notify;
 pub(crate) mod policy;
 mod ports;
 mod rate_limiter;
@@ -75,9 +76,26 @@ pub struct DaemonConfig {
     pub sweep_interval_secs: u64,
     pub sweep_enabled: bool,
     pub evict_idle: bool,
+    pub ephemeral: bool,
 }
 
 pub fn run_daemon(config: DaemonConfig) -> Result<()> {
+    if config.ephemeral {
+        if config.state_dir.exists() {
+            fs::remove_dir_all(&config.state_dir).with_context(|| {
+                format!(
+                    "failed to clear ephemeral state directory {}",
+                    config.state_dir.display()
+                )
+            })?;
+        }
+        fs::create_dir_all(&config.state_dir).with_context(|| {
+            format!(
+                "failed to create ephemeral state directory {}",
+                config.state_dir.display()
+            )
+        })?;
+    }
     crate::workspace::configure_default_limits(
         config.default_workspace_cpu_percent,
         config.default_workspace_max_processes,
@@ -187,6 +205,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     crate::fsutil::verify_secure_socket(&config.socket_path)?;
     fs::write(&config.pid_file, std::process::id().to_string())
         .with_context(|| format!("failed to write pid file {}", config.pid_file.display()))?;
+    notify::ready();
 
     let shutdown = Arc::new(AtomicBool::new(false));
     // Created before the accept loop and before any worker can request a shutdown,
@@ -226,6 +245,14 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     if let Err(err) = socket::cleanup_files(&config.socket_path, &config.pid_file) {
         tracing::warn!("daemon cleanup failed: {err:#}");
     }
+    if config.ephemeral {
+        if let Err(error) = fs::remove_dir_all(&config.state_dir) {
+            tracing::warn!(
+                "failed to remove ephemeral state directory {}: {error}",
+                config.state_dir.display()
+            );
+        }
+    }
     Ok(())
 }
 
@@ -239,6 +266,7 @@ fn finish_shutdown(
     services: &services::DaemonServices,
     workers: Option<workers::RequestWorkerPool>,
 ) {
+    notify::stopping();
     let grace = shutdown::shutdown_grace();
     let remaining = services.active_operations.wait_for_drain(grace);
     shutdown::report_incomplete_operations(&remaining, grace);

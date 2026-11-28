@@ -1,0 +1,189 @@
+import http from "node:http";
+import type { IncomingMessage } from "node:http";
+import { randomUUID } from "node:crypto";
+
+import {
+  EnclaveConnectionError,
+  EnclaveError,
+  EnclaveProtocolError,
+} from "./errors.js";
+import type { Envelope } from "./types.js";
+
+export interface TransportOptions {
+  socketPath: string;
+  clientName?: string;
+  timeoutMs?: number;
+}
+
+export interface RawResponse {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+}
+
+export class Transport {
+  readonly socketPath: string;
+  readonly clientName: string;
+  readonly timeoutMs: number;
+
+  constructor(options: TransportOptions) {
+    this.socketPath = options.socketPath;
+    this.clientName = options.clientName ?? "enclave-sdk-ts/0.1.0";
+    this.timeoutMs = options.timeoutMs ?? 300_000;
+  }
+
+  async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    idempotencyKey?: string,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const response = await this.raw(
+      method,
+      path,
+      body === undefined ? undefined : Buffer.from(JSON.stringify(body)),
+      idempotencyKey,
+      signal,
+    );
+    return parseEnvelope<T>(response);
+  }
+
+  async raw(
+    method: string,
+    path: string,
+    body?: Buffer,
+    idempotencyKey?: string,
+    signal?: AbortSignal,
+  ): Promise<RawResponse> {
+    const headers: Record<string, string> = {
+      "Enclave-Protocol": "1",
+      "Enclave-Client": this.clientName,
+      "Content-Type": "application/json",
+      "Content-Length": String(body?.length ?? 0),
+    };
+    if (idempotencyKey !== undefined) {
+      headers["Idempotency-Key"] = idempotencyKey;
+    }
+    const response = await this.send(method, path, headers, body, signal);
+    return response;
+  }
+
+  async stream(
+    method: string,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<IncomingMessage> {
+    return new Promise((resolve, reject) => {
+      const request = http.request(
+        {
+          socketPath: this.socketPath,
+          path,
+          method,
+          agent: false,
+          headers: {
+            "Enclave-Protocol": "1",
+            "Enclave-Client": this.clientName,
+            Accept: "text/event-stream",
+          },
+          signal,
+        },
+        (response) => resolve(response),
+      );
+      request.on("error", (error) =>
+        reject(new EnclaveConnectionError(this.socketPath, error)),
+      );
+      request.end();
+    });
+  }
+
+  private send(
+    method: string,
+    path: string,
+    headers: Record<string, string>,
+    body: Buffer | undefined,
+    signal?: AbortSignal,
+  ): Promise<RawResponse> {
+    return new Promise((resolve, reject) => {
+      const request = http.request(
+        {
+          socketPath: this.socketPath,
+          path,
+          method,
+          agent: false,
+          headers,
+          signal,
+        },
+        (response) => {
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(chunk));
+          response.on("end", () =>
+            resolve({
+              status: response.statusCode ?? 0,
+              headers: response.headers,
+              body: Buffer.concat(chunks),
+            }),
+          );
+          response.on("error", (error) =>
+            reject(new EnclaveConnectionError(this.socketPath, error)),
+          );
+        },
+      );
+      request.setTimeout(this.timeoutMs, () => {
+        request.destroy(new Error(`request timed out after ${this.timeoutMs} ms`));
+      });
+      request.on("error", (error) =>
+        reject(new EnclaveConnectionError(this.socketPath, error)),
+      );
+      if (body !== undefined) {
+        request.write(body);
+      }
+      request.end();
+    });
+  }
+}
+
+export function newIdempotencyKey(): string {
+  return randomUUID();
+}
+
+function parseEnvelope<T>(response: RawResponse): T {
+  let envelope: Envelope<T>;
+  try {
+    envelope = JSON.parse(response.body.toString("utf8")) as Envelope<T>;
+  } catch (error) {
+    throw new EnclaveProtocolError(
+      `invalid response (HTTP ${response.status}): ${String(error)}`,
+    );
+  }
+  if (envelope.schema_version !== 1) {
+    throw new EnclaveProtocolError(
+      `unsupported protocol schema version ${String(envelope.schema_version)}`,
+    );
+  }
+  if (!envelope.ok) {
+    if (envelope.error === undefined) {
+      throw new EnclaveProtocolError(
+        `daemon returned HTTP ${response.status} without an error body`,
+      );
+    }
+    throw new EnclaveError(envelope.error, envelope.operation_id);
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new EnclaveProtocolError(
+      `daemon returned HTTP ${response.status} with a success envelope`,
+    );
+  }
+  return envelope.data as T;
+}
+
+export function segment(value: string): string {
+  return encodeURIComponent(value);
+}
+
+export function query(values: Record<string, string | number | boolean | undefined>): string {
+  const pairs = Object.entries(values)
+    .filter(([, value]) => value !== undefined)
+    .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`);
+  return pairs.length === 0 ? "" : `?${pairs.join("&")}`;
+}

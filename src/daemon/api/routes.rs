@@ -8,6 +8,7 @@ pub(super) enum Route {
     DaemonInfo,
     Health,
     WaitReady,
+    Preflight,
     Operations,
     Operation(String),
     OperationWait(String),
@@ -73,6 +74,7 @@ impl Route {
             (Method::Get, ["daemon"]) => Ok(Self::DaemonInfo),
             (Method::Get, ["daemon", "health"]) => Ok(Self::Health),
             (Method::Get, ["daemon", "wait-ready"]) => Ok(Self::WaitReady),
+            (Method::Get, ["host", "preflight"]) => Ok(Self::Preflight),
             (Method::Get, ["operations"]) => Ok(Self::Operations),
             (Method::Get, ["operations", id]) => Ok(Self::Operation(decode(id))),
             (Method::Get, ["operations", id, "wait"]) => Ok(Self::OperationWait(decode(id))),
@@ -176,7 +178,9 @@ impl Route {
 
     pub(super) fn policy_action(&self) -> &'static str {
         match self {
-            Self::DaemonInfo | Self::Health | Self::WaitReady | Self::Events => "daemon.health",
+            Self::DaemonInfo | Self::Health | Self::WaitReady | Self::Preflight | Self::Events => {
+                "daemon.health"
+            }
             Self::Operations | Self::Operation(_) | Self::OperationWait(_) => "daemon.health",
             Self::CancelOperation(_) => "daemon.doctor",
             Self::Sandboxes => "sandbox.list",
@@ -299,6 +303,7 @@ impl Route {
             Self::DaemonInfo => "daemon.info",
             Self::Health => "daemon.health",
             Self::WaitReady => "daemon.wait_ready",
+            Self::Preflight => "host.preflight",
             Self::Operations | Self::Operation(_) => "operation.read",
             Self::OperationWait(_) => "operation.wait",
             Self::CancelOperation(_) => "operation.cancel",

@@ -26,8 +26,10 @@ mod policy;
 mod ps;
 mod registry;
 mod rootfs;
+mod runtime;
 mod sandbox;
 mod send;
+mod service;
 mod stats;
 mod table;
 mod transition;
@@ -59,7 +61,16 @@ pub fn run() -> Result<()> {
         .skip(1)
         .take_while(|a| *a != "--")
         .any(|a| a == "--help" || a == "-h" || a == "--version" || a == "-V");
-    let bypass_root_check = first_arg_is_help || first_arg_is_init;
+    let first_arg_is_runtime = args
+        .iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "runtime");
+    let first_arg_is_print_unit = args
+        .windows(2)
+        .any(|pair| pair[0] == "service" && pair[1] == "print-unit");
+    let bypass_root_check =
+        first_arg_is_help || first_arg_is_init || first_arg_is_runtime || first_arg_is_print_unit;
     let is_help_or_version = bypass_root_check || has_help_or_version_flag;
     if !is_help_or_version {
         ensure_root_execution()?;
@@ -115,6 +126,32 @@ pub fn run() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(())
         }
+        Commands::Doctor(args) if args.host => {
+            let checks = crate::doctor::preflight(&crate::paths::default_state_dir(), &cli.socket);
+            let ok = !crate::doctor::failed(&checks);
+            if is_json() {
+                emit_json(json!({ "ok": ok, "checks": checks }))?;
+                if !ok {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            for check in &checks {
+                println!(
+                    "{:<20} {:<5} {}",
+                    check.check,
+                    check.status.to_uppercase(),
+                    check.message
+                );
+                if let Some(remediation) = &check.remediation {
+                    println!("{:<26} {}", "", remediation);
+                }
+            }
+            if !ok {
+                anyhow::bail!("host preflight failed");
+            }
+            Ok(())
+        }
         Commands::Doctor(args) => {
             let action = if args.repair {
                 "daemon.doctor.repair"
@@ -155,6 +192,8 @@ pub fn run() -> Result<()> {
         Commands::Rootfs { command } => rootfs::run_rootfs_command(command),
         Commands::Auth { command } => auth::run_auth_command(command),
         Commands::Policy { command } => policy::run_policy_command(&cli.socket, command),
+        Commands::Runtime { command } => runtime::run_runtime_command(command),
+        Commands::Service { command } => service::run_service_command(command),
     }
 }
 

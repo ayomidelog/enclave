@@ -1,0 +1,551 @@
+import { EnclaveError } from "./errors.js";
+import { newIdempotencyKey, query, segment, Transport } from "./transport.js";
+import type {
+  Change,
+  EnsureResult,
+  Event,
+  EventFilter,
+  ExecOptions,
+  ExecResult,
+  FileEntry,
+  Limits,
+  Lifecycle,
+  Operation,
+  PreflightCheck,
+  SandboxInfo,
+  SandboxSpec,
+  WorkspaceInfo,
+  WorkspaceSpec,
+} from "./types.js";
+
+interface SandboxEnsureData {
+  sandbox: SandboxInfo;
+  changed: boolean;
+  changes: Change[];
+}
+
+interface WorkspaceEnsureData {
+  workspace: WorkspaceInfo;
+  changed: boolean;
+  changes: Change[];
+}
+
+function limitsBody(limits: Limits | undefined): Record<string, number | null> {
+  const body: Record<string, number | null> = {};
+  if (limits?.memoryMb !== undefined) body["memory_mb"] = limits.memoryMb;
+  if (limits?.diskMb !== undefined) body["disk_mb"] = limits.diskMb;
+  if (limits?.cpuPercent !== undefined) body["cpu_percent"] = limits.cpuPercent;
+  if (limits?.cpuSeconds !== undefined) body["cpu_seconds"] = limits.cpuSeconds;
+  if (limits?.maxProcs !== undefined) body["max_procs"] = limits.maxProcs;
+  if (limits?.maxOpenFiles !== undefined) body["max_open_files"] = limits.maxOpenFiles;
+  return body;
+}
+
+function lifecycleBody(lifecycle: Lifecycle | undefined): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (lifecycle?.idleStopAfterSecs !== undefined) {
+    body["idle_stop_after_secs"] = lifecycle.idleStopAfterSecs;
+  }
+  if (lifecycle?.destroyAfterSecs !== undefined) {
+    body["destroy_after_secs"] = lifecycle.destroyAfterSecs;
+  }
+  if (lifecycle?.keepRunning !== undefined) body["keep_running"] = lifecycle.keepRunning;
+  if (lifecycle?.clearTmpOnRestart !== undefined) {
+    body["clear_tmp_on_restart"] = lifecycle.clearTmpOnRestart;
+  }
+  return body;
+}
+
+export class SandboxesResource {
+  constructor(private readonly transport: Transport) {}
+
+  async list(): Promise<SandboxInfo[]> {
+    return this.transport.request<SandboxInfo[]>("GET", "/v1/sandboxes");
+  }
+
+  sandbox(name: string): SandboxResource {
+    return new SandboxResource(this.transport, name);
+  }
+
+  async ensure(name: string, spec: SandboxSpec = {}): Promise<EnsureResult<SandboxInfo>> {
+    return this.sandbox(name).ensure(spec);
+  }
+}
+
+export class SandboxResource {
+  constructor(
+    private readonly transport: Transport,
+    readonly name: string,
+  ) {}
+
+  async get(): Promise<SandboxInfo> {
+    return this.transport.request<SandboxInfo>(
+      "GET",
+      `/v1/sandboxes/${segment(this.name)}`,
+    );
+  }
+
+  async ensure(spec: SandboxSpec = {}): Promise<EnsureResult<SandboxInfo>> {
+    const body: Record<string, unknown> = {
+      ...limitsBody(spec.limits),
+      start: spec.start ?? true,
+    };
+    if (spec.suite !== undefined) body["suite"] = spec.suite;
+    if (spec.mirror !== undefined) body["mirror"] = spec.mirror;
+    if (spec.bootstrapMethod !== undefined) body["bootstrap_method"] = spec.bootstrapMethod;
+    if (spec.maxRunningWorkspaces !== undefined) {
+      body["max_running_workspaces"] = spec.maxRunningWorkspaces;
+    }
+    const data = await this.transport.request<SandboxEnsureData>(
+      "PUT",
+      `/v1/sandboxes/${segment(this.name)}`,
+      body,
+      spec.idempotencyKey ?? newIdempotencyKey(),
+    );
+    return { value: data.sandbox, changed: data.changed, changes: data.changes };
+  }
+
+  async delete(): Promise<{ changed: boolean }> {
+    const data = await this.transport.request<Record<string, unknown>>(
+      "DELETE",
+      `/v1/sandboxes/${segment(this.name)}`,
+      undefined,
+      newIdempotencyKey(),
+    );
+    return { changed: Boolean(data["changed"] ?? true) };
+  }
+
+  async start(): Promise<unknown> {
+    return this.action("start");
+  }
+
+  async stop(): Promise<unknown> {
+    return this.action("stop");
+  }
+
+  async pause(): Promise<unknown> {
+    return this.action("pause");
+  }
+
+  async resume(): Promise<unknown> {
+    return this.action("resume");
+  }
+
+  async resize(limits: Limits): Promise<unknown> {
+    return this.action("resize", limitsBody(limits));
+  }
+
+  workspace(name: string): WorkspaceResource {
+    return new WorkspaceResource(this.transport, this.name, name);
+  }
+
+  workspaces(): WorkspacesResource {
+    return new WorkspacesResource(this.transport, this, this.name);
+  }
+
+  private async action(action: string, body: Record<string, unknown> = {}): Promise<unknown> {
+    return this.transport.request(
+      "POST",
+      `/v1/sandboxes/${segment(this.name)}/${action}`,
+      body,
+      newIdempotencyKey(),
+    );
+  }
+}
+
+export class WorkspacesResource {
+  constructor(
+    private readonly transport: Transport,
+    private readonly sandbox: SandboxResource,
+    private readonly sandboxName: string,
+  ) {}
+
+  async list(): Promise<WorkspaceInfo[]> {
+    return this.transport.request<WorkspaceInfo[]>(
+      "GET",
+      `/v1/sandboxes/${segment(this.sandboxName)}/workspaces`,
+    );
+  }
+
+  workspace(name: string): WorkspaceResource {
+    return new WorkspaceResource(this.transport, this.sandboxName, name);
+  }
+
+  ensure(name: string, spec: WorkspaceSpec = {}): Promise<EnsureResult<WorkspaceInfo>> {
+    return this.workspace(name).ensure(spec);
+  }
+}
+
+export class WorkspaceResource {
+  readonly files: FilesResource;
+  readonly ports: PortsResource;
+  readonly snapshots: SnapshotsResource;
+
+  constructor(
+    private readonly transport: Transport,
+    readonly sandboxName: string,
+    readonly name: string,
+  ) {
+    this.files = new FilesResource(transport, sandboxName, name);
+    this.ports = new PortsResource(transport, sandboxName, name);
+    this.snapshots = new SnapshotsResource(transport, sandboxName, name);
+  }
+
+  private get base(): string {
+    return `/v1/sandboxes/${segment(this.sandboxName)}/workspaces/${segment(this.name)}`;
+  }
+
+  async get(): Promise<WorkspaceInfo> {
+    return this.transport.request<WorkspaceInfo>("GET", this.base);
+  }
+
+  async status(): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>("GET", `${this.base}/status`);
+  }
+
+  async stats(): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>("GET", `${this.base}/stats`);
+  }
+
+  async ensure(spec: WorkspaceSpec = {}): Promise<EnsureResult<WorkspaceInfo>> {
+    const body: Record<string, unknown> = {
+      ...limitsBody(spec.limits),
+      ...lifecycleBody(spec.lifecycle),
+      start: spec.start ?? true,
+      allow_restart: spec.allowRestart ?? false,
+    };
+    if (spec.workspaceDir !== undefined) body["workspace_dir"] = spec.workspaceDir;
+    if (spec.auth !== undefined) body["auth"] = spec.auth;
+    if (spec.owner !== undefined) body["owner"] = spec.owner;
+    if (spec.envTokens !== undefined) body["env_tokens"] = spec.envTokens;
+    if (spec.ports !== undefined) body["ports"] = spec.ports;
+    if (spec.wait !== undefined) {
+      body["wait"] = {
+        condition: spec.wait.condition ?? "running",
+        timeout_ms: spec.wait.timeoutMs ?? 30_000,
+      };
+    }
+    const data = await this.transport.request<WorkspaceEnsureData>(
+      "PUT",
+      this.base,
+      body,
+      spec.idempotencyKey ?? newIdempotencyKey(),
+    );
+    return { value: data.workspace, changed: data.changed, changes: data.changes };
+  }
+
+  async delete(): Promise<unknown> {
+    return this.transport.request(
+      "DELETE",
+      this.base,
+      undefined,
+      newIdempotencyKey(),
+    );
+  }
+
+  async start(): Promise<unknown> {
+    return this.action("start");
+  }
+
+  async stop(): Promise<unknown> {
+    return this.action("stop");
+  }
+
+  async resize(limits: Limits, allowRestart = false): Promise<unknown> {
+    return this.action("resize", { ...limitsBody(limits), allow_restart: allowRestart });
+  }
+
+  async keep(lifecycle: Lifecycle): Promise<unknown> {
+    return this.action("keep", lifecycleBody(lifecycle));
+  }
+
+  async wait(condition = "running", timeoutMs = 30_000): Promise<unknown> {
+    return this.transport.request(
+      "GET",
+      `${this.base}/wait${query({ condition, timeout_ms: timeoutMs })}`,
+    );
+  }
+
+  async exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
+    const body: Record<string, unknown> = { argv };
+    if (options.cwd !== undefined) body["cwd"] = options.cwd;
+    if (options.timeoutMs !== undefined) body["timeout_ms"] = options.timeoutMs;
+    if (options.maxOutputBytes !== undefined) body["max_output_bytes"] = options.maxOutputBytes;
+    if (options.strictCwd !== undefined) body["strict_cwd"] = options.strictCwd;
+    if (options.scrub !== undefined) body["scrub"] = options.scrub;
+    const data = await this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/exec`,
+      body,
+      options.idempotencyKey ?? newIdempotencyKey(),
+      options.signal,
+    );
+    return decodeExec(data);
+  }
+
+  private async action(action: string, body: Record<string, unknown> = {}): Promise<unknown> {
+    return this.transport.request(
+      "POST",
+      `${this.base}/${action}`,
+      body,
+      newIdempotencyKey(),
+    );
+  }
+}
+
+export class FilesResource {
+  constructor(
+    private readonly transport: Transport,
+    private readonly sandboxName: string,
+    private readonly workspaceName: string,
+  ) {}
+
+  private get base(): string {
+    return `/v1/sandboxes/${segment(this.sandboxName)}/workspaces/${segment(this.workspaceName)}`;
+  }
+
+  async read(path: string): Promise<Buffer> {
+    const response = await this.transport.raw(
+      "GET",
+      `${this.base}/files${query({ path })}`,
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw errorFromResponse(response.status, response.body);
+    }
+    return response.body;
+  }
+
+  async write(path: string, bytes: Uint8Array, overwrite = true): Promise<unknown> {
+    const response = await this.transport.raw(
+      "PUT",
+      `${this.base}/files${query({ path, overwrite })}`,
+      Buffer.from(bytes),
+      newIdempotencyKey(),
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw errorFromResponse(response.status, response.body);
+    }
+    const envelope = JSON.parse(response.body.toString("utf8"));
+    return envelope.data;
+  }
+
+  async list(path: string, recursive = false): Promise<FileEntry[]> {
+    return this.transport.request<FileEntry[]>(
+      "GET",
+      `${this.base}/ls${query({ path, recursive })}`,
+    );
+  }
+}
+
+export class PortsResource {
+  constructor(
+    private readonly transport: Transport,
+    private readonly sandboxName: string,
+    private readonly workspaceName: string,
+  ) {}
+
+  private get base(): string {
+    return `/v1/sandboxes/${segment(this.sandboxName)}/workspaces/${segment(this.workspaceName)}/ports`;
+  }
+
+  async list(): Promise<unknown[]> {
+    return this.transport.request<unknown[]>("GET", this.base);
+  }
+
+  async publish(spec: string): Promise<unknown> {
+    return this.transport.request("POST", this.base, { spec }, newIdempotencyKey());
+  }
+
+  async unpublish(binding: string): Promise<unknown> {
+    return this.transport.request(
+      "DELETE",
+      this.base,
+      { binding },
+      newIdempotencyKey(),
+    );
+  }
+}
+
+export class SnapshotsResource {
+  constructor(
+    private readonly transport: Transport,
+    private readonly sandboxName: string,
+    private readonly workspaceName: string,
+  ) {}
+
+  private get base(): string {
+    return `/v1/sandboxes/${segment(this.sandboxName)}/workspaces/${segment(this.workspaceName)}/snapshots`;
+  }
+
+  async list(): Promise<unknown[]> {
+    return this.transport.request<unknown[]>("GET", this.base);
+  }
+
+  async create(name?: string): Promise<unknown> {
+    return this.transport.request("POST", this.base, { name }, newIdempotencyKey());
+  }
+
+  async restore(name: string): Promise<unknown> {
+    return this.transport.request(
+      "POST",
+      `${this.base}/${segment(name)}/restore`,
+      { snapshot: name },
+      newIdempotencyKey(),
+    );
+  }
+}
+
+export class OperationsResource {
+  constructor(private readonly transport: Transport) {}
+
+  async list(filters: { limit?: number; kind?: string; state?: string; target?: string } = {}): Promise<Operation[]> {
+    return this.transport.request<Operation[]>(
+      "GET",
+      `/v1/operations${query(filters)}`,
+    );
+  }
+
+  async get(id: string): Promise<Operation> {
+    return this.transport.request<Operation>(
+      "GET",
+      `/v1/operations/${segment(id)}`,
+    );
+  }
+
+  async wait(id: string, timeoutMs = 30_000): Promise<Operation> {
+    return this.transport.request<Operation>(
+      "GET",
+      `/v1/operations/${segment(id)}/wait${query({ timeout_ms: timeoutMs })}`,
+    );
+  }
+
+  async cancel(id: string): Promise<Operation> {
+    return this.transport.request<Operation>(
+      "POST",
+      `/v1/operations/${segment(id)}/cancel`,
+      undefined,
+      newIdempotencyKey(),
+    );
+  }
+}
+
+export interface ConnectOptions {
+  socketPath?: string;
+  clientName?: string;
+  timeoutMs?: number;
+  project?: string;
+}
+
+export function defaultSocketPath(): string {
+  return (
+    process.env["ENCLAVE_SOCKET"] ??
+    (process.env["XDG_RUNTIME_DIR"]
+      ? `${process.env["XDG_RUNTIME_DIR"]}/enclave/manager.sock`
+      : "/run/enclave/manager.sock")
+  );
+}
+
+export class Enclave {
+  static async connect(options: ConnectOptions = {}): Promise<Enclave> {
+    const transport = new Transport({
+      socketPath: options.socketPath ?? defaultSocketPath(),
+      ...(options.clientName !== undefined ? { clientName: options.clientName } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    });
+    const enclave = new Enclave(transport);
+    await enclave.info();
+    return enclave;
+  }
+
+  readonly sandboxes: SandboxesResource;
+  readonly operations: OperationsResource;
+  readonly transport: Transport;
+
+  constructor(transport: Transport) {
+    this.transport = transport;
+    this.sandboxes = new SandboxesResource(transport);
+    this.operations = new OperationsResource(transport);
+  }
+
+  sandbox(name: string): SandboxResource {
+    return this.sandboxes.sandbox(name);
+  }
+
+  async info(): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>("GET", "/v1/daemon");
+  }
+
+  async health(): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>("GET", "/v1/daemon/health");
+  }
+
+  async preflight(): Promise<{ ok: boolean; checks: PreflightCheck[] }> {
+    return this.transport.request("GET", "/v1/host/preflight");
+  }
+
+  async *events(filter: EventFilter = {}): AsyncGenerator<Event> {
+    const path = `/v1/events${query({
+      since: filter.since,
+      sandbox: filter.sandbox,
+      workspace: filter.workspace,
+      type: filter.type,
+    })}`;
+    const response = await this.transport.stream("GET", path, filter.signal);
+    if ((response.statusCode ?? 0) >= 400) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of response) chunks.push(Buffer.from(chunk as Uint8Array));
+      throw errorFromResponse(response.statusCode ?? 0, Buffer.concat(chunks));
+    }
+    let buffer = "";
+    for await (const chunk of response) {
+      buffer += chunk.toString("utf8");
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const data = block
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+          .join("\n");
+        if (data.length > 0) {
+          yield JSON.parse(data) as Event;
+        }
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+  }
+}
+
+function decodeExec(data: Record<string, unknown>): ExecResult {
+  const stdout =
+    typeof data["stdout_base64"] === "string"
+      ? Buffer.from(data["stdout_base64"], "base64")
+      : Buffer.from(String(data["stdout"] ?? ""));
+  const stderr =
+    typeof data["stderr_base64"] === "string"
+      ? Buffer.from(data["stderr_base64"], "base64")
+      : Buffer.from(String(data["stderr"] ?? ""));
+  return {
+    exitCode: Number(data["exit_code"] ?? 0),
+    signal: (data["signal"] as string | null | undefined) ?? null,
+    stdout,
+    stderr,
+    truncated: Boolean(data["truncated"] ?? false),
+    durationMs: Number(data["duration_ms"] ?? 0),
+    effectiveCwd: String(data["effective_cwd"] ?? "/home"),
+    jobId: typeof data["job_id"] === "string" ? data["job_id"] : undefined,
+  };
+}
+
+function errorFromResponse(status: number, body: Buffer): unknown {
+  try {
+    const envelope = JSON.parse(body.toString("utf8"));
+    if (envelope.error !== undefined) {
+      return new EnclaveError(envelope.error, envelope.operation_id);
+    }
+  } catch {
+    // Fall through to the protocol error below.
+  }
+  return new Error(`daemon returned HTTP ${status}`);
+}

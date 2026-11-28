@@ -7,6 +7,9 @@ use crate::sandbox::{BootstrapMethod, DEFAULT_DEBIAN_MIRROR, DEFAULT_DEBIAN_SUIT
 pub struct DoctorArgs {
     #[arg(long)]
     pub repair: bool,
+    /// Run the host preflight checklist instead of the daemon diagnostics.
+    #[arg(long)]
+    pub host: bool,
 }
 
 #[derive(Args, Debug)]

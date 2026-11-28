@@ -15,6 +15,17 @@
   protocol exit codes. `--non-interactive` and `--yes` make destructive commands
   deterministic in automation; a declined action exits 8.
 - `enclave up --sandbox-only`, `--workspaces`, and `--no-start-workspaces`.
+- `@enclave/sdk` under `packages/sdk`: a zero-dependency TypeScript client for
+  ensure, exec, files, operations, capabilities, and server-sent events, with
+  generated error and event unions.
+- `enclave runtime install|list|use|remove|verify|upgrade|path` with local and
+  GitHub release sources, SHA-256 verification, atomic installs, and a manifest
+  per version.
+- `enclave doctor --host` preflight and `GET /v1/host/preflight`, plus
+  `enclave service install|uninstall|start|stop|restart|status|logs|print-unit`
+  with a hardened systemd unit and daemon `READY=1` notification.
+- `enclave daemon start --ephemeral` creates a fresh state directory and removes
+  it on stop.
 
 ### Changed
 

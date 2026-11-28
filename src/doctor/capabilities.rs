@@ -94,6 +94,10 @@ fn capabilities() -> Vec<Capability> {
     ]
 }
 
+pub(crate) fn overlay_available() -> bool {
+    kernel_supports_filesystem("overlay")
+}
+
 pub(crate) fn idmapped_mounts_available() -> bool {
     kernel_version().is_some_and(|version| version >= IDMAP_MINIMUM_KERNEL)
 }

@@ -77,6 +77,11 @@ pub(super) fn execute(
             env.call(Target::Daemon, None, None, "ping", json!({}))?;
             Ok(json!({ "ready": true }))
         }
+        Route::Preflight => {
+            let checks = crate::doctor::preflight(&env.config.state_dir, &env.config.socket_path);
+            let ok = !crate::doctor::failed(&checks);
+            Ok(json!({ "ok": ok, "checks": checks }))
+        }
         Route::Operations => {
             let limit = request.query_u64("limit").unwrap_or(100).clamp(1, 1000) as usize;
             operations::list(

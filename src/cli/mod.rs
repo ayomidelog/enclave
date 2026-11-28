@@ -2,6 +2,8 @@ mod admin;
 mod auth;
 mod common;
 mod daemon;
+mod runtime;
+mod service;
 mod session;
 mod workspace;
 
@@ -22,6 +24,11 @@ pub use common::{
     CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, UpArgs, WipeArgs,
 };
 pub use daemon::{RunArgs, StartArgs};
+pub use runtime::{
+    RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,
+    RuntimeUpgradeArgs, RuntimeUseArgs, RuntimeVerifyArgs,
+};
+pub use service::{ServiceCommands, ServiceInstallArgs, ServiceLogsArgs, ServicePrintUnitArgs};
 pub use session::{
     WorkspaceCommandInternalArgs, WorkspaceFileReceiveArgs, WorkspaceSessionBootstrapArgs,
     WorkspaceSessionInitArgs, WorkspaceSessionLaunchArgs, WorkspaceSessionLoopArgs,
@@ -147,6 +154,14 @@ pub enum Commands {
     Policy {
         #[command(subcommand)]
         command: PolicyCommands,
+    },
+    Runtime {
+        #[command(subcommand)]
+        command: RuntimeCommands,
+    },
+    Service {
+        #[command(subcommand)]
+        command: ServiceCommands,
     },
 }
 

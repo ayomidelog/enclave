@@ -1,3 +1,5 @@
 /target
 *.log
 GOAL.md
+packages/sdk/node_modules/
+packages/sdk/dist/

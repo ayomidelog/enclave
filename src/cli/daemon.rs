@@ -37,6 +37,9 @@ pub struct RunArgs {
     pub sweep_enabled: bool,
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     pub evict_idle: bool,
+    /// Create a fresh state directory for this daemon and remove it on stop.
+    #[arg(long)]
+    pub ephemeral: bool,
 }
 
 #[derive(Args, Debug)]
@@ -73,4 +76,7 @@ pub struct StartArgs {
     pub sweep_enabled: bool,
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     pub evict_idle: bool,
+    /// Create a fresh state directory for this daemon and remove it on stop.
+    #[arg(long)]
+    pub ephemeral: bool,
 }

@@ -36,7 +36,11 @@ const MAX_DAEMON_LOG_BYTES: u64 = 10 * 1024 * 1024;
 /// How often the wait re-checks whether the daemon answers.
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-pub(super) fn start_daemon(socket: &Path, args: StartArgs) -> Result<()> {
+pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
+    if args.ephemeral && args.state_dir == crate::paths::default_state_dir() {
+        args.state_dir =
+            std::env::temp_dir().join(format!("enclave-ephemeral-{}", uuid::Uuid::new_v4()));
+    }
     if send(socket, "ping", json!({})).is_ok() {
         if crate::commands::is_json() {
             return crate::commands::emit_json(json!({
@@ -90,6 +94,11 @@ pub(super) fn start_daemon(socket: &Path, args: StartArgs) -> Result<()> {
                 .unwrap_or_default(),
         )
         .args(policy_args)
+        .args(if args.ephemeral {
+            vec!["--ephemeral".to_string()]
+        } else {
+            Vec::new()
+        })
         .args(
             args.workspace_selinux_label
                 .as_ref()

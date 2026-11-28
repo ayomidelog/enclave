@@ -39,6 +39,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         sweep_interval_secs: 30,
         sweep_enabled: true,
         evict_idle: true,
+        ephemeral: false,
     };
     let services = DaemonServices {
         rate_limiter: Arc::new(RateLimiter::with_global_limit(

@@ -1,0 +1,49 @@
+use std::path::PathBuf;
+
+use clap::{Args, Subcommand};
+
+#[derive(Subcommand, Debug)]
+pub enum ServiceCommands {
+    Install(ServiceInstallArgs),
+    Uninstall,
+    Start,
+    Stop,
+    Restart,
+    Status,
+    Logs(ServiceLogsArgs),
+    PrintUnit(ServicePrintUnitArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ServiceInstallArgs {
+    #[arg(long, default_value_t = true)]
+    pub systemd: bool,
+    #[arg(long)]
+    pub binary: Option<PathBuf>,
+    #[arg(long, default_value = "/var/lib/enclave")]
+    pub state_dir: PathBuf,
+    #[arg(long, default_value = "/run/enclave/manager.sock")]
+    pub socket: PathBuf,
+    #[arg(long)]
+    pub no_enable: bool,
+    #[arg(long)]
+    pub no_start: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ServiceLogsArgs {
+    #[arg(long, default_value_t = 100)]
+    pub lines: usize,
+    #[arg(long)]
+    pub follow: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ServicePrintUnitArgs {
+    #[arg(long, default_value = "/usr/local/bin/enclave")]
+    pub binary: PathBuf,
+    #[arg(long, default_value = "/var/lib/enclave")]
+    pub state_dir: PathBuf,
+    #[arg(long, default_value = "/run/enclave/manager.sock")]
+    pub socket: PathBuf,
+}

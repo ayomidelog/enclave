@@ -116,6 +116,7 @@ fn paths() -> Value {
         ("/v1/daemon", "getDaemon"),
         ("/v1/daemon/health", "getDaemonHealth"),
         ("/v1/daemon/wait-ready", "waitDaemonReady"),
+        ("/v1/host/preflight", "hostPreflight"),
         ("/v1/operations", "listOperations"),
         ("/v1/operations/{id}", "getOperation"),
         ("/v1/events", "streamEvents"),

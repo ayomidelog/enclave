@@ -1,0 +1,65 @@
+# Runtime, preflight, and service management
+
+## Runtime manager
+
+Enclave can install itself side by side under a prefix (default
+`$ENCLAVE_RUNTIME_PREFIX` or `~/.enclave`):
+
+```bash
+enclave runtime install --version 2.5.0
+enclave runtime install --channel next
+enclave runtime install --from ./enclave-linux-x86_64.tar.gz --version 2.5.0
+enclave runtime list
+enclave runtime use 2.5.0
+enclave runtime path
+enclave runtime verify
+enclave runtime upgrade --dry-run
+enclave runtime remove 2.5.0
+```
+
+Release downloads use GitHub Releases and verify the published SHA-256 before
+extracting only the enclave binary. Installs are staged and renamed into place,
+and each version keeps a manifest with its hash and source. A local archive may
+carry a `<archive>.sha256` sidecar; without one, the local file is trusted and
+its binary hash is recorded for later `verify`.
+
+The current version is stored in `<prefix>/current`. Removing the current
+version requires `--force`.
+
+## Host preflight
+
+```bash
+enclave doctor --host
+curl --unix-socket /run/enclave/manager.sock http://enclave/v1/host/preflight
+```
+
+The checklist covers kernel version, user namespaces, OverlayFS, cgroup v2,
+idmapped mounts, util-linux, iproute2, iptables backend, debootstrap, loop
+devices, state-directory access, and socket access. Each entry has `status`,
+`message`, optional `remediation`, and the capability it affects. Missing
+`debootstrap` is a warning because `cached_rootfs` remains available.
+
+## systemd service
+
+```bash
+sudo enclave service install
+sudo enclave service status
+sudo enclave service logs --follow
+sudo enclave service uninstall
+enclave service print-unit          # render without installing
+```
+
+The unit runs `Type=notify`; the daemon sends `READY=1` after the socket listens
+and the state lock is held. It uses `/var/lib/enclave` for state,
+`/run/enclave/manager.sock` for the socket, `Delegate=yes`, and a stop timeout
+large enough for workspace teardown.
+
+## Ephemeral daemons
+
+```bash
+sudo enclave daemon start --ephemeral --state-dir /tmp/enclave-test
+```
+
+An ephemeral daemon starts from a fresh state directory and removes it when the
+daemon stops. It uses its own lock, socket, and pid file, so it never touches the
+shared daemon.

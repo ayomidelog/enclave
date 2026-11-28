@@ -129,6 +129,7 @@ pub(crate) fn ensure_daemon_running_for_action(socket: &Path, action: &str) -> R
         sweep_interval_secs: defaults.sweep_interval_secs,
         sweep_enabled: defaults.sweep_enabled,
         evict_idle: defaults.evict_idle,
+        ephemeral: false,
     };
     start_daemon(socket, args)
 }
