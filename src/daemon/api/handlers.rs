@@ -320,6 +320,40 @@ fn workspace_action(
             "workspace.resize",
             params(body),
         ),
+        WorkspaceAction::Clone => {
+            let name = body
+                .get("as")
+                .or_else(|| body.get("name"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    ApiError::new(ErrorCode::InvalidArgument, "missing 'as' clone name")
+                })?;
+            let count = body
+                .get("count")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .clamp(1, 64);
+            let names = if count == 1 {
+                vec![name.to_string()]
+            } else {
+                (1..=count)
+                    .map(|index| format!("{name}-{index}"))
+                    .collect::<Vec<_>>()
+            };
+            let cloned = env.call(
+                Target::Workspace,
+                Some(sandbox),
+                Some(workspace),
+                "workspace.clone",
+                json!({
+                    "sandbox": sandbox,
+                    "workspace": workspace,
+                    "names": names,
+                    "from_snapshot": body.get("from_snapshot").cloned(),
+                }),
+            )?;
+            Ok(json!({ "cloned": cloned }))
+        }
         WorkspaceAction::Update | WorkspaceAction::Keep => env.call(
             Target::Workspace,
             Some(sandbox),

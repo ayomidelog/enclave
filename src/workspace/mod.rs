@@ -2,6 +2,7 @@ mod activity;
 pub mod activity_service;
 mod cancel;
 mod certificate;
+mod clone;
 #[cfg(test)]
 #[path = "../../tests/src/workspace/concurrency.rs"]
 mod concurrency_tests;
@@ -110,6 +111,7 @@ pub(crate) use certificate::{
 };
 pub(crate) use cleanup::retained_summary;
 pub use cleanup::{CleanupMode, RetainedResource};
+pub use clone::{clone_count, clone_workspace};
 
 /// Resolve a sandbox and workspace selector to the workspace's host directory.
 pub(crate) fn resolve_workspace_path(

@@ -34,6 +34,10 @@
   `enclave audit list|verify`.
 - Structured JSON daemon logs when stderr is not a terminal or
   `ENCLAVE_LOG_FORMAT=json`; the systemd unit selects JSON.
+- `workspace clone` and `POST .../clone`: snapshot-based workspace copies with
+  inherited limits, auth, owner, and lifecycle policy; fan-out names via
+  `--count`. Host-mounted project directories are not copied, and published
+  ports are not inherited.
 
 ### Changed
 

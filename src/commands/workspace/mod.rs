@@ -38,9 +38,9 @@ use super::{
 
 use exec::{resolve_workspace_target_from_optional, run_workspace_cancel, run_workspace_exec};
 use lifecycle::{
-    run_workspace_create, run_workspace_destroy, run_workspace_list, run_workspace_remove,
-    run_workspace_resize, run_workspace_start, run_workspace_stats, run_workspace_status,
-    run_workspace_stop, run_workspace_wipe,
+    run_workspace_clone, run_workspace_create, run_workspace_destroy, run_workspace_list,
+    run_workspace_remove, run_workspace_resize, run_workspace_start, run_workspace_stats,
+    run_workspace_status, run_workspace_stop, run_workspace_wipe,
 };
 use logs::run_workspace_logs;
 use ports::run_workspace_port_command;
@@ -60,6 +60,7 @@ pub(crate) fn run_workspace_command(socket: &Path, command: WorkspaceCommands) -
     let ctx = WorkspaceCommandContext { socket };
     match command {
         WorkspaceCommands::Create(args) => run_workspace_create(&ctx, args),
+        WorkspaceCommands::Clone(args) => run_workspace_clone(&ctx, args),
         WorkspaceCommands::Resize(args) => run_workspace_resize(&ctx, args),
         WorkspaceCommands::Cp(args) => cp::run_workspace_cp(&ctx, args),
         WorkspaceCommands::List(args) => run_workspace_list(&ctx, args),

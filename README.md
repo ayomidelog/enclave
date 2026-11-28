@@ -402,6 +402,16 @@ If a workspace needs to serve a dev app back to the host browser, add
 `ports = ["127.0.0.1:3001:3000/tcp"]` in the `Enclavefile` or use
 `sudo enclave workspace port publish ...` after startup.
 
+## Cloning a workspace
+
+```bash
+sudo enclave workspace clone devbox api --as api-copy
+```
+
+A clone takes a consistent snapshot of the source, creates a new workspace with
+the same limits and credentials policy, and seeds its files. Host-mounted
+project directories are not copied, and published ports are not inherited.
+
 ## Changing resources on a running environment
 
 Limits are set at creation and changed afterwards with `resize`. Every target is

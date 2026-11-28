@@ -8,6 +8,7 @@ use super::*;
 use crate::workspace::WorkspaceStatus;
 
 mod batch;
+mod clone;
 mod create;
 mod definition;
 mod lifecycle;
@@ -17,6 +18,7 @@ mod wipe;
 pub(super) use batch::dispatch_workspace_start_many;
 #[cfg(test)]
 pub(super) use batch::existing_workspace_update;
+pub(super) use clone::dispatch_workspace_clone;
 pub(super) use create::dispatch_workspace_create;
 pub(super) use definition::{
     dispatch_workspace_list, dispatch_workspace_resize, dispatch_workspace_update,

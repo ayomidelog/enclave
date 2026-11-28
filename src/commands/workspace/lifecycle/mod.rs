@@ -61,6 +61,41 @@ pub(super) fn run_workspace_create(
     Ok(())
 }
 
+pub(super) fn run_workspace_clone(
+    ctx: &WorkspaceCommandContext<'_>,
+    args: crate::cli::WorkspaceCloneArgs,
+) -> Result<()> {
+    let names = if args.count == 1 {
+        vec![args.new_name.clone()]
+    } else {
+        (1..=args.count)
+            .map(|index| format!("{}-{index}", args.new_name))
+            .collect::<Vec<_>>()
+    };
+    let response = send_managed(
+        ctx.socket,
+        "workspace.clone",
+        json!({
+            "sandbox": args.sandbox.clone(),
+            "workspace": args.workspace.clone(),
+            "names": names,
+            "from_snapshot": args.from_snapshot,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let cloned: Vec<WorkspaceMetadata> = serde_json::from_value(response)?;
+    for workspace in cloned {
+        println!(
+            "cloned workspace {} in sandbox {}",
+            workspace.name, workspace.sandbox_id
+        );
+    }
+    print_operation_id();
+    Ok(())
+}
+
 /// Resize a workspace's disk, its memory, or both.
 ///
 /// Each limit is reported as the change it was, so a resize that only touched memory

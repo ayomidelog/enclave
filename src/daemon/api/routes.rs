@@ -59,6 +59,7 @@ pub(super) enum WorkspaceAction {
     Stop,
     Resize,
     Update,
+    Clone,
     Exec,
     Cp,
     Status,
@@ -270,6 +271,7 @@ impl Route {
                 WorkspaceAction::Stop => "workspace.stop",
                 WorkspaceAction::Resize => "workspace.resize",
                 WorkspaceAction::Update => "workspace.update",
+                WorkspaceAction::Clone => "workspace.create",
                 WorkspaceAction::Exec => "workspace.exec",
                 WorkspaceAction::Cp => "workspace.cp",
                 WorkspaceAction::Status => "workspace.status",
@@ -368,6 +370,7 @@ impl Route {
                         | WorkspaceAction::Stop
                         | WorkspaceAction::Resize
                         | WorkspaceAction::Update
+                        | WorkspaceAction::Clone
                         | WorkspaceAction::PortPublish
                         | WorkspaceAction::PortUnpublish
                         | WorkspaceAction::SnapshotCreate
@@ -430,6 +433,7 @@ impl Route {
                 WorkspaceAction::Stop => "workspace.stop",
                 WorkspaceAction::Resize => "workspace.resize",
                 WorkspaceAction::Update => "workspace.update",
+                WorkspaceAction::Clone => "workspace.clone",
                 WorkspaceAction::Exec => "workspace.exec",
                 WorkspaceAction::Cp => "workspace.cp",
                 WorkspaceAction::Status => "workspace.status",
@@ -486,6 +490,7 @@ fn workspace_action(raw: &str) -> Result<WorkspaceAction, ApiError> {
         "start" => Ok(WorkspaceAction::Start),
         "stop" => Ok(WorkspaceAction::Stop),
         "resize" => Ok(WorkspaceAction::Resize),
+        "clone" => Ok(WorkspaceAction::Clone),
         "update" => Ok(WorkspaceAction::Update),
         "exec" => Ok(WorkspaceAction::Exec),
         "cp" => Ok(WorkspaceAction::Cp),

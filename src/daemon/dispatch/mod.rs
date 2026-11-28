@@ -73,11 +73,11 @@ use workspace_definition::{
 #[cfg(test)]
 use workspace_handlers::existing_workspace_update;
 use workspace_handlers::{
-    dispatch_workspace_command_begin, dispatch_workspace_command_end, dispatch_workspace_cp,
-    dispatch_workspace_create, dispatch_workspace_exec, dispatch_workspace_exec_cancel,
-    dispatch_workspace_jobs_list, dispatch_workspace_list, dispatch_workspace_logs,
-    dispatch_workspace_resize, dispatch_workspace_start_many, dispatch_workspace_target,
-    dispatch_workspace_update, dispatch_workspace_wipe,
+    dispatch_workspace_clone, dispatch_workspace_command_begin, dispatch_workspace_command_end,
+    dispatch_workspace_cp, dispatch_workspace_create, dispatch_workspace_exec,
+    dispatch_workspace_exec_cancel, dispatch_workspace_jobs_list, dispatch_workspace_list,
+    dispatch_workspace_logs, dispatch_workspace_resize, dispatch_workspace_start_many,
+    dispatch_workspace_target, dispatch_workspace_update, dispatch_workspace_wipe,
 };
 
 /// Route one request to the handler for its action.
@@ -129,6 +129,7 @@ pub(crate) fn dispatch(
         Action::WorkspaceCreate => {
             dispatch_workspace_create(&request.params, config, port_publisher)
         }
+        Action::WorkspaceClone => dispatch_workspace_clone(&request.params, config),
         Action::WorkspaceStart => {
             dispatch_workspace_target(&request.params, config, "start", port_publisher, services)
         }

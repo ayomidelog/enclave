@@ -28,6 +28,7 @@ pub(super) enum Action {
     SandboxExecSetup,
     ProcessList,
     WorkspaceCreate,
+    WorkspaceClone,
     WorkspaceStart,
     WorkspaceStartMany,
     WorkspaceStop,
@@ -99,6 +100,7 @@ impl Action {
         matches!(
             self,
             Self::WorkspaceCreate
+                | Self::WorkspaceClone
                 | Self::WorkspaceStart
                 | Self::WorkspaceStop
                 | Self::WorkspaceDestroy
@@ -150,6 +152,7 @@ impl Action {
             "sandbox.exec_setup" => Self::SandboxExecSetup,
             "process.list" => Self::ProcessList,
             "workspace.create" => Self::WorkspaceCreate,
+            "workspace.clone" => Self::WorkspaceClone,
             "workspace.start" => Self::WorkspaceStart,
             "workspace.start_many" => Self::WorkspaceStartMany,
             "workspace.stop" => Self::WorkspaceStop,

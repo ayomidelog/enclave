@@ -27,6 +27,20 @@ pub struct WorkspaceCreateArgs {
     pub disk_mb: Option<u64>,
 }
 
+#[derive(clap::Args, Debug)]
+pub struct WorkspaceCloneArgs {
+    #[arg(value_parser = parse_entity_name)]
+    pub sandbox: String,
+    #[arg(value_parser = parse_entity_name)]
+    pub workspace: String,
+    #[arg(long = "as", value_parser = parse_entity_name)]
+    pub new_name: String,
+    #[arg(long)]
+    pub from_snapshot: Option<String>,
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+    pub count: u32,
+}
+
 /// Change a workspace's disk allocation, its memory limit, or both.
 ///
 /// Each target is an absolute size in MiB, not a delta, and an omitted one is left

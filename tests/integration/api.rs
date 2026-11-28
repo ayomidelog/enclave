@@ -157,6 +157,23 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     assert_eq!(status["status"], "running");
     assert_eq!(status["limits"]["memory_bytes"], 256 * 1024 * 1024);
 
+    let cloned = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/clone",
+            Some(&json!({ "as": "app-copy" })),
+        )
+        .expect("clone workspace");
+    assert_eq!(cloned["cloned"][0]["name"], "app-copy");
+    assert_eq!(
+        client
+            .read_file("api-test", "app-copy", "/home/api.txt")
+            .expect("cloned file"),
+        b"hello file api"
+    );
+    client
+        .delete("/v1/sandboxes/api-test/workspaces/app-copy")
+        .expect("destroy clone");
+
     let lease = client
         .post(
             "/v1/leases",

@@ -37,12 +37,13 @@ pub use session::{
     WorkspaceSessionPersistentHelperArgs,
 };
 pub use workspace::{
-    WorkspaceCancelArgs, WorkspaceCpArgs, WorkspaceCreateArgs, WorkspaceDestroyArgs,
-    WorkspaceEnterArgs, WorkspaceExecArgs, WorkspaceJobArgs, WorkspaceKeepArgs, WorkspaceListArgs,
-    WorkspaceLogsArgs, WorkspacePortPublishArgs, WorkspacePortUnpublishArgs, WorkspaceRemoveArgs,
-    WorkspaceResizeArgs, WorkspaceRestoreArgs, WorkspaceSnapshotArgs, WorkspaceSnapshotExportArgs,
-    WorkspaceSnapshotGcArgs, WorkspaceSnapshotImportArgs, WorkspaceTargetArgs,
-    WorkspaceTargetOrLocalArgs, WorkspaceWipeArgs,
+    WorkspaceCancelArgs, WorkspaceCloneArgs, WorkspaceCpArgs, WorkspaceCreateArgs,
+    WorkspaceDestroyArgs, WorkspaceEnterArgs, WorkspaceExecArgs, WorkspaceJobArgs,
+    WorkspaceKeepArgs, WorkspaceListArgs, WorkspaceLogsArgs, WorkspacePortPublishArgs,
+    WorkspacePortUnpublishArgs, WorkspaceRemoveArgs, WorkspaceResizeArgs, WorkspaceRestoreArgs,
+    WorkspaceSnapshotArgs, WorkspaceSnapshotExportArgs, WorkspaceSnapshotGcArgs,
+    WorkspaceSnapshotImportArgs, WorkspaceTargetArgs, WorkspaceTargetOrLocalArgs,
+    WorkspaceWipeArgs,
 };
 
 #[derive(Parser, Debug)]
@@ -193,6 +194,7 @@ pub enum InternalCommands {
 #[derive(Subcommand, Debug)]
 pub enum WorkspaceCommands {
     Create(WorkspaceCreateArgs),
+    Clone(WorkspaceCloneArgs),
     Resize(WorkspaceResizeArgs),
     Cp(WorkspaceCpArgs),
     List(WorkspaceListArgs),
