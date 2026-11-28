@@ -14,6 +14,7 @@
 //! - `ports` re-establishes the published ports of a running workspace.
 
 pub(crate) mod active_operations;
+mod api;
 mod dispatch;
 pub(crate) mod leases;
 pub(crate) mod policy;
@@ -152,6 +153,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             sweep_enabled: config.sweep_enabled,
             evict_idle: config.evict_idle,
         }),
+        started_at: std::time::Instant::now(),
     };
     if let Err(error) = services.activity.load_live_jobs(&config.state_dir) {
         tracing::warn!("failed to load durable job records at startup: {error:#}");

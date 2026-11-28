@@ -32,8 +32,8 @@ use crate::workspace::{
 };
 
 use super::{
-    confirm_destructive_action, daemon, print_operation_id, print_state_transition,
-    report_retained_resources, require_confirmation, send, send_managed,
+    confirm_destructive_action, daemon, emit_json, is_json, print_operation_id,
+    print_state_transition, report_retained_resources, require_confirmation, send, send_managed,
 };
 
 use exec::{resolve_workspace_target_from_optional, run_workspace_cancel, run_workspace_exec};
@@ -95,6 +95,9 @@ fn run_workspace_jobs(ctx: &WorkspaceCommandContext<'_>, args: WorkspaceJobArgs)
             "job": args.job,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     println!("{}", serde_json::to_string_pretty(&response)?);
     Ok(())
 }
@@ -116,7 +119,10 @@ fn run_workspace_keep(ctx: &WorkspaceCommandContext<'_>, args: WorkspaceKeepArgs
     if let Some(seconds) = args.destroy_after_secs {
         request["destroy_after_secs"] = json!(seconds);
     }
-    send_managed(ctx.socket, "workspace.update", request)?;
+    let response = send_managed(ctx.socket, "workspace.update", request)?;
+    if is_json() {
+        return emit_json(response);
+    }
     println!("updated workspace lifecycle policy");
     Ok(())
 }

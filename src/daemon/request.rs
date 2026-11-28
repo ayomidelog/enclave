@@ -5,7 +5,7 @@
 //! The id is what ties the response, the logs, and the lifecycle journal to the
 //! same operation.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -47,6 +47,10 @@ pub(super) fn handle_client(
             return Ok(());
         }
     };
+
+    if is_http_request(&request_raw) {
+        return super::api::handle_http(&mut stream, request_raw, config, shutdown, services);
+    }
 
     let request: Request = match serde_json::from_str(&request_raw) {
         Ok(request) => request,
@@ -199,33 +203,51 @@ fn write_response(stream: &mut UnixStream, response: &Response) -> Result<()> {
     Ok(())
 }
 
-fn peer_uid(stream: &UnixStream) -> Result<u32> {
+pub(super) fn peer_uid(stream: &UnixStream) -> Result<u32> {
     let creds =
         getsockopt(stream, PeerCredentials).context("getsockopt(PeerCredentials) failed")?;
     Ok(creds.uid())
 }
 
 fn read_request_line(stream: &UnixStream) -> Result<Option<String>> {
-    // The clone gives the reader a handle it owns. The request is one line and the
-    // reader is dropped immediately after, so nothing is buffered past it and the
-    // second descriptor exists only for the lifetime of this call.
-    let mut request_raw = String::new();
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut limited_reader = reader.by_ref().take((MAX_REQUEST_BYTES + 1) as u64);
-    let read = limited_reader
-        .read_line(&mut request_raw)
-        .context("failed to read request line")?;
+    let mut reader = stream.try_clone()?;
+    let mut raw = Vec::new();
+    let mut byte = [0_u8; 1];
+    loop {
+        let read = reader
+            .read(&mut byte)
+            .context("failed to read request line")?;
+        if read == 0 {
+            break;
+        }
+        raw.push(byte[0]);
+        if byte[0] == b'\n' {
+            break;
+        }
+        if raw.len() > MAX_REQUEST_BYTES {
+            bail!("request exceeds maximum size ({} bytes)", MAX_REQUEST_BYTES);
+        }
+    }
 
-    if read == 0 || request_raw.trim().is_empty() {
+    if raw.is_empty() || raw.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
-    if request_raw.len() > MAX_REQUEST_BYTES {
-        bail!("request exceeds maximum size ({} bytes)", MAX_REQUEST_BYTES);
-    }
-    if !request_raw.ends_with('\n') {
+    if !raw.ends_with(b"\n") {
         bail!("request must be newline-terminated");
     }
-    Ok(Some(request_raw))
+    String::from_utf8(raw)
+        .map(Some)
+        .context("request line is not valid UTF-8")
+}
+
+fn is_http_request(line: &str) -> bool {
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or_default();
+    let target = parts.next().unwrap_or_default();
+    let version = parts.next().unwrap_or_default();
+    matches!(method, "GET" | "PUT" | "POST" | "DELETE")
+        && target.starts_with('/')
+        && version.starts_with("HTTP/1.")
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+mod api;
 mod auth_flow;
 mod cgroup_cleanup;
 mod cgroup_failure;

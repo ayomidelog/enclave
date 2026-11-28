@@ -51,6 +51,13 @@ pub struct Cli {
     pub start_daemon: bool,
     #[arg(long, global = true, help = "emit phase timing diagnostics to stderr")]
     pub verbose: bool,
+    #[arg(
+        long,
+        global = true,
+        alias = "porcelain",
+        help = "emit one typed JSON envelope on stdout"
+    )]
+    pub json: bool,
     #[command(subcommand)]
     pub command: Commands,
 }

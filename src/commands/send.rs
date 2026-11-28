@@ -40,6 +40,9 @@ pub(crate) fn send_managed(
 /// A command that issues several requests prints only the last, which is the one
 /// that carried the user's intent.
 pub(crate) fn print_operation_id() {
+    if crate::commands::is_json() {
+        return;
+    }
     if let Some(id) = crate::client::last_operation_id() {
         println!("operation {id}");
     }

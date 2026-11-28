@@ -94,6 +94,22 @@ fn capabilities() -> Vec<Capability> {
     ]
 }
 
+pub(crate) fn idmapped_mounts_available() -> bool {
+    kernel_version().is_some_and(|version| version >= IDMAP_MINIMUM_KERNEL)
+}
+
+pub(crate) fn cgroup_v2_available() -> bool {
+    cgroup::is_cgroup_v2_available()
+}
+
+pub(crate) fn disk_backend_available() -> bool {
+    crate::workspace::disk_backend_available().is_ok()
+}
+
+pub(crate) fn iptables_available() -> bool {
+    crate::network::iptables_binary().is_ok()
+}
+
 /// Report every capability the lifecycle depends on, and what each missing one costs.
 ///
 /// The status is a warning when anything is missing, because every one of these is

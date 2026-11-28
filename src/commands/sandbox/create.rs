@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use crate::cli::CreateArgs;
 use crate::sandbox::SandboxMetadata;
 
-use super::super::{daemon, print_operation_id, print_state_transition, send};
+use super::super::{daemon, emit_json, is_json, print_operation_id, print_state_transition, send};
 
 /// How often the client looks for new bootstrap output while it waits.
 const BOOTSTRAP_POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -40,11 +40,14 @@ pub(crate) fn run_create(socket: &Path, args: CreateArgs) -> Result<()> {
         .map(PathBuf::from)
         .map(|state_dir| state_dir.join("sandboxes"));
     let mut monitor = BootstrapConsoleMonitor::new(sandboxes_dir)?;
+    monitor.disabled = is_json();
 
-    println!(
-        "creating sandbox '{}' with suite '{}' (this may take several minutes)...",
-        args.name, args.suite
-    );
+    if !is_json() {
+        println!(
+            "creating sandbox '{}' with suite '{}' (this may take several minutes)...",
+            args.name, args.suite
+        );
+    }
 
     let request = json!({
         "name": args.name,
@@ -80,6 +83,9 @@ pub(crate) fn run_create(socket: &Path, args: CreateArgs) -> Result<()> {
     };
     if request_thread.join().is_err() {
         bail!("sandbox create request thread panicked");
+    }
+    if is_json() {
+        return emit_json(response);
     }
     let metadata: SandboxMetadata = serde_json::from_value(response.clone())?;
 

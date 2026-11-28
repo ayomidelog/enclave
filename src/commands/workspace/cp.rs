@@ -46,6 +46,9 @@ pub(super) fn run_workspace_cp(
     } else {
         send_managed(ctx.socket, "workspace.cp", request)?
     };
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     let result: WorkspaceCpResult = serde_json::from_value(response)?;
     println!(
         "copied {} logical bytes in {:.3}s",

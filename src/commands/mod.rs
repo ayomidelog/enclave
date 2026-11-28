@@ -21,6 +21,7 @@ mod daemon;
 mod enclavefile;
 mod exit;
 mod internal;
+mod output;
 mod policy;
 mod ps;
 mod registry;
@@ -36,6 +37,7 @@ use anyhow::{bail, Result};
 
 use clap::{CommandFactory, FromArgMatches};
 pub use exit::exit_code_of;
+pub use output::{emit as emit_json, emit_failure, is_json, process_exit_code, set_json};
 use serde_json::json;
 
 use crate::cli::{Cli, Commands, InternalCommands};
@@ -64,6 +66,7 @@ pub fn run() -> Result<()> {
 
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches)?;
+    set_json(cli.json);
     crate::perf::set_verbose(cli.verbose);
     let _config_load = crate::perf::Timer::new("cli.config_load");
     let file_config = crate::config::load_config(cli.config.as_deref())?;
@@ -93,12 +96,18 @@ pub fn run() -> Result<()> {
         },
         Commands::Daemon { command } => daemon::run_daemon_command(&cli.socket, command),
         Commands::Ping => {
-            send(&cli.socket, "ping", json!({}))?;
+            let result = send(&cli.socket, "ping", json!({}))?;
+            if is_json() {
+                return emit_json(result);
+            }
             println!("pong");
             Ok(())
         }
         Commands::Health => {
             let result = send(&cli.socket, "daemon.health", json!({}))?;
+            if is_json() {
+                return emit_json(result);
+            }
             println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(())
         }
@@ -113,6 +122,9 @@ pub fn run() -> Result<()> {
             } else {
                 send(&cli.socket, action, json!({}))?
             };
+            if is_json() {
+                return emit_json(result);
+            }
             println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(())
         }

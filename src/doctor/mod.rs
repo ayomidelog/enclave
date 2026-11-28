@@ -23,6 +23,10 @@ use crate::registry::{ensure_registry, repair_registry, with_registry};
 
 mod activity;
 mod capabilities;
+
+pub(crate) use capabilities::{
+    cgroup_v2_available, disk_backend_available, idmapped_mounts_available, iptables_available,
+};
 mod cgroups;
 mod firewall;
 mod journal;

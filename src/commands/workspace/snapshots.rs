@@ -37,6 +37,9 @@ pub(super) fn run_workspace_snapshot_list(
             "workspace": args.workspace,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let snapshots: Vec<WorkspaceSnapshotInfo> = serde_json::from_value(response)?;
     display::print_snapshot_list(snapshots)
 }
@@ -51,7 +54,7 @@ pub(super) fn run_workspace_restore(
         args.sandbox,
         args.snapshot
     );
-    send_managed(
+    let response = send_managed(
         ctx.socket,
         "workspace.restore",
         json!({
@@ -60,6 +63,9 @@ pub(super) fn run_workspace_restore(
             "snapshot": args.snapshot,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     println!("workspace restored");
     Ok(())
 }
@@ -83,6 +89,9 @@ pub(super) fn run_workspace_snapshot_gc(
             "keep": args.keep,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let removed: Vec<WorkspaceSnapshotInfo> = serde_json::from_value(response)?;
     if removed.is_empty() {
         println!("no snapshots to remove");
@@ -115,6 +124,9 @@ pub(super) fn run_workspace_snapshot_export(
             "output": args.output,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let archive: WorkspaceSnapshotArchiveInfo = serde_json::from_value(response)?;
     println!("snapshot exported: {}", archive.name);
     println!("archive: {}", archive.archive_path);
@@ -142,6 +154,9 @@ pub(super) fn run_workspace_snapshot_import(
             "archive": args.archive,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let snapshot: WorkspaceSnapshotInfo = serde_json::from_value(response)?;
     println!("snapshot imported: {}", snapshot.name);
     println!("created_at: {}", snapshot.created_at);

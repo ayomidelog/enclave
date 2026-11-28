@@ -61,6 +61,7 @@ impl std::error::Error for ClientError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::ConnectionFailed { source, .. } | Self::Io { source, .. } => Some(source),
+            Self::Api(error) => Some(error),
             _ => None,
         }
     }

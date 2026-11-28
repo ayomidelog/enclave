@@ -7,7 +7,12 @@ pub(super) fn run_workspace_logs(
     let (sandbox, workspace) =
         resolve_workspace_target_from_optional(ctx, &args.target, args.workspace.as_deref())?;
     let mut logs = fetch_workspace_logs(ctx, &sandbox, &workspace, args.tail)?;
-    if logs.content.is_empty() {
+    if is_json() {
+        if !args.follow {
+            return emit_json(serde_json::to_value(&logs)?);
+        }
+        print_json_chunk(&logs)?;
+    } else if logs.content.is_empty() {
         println!("no logs");
     } else {
         print!("{}", logs.content);
@@ -42,14 +47,26 @@ pub(super) fn run_workspace_logs(
             continue;
         }
         poll_interval = LOG_FOLLOW_POLL_INTERVAL;
-        if logs.reset {
-            print!("\n[enclave] log stream reset; showing current log content\n");
+        if is_json() {
+            print_json_chunk(&logs)?;
+        } else {
+            if logs.reset {
+                print!("\n[enclave] log stream reset; showing current log content\n");
+            }
+            print!("{}", logs.content);
+            std::io::stdout().flush()?;
         }
-        print!("{}", logs.content);
-        std::io::stdout().flush()?;
         offset = logs.next_offset;
         stream_id = logs.stream_id;
     }
+}
+
+fn print_json_chunk(logs: &WorkspaceLogsResult) -> Result<()> {
+    let operation_id =
+        crate::client::last_operation_id().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let envelope = enclave_protocol::Envelope::success(operation_id, serde_json::to_value(logs)?);
+    println!("{}", serde_json::to_string(&envelope)?);
+    Ok(())
 }
 
 fn fetch_workspace_logs(

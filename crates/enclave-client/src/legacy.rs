@@ -123,7 +123,7 @@ fn parse_payload(line: &str) -> Result<LegacyResponse> {
         result: Option<Value>,
         error: Option<String>,
         #[serde(default)]
-        code: Option<enclave_protocol::ErrorCode>,
+        code: Option<String>,
         #[serde(default)]
         operation_id: Option<String>,
     }
@@ -142,13 +142,34 @@ fn parse_payload(line: &str) -> Result<LegacyResponse> {
     let operation_id = response.operation_id;
     let rendered = match &operation_id {
         Some(id) => format!("{message} (operation {id})"),
-        None => message,
+        None => message.clone(),
     };
     match response.code {
         Some(code) => Err(anyhow::Error::new(crate::ClientError::Api(
-            enclave_protocol::ApiError::new(code, rendered),
+            enclave_protocol::ApiError::new(legacy_code(&code, &message), rendered),
         ))),
         None => bail!("{rendered}"),
+    }
+}
+
+fn legacy_code(code: &str, message: &str) -> enclave_protocol::ErrorCode {
+    use enclave_protocol::ErrorCode;
+    let lower = message.to_ascii_lowercase();
+    match code {
+        "invalid_request" => ErrorCode::InvalidArgument,
+        "not_found" if lower.contains("workspace") => ErrorCode::WorkspaceNotFound,
+        "not_found" if lower.contains("sandbox") => ErrorCode::SandboxNotFound,
+        "not_found" => ErrorCode::PathNotFound,
+        "conflict" if lower.contains("already exists") => ErrorCode::WorkspaceAlreadyExists,
+        "conflict" if lower.contains("already running") => ErrorCode::WorkspaceAlreadyRunning,
+        "conflict" if lower.contains("stopped") => ErrorCode::WorkspaceStopped,
+        "conflict" => ErrorCode::RestartRequired,
+        "rate_limited" => ErrorCode::RateLimited,
+        "policy_denied" => ErrorCode::PolicyDenied,
+        "unsupported" => ErrorCode::UnsupportedCapability,
+        "timeout" => ErrorCode::OperationTimeout,
+        "cleanup_incomplete" => ErrorCode::CleanupIncomplete,
+        _ => ErrorCode::Internal,
     }
 }
 

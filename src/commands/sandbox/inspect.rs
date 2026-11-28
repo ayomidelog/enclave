@@ -18,8 +18,8 @@ use crate::cli::WipeArgs;
 use crate::sandbox::{RootfsTier, SandboxListItem, SandboxStatusReport};
 
 use super::super::{
-    confirm_destructive_action, daemon, print_operation_id, print_state_transition,
-    report_retained_resources, require_confirmation, send, send_managed,
+    confirm_destructive_action, daemon, emit_json, is_json, print_operation_id,
+    print_state_transition, report_retained_resources, require_confirmation, send, send_managed,
 };
 
 /// What `sandbox.wipe` removed, failed on, and had to leave behind.
@@ -35,6 +35,9 @@ struct SandboxWipeReport {
 
 pub(crate) fn run_list(socket: &Path) -> Result<()> {
     let response = send_managed(socket, "sandbox.list", json!({}))?;
+    if is_json() {
+        return emit_json(response);
+    }
     let sandboxes: Vec<SandboxListItem> = serde_json::from_value(response)?;
 
     if sandboxes.is_empty() {
@@ -82,6 +85,9 @@ pub(crate) fn run_list(socket: &Path) -> Result<()> {
 
 pub(crate) fn run_status(socket: &Path, sandbox: &str) -> Result<()> {
     let response = send_managed(socket, "sandbox.status", json!({ "sandbox": sandbox }))?;
+    if is_json() {
+        return emit_json(response);
+    }
     let status: SandboxStatusReport = serde_json::from_value(response)?;
     println!("id: {}", status.id);
     println!("name: {}", status.name);

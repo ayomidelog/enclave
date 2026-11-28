@@ -24,6 +24,9 @@ pub(super) fn run_workspace_port_publish(
             "spec": args.spec,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let ports: Vec<PublishedPortStatus> = serde_json::from_value(response)?;
     display::print_workspace_ports(&ports);
     Ok(())
@@ -42,6 +45,9 @@ pub(super) fn run_workspace_port_unpublish(
             "binding": args.binding,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let ports: Vec<PublishedPortStatus> = serde_json::from_value(response)?;
     display::print_workspace_ports(&ports);
     Ok(())
@@ -59,6 +65,9 @@ pub(super) fn run_workspace_port_list(
             "workspace": args.workspace,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let ports: Vec<PublishedPortStatus> = serde_json::from_value(response)?;
     display::print_workspace_ports(&ports);
     Ok(())

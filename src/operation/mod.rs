@@ -25,7 +25,7 @@ pub use journal::Journal;
 pub use record::{OperationRecord, OperationStatus};
 #[cfg(test)]
 pub(crate) use store::JOURNAL_TERMINAL_LIMIT;
-pub use store::{close_unfinished_records, latest, load, prune_terminal_records};
+pub use store::{close_unfinished_records, latest, list, load, prune_terminal_records};
 
 #[cfg(test)]
 #[path = "../../tests/src/operation/mod.rs"]

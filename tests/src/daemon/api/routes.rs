@@ -1,0 +1,42 @@
+use super::*;
+
+#[test]
+fn parses_the_control_surface() {
+    assert_eq!(
+        Route::parse(Method::Get, "/v1/daemon").unwrap(),
+        Route::DaemonInfo
+    );
+    assert_eq!(
+        Route::parse(Method::Put, "/v1/sandboxes/demo").unwrap(),
+        Route::EnsureSandbox("demo".into())
+    );
+    assert_eq!(
+        Route::parse(Method::Get, "/v1/sandboxes/demo/workspaces/app/status").unwrap(),
+        Route::WorkspaceAction("demo".into(), "app".into(), WorkspaceAction::Status)
+    );
+    assert_eq!(
+        Route::parse(Method::Post, "/v1/sandboxes/demo/workspaces/app/snapshots").unwrap(),
+        Route::WorkspaceAction("demo".into(), "app".into(), WorkspaceAction::SnapshotCreate)
+    );
+}
+
+#[test]
+fn distinguishes_reads_from_mutations() {
+    assert!(!Route::parse(Method::Get, "/v1/sandboxes/demo")
+        .unwrap()
+        .is_mutating());
+    assert!(Route::parse(Method::Put, "/v1/sandboxes/demo")
+        .unwrap()
+        .is_mutating());
+    assert!(
+        Route::parse(Method::Delete, "/v1/sandboxes/demo/workspaces/app")
+            .unwrap()
+            .is_mutating()
+    );
+}
+
+#[test]
+fn rejects_unknown_routes() {
+    let error = Route::parse(Method::Get, "/v1/unknown").expect_err("unknown route");
+    assert_eq!(error.code, ErrorCode::PathNotFound);
+}

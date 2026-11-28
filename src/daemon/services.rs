@@ -5,6 +5,7 @@
 //! and makes it explicit which state a request handler is allowed to touch.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::active_operations::ActiveOperations;
 use super::leases::LifecycleLeases;
@@ -21,4 +22,5 @@ pub(crate) struct DaemonServices {
     pub(crate) active_operations: Arc<ActiveOperations>,
     pub(crate) activity: Arc<crate::workspace::ActivityService>,
     pub(crate) policy: Arc<super::policy::IdlePolicy>,
+    pub(crate) started_at: Instant,
 }

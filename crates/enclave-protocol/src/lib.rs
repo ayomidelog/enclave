@@ -11,4 +11,4 @@ pub use capabilities::Capabilities;
 pub use envelope::{ApiError, Envelope};
 pub use error::{ErrorCategory, ErrorCode};
 pub use event::{Event, EventType};
-pub use operation::{Operation, OperationPhase, OperationState, OperationTarget};
+pub use operation::{Operation, OperationActor, OperationPhase, OperationState, OperationTarget};

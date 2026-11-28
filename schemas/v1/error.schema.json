@@ -95,7 +95,6 @@
   },
   "required": [
     "code",
-    "details",
     "message",
     "retryable"
   ],

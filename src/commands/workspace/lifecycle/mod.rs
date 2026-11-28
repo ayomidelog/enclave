@@ -43,6 +43,9 @@ pub(super) fn run_workspace_create(
             return Err(err);
         }
     };
+    if is_json() {
+        return emit_json(response);
+    }
     let metadata: WorkspaceMetadata = serde_json::from_value(response.clone())?;
     println!(
         "created and started workspace {} in sandbox {}",
@@ -87,6 +90,9 @@ pub(super) fn run_workspace_resize(
         "workspace.resize",
         serde_json::Value::Object(params),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let result: crate::workspace::WorkspaceResizeResult = serde_json::from_value(response)?;
     let render = |bytes: u64| format!("{} MiB", bytes / (1024 * 1024));
     match (result.previous_disk_bytes, result.new_disk_bytes) {

@@ -8,7 +8,7 @@ use crate::cli::{WorkspaceEnterArgs, WorkspaceExecArgs};
 use crate::workspace::sanitize_workspace_cwd;
 use crate::workspace::WorkspaceRuntimeInfo;
 
-use super::super::send_managed;
+use super::super::{emit_json, is_json, send_managed};
 use super::WorkspaceCommandContext;
 
 pub(super) fn run_workspace_enter(
@@ -57,6 +57,9 @@ pub(super) fn run_workspace_exec_direct(
                 "ttl_secs": args.ttl_secs,
             }),
         )?;
+        if is_json() {
+            return emit_json(response);
+        }
         println!(
             "job {}",
             response
@@ -72,7 +75,7 @@ pub(super) fn run_workspace_exec_direct(
     // daemon, which is the only side that holds the values, so this asks for the
     // command to be run there. `--no-scrub` keeps the direct streaming path,
     // which is what a caller who wants a terminal or a pipe needs.
-    if args.no_scrub {
+    if args.no_scrub && !is_json() {
         tracing::warn!(
             "--no-scrub: the output of this command is printed exactly as it was written, including any injected token value"
         );
@@ -91,10 +94,17 @@ pub(super) fn run_workspace_exec_direct(
             "workspace": args.workspace_id,
             "cwd": args.cwd,
             "command": args.command,
-            "scrub": true,
+            "scrub": !args.no_scrub,
         }),
     )?;
-    let result: crate::workspace::WorkspaceExecResult = serde_json::from_value(response)?;
+    let result: crate::workspace::WorkspaceExecResult = serde_json::from_value(response.clone())?;
+    if is_json() {
+        emit_json(response)?;
+        if result.exit_code != 0 {
+            std::process::exit(result.exit_code);
+        }
+        return Ok(());
+    }
     let mut stdout = std::io::stdout();
     stdout.write_all(result.stdout.as_bytes())?;
     stdout.flush()?;

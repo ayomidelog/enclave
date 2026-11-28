@@ -17,6 +17,9 @@ pub(crate) fn run_ps(socket: &Path, args: PsArgs) -> Result<()> {
     if args.local {
         entries = filter_local_project_entries(entries)?;
     }
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(serde_json::to_value(entries)?);
+    }
     if args.processes {
         display::print_process_table_with_processes(&entries);
     } else {

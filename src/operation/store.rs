@@ -128,6 +128,33 @@ pub fn prune_terminal_records(state_dir: &Path) -> Result<usize> {
     Ok(removed)
 }
 
+pub fn list(state_dir: &Path, limit: usize) -> Result<Vec<OperationRecord>> {
+    let root = state_dir.join("operations");
+    let entries = match fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to read operation journal {}", root.display()))
+        }
+    };
+    let mut records = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read(&path) else { continue };
+        let Ok(record) = serde_json::from_slice::<OperationRecord>(&raw) else {
+            continue;
+        };
+        records.push(record);
+    }
+    records.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    records.truncate(limit);
+    Ok(records)
+}
+
 pub fn load(state_dir: &Path, id: &str) -> Result<OperationRecord> {
     let path = state_dir.join("operations").join(format!("{id}.json"));
     let data = fs::read(&path)

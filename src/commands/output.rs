@@ -1,0 +1,65 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::Error;
+use enclave_protocol::{ApiError, Envelope, ErrorCode};
+use serde_json::Value;
+
+static JSON_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_json(enabled: bool) {
+    JSON_MODE.store(enabled, Ordering::Relaxed);
+}
+
+pub fn is_json() -> bool {
+    JSON_MODE.load(Ordering::Relaxed)
+}
+
+pub fn emit(data: Value) -> anyhow::Result<()> {
+    let operation_id =
+        crate::client::last_operation_id().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let envelope = Envelope::success(operation_id, data);
+    println!("{}", serde_json::to_string(&envelope)?);
+    Ok(())
+}
+
+pub fn emit_failure(error: &Error) {
+    let (code, message, retryable) = match find_api_error(error) {
+        Some(api) => (api.code, api.message.clone(), api.retryable),
+        None => {
+            let code = match crate::error::code_of(error) {
+                crate::error::ErrorCode::InvalidRequest => ErrorCode::InvalidArgument,
+                crate::error::ErrorCode::NotFound => ErrorCode::PathNotFound,
+                crate::error::ErrorCode::Conflict => ErrorCode::RestartRequired,
+                crate::error::ErrorCode::RateLimited => ErrorCode::RateLimited,
+                crate::error::ErrorCode::PolicyDenied => ErrorCode::PolicyDenied,
+                crate::error::ErrorCode::Unsupported => ErrorCode::UnsupportedCapability,
+                crate::error::ErrorCode::Timeout => ErrorCode::OperationTimeout,
+                crate::error::ErrorCode::CleanupIncomplete => ErrorCode::CleanupIncomplete,
+                crate::error::ErrorCode::Internal => ErrorCode::Internal,
+            };
+            (code, format!("{error:#}"), code.retryable())
+        }
+    };
+    let mut api = ApiError::new(code, message);
+    api.retryable = retryable;
+    let operation_id =
+        crate::client::last_operation_id().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let envelope: Envelope<Value> = Envelope::failure(operation_id, api);
+    match serde_json::to_string(&envelope) {
+        Ok(encoded) => println!("{encoded}"),
+        Err(encode_error) => eprintln!("failed to encode error envelope: {encode_error}"),
+    }
+}
+
+pub fn process_exit_code(error: &Error) -> i32 {
+    if let Some(api) = find_api_error(error) {
+        return api.code.cli_exit_code();
+    }
+    crate::commands::exit_code_of(error)
+}
+
+fn find_api_error(error: &Error) -> Option<&ApiError> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ApiError>())
+}

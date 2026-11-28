@@ -63,20 +63,20 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
         }
         DaemonCommands::Start(args) => start::start_daemon(socket, args),
         DaemonCommands::Stop => {
-            match send(socket, "shutdown", json!({})) {
-                Ok(_) => {
-                    println!("daemon stop signal sent");
+            let outcome = match send(socket, "shutdown", json!({})) {
+                Ok(_) => json!({ "state": "stopping" }),
+                Err(err) if crate::client::is_daemon_unreachable(&err) => {
+                    json!({ "state": "not_running" })
                 }
-                Err(err) => {
-                    // "Nothing is listening" is the outcome the operator wanted,
-                    // so it is a success here rather than an error. Any other
-                    // failure is real and has to reach the caller.
-                    if crate::client::is_daemon_unreachable(&err) {
-                        println!("daemon is not running");
-                    } else {
-                        return Err(err);
-                    }
-                }
+                Err(err) => return Err(err),
+            };
+            if crate::commands::is_json() {
+                return crate::commands::emit_json(outcome);
+            }
+            if outcome["state"] == "stopping" {
+                println!("daemon stop signal sent");
+            } else {
+                println!("daemon is not running");
             }
             Ok(())
         }
@@ -85,6 +85,14 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
                 .with_context(|| format!("daemon is not running on {}", socket.display()))?;
             let sandboxes_value = send(socket, "sandbox.list", json!({}))?;
             let workspaces_value = send(socket, "workspace.list", json!({}))?;
+            if crate::commands::is_json() {
+                return crate::commands::emit_json(json!({
+                    "socket": socket,
+                    "health": health,
+                    "sandboxes": sandboxes_value,
+                    "workspaces": workspaces_value,
+                }));
+            }
             let sandboxes: Vec<SandboxListItem> = serde_json::from_value(sandboxes_value)?;
             let workspaces: Vec<WorkspaceMetadata> = serde_json::from_value(workspaces_value)?;
             println!(

@@ -16,6 +16,9 @@ pub(in crate::commands::workspace) fn run_workspace_list(
             "sandbox_id": args.sandbox_id,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     if args.sandbox_id.is_some() {
         let workspaces: Vec<WorkspaceListItem> = serde_json::from_value(response)?;
         return display::print_workspace_list_by_sandbox(workspaces);
@@ -41,6 +44,9 @@ pub(in crate::commands::workspace) fn run_workspace_remove(
             "workspace_id": args.workspace_id,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     println!("removed workspace");
     print_state_transition(&response);
     print_operation_id();
@@ -77,6 +83,9 @@ pub(in crate::commands::workspace) fn run_workspace_wipe(
     )?;
 
     let response = send_managed(ctx.socket, "workspace.wipe", json!({ "force": args.force }))?;
+    if is_json() {
+        return emit_json(response);
+    }
     let report: crate::workspace::BatchDestroyReport = serde_json::from_value(response)?;
     println!("deleted {} workspaces", report.removed.len());
     report_retained_resources(report.retained.iter().flat_map(|(workspace, resources)| {
