@@ -5,3 +5,6 @@ packages/sdk/node_modules/
 packages/sdk/dist/
 packages/*/node_modules/
 packages/*/dist/
+
+__pycache__/
+*.py[cod]
