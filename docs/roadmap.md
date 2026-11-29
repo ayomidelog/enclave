@@ -26,7 +26,8 @@ Still open from the target design:
 
 - Connection-bound leases (the tree has TTL leases; expiry does not run
   `on_release`), real operation cancellation, drain endpoints, Prometheus
-  metrics, and per-operation log retrieval. Socket-group access is available.
+  metrics, and per-operation log retrieval. Socket-group access and non-root
+  daemon-client commands are available.
 - Streaming exec/PTY/file streams and the framed upgrade; current exec is
   buffered.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
