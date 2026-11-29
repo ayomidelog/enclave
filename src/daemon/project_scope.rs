@@ -106,6 +106,9 @@ fn ensure_quota(
             | "workspace.update"
             | "workspace.resize"
             | "template.instantiate"
+            | "template.build"
+            | "workspace.snapshot"
+            | "workspace.snapshot.import"
     ) {
         return Ok(());
     }
@@ -119,6 +122,8 @@ fn ensure_quota(
         && quotas.max_disk_bytes.is_none()
         && quotas.max_cpu_percent.is_none()
         && quotas.max_processes.is_none()
+        && quotas.max_snapshots.is_none()
+        && quotas.max_templates.is_none()
     {
         return Ok(());
     }
@@ -162,6 +167,32 @@ fn ensure_quota(
                 return Err(running_capacity(project, &definition));
             }
         }
+        "template.build" => {
+            if quotas
+                .max_templates
+                .is_some_and(|limit| usage.total_templates >= limit)
+            {
+                return Err(quota_capacity(
+                    project,
+                    "template",
+                    quotas.max_templates.unwrap_or(0),
+                    usage.total_templates + 1,
+                ));
+            }
+        }
+        "workspace.snapshot" | "workspace.snapshot.import" => {
+            if quotas
+                .max_snapshots
+                .is_some_and(|limit| usage.total_snapshots >= limit)
+            {
+                return Err(quota_capacity(
+                    project,
+                    "snapshot",
+                    quotas.max_snapshots.unwrap_or(0),
+                    usage.total_snapshots + 1,
+                ));
+            }
+        }
         _ => {}
     }
     resources::ensure_resource_quota(state_dir, project, quotas, &usage, action, params)
@@ -181,6 +212,15 @@ fn workspace_capacity(project: &str, definition: &project::SharedProject) -> any
         format!(
             "project '{project}' workspace capacity is {} and is already full",
             definition.quotas.max_workspaces.unwrap_or(0)
+        ),
+    )
+}
+
+fn quota_capacity(project: &str, resource: &str, limit: usize, requested: usize) -> anyhow::Error {
+    coded(
+        ErrorCode::Conflict,
+        format!(
+            "project '{project}' {resource} capacity is {limit} and the request would use {requested}"
         ),
     )
 }

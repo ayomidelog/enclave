@@ -51,6 +51,10 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
         "60",
         "--max-processes",
         "40",
+        "--max-snapshots",
+        "1",
+        "--max-templates",
+        "1",
     ]);
     admin
         .put(
@@ -116,6 +120,78 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
     assert_eq!(usage["allocated_disk_bytes"], 32 * 1024 * 1024, "{usage}");
     assert_eq!(usage["running_cpu_percent"], 50.0, "{usage}");
     assert_eq!(usage["running_process_limit"], 32, "{usage}");
+    assert_eq!(usage["total_snapshots"], 0, "{usage}");
+    assert_eq!(usage["total_templates"], 0, "{usage}");
+
+    alpha
+        .post(
+            "/v1/sandboxes/alpha-box/workspaces/one/snapshots",
+            Some(&json!({ "name": "snap-one" })),
+        )
+        .expect("create first snapshot");
+    let snapshots = alpha
+        .post(
+            "/v1/sandboxes/alpha-box/workspaces/one/snapshots",
+            Some(&json!({ "name": "snap-two" })),
+        )
+        .expect_err("snapshot quota must reject a second snapshot");
+    assert_eq!(
+        snapshots.code(),
+        Some(ErrorCode::WorkspaceAtCapacity),
+        "{snapshots}"
+    );
+
+    alpha
+        .post(
+            "/v1/templates",
+            Some(&json!({
+                "sandbox": "alpha-box",
+                "workspace": "one",
+                "name": "alpha-template",
+                "version": "1"
+            })),
+        )
+        .expect("build first template");
+    let templates = alpha
+        .post(
+            "/v1/templates",
+            Some(&json!({
+                "sandbox": "alpha-box",
+                "workspace": "one",
+                "name": "second-template",
+                "version": "1"
+            })),
+        )
+        .expect_err("template quota must reject a second template");
+    assert_eq!(
+        templates.code(),
+        Some(ErrorCode::WorkspaceAtCapacity),
+        "{templates}"
+    );
+    let alpha_templates = alpha.get("/v1/templates").expect("alpha templates");
+    assert_eq!(
+        alpha_templates.as_array().map(Vec::len),
+        Some(1),
+        "{alpha_templates}"
+    );
+    assert_eq!(alpha_templates[0]["project"], "alpha", "{alpha_templates}");
+    let default_templates = admin.get("/v1/templates").expect("default templates");
+    assert_eq!(
+        default_templates.as_array().map(Vec::len),
+        Some(0),
+        "{default_templates}"
+    );
+
+    let usage = daemon.cli(&["project", "shared", "usage", "alpha"]);
+    assert!(
+        usage.status.success(),
+        "project usage after snapshots failed: {}{}",
+        String::from_utf8_lossy(&usage.stdout),
+        String::from_utf8_lossy(&usage.stderr)
+    );
+    let usage: Value = serde_json::from_slice(&usage.stdout).expect("usage JSON");
+    assert_eq!(usage["total_snapshots"], 1, "{usage}");
+    assert_eq!(usage["total_templates"], 1, "{usage}");
 
     let alpha_boxes = alpha.get("/v1/sandboxes").expect("alpha sandboxes");
     assert!(

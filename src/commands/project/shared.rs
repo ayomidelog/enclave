@@ -93,6 +93,12 @@ fn create(socket: &Path, args: SharedProjectCreateArgs) -> Result<()> {
     if let Some(limit) = args.max_processes {
         body["max_processes"] = json!(limit);
     }
+    if let Some(limit) = args.max_snapshots {
+        body["max_snapshots"] = json!(limit);
+    }
+    if let Some(limit) = args.max_templates {
+        body["max_templates"] = json!(limit);
+    }
     let project = client
         .post("/v1/projects", Some(&body))
         .context("create project")?;

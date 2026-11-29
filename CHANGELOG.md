@@ -56,6 +56,8 @@
 - Per-project memory, disk, CPU, and process quotas, usage totals for each, and
   equal-share fair queuing across control, transfer, and exec worker pools so a
   busy project cannot occupy the whole pool.
+- Per-project `max_snapshots` and `max_templates` quotas, project-scoped template
+  storage and lookup, and snapshot/template totals in project usage.
 - `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,
   file read/write/list, and typed error data.
 - A first out-of-process plugin extension point: `plugin.toml` discovery,

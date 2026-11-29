@@ -166,10 +166,14 @@ fn quota_from_body(body: &Value) -> Result<project::ProjectQuotas, ApiError> {
         max_disk_bytes: megabytes(number::<u64>(body, "max_disk_mb")?)?,
         max_cpu_percent: number_f64(body, "max_cpu_percent")?,
         max_processes: number::<u64>(body, "max_processes")?,
+        max_snapshots: number::<usize>(body, "max_snapshots")?,
+        max_templates: number::<usize>(body, "max_templates")?,
     };
     for (name, value) in [
         ("max_workspaces", quotas.max_workspaces),
         ("max_running_workspaces", quotas.max_running_workspaces),
+        ("max_snapshots", quotas.max_snapshots),
+        ("max_templates", quotas.max_templates),
     ] {
         if value == Some(0) {
             return Err(ApiError::new(

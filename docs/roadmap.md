@@ -31,9 +31,10 @@ Implemented in the current tree:
   `on_release` on expiry, exact-FQDN egress with sweep-based refresh, ingress
   source allow rules, declared plugin permissions with process/resource limits,
   shared-daemon project roles with workspace/running-workspace/request and
-  memory/disk/CPU/process quotas, equal-share fair queuing across project
-  worker queues, and project-filtered sandboxes, workspaces, operations,
-  events, leases, and audit reads, and an opt-in Prometheus endpoint with documented operation,
+  memory/disk/CPU/process quotas, snapshot and project-template quotas,
+  equal-share fair queuing across project worker queues, and project-filtered
+  sandboxes, workspaces, templates, operations, events, leases, and audit
+  reads, and an opt-in Prometheus endpoint with documented operation,
   queue, workspace, audit, event, and plugin metrics.
 
 Still open from the target design:
@@ -56,8 +57,8 @@ Still open from the target design:
   matrices.
 - Plugin supervision and the auth/storage/sink/lifecycle hook families,
   configurable weighted fair shares and per-project queue-depth metrics,
-  snapshot/template quotas, per-project state directories and audit chains,
-  mTLS remote transport, and the rootless profile.
+  per-project state directories and audit chains, mTLS remote transport, and the
+  rootless profile.
 
 ## Near term
 

@@ -47,6 +47,10 @@ pub struct SharedProjectCreateArgs {
     pub max_cpu_percent: Option<f64>,
     #[arg(long, value_name = "COUNT")]
     pub max_processes: Option<u64>,
+    #[arg(long, value_name = "COUNT")]
+    pub max_snapshots: Option<usize>,
+    #[arg(long, value_name = "COUNT")]
+    pub max_templates: Option<usize>,
 }
 
 #[derive(Args, Debug)]

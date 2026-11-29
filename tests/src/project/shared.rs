@@ -142,6 +142,8 @@ fn the_catalog_reloads_membership_and_quotas_from_disk() {
                     max_disk_bytes: Some(128 * 1024 * 1024),
                     max_cpu_percent: Some(150.0),
                     max_processes: Some(64),
+                    max_snapshots: Some(8),
+                    max_templates: Some(4),
                 },
                 Some(0),
             )

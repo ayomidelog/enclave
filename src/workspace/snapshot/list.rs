@@ -67,6 +67,32 @@ pub fn list_workspace_snapshots(
     })
 }
 
+pub fn count_project_snapshots(state_dir: &Path, project: &str) -> Result<usize> {
+    with_registry(state_dir, |registry| {
+        let mut total = 0;
+        for sandbox in registry.sandboxes.values() {
+            if crate::project::sandbox_project(&sandbox.metadata) != project {
+                continue;
+            }
+            for workspace in sandbox.workspaces.values() {
+                let root = snapshots_root(workspace);
+                let Ok(entries) = fs::read_dir(root) else {
+                    continue;
+                };
+                total += entries
+                    .flatten()
+                    .filter(|entry| {
+                        entry
+                            .file_type()
+                            .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+                    })
+                    .count();
+            }
+        }
+        Ok(total)
+    })
+}
+
 pub fn gc_workspace_snapshots(
     state_dir: &Path,
     sandbox_selector: &str,

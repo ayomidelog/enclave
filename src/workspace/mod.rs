@@ -120,8 +120,9 @@ pub use snapshot::{
     diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,
 };
 pub use template::{
-    build as build_template, get as get_template, instantiate as instantiate_template,
-    list as list_templates, remove as remove_template, TemplateManifest, TemplateWorkspace,
+    build as build_template, count as count_templates, get as get_template,
+    instantiate as instantiate_template, list as list_templates, remove as remove_template,
+    TemplateManifest, TemplateWorkspace,
 };
 
 /// Resolve a sandbox and workspace selector to the workspace's host directory.
@@ -197,9 +198,9 @@ pub(crate) use runtime_limits::{
 };
 pub(crate) use snapshot::temporary_workspace;
 pub use snapshot::{
-    create_workspace_snapshot, export_workspace_snapshot_archive, gc_workspace_snapshots,
-    import_workspace_snapshot_archive, list_workspace_snapshots, restore_workspace_snapshot,
-    DEFAULT_SNAPSHOT_KEEP,
+    count_project_snapshots, create_workspace_snapshot, export_workspace_snapshot_archive,
+    gc_workspace_snapshots, import_workspace_snapshot_archive, list_workspace_snapshots,
+    restore_workspace_snapshot, DEFAULT_SNAPSHOT_KEEP,
 };
 pub use stats::{list_running_workspace_stats, workspace_stats};
 pub use types::{

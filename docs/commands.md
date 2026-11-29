@@ -85,9 +85,12 @@ enclave template remove NAME [--version V]
 
 A template stores a workspace's snapshot plus its limits, auth providers, owner,
 env tokens, tmp policy, and lifecycle policy. Instantiation creates a workspace
-in any sandbox and seeds it from the stored snapshot. Host-mounted project
-directories and published ports are not inherited. Templates live under
-`<state-dir>/templates/<name>/<version>/`.
+in any sandbox in the same project and seeds it from the stored snapshot.
+Host-mounted project directories and published ports are not inherited. The
+default project stores templates under `<state-dir>/templates/<name>/<version>/`;
+shared projects store them under
+`<state-dir>/project-templates/<project>/<name>/<version>/`, and commands resolve
+the template in the selected project.
 
 ## Workspace Network Policy
 
@@ -146,7 +149,7 @@ the daemon keeps one registry and filters every project-scoped read.
 ```bash
 enclave project shared create alpha --max-workspaces 4 --max-running-workspaces 2 \
   --max-requests-per-minute 120 --max-memory-mb 4096 --max-disk-mb 20480 \
-  --max-cpu-percent 400 --max-processes 512
+  --max-cpu-percent 400 --max-processes 512 --max-snapshots 16 --max-templates 8
 enclave project shared list
 enclave project shared show alpha
 enclave project shared usage alpha
@@ -169,22 +172,24 @@ UID with `enclave project shared set-role default UID ROLE`.
 
 | Role | Allows |
 |---|---|
-| `viewer` | Project, sandbox, workspace, operation, lease, audit, event, log, and stats reads. |
-| `operator` | Viewer reads plus lifecycle, exec, file, network, snapshot, and lease mutations in the project. |
+| `viewer` | Project, sandbox, workspace, template, operation, lease, audit, event, log, and stats reads. |
+| `operator` | Viewer reads plus lifecycle, exec, file, network, snapshot, template, and lease mutations in the project. |
 | `admin` | Operator actions plus project role and quota management. |
 
 Host-wide actions (policy, auth, registry repair, daemon repair, shutdown,
-sandboxes with `wipe`, templates, plugins, the metrics endpoint, and audit
-verification) stay in the default project.
+sandboxes with `wipe`, plugins, the metrics endpoint, and audit verification)
+stay in the default project.
 
 Workspace counts, running-workspace counts, request rates, and declared resource
 limits are enforced per project. `max_memory_mb`, `max_disk_mb`,
 `max_cpu_percent`, and `max_processes` cap the sum of running workspace memory,
-allocated workspace disk, running CPU shares, and running process limits. When
-one of those caps is set, a workspace must declare the matching `memory_mb`,
-`disk_mb`, `cpu_percent`, or `max_procs`; an omitted limit is refused rather than
-counted as unlimited. Disk is charged while a workspace is stopped because its
-image still exists; the other resources are charged while it runs.
+allocated workspace disk, running CPU shares, and running process limits.
+`max_snapshots` and `max_templates` cap the number of stored snapshots across
+the project's workspaces and the number of project templates. For the resource
+caps, a workspace must declare the matching `memory_mb`, `disk_mb`,
+`cpu_percent`, or `max_procs`; an omitted limit is refused rather than counted
+as unlimited. Disk is charged while a workspace is stopped because its image
+still exists; the other resources are charged while it runs.
 `project shared usage` reports the current totals.
 
 Each worker pool reserves half of its workers for other projects: one project

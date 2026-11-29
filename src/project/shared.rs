@@ -73,7 +73,7 @@ pub fn is_host_global_action(action: &str) -> bool {
             | "audit.verify"
             | "sandbox.wipe"
             | "workspace.wipe"
-    ) || action.starts_with("template.")
+    )
 }
 
 const VIEWER_ACTIONS: &[&str] = &[
@@ -97,6 +97,8 @@ const VIEWER_ACTIONS: &[&str] = &[
     "workspace.port.list",
     "workspace.snapshot.list",
     "workspace.network.get",
+    "template.list",
+    "template.get",
     "process.list",
     "lease.list",
     "lease.get",
@@ -121,6 +123,10 @@ pub struct ProjectQuotas {
     pub max_cpu_percent: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_processes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_snapshots: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_templates: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -343,6 +349,8 @@ pub struct ProjectUsage {
     pub running_memory_bytes: u64,
     pub running_cpu_percent: f64,
     pub running_process_limit: u64,
+    pub total_snapshots: usize,
+    pub total_templates: usize,
     pub quotas: ProjectQuotas,
 }
 
@@ -382,6 +390,8 @@ pub fn usage(state_dir: &Path, catalog: &ProjectCatalog, project: &str) -> Resul
         }
         Ok((sandboxes, total, running, disk, memory, cpu, processes))
     })?;
+    let total_snapshots = crate::workspace::count_project_snapshots(state_dir, project)?;
+    let total_templates = crate::workspace::count_templates(state_dir, project)?;
     Ok(ProjectUsage {
         project: project.to_string(),
         total_sandboxes,
@@ -392,6 +402,8 @@ pub fn usage(state_dir: &Path, catalog: &ProjectCatalog, project: &str) -> Resul
         running_memory_bytes,
         running_cpu_percent,
         running_process_limit: running_processes,
+        total_snapshots,
+        total_templates,
         quotas: catalog
             .get(project)
             .map(|project| project.quotas)

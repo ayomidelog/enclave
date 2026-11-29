@@ -13,6 +13,8 @@ use super::{
 pub struct TemplateManifest {
     pub name: String,
     pub version: String,
+    #[serde(default = "default_project")]
+    pub project: String,
     pub created_at: String,
     pub source_sandbox: String,
     pub source_workspace: String,
@@ -37,6 +39,18 @@ pub fn template_root(state_dir: &Path) -> PathBuf {
     state_dir.join("templates")
 }
 
+pub fn project_root(state_dir: &Path, project: &str) -> PathBuf {
+    if project == crate::project::DEFAULT_PROJECT {
+        template_root(state_dir)
+    } else {
+        state_dir.join("project-templates").join(project)
+    }
+}
+
+fn current_root(state_dir: &Path) -> PathBuf {
+    project_root(state_dir, &crate::project::current())
+}
+
 pub fn build(
     state_dir: &Path,
     sandbox_selector: &str,
@@ -49,7 +63,8 @@ pub fn build(
     let workspace = workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
     let network_policy =
         crate::network::policy::WorkspaceNetworkPolicy::read(Path::new(&workspace.workspace_path))?;
-    let destination = template_root(state_dir).join(name).join(version);
+    let project = crate::project::current();
+    let destination = project_root(state_dir, &project).join(name).join(version);
     if destination.exists() {
         bail!("template {name}@{version} already exists");
     }
@@ -75,6 +90,7 @@ pub fn build(
         let manifest = TemplateManifest {
             name: name.to_string(),
             version: version.to_string(),
+            project: project.clone(),
             created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
             source_sandbox: workspace.sandbox_id.clone(),
             source_workspace: workspace.id.clone(),
@@ -102,9 +118,16 @@ pub fn build(
 }
 
 pub fn list(state_dir: &Path) -> Result<Vec<TemplateManifest>> {
-    let root = template_root(state_dir);
+    list_in(&current_root(state_dir))
+}
+
+pub fn count(state_dir: &Path, project: &str) -> Result<usize> {
+    Ok(list_in(&project_root(state_dir, project))?.len())
+}
+
+fn list_in(root: &Path) -> Result<Vec<TemplateManifest>> {
     let mut manifests = Vec::new();
-    let Ok(names) = std::fs::read_dir(&root) else {
+    let Ok(names) = std::fs::read_dir(root) else {
         return Ok(manifests);
     };
     for name in names.flatten() {
@@ -134,7 +157,7 @@ pub fn list(state_dir: &Path) -> Result<Vec<TemplateManifest>> {
 pub fn get(state_dir: &Path, name: &str, version: &str) -> Result<TemplateManifest> {
     validate_component(name, "template name")?;
     validate_component(version, "template version")?;
-    let path = template_root(state_dir)
+    let path = current_root(state_dir)
         .join(name)
         .join(version)
         .join("manifest.json");
@@ -151,7 +174,7 @@ pub fn instantiate(
     new_name: &str,
 ) -> Result<WorkspaceMetadata> {
     let manifest = get(state_dir, template_name, version)?;
-    let template_dir = template_root(state_dir).join(template_name).join(version);
+    let template_dir = current_root(state_dir).join(template_name).join(version);
     let target = create_workspace_with_options(
         state_dir,
         sandbox_selector,
@@ -191,18 +214,26 @@ pub fn instantiate(
 pub fn remove(state_dir: &Path, name: &str, version: &str) -> Result<()> {
     validate_component(name, "template name")?;
     validate_component(version, "template version")?;
-    let path = template_root(state_dir).join(name).join(version);
+    let root = current_root(state_dir);
+    let path = root.join(name).join(version);
     if !path.is_dir() {
         bail!("template {name}@{version} was not found");
     }
     std::fs::remove_dir_all(&path)
         .with_context(|| format!("failed to remove {}", path.display()))?;
-    if template_root(state_dir)
+    if root
         .join(name)
         .read_dir()
         .is_ok_and(|mut entries| entries.next().is_none())
     {
-        let _ = std::fs::remove_dir(template_root(state_dir).join(name));
+        let _ = std::fs::remove_dir(root.join(name));
+    }
+    if root != template_root(state_dir)
+        && root
+            .read_dir()
+            .is_ok_and(|mut entries| entries.next().is_none())
+    {
+        let _ = std::fs::remove_dir(&root);
     }
     Ok(())
 }
@@ -219,4 +250,8 @@ fn validate_component(value: &str, label: &str) -> Result<()> {
         bail!("{label} must be a plain name of 1-63 characters");
     }
     Ok(())
+}
+
+fn default_project() -> String {
+    crate::project::DEFAULT_PROJECT.to_string()
 }
