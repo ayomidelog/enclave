@@ -23,6 +23,7 @@ pub(super) fn run_workspace_create(
             "max_procs": args.max_procs,
             "max_open_files": args.max_open_files,
             "disk_mb": args.disk_mb,
+            "network_preset": args.network,
         }),
     ) {
         Ok(response) => response,

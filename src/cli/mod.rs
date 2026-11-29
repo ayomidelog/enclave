@@ -51,11 +51,12 @@ pub use template::{
 pub use workspace::{
     WorkspaceCancelArgs, WorkspaceCloneArgs, WorkspaceCpArgs, WorkspaceCreateArgs,
     WorkspaceDestroyArgs, WorkspaceEnterArgs, WorkspaceExecArgs, WorkspaceJobArgs,
-    WorkspaceKeepArgs, WorkspaceListArgs, WorkspaceLogsArgs, WorkspacePortPublishArgs,
-    WorkspacePortUnpublishArgs, WorkspaceRemoveArgs, WorkspaceResizeArgs, WorkspaceRestoreArgs,
-    WorkspaceSnapshotArgs, WorkspaceSnapshotDiffArgs, WorkspaceSnapshotExportArgs,
-    WorkspaceSnapshotGcArgs, WorkspaceSnapshotImportArgs, WorkspaceSnapshotVerifyArgs,
-    WorkspaceTargetArgs, WorkspaceTargetOrLocalArgs, WorkspaceWipeArgs,
+    WorkspaceKeepArgs, WorkspaceListArgs, WorkspaceLogsArgs, WorkspaceNetworkCommands,
+    WorkspaceNetworkSetArgs, WorkspacePortPublishArgs, WorkspacePortUnpublishArgs,
+    WorkspaceRemoveArgs, WorkspaceResizeArgs, WorkspaceRestoreArgs, WorkspaceSnapshotArgs,
+    WorkspaceSnapshotDiffArgs, WorkspaceSnapshotExportArgs, WorkspaceSnapshotGcArgs,
+    WorkspaceSnapshotImportArgs, WorkspaceSnapshotVerifyArgs, WorkspaceTargetArgs,
+    WorkspaceTargetOrLocalArgs, WorkspaceWipeArgs,
 };
 
 #[derive(Parser, Debug)]
@@ -243,6 +244,10 @@ pub enum WorkspaceCommands {
     Port {
         #[command(subcommand)]
         command: WorkspacePortCommands,
+    },
+    Network {
+        #[command(subcommand)]
+        command: crate::cli::workspace::WorkspaceNetworkCommands,
     },
 }
 

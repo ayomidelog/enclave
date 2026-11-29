@@ -81,6 +81,19 @@ export interface SandboxSpec {
   idempotencyKey?: string;
 }
 
+export interface EgressRule {
+  action?: "allow" | "deny";
+  to: string[];
+  ports?: number[];
+  protocol?: "tcp" | "udp";
+}
+
+export interface NetworkPolicy {
+  preset?: string;
+  default?: "allow" | "deny";
+  egress?: EgressRule[];
+}
+
 export interface WorkspaceSpec {
   limits?: Limits;
   lifecycle?: Lifecycle;
@@ -89,6 +102,7 @@ export interface WorkspaceSpec {
   owner?: string;
   envTokens?: string[];
   ports?: string[];
+  network?: NetworkPolicy;
   start?: boolean;
   allowRestart?: boolean;
   wait?: { condition?: string; timeoutMs?: number };

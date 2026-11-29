@@ -203,3 +203,48 @@ fn parse_enclavefile_rejects_an_unusable_mirror() {
         );
     }
 }
+
+#[test]
+fn parse_workspace_network_policy() {
+    let content = r#"
+[sandbox]
+name = "devbox"
+suite = "bookworm"
+
+[workspace.api]
+name = "api"
+
+[workspace.api.network]
+default = "deny"
+
+[[workspace.api.network.egress]]
+to = ["1.1.1.1/32"]
+ports = [80]
+protocol = "tcp"
+"#;
+    let ef = parse_enclavefile(content).unwrap();
+    let policy = ef.workspace["api"]
+        .network
+        .as_ref()
+        .expect("network policy");
+    assert_eq!(policy.default, enclave::workspace::PolicyDefault::Deny);
+    assert_eq!(policy.egress.len(), 1);
+    assert_eq!(policy.egress[0].ports, vec![80]);
+}
+
+#[test]
+fn reject_invalid_network_policy() {
+    let content = r#"
+[sandbox]
+name = "devbox"
+suite = "bookworm"
+
+[workspace.api]
+name = "api"
+
+[[workspace.api.network.egress]]
+to = ["not-a-cidr"]
+"#;
+    let error = parse_enclavefile(content).expect_err("invalid target");
+    assert!(format!("{error:#}").contains("network"));
+}

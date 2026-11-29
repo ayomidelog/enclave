@@ -26,6 +26,17 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
         .transpose()?
         .unwrap_or_default();
     let published_ports = parse_published_ports(params, "ports")?.unwrap_or_default();
+    let network_policy = if let Some(preset) = params.get("network_preset").and_then(Value::as_str)
+    {
+        crate::network::policy::WorkspaceNetworkPolicy::from_preset(preset)?
+    } else {
+        match params.get("network") {
+            None | Some(Value::Null) => crate::network::policy::WorkspaceNetworkPolicy::default(),
+            Some(value) => serde_json::from_value(value.clone())
+                .map_err(|error| anyhow::anyhow!("invalid 'network' policy: {error}"))?,
+        }
+    };
+    network_policy.validate()?;
     let clear_tmp_on_restart = params
         .get("clear_tmp_on_restart")
         .map(|_| parse_optional_bool_field(params, "clear_tmp_on_restart"))
@@ -53,6 +64,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
             keep_running,
             idle_stop_after_secs,
             destroy_after_secs,
+            network_policy,
         },
     )?;
     let started = workspace::start_workspace_with_security(

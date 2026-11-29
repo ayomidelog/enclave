@@ -85,6 +85,7 @@ fn create_workspace_definitions_bulk(
             "owner": workspace.owner,
             "env_tokens": workspace.env_tokens,
             "ports": workspace.ports,
+            "network": workspace.network,
         });
         send_managed(socket, "workspace.create", request)?;
     }
@@ -127,6 +128,7 @@ pub(super) fn start_workspace_definitions_bulk(
                 "owner": workspace.owner,
                 "env_tokens": workspace.env_tokens,
                 "ports": workspace.ports,
+                "network": workspace.network,
                 "run": workspace.run,
             })
         })

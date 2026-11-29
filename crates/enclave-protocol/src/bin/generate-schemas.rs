@@ -169,6 +169,14 @@ fn paths() -> Value {
             "listProcesses",
         ),
         (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network",
+            "getWorkspaceNetwork",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/runtime",
+            "getWorkspaceRuntime",
+        ),
+        (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/jobs",
             "listJobs",
         ),
@@ -274,6 +282,10 @@ fn paths() -> Value {
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/clone",
             "cloneWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network",
+            "setWorkspaceNetwork",
         ),
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/keep",

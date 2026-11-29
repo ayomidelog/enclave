@@ -3,6 +3,7 @@ mod cleanup;
 pub mod dns;
 pub mod ipam;
 pub mod nat;
+pub mod policy;
 pub mod publish;
 pub mod teardown;
 pub mod veth;
@@ -64,6 +65,7 @@ pub fn setup_reserved_workspace_network(
     reserved_ip: &str,
     workspace_rootfs: &Path,
     workspace_id: &str,
+    policy: &policy::WorkspaceNetworkPolicy,
 ) -> Result<String> {
     // The bridge and the NAT rules are shared by every workspace, so this is a
     // no-op after the first start. It is timed because it is on the critical path
@@ -77,7 +79,7 @@ pub fn setup_reserved_workspace_network(
             ipam::SUBNET_CIDR
         );
     }
-    attach_workspace_network(pid, reserved_ip, workspace_rootfs, workspace_id)?;
+    attach_workspace_network(pid, reserved_ip, workspace_rootfs, workspace_id, policy)?;
     Ok(reserved_ip.to_string())
 }
 
@@ -86,6 +88,7 @@ fn attach_workspace_network(
     ip: &str,
     workspace_rootfs: &Path,
     workspace_id: &str,
+    policy: &policy::WorkspaceNetworkPolicy,
 ) -> Result<()> {
     let host_octet = ipam::parse_host_octet(ip).expect("allocate_ip returned invalid IP");
     let (veth_host, veth_peer) = veth::veth_names(host_octet, workspace_id);
@@ -95,6 +98,12 @@ fn attach_workspace_network(
         veth::setup_workspace_networking(pid, ip, &veth_host, &veth_peer)
             .with_context(|| format!("failed to set up networking for workspace (ip={ip})"))?;
         drop(veth);
+
+        let policy_timer = crate::perf::Timer::new("network.policy");
+        policy
+            .apply(pid)
+            .with_context(|| format!("failed to apply network policy for workspace (ip={ip})"))?;
+        drop(policy_timer);
 
         let rules = crate::perf::Timer::new("network.rules");
         nat::ensure_workspace_anti_spoofing(&veth_host, ip, workspace_id)

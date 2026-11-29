@@ -39,6 +39,16 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_update(
         .transpose()?;
     let published_ports = parse_published_ports(params, "ports")?;
     let limits = parse_workspace_limits_update(params)?;
+    let network_policy = match params.get("network") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            serde_json::from_value::<crate::network::policy::WorkspaceNetworkPolicy>(value.clone())
+                .map_err(|error| anyhow::anyhow!("invalid 'network' policy: {error}"))?,
+        ),
+    };
+    if let Some(policy) = &network_policy {
+        policy.validate()?;
+    }
     // The daemon defaults apply only when the workspace has no declared limit.
     // An explicit resize or update remains authoritative.
     update_workspace_definition_with_runtime(
@@ -54,6 +64,14 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_update(
         },
         port_publisher,
     )?;
+    if let Some(policy) = network_policy {
+        workspace::set_workspace_network_policy(
+            &config.state_dir,
+            sandbox,
+            workspace_selector,
+            &policy,
+        )?;
+    }
     Ok(json!({"updated": true}))
 }
 

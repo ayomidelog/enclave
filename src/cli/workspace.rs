@@ -25,6 +25,9 @@ pub struct WorkspaceCreateArgs {
     pub max_open_files: Option<u64>,
     #[arg(long)]
     pub disk_mb: Option<u64>,
+    /// Network preset: internet, none, loopback-only, or internet-no-lan.
+    #[arg(long)]
+    pub network: Option<String>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -342,4 +345,25 @@ pub struct WorkspaceSnapshotDiffArgs {
     pub workspace: String,
     pub from: String,
     pub to: String,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum WorkspaceNetworkCommands {
+    Get(WorkspaceTargetArgs),
+    Set(WorkspaceNetworkSetArgs),
+}
+
+#[derive(clap::Args, Debug)]
+#[command(group(
+    clap::ArgGroup::new("source").args(["preset", "policy_file"]).required(true)
+))]
+pub struct WorkspaceNetworkSetArgs {
+    #[arg(value_parser = parse_entity_name)]
+    pub sandbox: String,
+    #[arg(value_parser = parse_entity_name)]
+    pub workspace: String,
+    #[arg(long, value_parser = ["internet", "none", "loopback-only", "internet-no-lan"])]
+    pub preset: Option<String>,
+    #[arg(long, value_name = "PATH")]
+    pub policy_file: Option<std::path::PathBuf>,
 }

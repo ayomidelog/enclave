@@ -77,6 +77,7 @@ pub struct WorkspaceSection {
     pub env_tokens: Vec<String>,
     #[serde(default)]
     pub ports: Vec<String>,
+    pub network: Option<crate::network::policy::WorkspaceNetworkPolicy>,
 }
 
 fn default_suite() -> String {
@@ -133,6 +134,14 @@ fn validate_enclavefile(enclavefile: &Enclavefile) -> Result<()> {
     for (key, ws) in &enclavefile.workspace {
         if ws.name.is_empty() {
             bail!("Enclavefile: workspace.{}.name must not be empty", key);
+        }
+        if let Some(network) = &ws.network {
+            network.validate().map_err(|error| {
+                anyhow::anyhow!(
+                    "Enclavefile: workspace.{}.network is invalid: {error:#}",
+                    key
+                )
+            })?;
         }
         if let Some(cpu_percent) = ws.cpu_percent {
             validate_cpu_percent(cpu_percent).map_err(|err| {

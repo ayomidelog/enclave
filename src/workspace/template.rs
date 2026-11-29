@@ -29,6 +29,8 @@ pub struct TemplateWorkspace {
     pub keep_running: bool,
     pub idle_stop_after_secs: Option<u64>,
     pub destroy_after_secs: Option<u64>,
+    #[serde(default)]
+    pub network_policy: crate::network::policy::WorkspaceNetworkPolicy,
 }
 
 pub fn template_root(state_dir: &Path) -> PathBuf {
@@ -45,6 +47,8 @@ pub fn build(
     validate_component(name, "template name")?;
     validate_component(version, "template version")?;
     let workspace = workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let network_policy =
+        crate::network::policy::WorkspaceNetworkPolicy::read(Path::new(&workspace.workspace_path))?;
     let destination = template_root(state_dir).join(name).join(version);
     if destination.exists() {
         bail!("template {name}@{version} already exists");
@@ -83,6 +87,7 @@ pub fn build(
                 keep_running: workspace.keep_running,
                 idle_stop_after_secs: workspace.idle_stop_after_secs,
                 destroy_after_secs: workspace.destroy_after_secs,
+                network_policy,
             },
         };
         crate::fsutil::write_file_atomic(
@@ -162,6 +167,7 @@ pub fn instantiate(
             keep_running: manifest.workspace.keep_running,
             idle_stop_after_secs: manifest.workspace.idle_stop_after_secs,
             destroy_after_secs: manifest.workspace.destroy_after_secs,
+            network_policy: manifest.workspace.network_policy.clone(),
         },
     )?;
     let seed_name = format!(

@@ -47,6 +47,8 @@ pub fn clone_workspace(
         None
     };
 
+    let network_policy =
+        crate::network::policy::WorkspaceNetworkPolicy::read(Path::new(&source.workspace_path))?;
     let created = create_workspace_with_options(
         state_dir,
         &source.sandbox_id,
@@ -62,6 +64,7 @@ pub fn clone_workspace(
             keep_running: source.keep_running,
             idle_stop_after_secs: source.idle_stop_after_secs,
             destroy_after_secs: source.destroy_after_secs,
+            network_policy,
         },
     );
 

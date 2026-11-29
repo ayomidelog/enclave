@@ -40,6 +40,8 @@ pub(super) enum Action {
     WorkspaceList,
     WorkspaceRemove,
     WorkspaceUpdate,
+    WorkspaceNetworkGet,
+    WorkspaceNetworkSet,
     WorkspaceResize,
     WorkspaceExec,
     /// Stop the command a workspace is currently running.
@@ -113,6 +115,7 @@ impl Action {
                 | Self::WorkspaceDestroy
                 | Self::WorkspaceRemove
                 | Self::WorkspaceUpdate
+                | Self::WorkspaceNetworkSet
                 | Self::WorkspaceResize
                 | Self::WorkspaceRestore
                 | Self::WorkspaceSnapshot
@@ -173,6 +176,8 @@ impl Action {
             "workspace.list" => Self::WorkspaceList,
             "workspace.remove" => Self::WorkspaceRemove,
             "workspace.update" | "workspace.update_auth" => Self::WorkspaceUpdate,
+            "workspace.network.get" => Self::WorkspaceNetworkGet,
+            "workspace.network.set" => Self::WorkspaceNetworkSet,
             "workspace.resize" => Self::WorkspaceResize,
             "workspace.exec" => Self::WorkspaceExec,
             "workspace.exec.cancel" => Self::WorkspaceExecCancel,

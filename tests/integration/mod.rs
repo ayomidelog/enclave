@@ -17,6 +17,7 @@ mod dns_rollback;
 mod interrupted_launch;
 mod lifecycle;
 mod network_collision;
+mod network_policy;
 mod network_rules;
 mod pause_commit;
 mod pid_identity;

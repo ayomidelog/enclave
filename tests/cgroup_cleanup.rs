@@ -38,9 +38,7 @@ fn health_reports_cgroup_status() {
         CliRun::RefusedForRoot(_) => {}
         CliRun::Ran(output) => {
             let all = common::combined_of(&output);
-            if all.contains("daemon is not running")
-                || all.contains("daemon socket not found")
-            {
+            if all.contains("daemon is not running") || all.contains("daemon socket not found") {
                 return;
             }
             let stdout = String::from_utf8_lossy(&output.stdout);

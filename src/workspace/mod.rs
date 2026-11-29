@@ -6,6 +6,7 @@ mod clone;
 #[cfg(test)]
 #[path = "../../tests/src/workspace/concurrency.rs"]
 mod concurrency_tests;
+mod network_policy;
 mod template;
 
 #[cfg(test)]
@@ -103,6 +104,7 @@ pub(crate) fn daemon_max_running_workspaces() -> Option<usize> {
     MAX_RUNNING_WORKSPACES.get().copied().flatten()
 }
 
+pub use crate::network::policy::{EgressAction, EgressRule, PolicyDefault, WorkspaceNetworkPolicy};
 pub use crate::network::publish::PortPublisher;
 #[cfg(test)]
 pub(crate) use cancel::command_marker_dir;
@@ -113,6 +115,7 @@ pub(crate) use certificate::{
 pub(crate) use cleanup::retained_summary;
 pub use cleanup::{CleanupMode, RetainedResource};
 pub use clone::{clone_count, clone_workspace};
+pub use network_policy::set_workspace_network_policy;
 pub use snapshot::{
     diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,
 };

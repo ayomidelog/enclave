@@ -34,6 +34,10 @@ fn parses_the_control_surface() {
         Route::parse(Method::Get, "/v1/health/live").unwrap(),
         Route::HealthLive
     );
+    assert_eq!(
+        Route::parse(Method::Get, "/v1/sandboxes/demo/workspaces/app/network").unwrap(),
+        Route::WorkspaceNetworkGet("demo".into(), "app".into())
+    );
 }
 
 #[test]

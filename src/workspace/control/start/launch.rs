@@ -21,6 +21,9 @@ pub fn launch_workspace_runtime(
     let storage = crate::perf::Timer::new("workspace.start.storage");
     crate::workspace::ensure_workspace_storage_ready(workspace_snapshot)?;
     crate::workspace::verify_workspace_source(workspace_snapshot)?;
+    let network_policy = crate::network::policy::WorkspaceNetworkPolicy::read(
+        std::path::Path::new(&workspace_snapshot.workspace_path),
+    )?;
     drop(storage);
 
     let launch = crate::perf::Timer::new("workspace.start.session");
@@ -97,6 +100,7 @@ pub fn launch_workspace_runtime(
         reserved_ip,
         &workspace_rootfs,
         &workspace_snapshot.id,
+        &network_policy,
     );
     let assigned_ip = match assigned_ip {
         Ok(ip) => ip,

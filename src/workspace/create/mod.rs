@@ -74,6 +74,7 @@ pub struct WorkspaceCreateOptions {
     pub keep_running: bool,
     pub idle_stop_after_secs: Option<u64>,
     pub destroy_after_secs: Option<u64>,
+    pub network_policy: crate::network::policy::WorkspaceNetworkPolicy,
 }
 
 pub fn create_workspace(
@@ -111,12 +112,14 @@ pub fn create_workspace_with_options(
         keep_running,
         idle_stop_after_secs,
         destroy_after_secs,
+        network_policy,
     } = options;
     limits = limits.with_daemon_defaults();
     // The daemon defaults are part of the effective definition, not a fallback
     // applied only by the cgroup writer. Validate the merged limits before any
     // storage or runtime is created so a bad default fails a create cleanly.
     limits.validate()?;
+    network_policy.validate()?;
     let auth_providers = normalize_auth_providers(auth_providers)?;
     let owner = normalize_owner(owner)?;
     let env_tokens = normalize_env_tokens(env_tokens)?;
@@ -270,6 +273,7 @@ pub fn create_workspace_with_options(
             assigned_ip: None,
         };
 
+        network_policy.write(&workspace_dir)?;
         let metadata_path = workspace_dir.join("workspace.json");
         let metadata_raw = serde_json::to_string_pretty(&metadata)?;
         crate::fsutil::write_file_atomic(&metadata_path, metadata_raw.as_bytes(), 0o600)

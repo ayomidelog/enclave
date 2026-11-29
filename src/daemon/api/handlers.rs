@@ -254,6 +254,30 @@ pub(super) fn execute(
             "workspace.snapshot.verify",
             json!({ "sandbox": sandbox, "workspace": workspace, "snapshot": name }),
         ),
+        Route::WorkspaceRuntime(sandbox, workspace) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.runtime",
+            json!({ "sandbox": sandbox, "workspace": workspace }),
+        ),
+        Route::WorkspaceNetworkGet(sandbox, workspace) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.network.get",
+            json!({ "sandbox": sandbox, "workspace": workspace }),
+        ),
+        Route::WorkspaceNetworkSet(sandbox, workspace) => {
+            let network = body.get("network").cloned().unwrap_or_else(|| body.clone());
+            env.call(
+                Target::Workspace,
+                Some(sandbox),
+                Some(workspace),
+                "workspace.network.set",
+                json!({ "sandbox": sandbox, "workspace": workspace, "network": network }),
+            )
+        }
         Route::SnapshotDiff(sandbox, workspace) => {
             let from = request
                 .query
@@ -309,7 +333,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.leases = true;
     capabilities.process_api = true;
     capabilities.templates = true;
-    capabilities.network_policy = false;
+    capabilities.network_policy = true;
     capabilities.audit_chain = true;
     capabilities.clone = true;
     capabilities.clone_reflink = false;

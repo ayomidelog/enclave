@@ -30,3 +30,37 @@ pub(super) use transfer::{
     dispatch_workspace_logs,
 };
 pub(super) use wipe::dispatch_workspace_wipe;
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_get(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace)?;
+    let policy = crate::network::policy::WorkspaceNetworkPolicy::read(std::path::Path::new(
+        &metadata.workspace_path,
+    ))?;
+    Ok(serde_json::to_value(policy)?)
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_set(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let policy = if let Some(preset) = params.get("network_preset").and_then(Value::as_str) {
+        crate::network::policy::WorkspaceNetworkPolicy::from_preset(preset)?
+    } else {
+        serde_json::from_value(
+            params
+                .get("network")
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("missing 'network' policy"))?,
+        )
+        .map_err(|error| anyhow::anyhow!("invalid 'network' policy: {error}"))?
+    };
+    workspace::set_workspace_network_policy(&config.state_dir, sandbox, workspace, &policy)?;
+    Ok(serde_json::to_value(policy)?)
+}

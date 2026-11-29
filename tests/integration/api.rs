@@ -50,6 +50,26 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     assert_eq!(workspace["changes"][0]["applied"], "create");
     assert_eq!(workspace["workspace"]["status"], "running");
 
+    let network = client
+        .put(
+            "/v1/sandboxes/api-test/workspaces/app/network",
+            Some(&json!({ "network": { "default": "deny" } })),
+        )
+        .expect("set network policy");
+    assert_eq!(network["default"], "deny");
+    assert_eq!(
+        client
+            .get("/v1/sandboxes/api-test/workspaces/app/network")
+            .expect("get network policy")["default"],
+        "deny"
+    );
+    client
+        .put(
+            "/v1/sandboxes/api-test/workspaces/app/network",
+            Some(&json!({ "network": { "default": "allow" } })),
+        )
+        .expect("restore network policy");
+
     let result = client
         .post(
             "/v1/sandboxes/api-test/workspaces/app/exec",

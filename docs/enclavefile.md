@@ -236,6 +236,36 @@ Practical notes:
 - The common single-owner project-directory case is the target behavior. Mixed
   ownership trees may expose some files as overflow IDs inside the workspace.
 
+### Workspace Network Policy
+
+A workspace can declare a network preset:
+
+```toml
+[workspace.api.network]
+preset = "internet-no-lan"
+```
+
+Presets are `internet` (default), `none`, `loopback-only`, and
+`internet-no-lan`. A custom egress policy uses `default` and ordered rules:
+
+```toml
+[workspace.api.network]
+default = "deny"
+
+[[workspace.api.network.egress]]
+to = ["203.0.113.0/24"]
+ports = [443]
+protocol = "tcp"
+
+[[workspace.api.network.egress]]
+action = "deny"
+to = ["198.51.100.0/24"]
+```
+
+`to` accepts IP addresses or CIDRs. `ports` require `protocol = "tcp"` or
+`"udp"`. FQDN targets are not supported. Rules are enforced in the workspace
+network namespace and can be changed while it runs.
+
 ### Workspace Names
 
 Workspace names must:

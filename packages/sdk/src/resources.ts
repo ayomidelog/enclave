@@ -10,6 +10,7 @@ import type {
   FileEntry,
   Limits,
   Lifecycle,
+  NetworkPolicy,
   Operation,
   PreflightCheck,
   SandboxInfo,
@@ -219,6 +220,7 @@ export class WorkspaceResource {
     if (spec.owner !== undefined) body["owner"] = spec.owner;
     if (spec.envTokens !== undefined) body["env_tokens"] = spec.envTokens;
     if (spec.ports !== undefined) body["ports"] = spec.ports;
+    if (spec.network !== undefined) body["network"] = spec.network;
     if (spec.wait !== undefined) {
       body["wait"] = {
         condition: spec.wait.condition ?? "running",

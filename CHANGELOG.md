@@ -44,6 +44,10 @@
   `--count`. Host-mounted project directories are not copied, and published
   ports are not inherited.
 - `enclave validate --file` with typed diagnostics and line numbers.
+- Workspace network policy: `internet`, `none`, `loopback-only`, and
+  `internet-no-lan` presets plus CIDR/port allow-deny rules, enforced inside the
+  workspace network namespace and updatable live via CLI or
+  `GET/PUT .../network`. FQDN rules are not supported.
 - Operator tools: `enclave inspect`, `trace`, `bug-report`, and generated
   shell completions.
 - `enclave service setup-access` creates the socket group and adds a user to it.

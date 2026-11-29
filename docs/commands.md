@@ -88,6 +88,22 @@ in any sandbox and seeds it from the stored snapshot. Host-mounted project
 directories and published ports are not inherited. Templates live under
 `<state-dir>/templates/<name>/<version>/`.
 
+## Workspace Network Policy
+
+```bash
+enclave workspace network get <sandbox> <workspace>
+enclave workspace network set <sandbox> <workspace> --preset none
+enclave workspace network set <sandbox> <workspace> --preset internet-no-lan
+enclave workspace network set <sandbox> <workspace> --policy-file policy.json
+```
+
+Presets are `internet` (default), `none`, `loopback-only`, and
+`internet-no-lan`. A custom policy is a JSON object with `default` (`allow` or
+`deny`) and `egress` rules containing `action` (`allow` or `deny`), `to`
+(IP/CIDR list), and optional `ports` with `protocol` (`tcp` or `udp`). Rules are
+enforced with iptables inside the workspace network namespace and apply live.
+FQDN targets are not supported; use CIDRs.
+
 ## Operator Tools
 
 ```bash

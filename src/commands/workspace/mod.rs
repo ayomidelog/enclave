@@ -4,6 +4,7 @@ mod enter;
 mod exec;
 mod lifecycle;
 mod logs;
+mod network;
 mod ports;
 mod snapshots;
 
@@ -43,6 +44,7 @@ use lifecycle::{
     run_workspace_status, run_workspace_stop, run_workspace_wipe,
 };
 use logs::run_workspace_logs;
+use network::run_workspace_network_command;
 use ports::run_workspace_port_command;
 use snapshots::{
     run_snapshot_diff, run_snapshot_verify, run_workspace_restore, run_workspace_snapshot,
@@ -84,6 +86,7 @@ pub(crate) fn run_workspace_command(socket: &Path, command: WorkspaceCommands) -
         WorkspaceCommands::Jobs(args) => run_workspace_jobs(&ctx, args),
         WorkspaceCommands::Keep(args) => run_workspace_keep(&ctx, args),
         WorkspaceCommands::Port { command } => run_workspace_port_command(&ctx, command),
+        WorkspaceCommands::Network { command } => run_workspace_network_command(&ctx, command),
     }
 }
 

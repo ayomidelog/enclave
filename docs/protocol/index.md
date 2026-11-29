@@ -91,6 +91,13 @@ blocks stop and destroy with `SANDBOX_BUSY`. `DELETE /v1/leases/{id}` releases i
 and applies `on_release` (`keep`, `stop`, `pause`, `destroy`, optionally
 `if_last`). `POST /v1/leases/{id}/renew` extends the TTL.
 
+## Network policy
+
+`GET/PUT .../workspaces/{workspace}/network` reads and replaces a workspace
+egress policy. `default` is `allow` or `deny`; `egress` rules carry `action`,
+`to` CIDRs, and optional `ports`/`protocol`. The daemon applies the policy inside
+the workspace network namespace, including live updates to a running workspace.
+
 ## Snapshots and clone
 
 `GET .../snapshots` lists snapshots, `POST .../snapshots` creates one,

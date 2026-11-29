@@ -260,6 +260,7 @@ class Workspace:
         auth: list[str] | None = None,
         env_tokens: list[str] | None = None,
         ports: list[str] | None = None,
+        network: dict[str, Any] | None = None,
         idle_stop_after_secs: int | None = None,
         keep_running: bool | None = None,
         start: bool = True,
@@ -287,6 +288,7 @@ class Workspace:
             "auth": auth,
             "env_tokens": env_tokens,
             "ports": ports,
+            "network": network,
             "idle_stop_after_secs": idle_stop_after_secs,
             "keep_running": keep_running,
         }.items():
@@ -352,6 +354,14 @@ class Workspace:
             f"{self.base}/processes/{pid}/signal",
             {"signal": signal},
             _idempotency_key(),
+        )
+
+    def network(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", f"{self.base}/network")
+
+    def set_network(self, policy: dict[str, Any]) -> dict[str, Any]:
+        return self.transport.request_json(
+            "PUT", f"{self.base}/network", {"network": policy}, _idempotency_key()
         )
 
     def clone(self, new_name: str, from_snapshot: str | None = None) -> dict[str, Any]:
