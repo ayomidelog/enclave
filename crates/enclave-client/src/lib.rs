@@ -32,7 +32,7 @@ impl ClientConfig {
             client_name: format!("enclave-client-rust/{}", env!("CARGO_PKG_VERSION")),
             read_timeout: Duration::from_secs(300),
             write_timeout: Duration::from_secs(300),
-            max_response_bytes: 16 * 1024 * 1024,
+            max_response_bytes: 64 * 1024 * 1024,
         }
     }
 }

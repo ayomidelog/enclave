@@ -393,6 +393,17 @@ export class SnapshotsResource {
       newIdempotencyKey(),
     );
   }
+
+  async verify(name: string): Promise<unknown> {
+    return this.transport.request(
+      "GET",
+      `${this.base}/${segment(name)}/verify`,
+    );
+  }
+
+  async diff(a: string, b: string): Promise<unknown> {
+    return this.transport.request("GET", `${this.base}/diff${query({ a, b })}`);
+  }
 }
 
 export class OperationsResource {

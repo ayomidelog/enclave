@@ -67,6 +67,18 @@ Since Enclave requires root privileges, the defaults below are the values used w
 | `task_count_threshold` | `1024` | Workspace task count at which `doctor` warns. Tasks include threads. |
 | `detached_process_threshold` | `32` | Number of tracked detached processes at which `doctor` warns. |
 
+## Logging
+
+`ENCLAVE_LOG` sets the filter (default `info`). `ENCLAVE_LOG_FORMAT=json`
+emits JSON lines; when it is unset, a daemon whose stderr is not a terminal
+uses JSON and an interactive CLI uses compact text. The systemd unit sets
+`ENCLAVE_LOG_FORMAT=json`.
+
+## Runtime
+
+`ENCLAVE_RUNTIME_PREFIX` sets the default prefix for `enclave runtime`.
+`ENCLAVE_SOCKET` is honored by the SDKs when no socket path is supplied.
+
 ## Workspace Lifecycle Policy
 
 The lifecycle settings are defaults, not immediate commands. `idle_stop_after_secs`

@@ -15,6 +15,12 @@ pub(super) fn run_workspace_enter(
     ctx: &WorkspaceCommandContext<'_>,
     args: WorkspaceEnterArgs,
 ) -> Result<()> {
+    if is_json() {
+        return Err(anyhow::Error::new(enclave_protocol::ApiError::new(
+            enclave_protocol::ErrorCode::UnsupportedCapability,
+            "workspace enter is interactive and has no JSON envelope",
+        )));
+    }
     tracing::info!(
         "entering workspace '{}' in sandbox '{}'...",
         args.workspace,

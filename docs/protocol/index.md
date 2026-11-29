@@ -91,6 +91,14 @@ blocks stop and destroy with `SANDBOX_BUSY`. `DELETE /v1/leases/{id}` releases i
 and applies `on_release` (`keep`, `stop`, `pause`, `destroy`, optionally
 `if_last`). `POST /v1/leases/{id}/renew` extends the TTL.
 
+## Snapshots and clone
+
+`GET .../snapshots` lists snapshots, `POST .../snapshots` creates one,
+`GET .../snapshots/{name}/verify` recomputes its tree digest, and
+`GET .../snapshots/diff?a=&b=` lists changed paths. `POST .../clone` copies a
+workspace from a fresh or named snapshot; host-mounted project directories and
+published ports are not inherited.
+
 ## Audit
 
 Every mutating operation appends to a SHA-256 hash-chained audit log.
