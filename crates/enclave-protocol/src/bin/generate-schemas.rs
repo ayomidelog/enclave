@@ -124,6 +124,8 @@ fn paths() -> Value {
         ("/v1/audit/verify", "verifyAudit"),
         ("/v1/leases", "listLeases"),
         ("/v1/leases/{id}", "getLease"),
+        ("/v1/templates", "listTemplates"),
+        ("/v1/templates/{name}/{version}", "getTemplate"),
         ("/v1/operations", "listOperations"),
         ("/v1/operations/{id}", "getOperation"),
         ("/v1/events", "streamEvents"),
@@ -227,6 +229,7 @@ fn paths() -> Value {
             "deleteSnapshot",
         ),
         ("/v1/leases/{id}", "releaseLease"),
+        ("/v1/templates/{name}/{version}", "removeTemplate"),
     ];
     for (path, operation_id) in deletes {
         let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
@@ -310,6 +313,11 @@ fn paths() -> Value {
         ),
         ("/v1/leases", "acquireLease"),
         ("/v1/leases/{id}/renew", "renewLease"),
+        ("/v1/templates", "buildTemplate"),
+        (
+            "/v1/templates/{name}/{version}/instantiate",
+            "instantiateTemplate",
+        ),
         ("/v1/operations/{id}/cancel", "cancelOperation"),
     ];
     for (path, operation_id) in posts {
@@ -352,7 +360,15 @@ fn paths() -> Value {
 
 fn path_parameters(path: &str) -> Vec<Value> {
     let mut parameters = Vec::new();
-    for name in ["sandbox", "workspace", "id", "name", "pid", "job"] {
+    for name in [
+        "sandbox",
+        "workspace",
+        "id",
+        "name",
+        "version",
+        "pid",
+        "job",
+    ] {
         let marker = format!("{{{name}}}");
         if path.contains(&marker) {
             parameters.push(json!({

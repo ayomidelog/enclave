@@ -22,6 +22,7 @@ mod ports;
 mod sandbox_exec_setup;
 mod sandbox_handlers;
 mod snapshots;
+mod template_handlers;
 mod transition;
 mod workspace_definition;
 mod workspace_handlers;
@@ -64,6 +65,10 @@ use snapshots::{
     dispatch_workspace_restore, dispatch_workspace_snapshot, dispatch_workspace_snapshot_diff,
     dispatch_workspace_snapshot_export, dispatch_workspace_snapshot_gc,
     dispatch_workspace_snapshot_import, dispatch_workspace_snapshot_verify,
+};
+use template_handlers::{
+    dispatch_template_build, dispatch_template_get, dispatch_template_instantiate,
+    dispatch_template_remove,
 };
 use transition::{sandbox_state_before, with_transition, workspace_state_before, ABSENT};
 use workspace_definition::{
@@ -211,6 +216,13 @@ pub(crate) fn dispatch(
         Action::WorkspaceSnapshotImport => {
             dispatch_workspace_snapshot_import(&request.params, config)
         }
+        Action::TemplateBuild => dispatch_template_build(&request.params, config),
+        Action::TemplateList => Ok(serde_json::to_value(workspace::list_templates(
+            &config.state_dir,
+        )?)?),
+        Action::TemplateGet => dispatch_template_get(&request.params, config),
+        Action::TemplateInstantiate => dispatch_template_instantiate(&request.params, config),
+        Action::TemplateRemove => dispatch_template_remove(&request.params, config),
         Action::RegistryRepair => dispatch_registry_repair(&request.params, config),
         Action::PolicyGet => dispatch_policy_get(config),
         Action::PolicySetDefault => dispatch_policy_set_default(&request.params, config),

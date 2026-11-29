@@ -19,7 +19,8 @@ Implemented in the current tree:
 - TypeScript and Python SDKs with ensure, buffered exec, files, events, and
   typed errors; `@enclave/testing` ephemeral fixtures; composite GitHub
   Action.
-- Snapshot-based workspace cloning and hash-chained audit logs.
+- Snapshot-based workspace cloning, local workspace templates, snapshot
+  verification/diffs, and hash-chained audit logs.
 
 Still open from the target design:
 
@@ -30,8 +31,9 @@ Still open from the target design:
   buffered.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
   zero-config connection files.
-- Templates, network policy, snapshot diff/verify/auto-snapshot, clone
-  reflink/freeze semantics, and cross-version/chaos/fuzz matrices.
+- Advanced template inheritance/semver/TOML builds, network policy,
+  auto-snapshot policies, clone reflink/freeze semantics, and
+  cross-version/chaos/fuzz matrices.
 - Plugins, MCP/adapters, projects as a hard boundary, mTLS remote transport, and
   the rootless profile.
 

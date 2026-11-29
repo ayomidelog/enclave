@@ -120,6 +120,43 @@ pub(super) fn execute(
             _ => super::leases::get(id, env),
         },
         Route::RenewLease(id) => super::leases::renew(id, env),
+        Route::Templates => env.call(Target::Daemon, None, None, "template.list", json!({})),
+        Route::Template(name, version) => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "template.get",
+            json!({ "name": name, "version": version }),
+        ),
+        Route::BuildTemplate => {
+            let params = body_object(body);
+            env.call(
+                Target::Daemon,
+                None,
+                None,
+                "template.build",
+                Value::Object(params),
+            )
+        }
+        Route::InstantiateTemplate(name, version) => env.call(
+            Target::Workspace,
+            body.get("sandbox").and_then(Value::as_str),
+            body.get("workspace").and_then(Value::as_str),
+            "template.instantiate",
+            json!({
+                "sandbox": body.get("sandbox"),
+                "name": name,
+                "version": version,
+                "workspace": body.get("workspace"),
+            }),
+        ),
+        Route::RemoveTemplate(name, version) => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "template.remove",
+            json!({ "name": name, "version": version }),
+        ),
         Route::Audit => {
             let since = request.query_u64("since");
             let entries = crate::audit::list(
@@ -271,7 +308,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.streaming = false;
     capabilities.leases = true;
     capabilities.process_api = true;
-    capabilities.templates = false;
+    capabilities.templates = true;
     capabilities.network_policy = false;
     capabilities.audit_chain = true;
     capabilities.clone = true;

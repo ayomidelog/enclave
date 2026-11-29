@@ -72,6 +72,22 @@ enclave service setup-access [--group enclave] [--user NAME]
 See [runtime.md](runtime.md) for verification, prefix layout, and the systemd
 unit.
 
+## Templates
+
+```bash
+enclave template build <sandbox> <workspace> --name NAME [--version V]
+enclave template list
+enclave template show NAME [--version V]
+enclave template instantiate <sandbox> NAME [--version V] --as WORKSPACE
+enclave template remove NAME [--version V]
+```
+
+A template stores a workspace's snapshot plus its limits, auth providers, owner,
+env tokens, tmp policy, and lifecycle policy. Instantiation creates a workspace
+in any sandbox and seeds it from the stored snapshot. Host-mounted project
+directories and published ports are not inherited. Templates live under
+`<state-dir>/templates/<name>/<version>/`.
+
 ## Operator Tools
 
 ```bash

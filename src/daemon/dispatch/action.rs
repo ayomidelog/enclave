@@ -59,6 +59,11 @@ pub(super) enum Action {
     WorkspaceSnapshotGc,
     WorkspaceSnapshotVerify,
     WorkspaceSnapshotDiff,
+    TemplateBuild,
+    TemplateList,
+    TemplateGet,
+    TemplateInstantiate,
+    TemplateRemove,
     WorkspaceSnapshotExport,
     WorkspaceSnapshotImport,
     RegistryRepair,
@@ -114,6 +119,8 @@ impl Action {
                 | Self::WorkspaceSnapshotGc
                 | Self::WorkspaceSnapshotExport
                 | Self::WorkspaceSnapshotImport
+                | Self::TemplateBuild
+                | Self::TemplateInstantiate
                 | Self::WorkspacePortPublish
                 | Self::WorkspacePortUnpublish
         )
@@ -183,6 +190,11 @@ impl Action {
             "workspace.restore" => Self::WorkspaceRestore,
             "workspace.snapshot.gc" => Self::WorkspaceSnapshotGc,
             "workspace.snapshot.verify" => Self::WorkspaceSnapshotVerify,
+            "template.build" => Self::TemplateBuild,
+            "template.list" => Self::TemplateList,
+            "template.get" => Self::TemplateGet,
+            "template.instantiate" => Self::TemplateInstantiate,
+            "template.remove" => Self::TemplateRemove,
             "workspace.snapshot.diff" => Self::WorkspaceSnapshotDiff,
             "workspace.snapshot.export" => Self::WorkspaceSnapshotExport,
             "workspace.snapshot.import" => Self::WorkspaceSnapshotImport,

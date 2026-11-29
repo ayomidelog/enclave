@@ -34,6 +34,7 @@ mod send;
 mod service;
 mod stats;
 mod table;
+mod template;
 mod transition;
 mod workspace;
 
@@ -216,6 +217,7 @@ pub fn run() -> Result<()> {
         Commands::Trace(args) => inspect::run_trace(&cli.socket, &args.operation_id),
         Commands::BugReport(args) => inspect::run_bug_report(&cli.socket, args.output),
         Commands::Completions(args) => inspect::run_completions(args.shell),
+        Commands::Template { command } => template::run_template_command(&cli.socket, command),
     }
 }
 

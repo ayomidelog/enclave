@@ -6,6 +6,7 @@ mod clone;
 #[cfg(test)]
 #[path = "../../tests/src/workspace/concurrency.rs"]
 mod concurrency_tests;
+mod template;
 
 #[cfg(test)]
 #[path = "../../tests/src/workspace/cancel.rs"]
@@ -114,6 +115,10 @@ pub use cleanup::{CleanupMode, RetainedResource};
 pub use clone::{clone_count, clone_workspace};
 pub use snapshot::{
     diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,
+};
+pub use template::{
+    build as build_template, get as get_template, instantiate as instantiate_template,
+    list as list_templates, remove as remove_template, TemplateManifest, TemplateWorkspace,
 };
 
 /// Resolve a sandbox and workspace selector to the workspace's host directory.

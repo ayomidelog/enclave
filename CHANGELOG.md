@@ -34,6 +34,9 @@
   `enclave audit list|verify`.
 - Structured JSON daemon logs when stderr is not a terminal or
   `ENCLAVE_LOG_FORMAT=json`; the systemd unit selects JSON.
+- Local templates: `template build|list|show|instantiate|remove` and the
+  matching control API. Templates store a workspace snapshot and definition and
+  can seed a workspace in any sandbox.
 - Snapshot tree digests with `snapshot verify` and `snapshot diff`, plus the
   matching control-API endpoints.
 - `workspace clone` and `POST .../clone`: snapshot-based workspace copies with

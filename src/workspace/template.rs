@@ -1,0 +1,216 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use chrono::{SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    create_workspace_snapshot, create_workspace_with_options, restore_workspace_snapshot,
+    workspace_metadata, WorkspaceCreateOptions, WorkspaceLimits, WorkspaceMetadata,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateManifest {
+    pub name: String,
+    pub version: String,
+    pub created_at: String,
+    pub source_sandbox: String,
+    pub source_workspace: String,
+    pub workspace: TemplateWorkspace,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateWorkspace {
+    pub limits: WorkspaceLimits,
+    pub auth_providers: Vec<String>,
+    pub owner: Option<String>,
+    pub env_tokens: Vec<String>,
+    pub clear_tmp_on_restart: bool,
+    pub keep_running: bool,
+    pub idle_stop_after_secs: Option<u64>,
+    pub destroy_after_secs: Option<u64>,
+}
+
+pub fn template_root(state_dir: &Path) -> PathBuf {
+    state_dir.join("templates")
+}
+
+pub fn build(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    name: &str,
+    version: &str,
+) -> Result<TemplateManifest> {
+    validate_component(name, "template name")?;
+    validate_component(version, "template version")?;
+    let workspace = workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let destination = template_root(state_dir).join(name).join(version);
+    if destination.exists() {
+        bail!("template {name}@{version} already exists");
+    }
+    let snapshot_name = format!(
+        "template-{}-{}",
+        name,
+        &uuid::Uuid::new_v4().to_string()[..8]
+    );
+    let snapshot = create_workspace_snapshot(
+        state_dir,
+        &workspace.sandbox_id,
+        &workspace.id,
+        Some(&snapshot_name),
+    )?;
+    let result = (|| {
+        std::fs::create_dir_all(destination.parent().expect("template parent"))
+            .with_context(|| format!("failed to create {}", destination.display()))?;
+        let staging = destination.with_extension("staging");
+        let _ = std::fs::remove_dir_all(&staging);
+        super::snapshot::copy_dir_recursive(Path::new(&snapshot.path), &staging)?;
+        std::fs::rename(&staging, &destination)
+            .with_context(|| format!("failed to install {}", destination.display()))?;
+        let manifest = TemplateManifest {
+            name: name.to_string(),
+            version: version.to_string(),
+            created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            source_sandbox: workspace.sandbox_id.clone(),
+            source_workspace: workspace.id.clone(),
+            workspace: TemplateWorkspace {
+                limits: workspace.limits.clone(),
+                auth_providers: workspace.auth_providers.clone(),
+                owner: workspace.owner.clone(),
+                env_tokens: workspace.env_tokens.clone(),
+                clear_tmp_on_restart: workspace.clear_tmp_on_restart,
+                keep_running: workspace.keep_running,
+                idle_stop_after_secs: workspace.idle_stop_after_secs,
+                destroy_after_secs: workspace.destroy_after_secs,
+            },
+        };
+        crate::fsutil::write_file_atomic(
+            &destination.join("manifest.json"),
+            &serde_json::to_vec_pretty(&manifest)?,
+            0o600,
+        )?;
+        Ok(manifest)
+    })();
+    let _ = std::fs::remove_dir_all(&snapshot.path);
+    result
+}
+
+pub fn list(state_dir: &Path) -> Result<Vec<TemplateManifest>> {
+    let root = template_root(state_dir);
+    let mut manifests = Vec::new();
+    let Ok(names) = std::fs::read_dir(&root) else {
+        return Ok(manifests);
+    };
+    for name in names.flatten() {
+        if !name.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Ok(versions) = std::fs::read_dir(name.path()) else {
+            continue;
+        };
+        for version in versions.flatten() {
+            let manifest = version.path().join("manifest.json");
+            if let Ok(raw) = std::fs::read(&manifest) {
+                if let Ok(manifest) = serde_json::from_slice::<TemplateManifest>(&raw) {
+                    manifests.push(manifest);
+                }
+            }
+        }
+    }
+    manifests.sort_by(|left, right| {
+        left.name
+            .cmp(&right.name)
+            .then_with(|| left.version.cmp(&right.version))
+    });
+    Ok(manifests)
+}
+
+pub fn get(state_dir: &Path, name: &str, version: &str) -> Result<TemplateManifest> {
+    validate_component(name, "template name")?;
+    validate_component(version, "template version")?;
+    let path = template_root(state_dir)
+        .join(name)
+        .join(version)
+        .join("manifest.json");
+    let raw =
+        std::fs::read(&path).with_context(|| format!("template {name}@{version} was not found"))?;
+    Ok(serde_json::from_slice(&raw)?)
+}
+
+pub fn instantiate(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    template_name: &str,
+    version: &str,
+    new_name: &str,
+) -> Result<WorkspaceMetadata> {
+    let manifest = get(state_dir, template_name, version)?;
+    let template_dir = template_root(state_dir).join(template_name).join(version);
+    let target = create_workspace_with_options(
+        state_dir,
+        sandbox_selector,
+        new_name,
+        WorkspaceCreateOptions {
+            limits: manifest.workspace.limits,
+            home_mount_source: None,
+            auth_providers: manifest.workspace.auth_providers,
+            owner: manifest.workspace.owner,
+            env_tokens: manifest.workspace.env_tokens,
+            published_ports: Vec::new(),
+            clear_tmp_on_restart: manifest.workspace.clear_tmp_on_restart,
+            keep_running: manifest.workspace.keep_running,
+            idle_stop_after_secs: manifest.workspace.idle_stop_after_secs,
+            destroy_after_secs: manifest.workspace.destroy_after_secs,
+        },
+    )?;
+    let seed_name = format!(
+        "template-{}-{}",
+        template_name,
+        &uuid::Uuid::new_v4().to_string()[..8]
+    );
+    let target_snapshot = super::snapshot::snapshot_path(&target, &seed_name);
+    let result = (|| {
+        super::snapshot::copy_dir_recursive(&template_dir, &target_snapshot)?;
+        restore_workspace_snapshot(state_dir, &target.sandbox_id, &target.id, &seed_name)
+    })();
+    let _ = std::fs::remove_dir_all(&target_snapshot);
+    if let Err(error) = result {
+        let _ = super::destroy_workspace(state_dir, &target.sandbox_id, &target.id);
+        return Err(error).context("failed to seed workspace from template");
+    }
+    workspace_metadata(state_dir, &target.sandbox_id, &target.id)
+}
+
+pub fn remove(state_dir: &Path, name: &str, version: &str) -> Result<()> {
+    validate_component(name, "template name")?;
+    validate_component(version, "template version")?;
+    let path = template_root(state_dir).join(name).join(version);
+    if !path.is_dir() {
+        bail!("template {name}@{version} was not found");
+    }
+    std::fs::remove_dir_all(&path)
+        .with_context(|| format!("failed to remove {}", path.display()))?;
+    if template_root(state_dir)
+        .join(name)
+        .read_dir()
+        .is_ok_and(|mut entries| entries.next().is_none())
+    {
+        let _ = std::fs::remove_dir(template_root(state_dir).join(name));
+    }
+    Ok(())
+}
+
+fn validate_component(value: &str, label: &str) -> Result<()> {
+    if value.is_empty()
+        || value.len() > 63
+        || value == "."
+        || value == ".."
+        || value.contains('/')
+        || value.contains("..")
+        || value.chars().any(char::is_control)
+    {
+        bail!("{label} must be a plain name of 1-63 characters");
+    }
+    Ok(())
+}

@@ -99,6 +99,12 @@ and applies `on_release` (`keep`, `stop`, `pause`, `destroy`, optionally
 workspace from a fresh or named snapshot; host-mounted project directories and
 published ports are not inherited.
 
+## Templates
+
+`GET /v1/templates` lists templates, `POST /v1/templates` builds one from a
+workspace snapshot, `POST /v1/templates/{name}/{version}/instantiate` creates a
+workspace from it, and `DELETE /v1/templates/{name}/{version}` removes it.
+
 ## Audit
 
 Every mutating operation appends to a SHA-256 hash-chained audit log.

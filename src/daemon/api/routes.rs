@@ -14,6 +14,11 @@ pub(super) enum Route {
     DetailedHealth,
     Audit,
     AuditVerify,
+    Templates,
+    Template(String, String),
+    BuildTemplate,
+    InstantiateTemplate(String, String),
+    RemoveTemplate(String, String),
     Leases,
     AcquireLease,
     Lease(String),
@@ -102,6 +107,17 @@ impl Route {
             (Method::Get, ["leases", id]) => Ok(Self::Lease(decode(id))),
             (Method::Delete, ["leases", id]) => Ok(Self::Lease(decode(id))),
             (Method::Post, ["leases", id, "renew"]) => Ok(Self::RenewLease(decode(id))),
+            (Method::Get, ["templates"]) => Ok(Self::Templates),
+            (Method::Post, ["templates"]) => Ok(Self::BuildTemplate),
+            (Method::Get, ["templates", name, version]) => {
+                Ok(Self::Template(decode(name), decode(version)))
+            }
+            (Method::Post, ["templates", name, version, "instantiate"]) => {
+                Ok(Self::InstantiateTemplate(decode(name), decode(version)))
+            }
+            (Method::Delete, ["templates", name, version]) => {
+                Ok(Self::RemoveTemplate(decode(name), decode(version)))
+            }
             (Method::Get, ["operations"]) => Ok(Self::Operations),
             (Method::Get, ["operations", id]) => Ok(Self::Operation(decode(id))),
             (Method::Get, ["operations", id, "wait"]) => Ok(Self::OperationWait(decode(id))),
@@ -256,10 +272,15 @@ impl Route {
             | Self::Audit
             | Self::AuditVerify
             | Self::Leases
+            | Self::Templates
+            | Self::Template(_, _)
             | Self::Events => "daemon.health",
             Self::Operations | Self::Operation(_) | Self::OperationWait(_) => "daemon.health",
             Self::CancelOperation(_) => "daemon.doctor",
             Self::AcquireLease | Self::Lease(_) | Self::RenewLease(_) => "daemon.health",
+            Self::BuildTemplate => "workspace.snapshot",
+            Self::InstantiateTemplate(_, _) => "workspace.create",
+            Self::RemoveTemplate(_, _) => "workspace.snapshot",
             Self::Sandboxes => "sandbox.list",
             Self::Sandbox(_) => "sandbox.status",
             Self::EnsureSandbox(_) => "sandbox.create",
@@ -405,6 +426,9 @@ impl Route {
                 | Self::AcquireLease
                 | Self::Lease(_)
                 | Self::RenewLease(_)
+                | Self::BuildTemplate
+                | Self::InstantiateTemplate(_, _)
+                | Self::RemoveTemplate(_, _)
         )
     }
 
@@ -420,6 +444,11 @@ impl Route {
             Self::Audit => "audit.list",
             Self::AuditVerify => "audit.verify",
             Self::Leases => "lease.list",
+            Self::Templates => "template.list",
+            Self::Template(_, _) => "template.get",
+            Self::BuildTemplate => "template.build",
+            Self::InstantiateTemplate(_, _) => "template.instantiate",
+            Self::RemoveTemplate(_, _) => "template.remove",
             Self::AcquireLease => "lease.acquire",
             Self::Lease(_) => "lease.get",
             Self::RenewLease(_) => "lease.renew",

@@ -7,6 +7,7 @@ mod observability;
 mod runtime;
 mod service;
 mod session;
+mod template;
 mod workspace;
 
 use std::path::PathBuf;
@@ -42,6 +43,10 @@ pub use session::{
     WorkspaceCommandInternalArgs, WorkspaceFileReceiveArgs, WorkspaceSessionBootstrapArgs,
     WorkspaceSessionInitArgs, WorkspaceSessionLaunchArgs, WorkspaceSessionLoopArgs,
     WorkspaceSessionPersistentHelperArgs,
+};
+pub use template::{
+    TemplateBuildArgs, TemplateCommands, TemplateInstantiateArgs, TemplateRemoveArgs,
+    TemplateShowArgs,
 };
 pub use workspace::{
     WorkspaceCancelArgs, WorkspaceCloneArgs, WorkspaceCpArgs, WorkspaceCreateArgs,
@@ -182,6 +187,10 @@ pub enum Commands {
     Trace(TraceArgs),
     BugReport(BugReportArgs),
     Completions(CompletionsArgs),
+    Template {
+        #[command(subcommand)]
+        command: TemplateCommands,
+    },
 }
 
 #[derive(Subcommand, Debug)]

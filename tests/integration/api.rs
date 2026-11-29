@@ -174,6 +174,38 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .delete("/v1/sandboxes/api-test/workspaces/app-copy")
         .expect("destroy clone");
 
+    let template = client
+        .post(
+            "/v1/templates",
+            Some(&json!({
+                "sandbox": "api-test",
+                "workspace": "app",
+                "name": "api-template",
+                "version": "1"
+            })),
+        )
+        .expect("build template");
+    assert_eq!(template["name"], "api-template");
+    let from_template = client
+        .post(
+            "/v1/templates/api-template/1/instantiate",
+            Some(&json!({ "sandbox": "api-test", "workspace": "from-template" })),
+        )
+        .expect("instantiate template");
+    assert_eq!(from_template["name"], "from-template");
+    assert_eq!(
+        client
+            .read_file("api-test", "from-template", "/home/api.txt")
+            .expect("template file"),
+        b"hello file api"
+    );
+    client
+        .delete("/v1/sandboxes/api-test/workspaces/from-template")
+        .expect("destroy template workspace");
+    client
+        .delete("/v1/templates/api-template/1")
+        .expect("remove template");
+
     let lease = client
         .post(
             "/v1/leases",
