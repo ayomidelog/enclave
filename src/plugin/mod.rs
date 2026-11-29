@@ -13,6 +13,46 @@ pub struct PluginManifest {
     pub plugin: PluginInfo,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PluginPermissions {
+    #[serde(default)]
+    pub network: bool,
+    #[serde(default = "default_memory_mb")]
+    pub max_memory_mb: u64,
+    #[serde(default = "default_cpu_seconds")]
+    pub max_cpu_seconds: u64,
+    #[serde(default = "default_processes")]
+    pub max_processes: u64,
+    #[serde(default = "default_open_files")]
+    pub max_open_files: u64,
+}
+
+impl Default for PluginPermissions {
+    fn default() -> Self {
+        Self {
+            network: false,
+            max_memory_mb: default_memory_mb(),
+            max_cpu_seconds: default_cpu_seconds(),
+            max_processes: default_processes(),
+            max_open_files: default_open_files(),
+        }
+    }
+}
+
+fn default_memory_mb() -> u64 {
+    128
+}
+fn default_cpu_seconds() -> u64 {
+    30
+}
+fn default_processes() -> u64 {
+    32
+}
+fn default_open_files() -> u64 {
+    64
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginInfo {
     pub name: String,
@@ -26,6 +66,8 @@ pub struct PluginInfo {
     pub enabled: bool,
     #[serde(default)]
     pub timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub permissions: PluginPermissions,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +80,7 @@ pub struct PluginView {
     pub args: Vec<String>,
     pub enabled: bool,
     pub timeout_secs: Option<u64>,
+    pub permissions: PluginPermissions,
     pub path: String,
 }
 
@@ -187,6 +230,7 @@ fn load_manifest(path: &Path) -> Result<PluginView> {
         args: manifest.plugin.args,
         enabled: manifest.plugin.enabled,
         timeout_secs: manifest.plugin.timeout_secs,
+        permissions: manifest.plugin.permissions,
         path: path.to_string_lossy().to_string(),
     })
 }
@@ -214,11 +258,29 @@ fn validate(info: &PluginInfo) -> Result<()> {
     if info.timeout_secs == Some(0) {
         bail!("plugin timeout_secs must be greater than 0");
     }
+    validate_permissions(&info.permissions)?;
+    Ok(())
+}
+
+fn validate_permissions(permissions: &PluginPermissions) -> Result<()> {
+    if !(16..=1024).contains(&permissions.max_memory_mb) {
+        bail!("plugin permissions.max_memory_mb must be between 16 and 1024");
+    }
+    if !(1..=300).contains(&permissions.max_cpu_seconds) {
+        bail!("plugin permissions.max_cpu_seconds must be between 1 and 300");
+    }
+    if !(1..=256).contains(&permissions.max_processes) {
+        bail!("plugin permissions.max_processes must be between 1 and 256");
+    }
+    if !(16..=4096).contains(&permissions.max_open_files) {
+        bail!("plugin permissions.max_open_files must be between 16 and 4096");
+    }
     Ok(())
 }
 
 fn run_plugin(plugin: &PluginView, request: &serde_json::Value) -> Result<serde_json::Value> {
     let timeout = plugin.timeout_secs.unwrap_or(10);
+    let permissions = plugin.permissions.clone();
     let mut command = Command::new("timeout");
     command
         .arg(format!("{timeout}s"))
@@ -228,6 +290,9 @@ fn run_plugin(plugin: &PluginView, request: &serde_json::Value) -> Result<serde_
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    unsafe {
+        command.pre_exec(move || apply_permissions(&permissions));
+    }
     let mut child = command
         .spawn()
         .with_context(|| format!("failed to start plugin {}", plugin.name))?;
@@ -271,4 +336,26 @@ fn run_plugin(plugin: &PluginView, request: &serde_json::Value) -> Result<serde_
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn apply_permissions(permissions: &PluginPermissions) -> std::io::Result<()> {
+    if !permissions.network && unsafe { libc::unshare(libc::CLONE_NEWNET) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    set_limit(libc::RLIMIT_AS, permissions.max_memory_mb * 1024 * 1024)?;
+    set_limit(libc::RLIMIT_CPU, permissions.max_cpu_seconds)?;
+    set_limit(libc::RLIMIT_NPROC, permissions.max_processes)?;
+    set_limit(libc::RLIMIT_NOFILE, permissions.max_open_files)?;
+    Ok(())
+}
+
+fn set_limit(resource: libc::__rlimit_resource_t, value: u64) -> std::io::Result<()> {
+    let limit = libc::rlimit {
+        rlim_cur: value,
+        rlim_max: value,
+    };
+    if unsafe { libc::setrlimit(resource, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }

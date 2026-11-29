@@ -94,6 +94,19 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   `stop`, `pause`, or `destroy`, losing the connection can stop or remove the
   target. Use `keep` when only exclusion is wanted.
 
+## Plugins
+
+- **Policy plugins are short-lived and process-supervised**: each hook runs under
+  a wall-clock timeout in its own process group with `RLIMIT_AS`, `RLIMIT_CPU`,
+  `RLIMIT_NPROC`, and `RLIMIT_NOFILE`. Declared network access defaults to off,
+  which runs the plugin in an empty network namespace. A plugin cannot request
+  filesystem access yet; filesystem permissions, signing, long-lived daemon
+  plugins, and auth/storage/sink/lifecycle hook families are not implemented.
+- **Plugin permission enforcement is fail-closed**: unknown permission fields,
+  limits outside the documented ranges, missing executables, timeouts,
+  malformed responses, and unknown decisions deny the workspace start before it
+  proceeds.
+
 ## Storage and lifecycle
 
 - **Idle stop and destroy are separate, and both are opt-in at the daemon level**: a running workspace is stopped only when the daemon has an idle window and the sweep is enabled; its files are then kept until a separately configured retention window expires. `keep_running` protects a workspace from idle stop and destroy-after retention deletion. An ordinary background job does not pin its workspace unless it was started with `keep_running` or the Enclavefile sets `run_keep_running`.

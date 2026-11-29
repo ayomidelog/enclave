@@ -61,6 +61,10 @@
   `enclave operation list|show|wait|cancel`, a terminal `cancelled` journal
   state, cancellation-aware policy plugins, and safe points in sandbox and
   workspace start, stop, and destroy paths.
+- Policy plugin permissions: `[plugin.permissions]` declares network access and
+  `RLIMIT_AS`/`RLIMIT_CPU`/`RLIMIT_NPROC`/`RLIMIT_NOFILE` limits, defaults to no
+  network, is shown in `plugin list`/`GET /v1/plugins`, and fails closed for
+  unknown fields or out-of-range limits.
 - FQDN and ingress network policy: exact hostnames in egress rules are resolved
   to IPv4 and refreshed on the sweep, ingress source/port allow rules install an
   `ENCLAVE_INGRESS` chain with a default drop, and `network_fqdn` discovery is

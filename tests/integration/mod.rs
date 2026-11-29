@@ -28,6 +28,7 @@ mod network_rules;
 mod operation_cancel;
 mod pause_commit;
 mod pid_identity;
+mod plugin_permissions;
 mod plugin_policy;
 mod process_tree;
 mod project;

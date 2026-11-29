@@ -19,7 +19,7 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
             }
             for plugin in plugins {
                 println!(
-                    "{} {} ({}) {} [{}]",
+                    "{} {} ({}) {} network={} memory={}MiB cpu={}s processes={} open_files={} [{}]",
                     plugin.name,
                     plugin.version,
                     plugin.kind,
@@ -28,6 +28,11 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
                     } else {
                         "disabled"
                     },
+                    plugin.permissions.network,
+                    plugin.permissions.max_memory_mb,
+                    plugin.permissions.max_cpu_seconds,
+                    plugin.permissions.max_processes,
+                    plugin.permissions.max_open_files,
                     plugin.path
                 );
             }

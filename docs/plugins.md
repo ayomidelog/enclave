@@ -12,6 +12,13 @@ command = "/etc/enclave/plugins.d/deny-list/check.sh"
 args = []
 timeout_secs = 5
 enabled = true
+
+[plugin.permissions]
+network = false
+max_memory_mb = 128
+max_cpu_seconds = 30
+max_processes = 32
+max_open_files = 64
 ```
 
 Directories searched, in order of override by plugin name:
@@ -56,6 +63,28 @@ The hook is fail-closed: a missing executable, timeout, non-zero exit, malformed
 response, or unknown decision denies the start. The `message` is included in the
 `POLICY_DENIED` error. `allow` does not receive a patch yet.
 
+## Permissions and limits
+
+`[plugin.permissions]` is optional; omitted fields use the defaults above. The
+daemon enforces them in the plugin process before `exec`:
+
+| Field | Default | Range | Enforcement |
+|-------|---------|-------|-------------|
+| `network` | `false` | bool | `false` creates an empty network namespace with no route to the host or internet. `true` inherits the daemon network. |
+| `max_memory_mb` | `128` | 16–1024 | `RLIMIT_AS` |
+| `max_cpu_seconds` | `30` | 1–300 | `RLIMIT_CPU` |
+| `max_processes` | `32` | 1–256 | `RLIMIT_NPROC` |
+| `max_open_files` | `64` | 16–4096 | `RLIMIT_NOFILE` |
+
+Unknown permission fields and values outside the ranges make the manifest
+invalid. Plugin discovery fails, and workspace starts fail closed before the
+plugin is executed. The existing `timeout_secs` remains the wall-clock bound;
+the plugin runs in its own process group and is terminated on timeout or
+operation cancellation.
+
+`plugin list` prints the declared network and limits; `GET /v1/plugins` returns
+them in the `permissions` object.
+
 Inspect and validate plugins:
 
 ```bash
@@ -65,8 +94,8 @@ curl --unix-socket /run/enclave/manager.sock http://enclave/v1/plugins
 ```
 
 There is no `plugin install` command yet; place the manifest and executable in a
-plugin directory. Daemon plugins for auth, storage, logging, lifecycle hooks, and
-plugin process supervision with declared permissions are future work.
+plugin directory. Declared filesystem permissions, signing, long-lived daemon
+plugins, and the auth/storage/sink/lifecycle hook families are future work.
 
 ## MCP adapter
 

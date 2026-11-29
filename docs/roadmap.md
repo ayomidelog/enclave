@@ -29,8 +29,9 @@ Implemented in the current tree:
   clients, cooperative lifecycle-operation cancellation with a terminal
   `cancelled` journal state, connection-bound leases with disconnect release and
   `on_release` on expiry, exact-FQDN egress with sweep-based refresh, ingress
-  source allow rules, and an opt-in Prometheus endpoint with documented
-  operation, queue, workspace, audit, event, and plugin metrics.
+  source allow rules, declared plugin permissions with process/resource limits,
+  and an opt-in Prometheus endpoint with documented operation, queue, workspace,
+  audit, event, and plugin metrics.
 
 Still open from the target design:
 
