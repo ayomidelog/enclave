@@ -23,7 +23,8 @@ pub use admin::{
 pub use audit::{AuditCommands, AuditListArgs};
 pub use auth::{AuthListArgs, AuthStoreArgs, AuthTokenArgs};
 pub use common::{
-    CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, UpArgs, WipeArgs,
+    CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, UpArgs,
+    ValidateArgs, WipeArgs,
 };
 pub use daemon::{RunArgs, StartArgs};
 pub use runtime::{
@@ -102,6 +103,7 @@ pub enum Commands {
     Init,
     Up(UpArgs),
     Down,
+    Validate(ValidateArgs),
     Restart(RestartArgs),
     Create(CreateArgs),
     Start {

@@ -30,6 +30,7 @@ check-schemas:
 
 sdk-test:
 	cd packages/sdk && npm ci --ignore-scripts && npm test
+	cd packages/testing && npm ci --ignore-scripts && npm test
 
 clippy:
 	cargo clippy --workspace --all-targets -- -D warnings

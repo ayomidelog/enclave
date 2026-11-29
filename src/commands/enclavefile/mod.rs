@@ -98,6 +98,56 @@ pub(crate) fn run_up(socket: &Path, args: UpArgs) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn run_validate(args: crate::cli::ValidateArgs) -> Result<()> {
+    let path = match args.file {
+        Some(path) => path,
+        None => {
+            let cwd = std::env::current_dir().context("failed to determine current directory")?;
+            enclavefile::find_enclavefile(&cwd).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "no Enclavefile found in {}. Run `enclave init` to create one.",
+                    cwd.display()
+                )
+            })?
+        }
+    };
+    match enclavefile::load_enclavefile(&path) {
+        Ok(ef) => {
+            if is_json() {
+                return emit_json(json!({
+                    "valid": true,
+                    "file": path,
+                    "sandbox": ef.sandbox.name,
+                    "workspaces": ef.workspace.values().map(|workspace| workspace.name.clone()).collect::<Vec<_>>(),
+                }));
+            }
+            println!("{} is valid", path.display());
+            Ok(())
+        }
+        Err(error) => {
+            let message = format!("{error:#}");
+            let line = message
+                .split("line ")
+                .nth(1)
+                .and_then(|raw| raw.split_whitespace().next())
+                .and_then(|raw| raw.trim_end_matches(',').parse::<u64>().ok());
+            if is_json() {
+                emit_json(json!({
+                    "valid": false,
+                    "file": path,
+                    "diagnostics": [{
+                        "code": "INVALID_ENCLAVEFILE",
+                        "message": message,
+                        "line": line,
+                    }],
+                }))?;
+                std::process::exit(2);
+            }
+            anyhow::bail!("{}: {}", path.display(), message);
+        }
+    }
+}
+
 pub(crate) fn run_down(socket: &Path) -> Result<()> {
     let cwd = std::env::current_dir().context("failed to determine current directory")?;
     let ef_path = enclavefile::find_enclavefile(&cwd).ok_or_else(|| {

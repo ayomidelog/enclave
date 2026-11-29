@@ -125,6 +125,13 @@ jobs:
       - name: Build and test
         run: npm test
 
+      - name: Install the testing package
+        working-directory: packages/testing
+        run: npm ci --ignore-scripts
+      - name: Build and test the testing package
+        working-directory: packages/testing
+        run: npm test
+
   # The performance gate and the published report. The gate fails on a regression
   # rather than requiring an improvement. The report check compares commit times,
   # so it needs full history.

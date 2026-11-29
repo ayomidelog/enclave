@@ -1,0 +1,71 @@
+name: Setup Enclave
+description: Install Enclave, start an ephemeral daemon, and optionally reconcile an Enclavefile.
+author: Enclave maintainers
+
+inputs:
+  version:
+    description: Release version, or "latest".
+    required: false
+    default: latest
+  channel:
+    description: Release channel used for "latest".
+    required: false
+    default: stable
+  prefix:
+    description: Installation prefix.
+    required: false
+    default: ""
+  start-daemon:
+    description: Start the daemon after installing.
+    required: false
+    default: "true"
+  ephemeral:
+    description: Use a fresh state directory removed when the daemon stops.
+    required: false
+    default: "true"
+  up:
+    description: Run `enclave up` in the working directory.
+    required: false
+    default: "false"
+  workspace-directory:
+    description: Directory containing the Enclavefile.
+    required: false
+    default: "."
+  workspaces:
+    description: Comma-separated workspace names for `enclave up`.
+    required: false
+    default: ""
+  sandbox-only:
+    description: Reconcile only the sandbox.
+    required: false
+    default: "false"
+
+outputs:
+  socket:
+    description: The daemon Unix socket path.
+    value: ${{ steps.setup.outputs.socket }}
+  binary:
+    description: The installed enclave binary.
+    value: ${{ steps.setup.outputs.binary }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install, start, and optionally reconcile
+      id: setup
+      shell: bash
+      env:
+        ENCLAVE_ACTION_VERSION: ${{ inputs.version }}
+        ENCLAVE_ACTION_CHANNEL: ${{ inputs.channel }}
+        ENCLAVE_ACTION_PREFIX: ${{ inputs.prefix }}
+        ENCLAVE_ACTION_START_DAEMON: ${{ inputs.start-daemon }}
+        ENCLAVE_ACTION_EPHEMERAL: ${{ inputs.ephemeral }}
+        ENCLAVE_ACTION_UP: ${{ inputs.up }}
+        ENCLAVE_ACTION_WORKDIR: ${{ inputs.workspace-directory }}
+        ENCLAVE_ACTION_WORKSPACES: ${{ inputs.workspaces }}
+        ENCLAVE_ACTION_SANDBOX_ONLY: ${{ inputs.sandbox-only }}
+      run: bash "${{ github.action_path }}/.github/actions/enclave/setup.sh"
+
+branding:
+  icon: box
+  color: blue

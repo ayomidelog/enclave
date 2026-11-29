@@ -38,6 +38,11 @@
   inherited limits, auth, owner, and lifecycle policy; fan-out names via
   `--count`. Host-mounted project directories are not copied, and published
   ports are not inherited.
+- `enclave validate --file` with typed diagnostics and line numbers.
+- `@enclave/testing`: ephemeral daemon fixtures for Node test runners, with
+  keep-on-failure artifact retention.
+- A composite GitHub Action that installs a verified release, starts an
+  ephemeral daemon, and optionally reconciles an Enclavefile.
 
 ### Changed
 

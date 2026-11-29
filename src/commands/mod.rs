@@ -67,11 +67,19 @@ pub fn run() -> Result<()> {
         .skip(1)
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "runtime");
+    let first_arg_is_validate = args
+        .iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "validate");
     let first_arg_is_print_unit = args
         .windows(2)
         .any(|pair| pair[0] == "service" && pair[1] == "print-unit");
-    let bypass_root_check =
-        first_arg_is_help || first_arg_is_init || first_arg_is_runtime || first_arg_is_print_unit;
+    let bypass_root_check = first_arg_is_help
+        || first_arg_is_init
+        || first_arg_is_runtime
+        || first_arg_is_print_unit
+        || first_arg_is_validate;
     let is_help_or_version = bypass_root_check || has_help_or_version_flag;
     if !is_help_or_version {
         ensure_root_execution()?;
@@ -173,6 +181,7 @@ pub fn run() -> Result<()> {
         Commands::Init => enclavefile::run_init(),
         Commands::Up(args) => enclavefile::run_up(&cli.socket, args),
         Commands::Down => enclavefile::run_down(&cli.socket),
+        Commands::Validate(args) => enclavefile::run_validate(args),
         Commands::Restart(args) => enclavefile::run_restart(&cli.socket, args),
         Commands::Create(args) => sandbox::run_create(&cli.socket, args),
         Commands::Start { sandbox } => sandbox::run_start(&cli.socket, &sandbox),

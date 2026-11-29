@@ -217,3 +217,9 @@ pub struct PsArgs {
     #[arg(long)]
     pub processes: bool,
 }
+
+#[derive(Args, Debug)]
+pub struct ValidateArgs {
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<std::path::PathBuf>,
+}
