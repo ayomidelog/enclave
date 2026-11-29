@@ -49,11 +49,20 @@ distribution. macOS and Windows are not supported.
 
 ## Install
 
-Enclave runs as **root**: it creates namespaces, mounts, cgroups, and firewall
-rules, and the CLI refuses to run without privileges. Every command in the
-Quickstart below is shown the way you would run it, so prefix them with `sudo` (or
-run them as root). Installing also places a system binary at
-`/usr/local/bin/enclave`, which is what makes `sudo enclave` work.
+The **daemon** runs as root: it creates namespaces, mounts, cgroups, and
+firewall rules. Every command in the Quickstart below is shown with `sudo`.
+Installing places a system binary at `/usr/local/bin/enclave`.
+
+Non-root clients can use the daemon over a group-accessible socket:
+
+```bash
+sudo enclave service setup-access --user alice
+sudo enclave daemon start --socket-group enclave
+sudo enclave policy allow --uid 1000 workspace.status
+```
+
+Local commands that manage tokens, rootfs caches, systemd units, or the daemon
+process still require root.
 
 ### Release binary (no build)
 
