@@ -1,5 +1,7 @@
 import { EnclaveError } from "./errors.js";
 import { openExecStream } from "./exec-stream.js";
+import { openFrameStream, workspaceStreamPath } from "./frame-stream.js";
+import type { FrameStream } from "./frame-stream.js";
 import type { ExecStream, ExecStreamOptions } from "./exec-stream.js";
 import { newIdempotencyKey, query, segment, Transport } from "./transport.js";
 import type {
@@ -268,6 +270,47 @@ export class WorkspaceResource {
       "GET",
       `${this.base}/wait${query({ condition, timeout_ms: timeoutMs })}`,
     );
+  }
+
+  streamFile(
+    path: string,
+    options: { follow?: boolean; offset?: number; signal?: AbortSignal } = {},
+  ): Promise<FrameStream> {
+    const suffix = query({
+      path,
+      follow: options.follow ?? false,
+      offset: options.offset ?? 0,
+    });
+    return openFrameStream({
+      socketPath: this.transport.socketPath,
+      clientName: this.transport.clientName,
+      path: `${workspaceStreamPath(this.sandboxName, this.name)}/files/stream${suffix}`,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+  }
+
+  streamLogs(
+    options: { follow?: boolean; tail?: number; signal?: AbortSignal } = {},
+  ): Promise<FrameStream> {
+    const suffix = query({ follow: options.follow ?? false, tail: options.tail });
+    return openFrameStream({
+      socketPath: this.transport.socketPath,
+      clientName: this.transport.clientName,
+      path: `${workspaceStreamPath(this.sandboxName, this.name)}/logs/stream${suffix}`,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+  }
+
+  streamStats(
+    options: { intervalMs?: number; signal?: AbortSignal } = {},
+  ): Promise<FrameStream> {
+    const suffix = query({ interval_ms: options.intervalMs ?? 1000 });
+    return openFrameStream({
+      socketPath: this.transport.socketPath,
+      clientName: this.transport.clientName,
+      path: `${workspaceStreamPath(this.sandboxName, this.name)}/stats/stream${suffix}`,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
   }
 
   execStream(argv: string[], options: ExecStreamOptions = {}): Promise<ExecStream> {

@@ -1698,6 +1698,56 @@
         }
       }
     },
+    "/v1/sandboxes/{sandbox}/workspaces/{workspace}/files/stream": {
+      "get": {
+        "operationId": "streamFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switched to enclave-stream/1 frames",
+            "headers": {
+              "Enclave-Operation-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upgrade": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "An error before the upgrade"
+          }
+        }
+      }
+    },
     "/v1/sandboxes/{sandbox}/workspaces/{workspace}/jobs": {
       "get": {
         "operationId": "listJobs",
@@ -1827,6 +1877,56 @@
               }
             },
             "description": "Successful response"
+          }
+        }
+      }
+    },
+    "/v1/sandboxes/{sandbox}/workspaces/{workspace}/logs/stream": {
+      "get": {
+        "operationId": "streamWorkspaceLogs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switched to enclave-stream/1 frames",
+            "headers": {
+              "Enclave-Operation-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upgrade": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "An error before the upgrade"
           }
         }
       }
@@ -2649,6 +2749,56 @@
               }
             },
             "description": "Successful response"
+          }
+        }
+      }
+    },
+    "/v1/sandboxes/{sandbox}/workspaces/{workspace}/stats/stream": {
+      "get": {
+        "operationId": "streamWorkspaceStats",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switched to enclave-stream/1 frames",
+            "headers": {
+              "Enclave-Operation-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upgrade": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "An error before the upgrade"
           }
         }
       }

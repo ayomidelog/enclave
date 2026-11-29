@@ -28,8 +28,10 @@ print(stream.result.exit_code)
 `exec_stream` streams output while the command runs, accepts
 `stream.write_stdin(...)` and `stream.close_stdin()`, and supports
 `stream.cancel()`. Pass `pty=True` for an interactive shell or a command that
-needs a terminal; `stream.resize(cols, rows)` updates its window. Use `exec`
-for a buffered, scrubbed result.
+needs a terminal; `stream.resize(cols, rows)` updates its window.
+`stream_file(path, follow=True)`, `stream_logs(follow=True)`, and
+`stream_stats(interval_ms=1000)` return framed streams with `meta`, `stdout`,
+`event`, and `exit` messages. Use `exec` for a buffered, scrubbed result.
 
 Requires Python 3.10+ and a running Enclave daemon. The client uses only the
 standard library and has no runtime dependencies.

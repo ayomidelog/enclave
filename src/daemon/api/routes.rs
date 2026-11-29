@@ -41,6 +41,9 @@ pub(super) enum Route {
     DeleteWorkspace(String, String),
     WorkspaceAction(String, String, WorkspaceAction),
     ExecStream(String, String),
+    FileStream(String, String),
+    LogStream(String, String),
+    StatsStream(String, String),
     Processes(String, String),
     ProcessSignal(String, String, u32),
     ProcessKill(String, String, u32),
@@ -202,6 +205,15 @@ impl Route {
             (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "exec", "stream"]) => {
                 Ok(Self::ExecStream(decode(sandbox), decode(workspace)))
             }
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "files", "stream"]) => {
+                Ok(Self::FileStream(decode(sandbox), decode(workspace)))
+            }
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "logs", "stream"]) => {
+                Ok(Self::LogStream(decode(sandbox), decode(workspace)))
+            }
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "stats", "stream"]) => {
+                Ok(Self::StatsStream(decode(sandbox), decode(workspace)))
+            }
             (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, action]) => {
                 Ok(Self::WorkspaceAction(
                     decode(sandbox),
@@ -321,6 +333,9 @@ impl Route {
             Self::DeleteWorkspace(_, _) => "workspace.destroy",
             Self::SnapshotVerify(_, _, _) | Self::SnapshotDiff(_, _) => "workspace.snapshot",
             Self::ExecStream(_, _) => "workspace.exec",
+            Self::FileStream(_, _) => "workspace.cp",
+            Self::LogStream(_, _) => "workspace.logs",
+            Self::StatsStream(_, _) => "workspace.status",
             Self::WorkspaceNetworkGet(_, _) => "workspace.status",
             Self::WorkspaceNetworkSet(_, _) => "workspace.update",
             Self::WorkspaceRuntime(_, _) => "workspace.status",
@@ -395,6 +410,9 @@ impl Route {
             | Self::DeleteWorkspace(sandbox, _)
             | Self::WorkspaceAction(sandbox, _, _)
             | Self::ExecStream(sandbox, _)
+            | Self::FileStream(sandbox, _)
+            | Self::LogStream(sandbox, _)
+            | Self::StatsStream(sandbox, _)
             | Self::Processes(sandbox, _)
             | Self::ProcessSignal(sandbox, _, _)
             | Self::ProcessKill(sandbox, _, _)
@@ -416,6 +434,9 @@ impl Route {
             | Self::DeleteWorkspace(_, workspace)
             | Self::WorkspaceAction(_, workspace, _)
             | Self::ExecStream(_, workspace)
+            | Self::FileStream(_, workspace)
+            | Self::LogStream(_, workspace)
+            | Self::StatsStream(_, workspace)
             | Self::Processes(_, workspace)
             | Self::ProcessSignal(_, workspace, _)
             | Self::ProcessKill(_, workspace, _)
@@ -518,6 +539,9 @@ impl Route {
             Self::Jobs(_, _) => "workspace.jobs",
             Self::JobCancel(_, _, _) => "workspace.job.cancel",
             Self::ExecStream(_, _) => "workspace.exec.stream",
+            Self::FileStream(_, _) => "workspace.files.stream",
+            Self::LogStream(_, _) => "workspace.logs.stream",
+            Self::StatsStream(_, _) => "workspace.stats.stream",
             Self::SnapshotVerify(_, _, _) => "workspace.snapshot.verify",
             Self::SnapshotDiff(_, _) => "workspace.snapshot.diff",
             Self::WorkspaceNetworkGet(_, _) => "workspace.network.get",

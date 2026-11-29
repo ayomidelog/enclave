@@ -217,7 +217,7 @@ impl ExecStream {
     }
 }
 
-fn read_status(reader: &mut impl BufRead) -> Result<u16, ClientError> {
+pub(crate) fn read_status(reader: &mut impl BufRead) -> Result<u16, ClientError> {
     let mut status_line = String::new();
     reader
         .read_line(&mut status_line)
@@ -238,7 +238,9 @@ fn read_status(reader: &mut impl BufRead) -> Result<u16, ClientError> {
         .ok_or_else(|| ClientError::Protocol("missing HTTP response status".into()))
 }
 
-fn read_headers(reader: &mut impl BufRead) -> Result<Vec<(String, String)>, ClientError> {
+pub(crate) fn read_headers(
+    reader: &mut impl BufRead,
+) -> Result<Vec<(String, String)>, ClientError> {
     let mut headers = Vec::new();
     loop {
         let mut line = String::new();
@@ -262,7 +264,7 @@ fn read_headers(reader: &mut impl BufRead) -> Result<Vec<(String, String)>, Clie
     }
 }
 
-fn read_upgrade_error(reader: &mut impl Read, status: u16) -> ClientError {
+pub(crate) fn read_upgrade_error(reader: &mut impl Read, status: u16) -> ClientError {
     let mut body = Vec::new();
     let _ = reader.read_to_end(&mut body);
     match serde_json::from_slice::<Envelope<Value>>(&body) {
@@ -278,7 +280,7 @@ fn read_upgrade_error(reader: &mut impl Read, status: u16) -> ClientError {
     }
 }
 
-fn encode(raw: &str) -> String {
+pub(crate) fn encode(raw: &str) -> String {
     let mut encoded = String::new();
     for byte in raw.bytes() {
         match byte {

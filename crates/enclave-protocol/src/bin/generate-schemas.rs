@@ -414,6 +414,40 @@ fn paths() -> Value {
         );
     }
 
+    for (path, operation_id) in [
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/files/stream",
+            "streamFile",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/logs/stream",
+            "streamWorkspaceLogs",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/stats/stream",
+            "streamWorkspaceStats",
+        ),
+    ] {
+        paths.insert(
+            path.to_string(),
+            json!({
+                "get": {
+                    "operationId": operation_id,
+                    "parameters": path_parameters(path),
+                    "responses": {
+                        "101": {
+                            "description": "Switched to enclave-stream/1 frames",
+                            "headers": {
+                                "Upgrade": { "schema": { "type": "string" } },
+                                "Enclave-Operation-Id": { "schema": { "type": "string" } }
+                            }
+                        },
+                        "200": envelope_response("An error before the upgrade")
+                    }
+                }
+            }),
+        );
+    }
     paths.insert(
         "/v1/metrics".to_string(),
         json!({

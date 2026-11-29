@@ -2,6 +2,8 @@ mod ensure;
 mod error;
 mod exec_stream;
 mod files;
+mod frame_stream;
+mod framed;
 mod handlers;
 mod idempotency;
 mod leases;
@@ -132,6 +134,40 @@ fn process(
                 content_type: "text/plain; version=0.0.4; charset=utf-8",
                 body,
             }),
+            Err(error) => Processed::Buffered(failure(operation_id, error)),
+        };
+    }
+
+    let streamed = match &route {
+        routes::Route::FileStream(sandbox, workspace) => Some(framed::file(
+            stream,
+            request,
+            config,
+            &operation_id,
+            sandbox,
+            workspace,
+        )),
+        routes::Route::LogStream(sandbox, workspace) => Some(framed::logs(
+            stream,
+            request,
+            config,
+            &operation_id,
+            sandbox,
+            workspace,
+        )),
+        routes::Route::StatsStream(sandbox, workspace) => Some(framed::stats(
+            stream,
+            request,
+            config,
+            &operation_id,
+            sandbox,
+            workspace,
+        )),
+        _ => None,
+    };
+    if let Some(outcome) = streamed {
+        return match outcome {
+            Ok(()) => Processed::Streamed,
             Err(error) => Processed::Buffered(failure(operation_id, error)),
         };
     }

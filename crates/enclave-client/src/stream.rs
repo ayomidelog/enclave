@@ -1,0 +1,139 @@
+//! One-way framed streams for files, logs, and stats.
+
+use std::io::{BufReader, Write};
+use std::os::unix::net::UnixStream;
+
+use enclave_protocol::exec_stream::UPGRADE_PROTOCOL;
+use enclave_protocol::frame::{Frame, FrameType};
+use enclave_protocol::http::Method;
+use enclave_protocol::version::{CLIENT_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION};
+
+use crate::error::ClientError;
+use crate::exec_stream::{encode, read_headers, read_status, read_upgrade_error};
+use crate::Client;
+
+pub struct FrameStream {
+    reader: BufReader<UnixStream>,
+    writer: UnixStream,
+    operation_id: String,
+}
+
+impl FrameStream {
+    pub fn operation_id(&self) -> &str {
+        &self.operation_id
+    }
+
+    pub fn read_frame(&mut self) -> Result<Option<Frame>, ClientError> {
+        Frame::decode(&mut self.reader).map_err(|error| ClientError::Protocol(error.to_string()))
+    }
+
+    pub fn cancel(&mut self) -> Result<(), ClientError> {
+        Frame::new(FrameType::Control, br#"{"cancel":true}"#.to_vec())
+            .encode(&mut self.writer)
+            .map_err(|source| ClientError::Io {
+                context: "failed to cancel the framed stream",
+                source,
+            })
+    }
+
+    pub fn ping(&mut self, payload: &[u8]) -> Result<(), ClientError> {
+        Frame::new(FrameType::Ping, payload.to_vec())
+            .encode(&mut self.writer)
+            .map_err(|source| ClientError::Io {
+                context: "failed to ping the framed stream",
+                source,
+            })
+    }
+}
+
+impl Client {
+    pub fn stream_file(
+        &self,
+        sandbox: &str,
+        workspace: &str,
+        path: &str,
+        follow: bool,
+        offset: u64,
+    ) -> Result<FrameStream, ClientError> {
+        let base = workspace_path(sandbox, workspace);
+        self.open_stream(&format!(
+            "{base}/files/stream?path={}&follow={follow}&offset={offset}",
+            encode(path)
+        ))
+    }
+
+    pub fn stream_logs(
+        &self,
+        sandbox: &str,
+        workspace: &str,
+        follow: bool,
+        tail: Option<usize>,
+    ) -> Result<FrameStream, ClientError> {
+        let base = workspace_path(sandbox, workspace);
+        let mut query = format!("follow={follow}");
+        if let Some(tail) = tail {
+            query.push_str(&format!("&tail={tail}"));
+        }
+        self.open_stream(&format!("{base}/logs/stream?{query}"))
+    }
+
+    pub fn stream_stats(
+        &self,
+        sandbox: &str,
+        workspace: &str,
+        interval_ms: u64,
+    ) -> Result<FrameStream, ClientError> {
+        let base = workspace_path(sandbox, workspace);
+        self.open_stream(&format!("{base}/stats/stream?interval_ms={interval_ms}"))
+    }
+
+    fn open_stream(&self, path: &str) -> Result<FrameStream, ClientError> {
+        let mut stream = self.connect_stream()?;
+        let request = format!(
+            "{} {} HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\n\
+             Upgrade: {}\r\nConnection: Upgrade\r\n\r\n",
+            Method::Get.as_str(),
+            path,
+            PROTOCOL_HEADER,
+            PROTOCOL_VERSION,
+            CLIENT_HEADER,
+            self.config.client_name,
+            UPGRADE_PROTOCOL,
+        );
+        stream
+            .write_all(request.as_bytes())
+            .map_err(|source| ClientError::Io {
+                context: "failed to write stream request",
+                source,
+            })?;
+        stream.flush().map_err(|source| ClientError::Io {
+            context: "failed to flush stream request",
+            source,
+        })?;
+        let mut reader = BufReader::new(stream.try_clone().map_err(|source| ClientError::Io {
+            context: "failed to clone stream",
+            source,
+        })?);
+        let status = read_status(&mut reader)?;
+        if status != 101 {
+            return Err(read_upgrade_error(&mut reader, status));
+        }
+        let operation_id = read_headers(&mut reader)?
+            .into_iter()
+            .find_map(|(name, value)| (name == "enclave-operation-id").then_some(value))
+            .unwrap_or_default();
+        Ok(FrameStream {
+            reader,
+            writer: stream,
+            operation_id,
+        })
+    }
+}
+
+fn workspace_path(sandbox: &str, workspace: &str) -> String {
+    format!(
+        "/v1/sandboxes/{}/workspaces/{}",
+        encode(sandbox),
+        encode(workspace)
+    )
+}

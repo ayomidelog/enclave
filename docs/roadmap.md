@@ -24,8 +24,8 @@ Implemented in the current tree:
   CIDR/port egress rules, a policy-hook plugin extension point, an MCP adapter,
   dedicated project daemons with global `--project` selection, framed
   streaming exec over `Upgrade: enclave-stream/1` with stdin, cancellation,
-  PTY allocation, and live terminal resize in the Rust, TypeScript, and Python
-  clients, cooperative lifecycle-operation cancellation with a terminal
+  PTY allocation, live terminal resize, and framed file, log, and stats
+  streams in the Rust, TypeScript, and Python clients, cooperative lifecycle-operation cancellation with a terminal
   `cancelled` journal state, and an opt-in Prometheus endpoint with documented
   operation, queue, workspace, audit, event, and plugin metrics.
 
@@ -38,8 +38,8 @@ Still open from the target design:
 - Cancellation checkpoints for snapshot, clone, template, resize, update, and
   network operations. Starts can be cancelled before launch and during policy
   plugins; start/stop/destroy operations check before their first host step.
-- Framed log/file/stats streams and credit-based flow control. Streaming exec
-  uses bounded pipe and socket backpressure, and remains unavailable for
+- Credit-based flow control and credential-scrubbed streaming output. Streams
+  use bounded pipe and socket backpressure, and remain unavailable for
   workspaces with injected credentials because chunked output is not scrubbed.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
   zero-config connection files.

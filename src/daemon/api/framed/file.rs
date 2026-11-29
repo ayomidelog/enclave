@@ -1,0 +1,83 @@
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+use enclave_protocol::frame::FrameType;
+use enclave_protocol::http::HttpRequest;
+use enclave_protocol::{ApiError, ErrorCode};
+use serde_json::json;
+
+use crate::daemon::DaemonConfig;
+
+use super::{begin, send_error};
+
+const CHUNK: usize = 64 * 1024;
+const FOLLOW_POLL: Duration = Duration::from_millis(100);
+
+pub(super) fn run(
+    stream: &mut UnixStream,
+    request: &HttpRequest,
+    config: &DaemonConfig,
+    operation_id: &str,
+    sandbox: &str,
+    workspace: &str,
+) -> Result<(), ApiError> {
+    let path = request.query.get("path").cloned().ok_or_else(|| {
+        ApiError::new(ErrorCode::InvalidArgument, "missing 'path' query parameter")
+    })?;
+    let target = super::super::files::stream_target(&config.state_dir, sandbox, workspace, &path)?;
+    let metadata = std::fs::metadata(&target)
+        .map_err(|error| ApiError::new(ErrorCode::PathNotFound, format!("{path}: {error}")))?;
+    if !metadata.is_file() {
+        return Err(ApiError::new(
+            ErrorCode::PathNotAllowed,
+            format!("{path} is not a regular file"),
+        ));
+    }
+    let follow = request
+        .query
+        .get("follow")
+        .is_some_and(|value| value == "true");
+    let offset = request
+        .query
+        .get("offset")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    let mut file = File::open(&target)
+        .map_err(|error| ApiError::new(ErrorCode::PathNotFound, format!("{path}: {error}")))?;
+    if offset > 0 {
+        use std::io::Seek;
+        file.seek(std::io::SeekFrom::Start(offset))
+            .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()))?;
+    }
+
+    let upgrade = begin(stream, operation_id)?;
+    let writer = upgrade.writer();
+    let _ = writer.send_json(
+        FrameType::Meta,
+        &json!({ "stream": "file", "path": path, "offset": offset, "follow": follow }),
+    );
+    let mut buffer = vec![0_u8; CHUNK];
+    loop {
+        if upgrade.cancelled() {
+            break;
+        }
+        match file.read(&mut buffer) {
+            Ok(0) if follow => upgrade.sleep(FOLLOW_POLL),
+            Ok(0) => break,
+            Ok(read) => {
+                if writer.send(FrameType::Stdout, &buffer[..read]).is_err() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                send_error(&writer, format!("file read failed: {error}"));
+                break;
+            }
+        }
+    }
+    upgrade.finish(stream);
+    Ok(())
+}

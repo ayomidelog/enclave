@@ -1,6 +1,7 @@
 from .client import Enclave
 from .errors import EnclaveError, EnclaveConnectionError, EnclaveProtocolError, is_retryable
 from .exec_stream import ExecStream, ExecStreamResult, StreamChunk
+from .frame_stream import FrameStream, FramedMessage
 from .models import (
     Change,
     Event,
@@ -23,6 +24,8 @@ __all__ = [
     "ExecStream",
     "ExecStreamResult",
     "StreamChunk",
+    "FrameStream",
+    "FramedMessage",
     "Change",
     "Event",
     "ExecResult",

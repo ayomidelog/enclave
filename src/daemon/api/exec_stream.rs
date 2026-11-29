@@ -6,21 +6,21 @@
 //! command's process group.
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use enclave_protocol::exec_stream::{
-    ExecStreamControl, ExecStreamExit, ExecStreamMeta, CONTENT_TYPE, UPGRADE_PROTOCOL,
+    ExecStreamControl, ExecStreamExit, ExecStreamMeta, UPGRADE_PROTOCOL,
 };
 use enclave_protocol::frame::{Frame, FrameType, MAX_FRAME_PAYLOAD};
 use enclave_protocol::http::HttpRequest;
-use enclave_protocol::version::PROTOCOL_VERSION;
 use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::{json, Value};
 
+use super::frame_stream::{write_headers, FrameWriter};
 use crate::daemon::services::DaemonServices;
 use crate::daemon::{events, DaemonConfig};
 use crate::workspace::{spawn_streaming, StreamInput, StreamingOptions};
@@ -82,7 +82,7 @@ pub(super) fn upgrade(
         )
     })?;
 
-    if let Err(error) = write_headers(stream, command.job_id(), stream_request.operation_id) {
+    if let Err(error) = write_headers(stream, stream_request.operation_id, Some(command.job_id())) {
         command.cancel();
         let _ = command.finish();
         return Err(ApiError::new(ErrorCode::Internal, error.to_string()));
@@ -239,20 +239,6 @@ fn parse_argv(body: &Value) -> Result<Vec<String>, ApiError> {
     Ok(argv)
 }
 
-fn write_headers(stream: &mut UnixStream, job_id: &str, operation_id: &str) -> std::io::Result<()> {
-    write!(
-        stream,
-        "HTTP/1.1 101 Switching Protocols\r\n\
-         Upgrade: {UPGRADE_PROTOCOL}\r\n\
-         Connection: Upgrade\r\n\
-         Content-Type: {CONTENT_TYPE}\r\n\
-         Enclave-Protocol: {PROTOCOL_VERSION}\r\n\
-         Enclave-Operation-Id: {operation_id}\r\n\
-         Enclave-Job-Id: {job_id}\r\n\r\n"
-    )?;
-    stream.flush()
-}
-
 fn pump(mut reader: impl Read, kind: FrameType, writer: Arc<FrameWriter>, pgid: i32, pty: bool) {
     let mut buffer = vec![0_u8; MAX_FRAME_PAYLOAD];
     loop {
@@ -406,32 +392,6 @@ fn parse_signal(raw: &str) -> Option<i32> {
 fn join(thread: Option<std::thread::JoinHandle<()>>) {
     if let Some(thread) = thread {
         let _ = thread.join();
-    }
-}
-
-struct FrameWriter {
-    stream: Mutex<UnixStream>,
-}
-
-impl FrameWriter {
-    fn new(stream: UnixStream) -> Self {
-        Self {
-            stream: Mutex::new(stream),
-        }
-    }
-
-    fn send(&self, kind: FrameType, payload: &[u8]) -> std::io::Result<()> {
-        let mut stream = self
-            .stream
-            .lock()
-            .map_err(|_| std::io::Error::other("frame writer poisoned"))?;
-        Frame::new(kind, payload.to_vec()).encode(&mut *stream)
-    }
-
-    fn send_json<T: serde::Serialize>(&self, kind: FrameType, value: &T) -> std::io::Result<()> {
-        let payload = serde_json::to_vec(value)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        self.send(kind, &payload)
     }
 }
 

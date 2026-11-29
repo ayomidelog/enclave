@@ -7,6 +7,7 @@ from typing import Any, Iterator
 
 from .errors import EnclaveError
 from .exec_stream import ExecStream
+from .frame_stream import FrameStream
 from .models import (
     Change,
     EnsureResult,
@@ -314,6 +315,33 @@ class Workspace:
 
     def stop(self) -> dict[str, Any]:
         return self.transport.request_json("POST", f"{self.base}/stop", {}, _idempotency_key())
+
+    def stream_file(
+        self, path: str, follow: bool = False, offset: int = 0
+    ) -> FrameStream:
+        sock, head, _ = self.transport.upgrade(
+            f"{self.base}/files/stream"
+            + query({"path": path, "follow": str(follow).lower(), "offset": offset}),
+            method="GET",
+        )
+        return FrameStream(sock, head, self.transport.socket_path)
+
+    def stream_logs(
+        self, follow: bool = False, tail: int | None = None
+    ) -> FrameStream:
+        sock, head, _ = self.transport.upgrade(
+            f"{self.base}/logs/stream"
+            + query({"follow": str(follow).lower(), "tail": tail}),
+            method="GET",
+        )
+        return FrameStream(sock, head, self.transport.socket_path)
+
+    def stream_stats(self, interval_ms: int = 1000) -> FrameStream:
+        sock, head, _ = self.transport.upgrade(
+            f"{self.base}/stats/stream" + query({"interval_ms": interval_ms}),
+            method="GET",
+        )
+        return FrameStream(sock, head, self.transport.socket_path)
 
     def exec_stream(
         self,

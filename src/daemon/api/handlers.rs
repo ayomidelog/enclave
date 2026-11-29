@@ -100,6 +100,9 @@ pub(super) fn execute(
         Route::ExecStream(_, _) => Err(error::unsupported(
             "the exec stream must be handled by the upgrade path",
         )),
+        Route::FileStream(_, _) | Route::LogStream(_, _) | Route::StatsStream(_, _) => Err(
+            error::unsupported("framed streams must be handled by the upgrade path"),
+        ),
         Route::Health => {
             let health = env.call(Target::Daemon, None, None, "daemon.health", json!({}))?;
             Ok(json!({ "state": "ready", "detail": health }))

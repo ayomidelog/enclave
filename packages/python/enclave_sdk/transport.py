@@ -83,9 +83,12 @@ class Transport:
             connection.close()
 
     def upgrade(
-        self, path: str, body: dict[str, Any]
+        self,
+        path: str,
+        body: dict[str, Any] | None = None,
+        method: str = "POST",
     ) -> tuple[socket.socket, bytes, dict[str, str]]:
-        payload = json.dumps(body).encode()
+        payload = json.dumps(body).encode() if body is not None else b""
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(self.timeout)
         try:
@@ -94,11 +97,15 @@ class Transport:
             sock.close()
             raise EnclaveConnectionError(self.socket_path, error) from error
         request = (
-            f"POST {path} HTTP/1.1\r\nHost: enclave\r\n"
+            f"{method} {path} HTTP/1.1\r\nHost: enclave\r\n"
             f"Enclave-Protocol: 1\r\nEnclave-Client: {self.client_name}\r\n"
             "Upgrade: enclave-stream/1\r\nConnection: Upgrade\r\n"
-            f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n"
-        ).encode() + payload
+        )
+        if body is not None:
+            request += (
+                f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n"
+            )
+        request = request.encode() + b"\r\n" + payload
         try:
             sock.sendall(request)
             buffer = b""

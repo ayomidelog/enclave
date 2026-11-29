@@ -61,6 +61,10 @@
   `enclave operation list|show|wait|cancel`, a terminal `cancelled` journal
   state, cancellation-aware policy plugins, and safe points in sandbox and
   workspace start, stop, and destroy paths.
+- Framed file, log, and stats streams over `enclave-stream/1`, exposed as
+  `streamFile`, `streamLogs`, and `streamStats` in the TypeScript SDK and
+  `stream_file`, `stream_logs`, and `stream_stats` in the Python SDK, plus
+  matching Rust client methods.
 - Framed streaming exec: `POST .../exec/stream` upgrades an HTTP connection with
   `Upgrade: enclave-stream/1` and carries stdout, stderr, stdin, control, and
   exit frames. The Rust client, TypeScript SDK, and Python SDK expose streaming

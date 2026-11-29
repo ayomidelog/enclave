@@ -15,6 +15,7 @@ mod detached_commands;
 mod disk_lifecycle;
 mod dns_rollback;
 mod exec_stream;
+mod framed_streams;
 mod interrupted_launch;
 mod lifecycle;
 mod metrics;

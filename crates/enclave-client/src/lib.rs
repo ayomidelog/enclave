@@ -1,9 +1,11 @@
 mod error;
 pub mod exec_stream;
 pub mod legacy;
+pub mod stream;
 
 pub use error::ClientError;
 pub use exec_stream::{ExecStream, ExecStreamOptions};
+pub use stream::FrameStream;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};

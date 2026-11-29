@@ -1,0 +1,309 @@
+import http from "node:http";
+import type { IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
+
+import {
+  EnclaveConnectionError,
+  EnclaveError,
+  EnclaveProtocolError,
+} from "./errors.js";
+import { segment } from "./transport.js";
+
+const UPGRADE_PROTOCOL = "enclave-stream/1";
+const MAX_FRAME_PAYLOAD = 64 * 1024;
+
+const FRAME_STDOUT = 0x01;
+const FRAME_STDERR = 0x02;
+const FRAME_EXIT = 0x04;
+const FRAME_ERROR = 0x05;
+const FRAME_CONTROL = 0x06;
+const FRAME_EVENT = 0x08;
+const FRAME_META = 0x0a;
+
+export type FramedMessage =
+  | { type: "meta"; value: Record<string, unknown> }
+  | { type: "stdout"; data: Uint8Array }
+  | { type: "stderr"; data: Uint8Array }
+  | { type: "event"; value: unknown }
+  | { type: "error"; message: string }
+  | { type: "exit"; exitCode: number };
+
+type Waiter = {
+  resolve: (value: IteratorResult<FramedMessage>) => void;
+  reject: (error: unknown) => void;
+};
+
+interface OpenOptions {
+  socketPath: string;
+  clientName: string;
+  path: string;
+  signal?: AbortSignal;
+}
+
+export class FrameStream implements AsyncIterable<FramedMessage> {
+  private readonly socket: Socket;
+  private readonly socketPath: string;
+  private readonly messages: FramedMessage[] = [];
+  private readonly waiters: Waiter[] = [];
+  private buffer: Buffer;
+  private ended = false;
+  private failure: unknown;
+
+  constructor(socket: Socket, head: Buffer, socketPath: string) {
+    this.socket = socket;
+    this.socketPath = socketPath;
+    this.buffer = head;
+    socket.on("data", (chunk: Buffer) => this.push(chunk));
+    socket.on("close", () => this.failIfOpen(new EnclaveConnectionError(socketPath, "stream closed")));
+    socket.on("error", (error) => this.failIfOpen(new EnclaveConnectionError(socketPath, error)));
+    if (head.length > 0) {
+      this.buffer = Buffer.alloc(0);
+      this.push(head);
+    }
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<FramedMessage> {
+    return { next: () => this.nextMessage() };
+  }
+
+  cancel(): void {
+    this.writeFrame(FRAME_CONTROL, Buffer.from(JSON.stringify({ cancel: true })));
+  }
+
+  close(): void {
+    this.ended = true;
+    this.socket.destroy();
+  }
+
+  private writeFrame(type: number, payload: Buffer): void {
+    if (this.ended) {
+      throw new EnclaveProtocolError("stream has already ended");
+    }
+    if (payload.length > MAX_FRAME_PAYLOAD) {
+      throw new EnclaveProtocolError(`frame payload exceeds ${MAX_FRAME_PAYLOAD} bytes`);
+    }
+    const frame = Buffer.alloc(5 + payload.length);
+    frame[0] = type;
+    frame.writeUInt32BE(payload.length, 1);
+    payload.copy(frame, 5);
+    this.socket.write(frame);
+  }
+
+  private push(chunk: Buffer): void {
+    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
+    while (this.buffer.length >= 5) {
+      const length = this.buffer.readUInt32BE(1);
+      if (length > MAX_FRAME_PAYLOAD) {
+        this.fail(new EnclaveProtocolError(`frame payload exceeds ${MAX_FRAME_PAYLOAD} bytes`));
+        return;
+      }
+      if (this.buffer.length < 5 + length) {
+        return;
+      }
+      const type = this.buffer[0] ?? 0;
+      const payload = this.buffer.subarray(5, 5 + length);
+      this.buffer = this.buffer.subarray(5 + length);
+      this.handleFrame(type, payload);
+      if (this.ended) {
+        return;
+      }
+    }
+  }
+
+  private handleFrame(type: number, payload: Buffer): void {
+    if (type === FRAME_META) {
+      this.pushMessage({
+        type: "meta",
+        value: JSON.parse(payload.toString("utf8")) as Record<string, unknown>,
+      });
+      return;
+    }
+    if (type === FRAME_STDOUT || type === FRAME_STDERR) {
+      this.pushMessage({
+        type: type === FRAME_STDOUT ? "stdout" : "stderr",
+        data: new Uint8Array(payload),
+      });
+      return;
+    }
+    if (type === FRAME_EVENT) {
+      this.pushMessage({ type: "event", value: JSON.parse(payload.toString("utf8")) });
+      return;
+    }
+    if (type === FRAME_EXIT) {
+      const exit = JSON.parse(payload.toString("utf8")) as { exit_code?: number };
+      this.pushMessage({ type: "exit", exitCode: exit.exit_code ?? 0 });
+      this.finish();
+      return;
+    }
+    if (type === FRAME_ERROR) {
+      let message = payload.toString("utf8");
+      try {
+        const parsed = JSON.parse(message) as { message?: string };
+        message = parsed.message ?? message;
+      } catch {
+        // The payload is already the message.
+      }
+      this.pushMessage({ type: "error", message });
+      this.finish();
+    }
+  }
+
+  private pushMessage(message: FramedMessage): void {
+    const waiter = this.waiters.shift();
+    if (waiter) {
+      waiter.resolve({ done: false, value: message });
+    } else {
+      this.messages.push(message);
+      if (this.messages.length >= 64) {
+        this.socket.pause();
+      }
+    }
+  }
+
+  private nextMessage(): Promise<IteratorResult<FramedMessage>> {
+    const message = this.messages.shift();
+    if (message !== undefined) {
+      if (this.messages.length < 32) {
+        this.socket.resume();
+      }
+      return Promise.resolve({ done: false, value: message });
+    }
+    if (this.failure !== undefined) {
+      return Promise.reject(this.failure);
+    }
+    if (this.ended) {
+      return Promise.resolve({ done: true, value: undefined });
+    }
+    return new Promise((resolve, reject) => {
+      this.waiters.push({ resolve, reject });
+    });
+  }
+
+  private finish(): void {
+    if (this.ended) return;
+    this.ended = true;
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.resolve({ done: true, value: undefined });
+    }
+    this.socket.end();
+  }
+
+  private failIfOpen(error: unknown): void {
+    if (!this.ended) {
+      this.fail(error);
+    }
+  }
+
+  private fail(error: unknown): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.failure = error;
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.reject(error);
+    }
+    this.socket.destroy();
+  }
+}
+
+export function openFrameStream(options: OpenOptions): Promise<FrameStream> {
+  return new Promise((resolve, reject) => {
+    let stream: FrameStream | undefined;
+    const onAbort = (): void => {
+      if (stream === undefined) {
+        request.destroy(new Error("framed stream aborted"));
+      } else {
+        stream.cancel();
+      }
+    };
+    const request = http.request(
+      {
+        socketPath: options.socketPath,
+        path: options.path,
+        method: "GET",
+        agent: false,
+        headers: {
+          "Enclave-Protocol": "1",
+          "Enclave-Client": options.clientName,
+          Upgrade: UPGRADE_PROTOCOL,
+          Connection: "Upgrade",
+        },
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => {
+          const payload = Buffer.concat(chunks);
+          try {
+            const envelope = JSON.parse(payload.toString("utf8")) as {
+              error?: {
+                code: string;
+                message: string;
+                retryable: boolean;
+                retry_after_ms?: number;
+                details?: unknown;
+                hint?: string;
+              };
+              operation_id?: string;
+            };
+            if (envelope.error !== undefined) {
+              reject(
+                new EnclaveError(
+                  {
+                    code: envelope.error.code as never,
+                    message: envelope.error.message,
+                    retryable: envelope.error.retryable,
+                    ...(envelope.error.retry_after_ms === undefined
+                      ? {}
+                      : { retry_after_ms: envelope.error.retry_after_ms }),
+                    ...(envelope.error.details === undefined
+                      ? {}
+                      : { details: envelope.error.details }),
+                    ...(envelope.error.hint === undefined ? {} : { hint: envelope.error.hint }),
+                  },
+                  envelope.operation_id,
+                ),
+              );
+              return;
+            }
+            reject(
+              new EnclaveProtocolError(
+                `daemon returned HTTP ${response.statusCode ?? 0} for a framed stream`,
+              ),
+            );
+          } catch (error) {
+            reject(new EnclaveProtocolError(`invalid upgrade error: ${String(error)}`));
+          }
+        });
+      },
+    );
+    request.on("upgrade", (response: IncomingMessage, socket: Socket, head: Buffer) => {
+      if (response.statusCode !== 101) {
+        socket.destroy();
+        reject(
+          new EnclaveProtocolError(
+            `daemon returned HTTP ${response.statusCode ?? 0} for a framed stream`,
+          ),
+        );
+        return;
+      }
+      stream = new FrameStream(socket, head, options.socketPath);
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+      resolve(stream);
+    });
+    request.on("error", (error) =>
+      reject(new EnclaveConnectionError(options.socketPath, error)),
+    );
+    if (options.signal !== undefined) {
+      if (options.signal.aborted) {
+        request.destroy(new Error("framed stream aborted"));
+      } else {
+        options.signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
+    request.end();
+  });
+}
+
+export function workspaceStreamPath(sandbox: string, workspace: string): string {
+  return `/v1/sandboxes/${segment(sandbox)}/workspaces/${segment(workspace)}`;
+}

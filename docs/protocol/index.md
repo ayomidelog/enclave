@@ -117,6 +117,23 @@ as stdin, stdout, stderr, and controlling terminal; `rows` and `cols` set the
 initial window size. `CONTROL` resize updates the terminal window and fails
 with an `ERROR` frame when the stream has no PTY.
 
+### File, log, and stats streams
+
+The same upgrade serves one-way streams:
+
+- `GET .../files/stream?path=/home/file&follow=false&offset=0` sends a `META`
+  frame with `stream="file"` and then the bytes in `STDOUT` frames. With
+  `follow=true`, EOF is polled and newly appended bytes are sent until the
+  client cancels or disconnects.
+- `GET .../logs/stream?follow=true&tail=N` sends log bytes in `STDOUT` frames.
+  `META` carries `offset`, `stream_id`, and `reset`; a reset tells the client to
+  replace what it has. Polling continues while `follow=true`.
+- `GET .../stats/stream?interval_ms=1000` sends `EVENT` frames whose payload is
+  the workspace stats JSON, once per interval, until cancelled.
+
+All three use the same `CONTROL` cancel frame and the same `EXIT` frame when they
+end. `META` is sent before the first data frame.
+
 ## Processes, jobs, and leases
 
 `GET .../processes` returns namespace PIDs with their host PID, parent, group,

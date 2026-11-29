@@ -90,6 +90,16 @@ pub(super) fn list(
     Ok(Value::Array(entries))
 }
 
+pub(super) fn stream_target(
+    state_dir: &Path,
+    sandbox: &str,
+    workspace: &str,
+    path: &str,
+) -> Result<PathBuf, ApiError> {
+    let root = workspace_root(state_dir, sandbox, workspace)?;
+    resolve(&root, path)
+}
+
 pub(super) fn send_file(
     stream: &mut UnixStream,
     request: &HttpRequest,

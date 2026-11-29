@@ -153,6 +153,19 @@ class Handler(BaseHTTPRequestHandler):
                     "phases": [],
                 }
             )
+        elif method == "GET" and "/files/stream?" in self.path:
+            self.send_response_only(101)
+            self.send_header("Upgrade", "enclave-stream/1")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Enclave-Operation-Id", "op-stream")
+            self.end_headers()
+            self.wfile.write(
+                _frame(0x0A, json.dumps({"stream": "file", "path": "/home/x"}).encode())
+            )
+            self.wfile.write(_frame(0x01, b"file-body"))
+            self.wfile.write(_frame(0x04, json.dumps({"exit_code": 0}).encode()))
+            self.wfile.flush()
+            self.close_connection = True
         elif method == "GET" and "/ls?" in self.path:
             self._envelope(
                 [
@@ -256,6 +269,19 @@ class SdkTest(unittest.TestCase):
         operation = enc.operations.cancel("op-1")
         self.assertEqual(operation.operation_id, "op-1")
         self.assertEqual(operation.state, "cancelled")
+
+    def test_framed_file_stream(self):
+        enc = Enclave.connect(self.socket_path)
+        stream = enc.sandbox("demo").workspace("app").stream_file("/home/x")
+        body = b""
+        exited = False
+        for message in stream:
+            if message.type == "stdout":
+                body += message.data
+            if message.type == "exit":
+                exited = True
+        self.assertEqual(body, b"file-body")
+        self.assertTrue(exited)
 
     def test_events_stream(self):
         enc = Enclave.connect(self.socket_path)

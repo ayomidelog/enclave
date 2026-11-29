@@ -310,3 +310,49 @@ test("cancels an operation through the client", async () => {
     await daemon.close();
   }
 });
+
+test("streams a file through the framed upgrade", async () => {
+  const daemon = await mockDaemon(
+    (request, response) => {
+      if (request.url === "/v1/daemon") {
+        envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+        return;
+      }
+      failure({ res: response }, 404, {
+        code: "PATH_NOT_FOUND",
+        message: "no",
+        retryable: false,
+      });
+    },
+    (request, socket) => {
+      assert.match(request.url ?? "", /\/files\/stream\?path=%2Fhome%2Fx/);
+      socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: enclave-stream/1\r\n" +
+          "Connection: Upgrade\r\nEnclave-Operation-Id: op-stream\r\n\r\n",
+      );
+      socket.write(
+        frame(
+          0x0a,
+          Buffer.from(JSON.stringify({ stream: "file", path: "/home/x", offset: 0 })),
+        ),
+      );
+      socket.write(frame(0x01, Buffer.from("file-body")));
+      socket.write(frame(0x04, Buffer.from(JSON.stringify({ exit_code: 0 }))));
+      socket.end();
+    },
+  );
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const stream = await enc.sandbox("demo").workspace("app").streamFile("/home/x");
+    let body = "";
+    let exited = false;
+    for await (const message of stream) {
+      if (message.type === "stdout") body += Buffer.from(message.data).toString();
+      if (message.type === "exit") exited = true;
+    }
+    assert.equal(body, "file-body");
+    assert.equal(exited, true);
+  } finally {
+    await daemon.close();
+  }
+});

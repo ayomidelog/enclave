@@ -20,6 +20,8 @@ export {
 export type { ApiErrorPayload, RetryOptions } from "./errors.js";
 export { Transport, newIdempotencyKey } from "./transport.js";
 export { ExecStream, openExecStream } from "./exec-stream.js";
+export { FrameStream, openFrameStream } from "./frame-stream.js";
+export type { FramedMessage } from "./frame-stream.js";
 export type {
   ExecStreamChunk,
   ExecStreamMeta,

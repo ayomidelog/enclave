@@ -34,7 +34,9 @@ console.log(exit.exitCode);
 command runs, accepts `stream.writeStdin(...)` / `stream.endStdin()`, and
 supports `stream.cancel()`. Pass `{ pty: true }` for an interactive shell or a
 command that needs a terminal; `stream.resize(cols, rows)` updates its window.
-Use `exec` for a buffered, scrubbed result.
+`streamFile(path, { follow })`, `streamLogs({ follow, tail })`, and
+`streamStats({ intervalMs })` return framed streams with `meta`, `stdout`,
+`event`, and `exit` messages. Use `exec` for a buffered, scrubbed result.
 
 Requirements: Node 18+, a running Enclave daemon, and access to its Unix
 socket. The SDK has no runtime dependencies.

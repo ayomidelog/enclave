@@ -44,10 +44,10 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   standard input, streams, needs a terminal, or writes more than that; the
   trade-off is that the output is then printed exactly as the command wrote it.
   The SDK and client streaming APIs do forward stdin and stream output, and
-  `pty: true` allocates a controlling terminal with live resize. They are not
-  available for workspaces with injected credentials because chunked output is
-  not scrubbed, and flow control is bounded pipe and socket backpressure rather
-  than credit frames.
+  `pty: true` allocates a controlling terminal with live resize, and framed
+  file, log, and stats streams are available. Exec streams are not available for
+  workspaces with injected credentials because chunked output is not scrubbed.
+  All streams use bounded pipe and socket backpressure rather than credit frames.
 - **Provider scoping is per workspace, not per command**: a workspace's
   credentials come from its own declaration and its owner's namespace, so every
   command run in it sees the same set. There is no way to run one command with a
