@@ -164,7 +164,7 @@ impl WorkspaceNetworkPolicy {
             "*filter\n:{chain} - [0:0]\n-A {chain} -o lo -j ACCEPT\n\
              -A {chain} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n"
         );
-        if self.default == PolicyDefault::Deny {
+        if !self.egress.is_empty() {
             script.push_str(&format!(
                 "-A {chain} -d {}/32 -p udp --dport 53 -j ACCEPT\n\
                  -A {chain} -d {}/32 -p tcp --dport 53 -j ACCEPT\n",
