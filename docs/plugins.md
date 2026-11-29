@@ -67,3 +67,10 @@ curl --unix-socket /run/enclave/manager.sock http://enclave/v1/plugins
 There is no `plugin install` command yet; place the manifest and executable in a
 plugin directory. Daemon plugins for auth, storage, logging, lifecycle hooks, and
 plugin process supervision with declared permissions are future work.
+
+## MCP adapter
+
+`packages/mcp` exposes Enclave workspaces as MCP tools over stdio. It uses the
+TypeScript SDK and supports `workspace_create`, `workspace_destroy`, `exec`,
+`read_file`, `write_file`, and `list_files`. Configure an MCP client with the
+`enclave-mcp` command and `ENCLAVE_SOCKET`.

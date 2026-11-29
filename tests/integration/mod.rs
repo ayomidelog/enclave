@@ -23,6 +23,7 @@ mod pause_commit;
 mod pid_identity;
 mod plugin_policy;
 mod process_tree;
+mod project;
 mod quota_storage;
 mod repair;
 mod snapshot;

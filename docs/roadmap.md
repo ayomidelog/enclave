@@ -21,7 +21,8 @@ Implemented in the current tree:
   Action.
 - Snapshot-based workspace cloning, local workspace templates, snapshot
   verification/diffs, hash-chained audit logs, workspace network presets plus
-  CIDR/port egress rules, and a policy-hook plugin extension point.
+  CIDR/port egress rules, a policy-hook plugin extension point, an MCP adapter,
+  and dedicated project daemons with global `--project` selection.
 
 Still open from the target design:
 
@@ -37,7 +38,7 @@ Still open from the target design:
   policy, auto-snapshot policies, clone reflink/freeze semantics, and
   cross-version/chaos/fuzz matrices.
 - Plugin supervision/permissions and the auth/storage/sink/lifecycle hook
-  families, MCP/adapters, projects as a hard boundary, mTLS remote transport,
+  families, shared-daemon project scoping/roles/quotas, mTLS remote transport,
   and the rootless profile.
 
 ## Near term

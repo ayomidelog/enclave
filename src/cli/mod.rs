@@ -5,6 +5,7 @@ mod common;
 mod daemon;
 mod observability;
 mod plugin;
+mod project;
 mod runtime;
 mod service;
 mod session;
@@ -34,6 +35,7 @@ pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, ObservabilityCommands, TraceArgs,
 };
 pub use plugin::{PluginCommands, PluginValidateArgs};
+pub use project::{ProjectCommands, ProjectNameArgs};
 pub use runtime::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,
     RuntimeUpgradeArgs, RuntimeUseArgs, RuntimeVerifyArgs,
@@ -76,6 +78,8 @@ pub struct Cli {
     pub start_daemon: bool,
     #[arg(long, global = true, help = "emit phase timing diagnostics to stderr")]
     pub verbose: bool,
+    #[arg(long, global = true, value_name = "NAME")]
+    pub project: Option<String>,
     #[arg(
         long,
         global = true,
@@ -197,6 +201,10 @@ pub enum Commands {
     Plugin {
         #[command(subcommand)]
         command: PluginCommands,
+    },
+    Project {
+        #[command(subcommand)]
+        command: ProjectCommands,
     },
 }
 

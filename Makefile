@@ -31,6 +31,7 @@ check-schemas:
 sdk-test:
 	cd packages/sdk && npm ci --ignore-scripts && npm test
 	cd packages/testing && npm ci --ignore-scripts && npm test
+	cd packages/mcp && npm ci --ignore-scripts && npm test
 	python3 -m unittest discover -s packages/python/tests -v
 
 clippy:

@@ -26,6 +26,7 @@ mod internal;
 mod output;
 mod plugin;
 mod policy;
+mod project;
 mod ps;
 mod registry;
 mod rootfs;
@@ -68,6 +69,7 @@ pub fn run() -> Result<()> {
     let file_config = crate::config::load_config(cli.config.as_deref())?;
     config_defaults::apply_config_defaults(&mut cli, &matches, &file_config);
     daemon::configure_automatic_start_defaults(&file_config, cli.start_daemon);
+    project::apply_selection(&mut cli, &matches)?;
     ensure_command_permissions(&cli.command)?;
     match cli.command {
         Commands::Internal { command } => match *command {
@@ -184,6 +186,7 @@ pub fn run() -> Result<()> {
         Commands::Completions(args) => inspect::run_completions(args.shell),
         Commands::Template { command } => template::run_template_command(&cli.socket, command),
         Commands::Plugin { command } => plugin::run_plugin_command(&cli.socket, command),
+        Commands::Project { command } => project::run_project_command(command),
     }
 }
 
@@ -198,6 +201,10 @@ fn ensure_command_permissions(command: &Commands) -> Result<()> {
         | Commands::Auth { .. }
         | Commands::Rootfs { .. }
         | Commands::Service { .. } => true,
+        Commands::Project { command } => !matches!(
+            command,
+            crate::cli::ProjectCommands::List | crate::cli::ProjectCommands::Show(_)
+        ),
         Commands::Daemon { command } => !matches!(command, crate::cli::DaemonCommands::Status),
         _ => false,
     };

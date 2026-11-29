@@ -132,6 +132,13 @@ jobs:
         working-directory: packages/testing
         run: npm test
 
+      - name: Install the MCP package
+        working-directory: packages/mcp
+        run: npm ci --ignore-scripts
+      - name: Build and test the MCP package
+        working-directory: packages/mcp
+        run: npm test
+
   python-sdk:
     name: python-sdk
     runs-on: ubuntu-latest

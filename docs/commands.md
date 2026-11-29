@@ -104,6 +104,25 @@ Presets are `internet` (default), `none`, `loopback-only`, and
 enforced with iptables inside the workspace network namespace and apply live.
 FQDN targets are not supported; use CIDRs.
 
+## Projects
+
+```bash
+enclave project create alpha
+enclave project list
+enclave project show alpha
+enclave project start alpha
+enclave --project alpha daemon status
+enclave --project alpha create devbox
+enclave project shutdown alpha
+enclave project destroy alpha
+```
+
+A project owns a dedicated daemon, socket, state directory, registry, policy,
+auth store, and jobs. `--project NAME` selects its socket for every client
+command. The default project home is `$ENCLAVE_PROJECT_HOME`,
+`$XDG_DATA_HOME/enclave/projects`, or `~/.local/share/enclave/projects`.
+Projects are the hard isolation boundary between unrelated applications.
+
 ## Plugins
 
 ```bash

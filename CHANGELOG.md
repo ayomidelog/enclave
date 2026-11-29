@@ -44,6 +44,11 @@
   `--count`. Host-mounted project directories are not copied, and published
   ports are not inherited.
 - `enclave validate --file` with typed diagnostics and line numbers.
+- Dedicated project daemons: `project create|list|show|start|shutdown|destroy`
+  and global `--project` selection, with separate state, socket, registry,
+  policy, auth, and jobs per project.
+- `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,
+  file read/write/list, and typed error data.
 - A first out-of-process plugin extension point: `plugin.toml` discovery,
   `enclave plugin list|validate`, `GET /v1/plugins`, and a fail-closed
   `hook.pre_workspace_start` policy hook with timeout and JSON-RPC response

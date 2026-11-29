@@ -699,6 +699,21 @@ These numbers are all for the stop-and-start tier. Pausing a running sandbox is 
 fast tier, and it keeps the processes and their memory; see the lifecycle tiers
 section above.
 
+## Projects
+
+A project is a dedicated daemon with its own state directory, socket, registry,
+policy, auth, and jobs:
+
+```bash
+sudo enclave project create alpha
+sudo enclave project start alpha
+sudo enclave --project alpha up
+sudo enclave project destroy alpha
+```
+
+Unrelated applications should use separate projects. See the
+[Command Reference](docs/commands.md) for the project commands.
+
 ## TypeScript SDK
 
 `packages/sdk` is the TypeScript client for the control API. It has no runtime
@@ -715,7 +730,8 @@ const result = await ws.exec(["node", "--version"]);
 console.log(result.stdout.toString());
 ```
 
-The Python client lives in `packages/python` and exposes the same resources
+An MCP stdio server in `packages/mcp` exposes the same workspace operations to
+agent frameworks. The Python client lives in `packages/python` and exposes the same resources
 with standard-library transport and typed errors. Run both with
 `make sdk-test`.
 
@@ -743,6 +759,7 @@ benchmarks. See [CONTRIBUTING.md](CONTRIBUTING.md) for the conventions.
 - [Runtime Details](docs/runtime-details.md)
 - [Runtime, Preflight, and Services](docs/runtime.md)
 - [CI and Test Fixtures](docs/ci.md)
+- [Plugins](docs/plugins.md)
 - [Storage Layout](docs/storage.md)
 - [Command Reference](docs/commands.md)
 - [Enclavefile Reference](docs/enclavefile.md)

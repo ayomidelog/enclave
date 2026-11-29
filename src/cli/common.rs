@@ -211,7 +211,7 @@ pub(super) fn parse_shell_path(s: &str) -> Result<String, String> {
 
 #[derive(Args, Debug)]
 pub struct PsArgs {
-    #[arg(long, visible_alias = "project")]
+    #[arg(long)]
     pub local: bool,
     /// Include every process in each workspace, not just the workspace rows.
     #[arg(long)]

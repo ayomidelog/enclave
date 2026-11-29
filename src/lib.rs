@@ -7,6 +7,7 @@ pub mod fsutil;
 mod hostcmd;
 pub mod logging;
 pub mod policy;
+pub mod project;
 pub mod registry;
 pub mod runtime;
 pub mod sandbox;

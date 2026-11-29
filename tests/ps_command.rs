@@ -31,22 +31,6 @@ fn ps_help_is_available() {
     }
 }
 
-/// `--project` is accepted by the parser, so it reaches the command rather than being
-/// refused as an unknown argument.
-#[test]
-fn ps_project_alias_is_accepted_by_the_parser() {
-    let output = std::process::Command::new(common::enclave_bin())
-        .args(["ps", "--project"])
-        .output()
-        .expect("failed to run enclave ps --project");
-    let message = combined_of(&output);
-    assert!(
-        !message.contains("unexpected argument '--project'"),
-        "--project must be a known flag: {message}"
-    );
-    assert!(!message.contains("panicked"), "must not panic: {message}");
-}
-
 /// `ps` is listed in the top-level help, which is how it is discovered.
 #[test]
 fn ps_is_listed_in_top_level_help() {
