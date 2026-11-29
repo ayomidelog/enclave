@@ -44,7 +44,7 @@ pub fn create(name: &str) -> Result<Project> {
     crate::fsutil::write_file_atomic(
         &root.join("project.json"),
         &serde_json::to_vec_pretty(&project)?,
-        0o600,
+        0o644,
     )?;
     Ok(project)
 }
