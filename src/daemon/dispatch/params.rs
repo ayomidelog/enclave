@@ -61,7 +61,9 @@ pub(super) fn parse_optional_f64_field(params: &Value, key: &str) -> Result<Opti
     Ok(Some(Some(parsed)))
 }
 
-pub(super) fn parse_workspace_limits_create(params: &Value) -> Result<workspace::WorkspaceLimits> {
+pub(in crate::daemon) fn parse_workspace_limits_create(
+    params: &Value,
+) -> Result<workspace::WorkspaceLimits> {
     let cpu_seconds = params.get("cpu_seconds").and_then(Value::as_u64);
     let cpu_percent = params.get("cpu_percent").and_then(Value::as_f64);
     let memory_mb = params.get("memory_mb").and_then(Value::as_u64);
@@ -88,7 +90,7 @@ pub(super) fn parse_workspace_limits_create(params: &Value) -> Result<workspace:
 ///
 /// Absent is different from zero: a resize that only changes memory omits the disk
 /// field entirely, and the workspace keeps the image it has.
-pub(super) fn parse_optional_disk_bytes(params: &Value) -> Result<Option<u64>> {
+pub(in crate::daemon) fn parse_optional_disk_bytes(params: &Value) -> Result<Option<u64>> {
     // The nested option is flattened: for a resize the interesting distinction is
     // "a value was given" against "the field was omitted", not the update path's
     // "clear it" against "leave it".
@@ -106,7 +108,9 @@ pub(super) fn parse_optional_disk_bytes(params: &Value) -> Result<Option<u64>> {
 ///
 /// The value is nested because memory can be cleared: `None` inside `Some` means the
 /// caller asked for no limit, and the outer `None` means they did not mention memory.
-pub(super) fn parse_optional_memory_bytes(params: &Value) -> Result<Option<Option<u64>>> {
+pub(in crate::daemon) fn parse_optional_memory_bytes(
+    params: &Value,
+) -> Result<Option<Option<u64>>> {
     let memory_bytes =
         checked_optional_megabytes(parse_optional_u64_field(params, "memory_mb")?, "memory_mb")?;
     if let Some(Some(bytes)) = memory_bytes {
@@ -115,7 +119,7 @@ pub(super) fn parse_optional_memory_bytes(params: &Value) -> Result<Option<Optio
     Ok(memory_bytes)
 }
 
-pub(super) fn parse_workspace_limits_update(
+pub(in crate::daemon) fn parse_workspace_limits_update(
     params: &Value,
 ) -> Result<workspace::WorkspaceLimitsUpdate> {
     let memory_bytes =

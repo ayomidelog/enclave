@@ -145,7 +145,8 @@ the daemon keeps one registry and filters every project-scoped read.
 
 ```bash
 enclave project shared create alpha --max-workspaces 4 --max-running-workspaces 2 \
-  --max-requests-per-minute 120
+  --max-requests-per-minute 120 --max-memory-mb 4096 --max-disk-mb 20480 \
+  --max-cpu-percent 400 --max-processes 512
 enclave project shared list
 enclave project shared show alpha
 enclave project shared usage alpha
@@ -174,11 +175,24 @@ UID with `enclave project shared set-role default UID ROLE`.
 
 Host-wide actions (policy, auth, registry repair, daemon repair, shutdown,
 sandboxes with `wipe`, templates, plugins, the metrics endpoint, and audit
-verification) stay in the default project. Workspace counts, running-workspace counts, and request
-rates are enforced per project; `project shared usage` reports the current
-counts. The default project home for dedicated projects is
-`$ENCLAVE_PROJECT_HOME`, `$XDG_DATA_HOME/enclave/projects`, or
-`~/.local/share/enclave/projects`.
+verification) stay in the default project.
+
+Workspace counts, running-workspace counts, request rates, and declared resource
+limits are enforced per project. `max_memory_mb`, `max_disk_mb`,
+`max_cpu_percent`, and `max_processes` cap the sum of running workspace memory,
+allocated workspace disk, running CPU shares, and running process limits. When
+one of those caps is set, a workspace must declare the matching `memory_mb`,
+`disk_mb`, `cpu_percent`, or `max_procs`; an omitted limit is refused rather than
+counted as unlimited. Disk is charged while a workspace is stopped because its
+image still exists; the other resources are charged while it runs.
+`project shared usage` reports the current totals.
+
+Each worker pool reserves half of its workers for other projects: one project
+can have at most half of the control, transfer, or exec workers in flight, and
+ready work rotates between projects. A busy project therefore cannot occupy the
+whole pool while another project is waiting. The default project home for
+dedicated projects is `$ENCLAVE_PROJECT_HOME`,
+`$XDG_DATA_HOME/enclave/projects`, or `~/.local/share/enclave/projects`.
 
 ## Plugins
 

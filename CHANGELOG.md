@@ -53,6 +53,9 @@
   project-filtered sandboxes, workspaces, operations, events, leases, and audit
   entries. `--project` selects a dedicated daemon when one exists and otherwise
   selects the shared project namespace.
+- Per-project memory, disk, CPU, and process quotas, usage totals for each, and
+  equal-share fair queuing across control, transfer, and exec worker pools so a
+  busy project cannot occupy the whole pool.
 - `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,
   file read/write/list, and typed error data.
 - A first out-of-process plugin extension point: `plugin.toml` discovery,

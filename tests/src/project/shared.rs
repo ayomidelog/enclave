@@ -138,6 +138,10 @@ fn the_catalog_reloads_membership_and_quotas_from_disk() {
                     max_workspaces: Some(3),
                     max_running_workspaces: Some(2),
                     max_requests_per_minute: Some(30),
+                    max_memory_bytes: Some(256 * 1024 * 1024),
+                    max_disk_bytes: Some(128 * 1024 * 1024),
+                    max_cpu_percent: Some(150.0),
+                    max_processes: Some(64),
                 },
                 Some(0),
             )

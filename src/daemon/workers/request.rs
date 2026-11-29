@@ -5,6 +5,9 @@
 //! the same boundary, because six panics would otherwise leave the daemon
 //! accepting connections while nothing answered a lifecycle request.
 
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+
 use super::*;
 
 /// The request-line prefix the dispatcher is willing to inspect.
@@ -82,6 +85,7 @@ pub(super) enum RequestClass {
 pub(super) struct PeekedRequest {
     pub(super) class: RequestClass,
     pub(super) workspace_key: Option<String>,
+    pub(super) project: Option<String>,
 }
 
 impl Default for PeekedRequest {
@@ -89,6 +93,7 @@ impl Default for PeekedRequest {
         Self {
             class: RequestClass::Control,
             workspace_key: None,
+            project: None,
         }
     }
 }
@@ -124,10 +129,17 @@ pub(super) fn peek_workspace_key(stream: &UnixStream) -> Option<String> {
 /// decision comes from the `action` field rather than from text anywhere in the
 /// payload.
 pub(super) fn peek_request(stream: &UnixStream) -> PeekedRequest {
-    let Some(line) = peek_request_line(stream) else {
+    let Some(head) = peek_request_head(stream) else {
         return PeekedRequest::default();
     };
-    let Ok(request) = serde_json::from_slice::<crate::protocol::Request>(&line) else {
+    if head.starts_with(b"{") {
+        return peek_legacy(&head);
+    }
+    peek_http(&head)
+}
+
+fn peek_legacy(line: &[u8]) -> PeekedRequest {
+    let Ok(request) = serde_json::from_slice::<crate::protocol::Request>(line) else {
         return PeekedRequest::default();
     };
     let class = match request.action.as_str() {
@@ -143,6 +155,54 @@ pub(super) fn peek_request(stream: &UnixStream) -> PeekedRequest {
     PeekedRequest {
         class,
         workspace_key,
+        project: request.project,
+    }
+}
+
+fn peek_http(head: &[u8]) -> PeekedRequest {
+    let text = String::from_utf8_lossy(head);
+    let mut lines = text.split("\r\n");
+    let Some(request_line) = lines.next() else {
+        return PeekedRequest::default();
+    };
+    let mut words = request_line.split_whitespace();
+    let Some(_method) = words.next() else {
+        return PeekedRequest::default();
+    };
+    let Some(target) = words.next() else {
+        return PeekedRequest::default();
+    };
+    let path = target.split('?').next().unwrap_or(target);
+    let project = lines
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("enclave-project"))
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let class = if segments.iter().any(|segment| *segment == "stream")
+        || segments.iter().any(|segment| *segment == "exec")
+        || segments.iter().any(|segment| *segment == "events")
+    {
+        RequestClass::Exec
+    } else if segments.iter().any(|segment| *segment == "cp")
+        || segments.iter().any(|segment| *segment == "files")
+    {
+        RequestClass::Transfer
+    } else {
+        RequestClass::Control
+    };
+    let workspace_key = (class == RequestClass::Exec)
+        .then(|| {
+            segments
+                .windows(2)
+                .find(|pair| pair[0] == "workspaces")
+                .map(|pair| pair[1].to_string())
+        })
+        .flatten();
+    PeekedRequest {
+        class,
+        workspace_key,
+        project,
     }
 }
 
@@ -154,8 +214,11 @@ fn workspace_key_from_params(params: &serde_json::Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Return the newline-terminated request line without consuming socket bytes.
-fn peek_request_line(stream: &UnixStream) -> Option<Vec<u8>> {
+/// Return the request head without consuming socket bytes.
+///
+/// A legacy request ends at its first newline. An HTTP request ends at the blank
+/// line after its headers, which carries the project header the queue needs.
+fn peek_request_head(stream: &UnixStream) -> Option<Vec<u8>> {
     let deadline = std::time::Instant::now() + PEEK_WAIT;
     let mut buffer = vec![0u8; MAX_PEEK_BYTES];
     loop {
@@ -182,11 +245,26 @@ fn peek_request_line(stream: &UnixStream) -> Option<Vec<u8>> {
             return None;
         }
         let bytes = &buffer[..size as usize];
-        if let Some(end) = bytes.iter().position(|byte| *byte == b'\n') {
-            return Some(bytes[..end].to_vec());
+        if bytes.starts_with(b"{") {
+            if let Some(end) = bytes.iter().position(|byte| *byte == b'\n') {
+                return Some(bytes[..end].to_vec());
+            }
+        } else {
+            if let Some(end) = find_bytes(bytes, b"\r\n\r\n") {
+                return Some(bytes[..end].to_vec());
+            }
+            if let Some(end) = find_bytes(bytes, b"\n\n") {
+                return Some(bytes[..end].to_vec());
+            }
         }
         if remaining.is_zero() {
             return None;
         }
     }
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }

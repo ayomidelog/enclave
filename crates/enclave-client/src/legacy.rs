@@ -20,6 +20,7 @@ pub struct LegacyConfig {
     pub read_timeout: std::time::Duration,
     pub write_timeout: std::time::Duration,
     pub max_response_bytes: usize,
+    pub project: Option<String>,
 }
 
 impl LegacyConfig {
@@ -28,11 +29,17 @@ impl LegacyConfig {
             read_timeout,
             write_timeout,
             max_response_bytes: 512 * 1024,
+            project: std::env::var("ENCLAVE_PROJECT").ok(),
         }
     }
 
     pub fn max_response_bytes(mut self, bytes: usize) -> Self {
         self.max_response_bytes = bytes;
+        self
+    }
+
+    pub fn with_project(mut self, project: impl Into<String>) -> Self {
+        self.project = Some(project.into());
         self
     }
 }
@@ -59,11 +66,10 @@ pub fn send_request_response(
     config: &LegacyConfig,
 ) -> Result<LegacyResponse> {
     let mut stream = connect(socket_path, config)?;
-    let project = std::env::var("ENCLAVE_PROJECT").ok();
     let request = serde_json::json!({
         "action": action,
         "params": params,
-        "project": project,
+        "project": config.project,
     });
     write_line(&mut stream, &serde_json::to_vec(&request)?)?;
     let line = read_line(stream, config.max_response_bytes)?;

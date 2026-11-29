@@ -16,7 +16,7 @@ use super::DaemonConfig;
 mod action;
 mod daemon_handlers;
 mod lease_scope;
-mod params;
+pub(super) mod params;
 mod policy_handlers;
 mod ports;
 mod sandbox_exec_setup;

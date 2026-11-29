@@ -30,9 +30,10 @@ Implemented in the current tree:
   `cancelled` journal state, connection-bound leases with disconnect release and
   `on_release` on expiry, exact-FQDN egress with sweep-based refresh, ingress
   source allow rules, declared plugin permissions with process/resource limits,
-  shared-daemon project roles with workspace/running-workspace/request quotas
-  and project-filtered sandboxes, workspaces, operations, events, leases, and
-  audit reads, and an opt-in Prometheus endpoint with documented operation,
+  shared-daemon project roles with workspace/running-workspace/request and
+  memory/disk/CPU/process quotas, equal-share fair queuing across project
+  worker queues, and project-filtered sandboxes, workspaces, operations,
+  events, leases, and audit reads, and an opt-in Prometheus endpoint with documented operation,
   queue, workspace, audit, event, and plugin metrics.
 
 Still open from the target design:
@@ -54,9 +55,9 @@ Still open from the target design:
   policies, clone reflink/freeze semantics, and cross-version/chaos/fuzz
   matrices.
 - Plugin supervision and the auth/storage/sink/lifecycle hook families,
-  per-project fair queuing and memory/disk/CPU/snapshot/template quotas,
-  per-project state directories and audit chains, mTLS remote transport, and the
-  rootless profile.
+  configurable weighted fair shares and per-project queue-depth metrics,
+  snapshot/template quotas, per-project state directories and audit chains,
+  mTLS remote transport, and the rootless profile.
 
 ## Near term
 

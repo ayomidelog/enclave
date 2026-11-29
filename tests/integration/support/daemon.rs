@@ -71,7 +71,16 @@ impl TestDaemon {
     }
 
     pub(crate) fn start_with_args(&mut self, extra: &[&str]) {
+        self.start_with(&[], extra);
+    }
+
+    pub(crate) fn start_with_env(&mut self, env: &[(&str, &str)], extra: &[&str]) {
+        self.start_with(env, extra);
+    }
+
+    fn start_with(&mut self, env: &[(&str, &str)], extra: &[&str]) {
         let output = Command::new(&self.binary)
+            .envs(env.iter().copied())
             .args(["--socket"])
             .arg(&self.socket)
             .args(["daemon", "start", "--state-dir"])

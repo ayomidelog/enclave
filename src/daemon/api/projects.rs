@@ -162,6 +162,10 @@ fn quota_from_body(body: &Value) -> Result<project::ProjectQuotas, ApiError> {
         max_workspaces: number::<usize>(body, "max_workspaces")?,
         max_running_workspaces: number::<usize>(body, "max_running_workspaces")?,
         max_requests_per_minute: number::<u64>(body, "max_requests_per_minute")?,
+        max_memory_bytes: megabytes(number::<u64>(body, "max_memory_mb")?)?,
+        max_disk_bytes: megabytes(number::<u64>(body, "max_disk_mb")?)?,
+        max_cpu_percent: number_f64(body, "max_cpu_percent")?,
+        max_processes: number::<u64>(body, "max_processes")?,
     };
     for (name, value) in [
         ("max_workspaces", quotas.max_workspaces),
@@ -180,7 +184,53 @@ fn quota_from_body(body: &Value) -> Result<project::ProjectQuotas, ApiError> {
             "max_requests_per_minute must be at least 1",
         ));
     }
+    if quotas.max_memory_bytes == Some(0) {
+        return Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "max_memory_mb must be at least 1",
+        ));
+    }
+    if quotas.max_disk_bytes == Some(0) {
+        return Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "max_disk_mb must be at least 1",
+        ));
+    }
+    if quotas.max_processes == Some(0) {
+        return Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "max_processes must be at least 1",
+        ));
+    }
+    if quotas.max_cpu_percent.is_some_and(|value| value <= 0.0) {
+        return Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "max_cpu_percent must be greater than 0",
+        ));
+    }
     Ok(quotas)
+}
+
+fn number_f64(body: &Value, name: &str) -> Result<Option<f64>, ApiError> {
+    let Some(value) = body.get(name) else {
+        return Ok(None);
+    };
+    value.as_f64().map(Some).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("{name} must be a number"),
+        )
+    })
+}
+
+fn megabytes(value: Option<u64>) -> Result<Option<u64>, ApiError> {
+    value
+        .map(|value| {
+            value.checked_mul(1024 * 1024).ok_or_else(|| {
+                ApiError::new(ErrorCode::InvalidArgument, "megabyte quota is too large")
+            })
+        })
+        .transpose()
 }
 
 fn can_manage(name: &str, env: &Env<'_>) -> Result<(), ApiError> {

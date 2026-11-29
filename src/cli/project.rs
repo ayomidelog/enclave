@@ -39,6 +39,14 @@ pub struct SharedProjectCreateArgs {
     pub max_running_workspaces: Option<usize>,
     #[arg(long, value_name = "COUNT")]
     pub max_requests_per_minute: Option<u64>,
+    #[arg(long, value_name = "MIB")]
+    pub max_memory_mb: Option<u64>,
+    #[arg(long, value_name = "MIB")]
+    pub max_disk_mb: Option<u64>,
+    #[arg(long, value_name = "PERCENT")]
+    pub max_cpu_percent: Option<f64>,
+    #[arg(long, value_name = "COUNT")]
+    pub max_processes: Option<u64>,
 }
 
 #[derive(Args, Debug)]

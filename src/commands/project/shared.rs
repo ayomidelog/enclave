@@ -81,6 +81,18 @@ fn create(socket: &Path, args: SharedProjectCreateArgs) -> Result<()> {
     if let Some(limit) = args.max_requests_per_minute {
         body["max_requests_per_minute"] = json!(limit);
     }
+    if let Some(limit) = args.max_memory_mb {
+        body["max_memory_mb"] = json!(limit);
+    }
+    if let Some(limit) = args.max_disk_mb {
+        body["max_disk_mb"] = json!(limit);
+    }
+    if let Some(limit) = args.max_cpu_percent {
+        body["max_cpu_percent"] = json!(limit);
+    }
+    if let Some(limit) = args.max_processes {
+        body["max_processes"] = json!(limit);
+    }
     let project = client
         .post("/v1/projects", Some(&body))
         .context("create project")?;

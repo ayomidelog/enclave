@@ -105,7 +105,7 @@ const VIEWER_ACTIONS: &[&str] = &[
     "operation.wait",
 ];
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ProjectQuotas {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_workspaces: Option<usize>,
@@ -113,6 +113,14 @@ pub struct ProjectQuotas {
     pub max_running_workspaces: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_requests_per_minute: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_memory_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_disk_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_cpu_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_processes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -331,37 +339,59 @@ pub struct ProjectUsage {
     pub total_workspaces: usize,
     pub running_workspaces: usize,
     pub total_requests: u64,
+    pub allocated_disk_bytes: u64,
+    pub running_memory_bytes: u64,
+    pub running_cpu_percent: f64,
+    pub running_process_limit: u64,
     pub quotas: ProjectQuotas,
 }
 
 pub fn usage(state_dir: &Path, catalog: &ProjectCatalog, project: &str) -> Result<ProjectUsage> {
-    let (total_sandboxes, total_workspaces, running_workspaces) =
-        crate::registry::with_registry(state_dir, |registry| {
-            let mut sandboxes = 0;
-            let mut total = 0;
-            let mut running = 0;
-            for sandbox in registry.sandboxes.values() {
-                if sandbox_project(&sandbox.metadata) != project {
+    let (
+        total_sandboxes,
+        total_workspaces,
+        running_workspaces,
+        allocated_disk_bytes,
+        running_memory_bytes,
+        running_cpu_percent,
+        running_processes,
+    ) = crate::registry::with_registry(state_dir, |registry| {
+        let mut sandboxes = 0;
+        let mut total = 0;
+        let mut running = 0;
+        let mut disk = 0u64;
+        let mut memory = 0u64;
+        let mut cpu = 0.0f64;
+        let mut processes = 0u64;
+        for sandbox in registry.sandboxes.values() {
+            if sandbox_project(&sandbox.metadata) != project {
+                continue;
+            }
+            sandboxes += 1;
+            total += sandbox.workspaces.len();
+            for workspace in sandbox.workspaces.values() {
+                disk = disk.saturating_add(workspace.limits.disk_bytes.unwrap_or(0));
+                if workspace.status != crate::workspace::WorkspaceStatus::Running {
                     continue;
                 }
-                sandboxes += 1;
-                total += sandbox.workspaces.len();
-                running += sandbox
-                    .workspaces
-                    .values()
-                    .filter(|workspace| {
-                        workspace.status == crate::workspace::WorkspaceStatus::Running
-                    })
-                    .count();
+                running += 1;
+                memory = memory.saturating_add(workspace.limits.memory_bytes.unwrap_or(0));
+                cpu += workspace.limits.cpu_percent.unwrap_or(0.0);
+                processes = processes.saturating_add(workspace.limits.max_processes.unwrap_or(0));
             }
-            Ok((sandboxes, total, running))
-        })?;
+        }
+        Ok((sandboxes, total, running, disk, memory, cpu, processes))
+    })?;
     Ok(ProjectUsage {
         project: project.to_string(),
         total_sandboxes,
         total_workspaces,
         running_workspaces,
         total_requests: catalog.total_requests(project),
+        allocated_disk_bytes,
+        running_memory_bytes,
+        running_cpu_percent,
+        running_process_limit: running_processes,
         quotas: catalog
             .get(project)
             .map(|project| project.quotas)

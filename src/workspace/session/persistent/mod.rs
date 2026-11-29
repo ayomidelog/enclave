@@ -156,7 +156,7 @@ impl HelperPool {
     /// Reserve a slot, preferring an already-running helper.
     ///
     /// A direct caller over an explicitly configured workspace limit is rejected
-    /// rather than parked here. Daemon requests are bounded by `ExecQueue` before
+    /// rather than parked here. Daemon requests are bounded by the exec request queue before
     /// they reach this layer, so waiting here would only turn an admission bug into
     /// a stuck request. Without a configured limit, the daemon's exec worker pool
     /// is the capacity bound and this method never waits.

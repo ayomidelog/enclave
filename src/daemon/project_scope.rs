@@ -5,6 +5,8 @@ use anyhow::Result;
 use crate::error::{coded, ErrorCode};
 use crate::project::{self, ProjectCatalog};
 
+mod resources;
+
 pub(crate) fn authorize(
     catalog: &ProjectCatalog,
     project: &str,
@@ -101,6 +103,8 @@ fn ensure_quota(
             | "workspace.clone"
             | "workspace.start"
             | "workspace.start_many"
+            | "workspace.update"
+            | "workspace.resize"
             | "template.instantiate"
     ) {
         return Ok(());
@@ -108,32 +112,34 @@ fn ensure_quota(
     let Some(definition) = catalog.get(project) else {
         return Ok(());
     };
-    if definition.quotas.max_workspaces.is_none()
-        && definition.quotas.max_running_workspaces.is_none()
+    let quotas = &definition.quotas;
+    if quotas.max_workspaces.is_none()
+        && quotas.max_running_workspaces.is_none()
+        && quotas.max_memory_bytes.is_none()
+        && quotas.max_disk_bytes.is_none()
+        && quotas.max_cpu_percent.is_none()
+        && quotas.max_processes.is_none()
     {
         return Ok(());
     }
     let usage = project::project_usage(state_dir, catalog, project)?;
     match action {
         "workspace.create" | "workspace.clone" | "template.instantiate" => {
-            if definition
-                .quotas
+            let added = if action == "workspace.clone" {
+                clone_count(params)
+            } else {
+                1
+            };
+            if quotas
                 .max_workspaces
-                .is_some_and(|limit| usage.total_workspaces >= limit)
+                .is_some_and(|limit| usage.total_workspaces + added > limit)
             {
-                return Err(coded(
-                    ErrorCode::Conflict,
-                    format!(
-                        "project '{project}' workspace capacity is {} and is already full",
-                        definition.quotas.max_workspaces.unwrap_or(0)
-                    ),
-                ));
+                return Err(workspace_capacity(project, &definition));
             }
         }
         "workspace.start" => {
             let already_running = already_running(state_dir, params)?;
-            if definition
-                .quotas
+            if quotas
                 .max_running_workspaces
                 .is_some_and(|limit| usage.running_workspaces >= limit)
                 && !already_running
@@ -143,15 +149,13 @@ fn ensure_quota(
         }
         "workspace.start_many" => {
             let (new_workspaces, not_running) = batch_counts(state_dir, params)?;
-            if definition
-                .quotas
+            if quotas
                 .max_workspaces
                 .is_some_and(|limit| usage.total_workspaces + new_workspaces > limit)
             {
                 return Err(workspace_capacity(project, &definition));
             }
-            if definition
-                .quotas
+            if quotas
                 .max_running_workspaces
                 .is_some_and(|limit| usage.running_workspaces + not_running > limit)
             {
@@ -160,7 +164,15 @@ fn ensure_quota(
         }
         _ => {}
     }
-    Ok(())
+    resources::ensure_resource_quota(state_dir, project, quotas, &usage, action, params)
+}
+
+fn clone_count(params: &serde_json::Value) -> usize {
+    params
+        .get("names")
+        .and_then(serde_json::Value::as_array)
+        .map(|names| names.len())
+        .unwrap_or(1)
 }
 
 fn workspace_capacity(project: &str, definition: &project::SharedProject) -> anyhow::Error {

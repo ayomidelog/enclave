@@ -43,6 +43,14 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
         "1",
         "--max-requests-per-minute",
         "500",
+        "--max-memory-mb",
+        "100",
+        "--max-disk-mb",
+        "64",
+        "--max-cpu-percent",
+        "60",
+        "--max-processes",
+        "40",
     ]);
     admin
         .put(
@@ -64,7 +72,13 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
     alpha
         .put(
             "/v1/sandboxes/alpha-box/workspaces/one",
-            Some(&json!({ "start": true })),
+            Some(&json!({
+                "start": true,
+                "memory_mb": 64,
+                "disk_mb": 32,
+                "cpu_percent": 50,
+                "max_procs": 32
+            })),
         )
         .expect("ensure first alpha workspace");
 
@@ -97,11 +111,11 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
         String::from_utf8_lossy(&usage.stdout),
         String::from_utf8_lossy(&usage.stderr)
     );
-    assert!(
-        String::from_utf8_lossy(&usage.stdout).contains("total_workspaces"),
-        "{}",
-        String::from_utf8_lossy(&usage.stdout)
-    );
+    let usage: Value = serde_json::from_slice(&usage.stdout).expect("usage JSON");
+    assert_eq!(usage["running_memory_bytes"], 64 * 1024 * 1024, "{usage}");
+    assert_eq!(usage["allocated_disk_bytes"], 32 * 1024 * 1024, "{usage}");
+    assert_eq!(usage["running_cpu_percent"], 50.0, "{usage}");
+    assert_eq!(usage["running_process_limit"], 32, "{usage}");
 
     let alpha_boxes = alpha.get("/v1/sandboxes").expect("alpha sandboxes");
     assert!(

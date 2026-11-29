@@ -69,7 +69,8 @@ creates one in the default project, and `GET /v1/projects/{name}` and
 managed with `PUT /v1/projects/{name}/members/{uid}` (`{"role": "viewer" |
 "operator" | "admin"}`) and `DELETE` on the same path. Cross-project resource
 access returns `PROJECT_FORBIDDEN`. A project request-rate quota returns
-`RATE_LIMITED` with `retry_after_ms`.
+`RATE_LIMITED` with `retry_after_ms`. Workspace, disk, memory, CPU, and process
+capacities return `WORKSPACE_AT_CAPACITY` before the operation starts.
 
 ## Operations
 
