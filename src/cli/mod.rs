@@ -35,7 +35,9 @@ pub use runtime::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,
     RuntimeUpgradeArgs, RuntimeUseArgs, RuntimeVerifyArgs,
 };
-pub use service::{ServiceCommands, ServiceInstallArgs, ServiceLogsArgs, ServicePrintUnitArgs};
+pub use service::{
+    ServiceAccessArgs, ServiceCommands, ServiceInstallArgs, ServiceLogsArgs, ServicePrintUnitArgs,
+};
 pub use session::{
     WorkspaceCommandInternalArgs, WorkspaceFileReceiveArgs, WorkspaceSessionBootstrapArgs,
     WorkspaceSessionInitArgs, WorkspaceSessionLaunchArgs, WorkspaceSessionLoopArgs,

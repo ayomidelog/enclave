@@ -43,6 +43,7 @@
 - `enclave validate --file` with typed diagnostics and line numbers.
 - Operator tools: `enclave inspect`, `trace`, `bug-report`, and generated
   shell completions.
+- `enclave service setup-access` creates the socket group and adds a user to it.
 - Optional `--socket-group`/`socket_group` access: the daemon socket becomes
   `root:<group>` mode `0660`, and clients verify group membership before
   connecting. The systemd unit and config file accept the group.

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::cli::{ServiceCommands, ServiceInstallArgs};
 
@@ -25,6 +25,7 @@ pub(crate) fn run(command: ServiceCommands) -> Result<()> {
         ServiceCommands::Restart => control("restart", "restarted"),
         ServiceCommands::Status => status(),
         ServiceCommands::Logs(args) => systemd::logs(args.lines, args.follow),
+        ServiceCommands::SetupAccess(args) => setup_access(&args),
         ServiceCommands::PrintUnit(args) => {
             let unit = render_unit(&UnitConfig {
                 binary: args.binary,
@@ -80,3 +81,45 @@ fn status() -> Result<()> {
 #[cfg(test)]
 #[path = "../../tests/src/service.rs"]
 mod tests;
+
+fn setup_access(args: &crate::cli::ServiceAccessArgs) -> Result<()> {
+    if unsafe { libc::geteuid() } != 0 {
+        anyhow::bail!("service setup-access must run as root");
+    }
+    let user = args
+        .user
+        .clone()
+        .or_else(|| std::env::var("SUDO_USER").ok())
+        .ok_or_else(|| anyhow::anyhow!("pass --user or run through sudo"))?;
+    if user == "root" {
+        anyhow::bail!("root already has access; pass a non-root user");
+    }
+    run_host("groupadd", &["-f", &args.group])?;
+    run_host("usermod", &["-aG", &args.group, &user])?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(serde_json::json!({
+            "group": args.group,
+            "user": user,
+            "relogin_required": true,
+        }));
+    }
+    println!(
+        "added {user} to group {}; log out and back in, then run `enclave doctor --host`",
+        args.group
+    );
+    Ok(())
+}
+
+fn run_host(program: &str, args: &[&str]) -> Result<()> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .with_context(|| format!("failed to run {program}"))?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "{program} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}

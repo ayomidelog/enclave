@@ -12,6 +12,7 @@ pub enum ServiceCommands {
     Status,
     Logs(ServiceLogsArgs),
     PrintUnit(ServicePrintUnitArgs),
+    SetupAccess(ServiceAccessArgs),
 }
 
 #[derive(Args, Debug)]
@@ -51,4 +52,12 @@ pub struct ServicePrintUnitArgs {
     pub socket: PathBuf,
     #[arg(long)]
     pub socket_group: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ServiceAccessArgs {
+    #[arg(long, default_value = "enclave")]
+    pub group: String,
+    #[arg(long)]
+    pub user: Option<String>,
 }

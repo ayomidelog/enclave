@@ -66,6 +66,7 @@ enclave service install [--no-enable] [--no-start]
 enclave service start|stop|restart|status|uninstall
 enclave service logs [--lines N] [--follow]
 enclave service print-unit
+enclave service setup-access [--group enclave] [--user NAME]
 ```
 
 See [runtime.md](runtime.md) for verification, prefix layout, and the systemd
