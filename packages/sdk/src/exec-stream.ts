@@ -22,6 +22,9 @@ const FRAME_META = 0x0a;
 
 export interface ExecStreamOptions {
   cwd?: string;
+  pty?: boolean;
+  rows?: number;
+  cols?: number;
   signal?: AbortSignal;
 }
 
@@ -35,6 +38,7 @@ export interface ExecStreamMeta {
   sandbox_id: string;
   workspace_id: string;
   operation_id: string;
+  pty: boolean;
 }
 
 export interface ExecStreamResult {
@@ -54,6 +58,9 @@ interface OpenOptions {
   workspace: string;
   argv: string[];
   cwd: string;
+  pty: boolean;
+  rows: number;
+  cols: number;
   signal?: AbortSignal;
 }
 
@@ -118,6 +125,10 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
 
   signal(name: string): void {
     this.sendControl({ signal: name });
+  }
+
+  resize(cols: number, rows: number): void {
+    this.sendControl({ resize: { cols, rows } });
   }
 
   private sendControl(control: Record<string, unknown>): void {
@@ -263,7 +274,15 @@ export function openExecStream(options: OpenOptions): Promise<ExecStream> {
         stream.cancel();
       }
     };
-    const body = Buffer.from(JSON.stringify({ argv: options.argv, cwd: options.cwd }));
+    const body = Buffer.from(
+      JSON.stringify({
+        argv: options.argv,
+        cwd: options.cwd,
+        pty: options.pty,
+        rows: options.rows,
+        cols: options.cols,
+      }),
+    );
     const request = http.request(
       {
         socketPath: options.socketPath,

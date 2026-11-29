@@ -191,6 +191,12 @@ pub struct WorkspaceCommandInternalArgs {
     pub hold_process_group: bool,
     #[arg(long, default_value = "")]
     pub cgroup_path: String,
+    /// Attach this pty slave as stdin, stdout, and stderr before exec.
+    #[arg(long)]
+    pub pty_slave_fd: Option<i32>,
+    /// Report the pty command's host pid on this descriptor after forking.
+    #[arg(long)]
+    pub ready_fd: Option<i32>,
     #[arg(long)]
     pub root_fd: Option<i32>,
     #[arg(long)]
@@ -217,6 +223,12 @@ pub struct WorkspaceFileReceiveArgs {
     pub target: String,
     #[arg(long, default_value = "")]
     pub cgroup_path: String,
+    /// Attach this pty slave as stdin, stdout, and stderr before exec.
+    #[arg(long)]
+    pub pty_slave_fd: Option<i32>,
+    /// Report the pty command's host pid on this descriptor after forking.
+    #[arg(long)]
+    pub ready_fd: Option<i32>,
     #[arg(long)]
     pub root_fd: Option<i32>,
     #[arg(long)]

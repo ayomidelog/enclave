@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use enclave_client::Client;
+use enclave_client::{Client, ExecStreamOptions};
 use enclave_protocol::frame::FrameType;
 use serde_json::json;
 
@@ -10,7 +10,7 @@ use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
 
 #[test]
 #[ignore = "requires root privileges and namespace/mount support"]
-fn output_streams_before_the_command_exits_and_can_be_cancelled() {
+fn exec_streams_output_stdin_pty_resize_and_cancel() {
     if !root_only() {
         return;
     }
@@ -117,6 +117,105 @@ fn output_streams_before_the_command_exits_and_can_be_cancelled() {
     }
     assert_eq!(String::from_utf8_lossy(&output).trim(), "got:hello stdin");
     assert_eq!(exit_code, Some(0));
+
+    let mut stream = client
+        .exec_stream_with_options(
+            "stream",
+            "app",
+            &[
+                "/bin/sh".to_string(),
+                "-c".to_string(),
+                "if [ -t 0 ]; then echo IS_TTY; else echo NOT_TTY; fi; \
+                 echo PID:$$; stty size; read line; echo R:$line; stty size; \
+                 read line; stty size; echo DONE"
+                    .to_string(),
+            ],
+            ExecStreamOptions {
+                cwd: "/home".to_string(),
+                pty: true,
+                rows: 24,
+                cols: 80,
+            },
+        )
+        .expect("pty stream");
+    let mut output = Vec::new();
+    let mut sent_stdin = false;
+    let mut resized = false;
+    let mut exit_code = None;
+    while let Some(frame) = stream.read_frame().expect("frame") {
+        match frame.frame_type {
+            FrameType::Meta => {
+                let meta: serde_json::Value =
+                    serde_json::from_slice(&frame.payload).expect("meta json");
+                assert_eq!(meta["pty"], true);
+            }
+            FrameType::Stdout => {
+                output.extend_from_slice(&frame.payload);
+                let text = String::from_utf8_lossy(&output);
+                if text.contains("IS_TTY") && text.contains("24 80") && !sent_stdin {
+                    stream.write_stdin(b"hello\n").expect("pty stdin");
+                    sent_stdin = true;
+                }
+                if text.contains("R:hello") && !resized {
+                    stream.resize(100, 40).expect("resize");
+                    stream.write_stdin(b"size\n").expect("pty stdin");
+                    resized = true;
+                }
+            }
+            FrameType::Exit => {
+                exit_code = serde_json::from_slice::<serde_json::Value>(&frame.payload)
+                    .expect("exit json")["exit_code"]
+                    .as_i64();
+                break;
+            }
+            _ => {}
+        }
+    }
+    let text = String::from_utf8_lossy(&output);
+    assert!(text.contains("IS_TTY"), "no pty: {text}");
+    let pid = text
+        .split("PID:")
+        .nth(1)
+        .and_then(|rest| rest.lines().next())
+        .and_then(|line| line.trim().parse::<u32>().ok());
+    assert!(
+        pid.is_some_and(|pid| pid < 1000),
+        "command did not join the workspace pid namespace: {text}"
+    );
+    assert!(text.contains("24 80"), "initial size missing: {text}");
+    assert!(text.contains("R:hello"), "pty stdin missing: {text}");
+    assert!(text.contains("40 100"), "resize missing: {text}");
+    assert!(text.contains("DONE"), "command did not finish: {text}");
+    assert_eq!(exit_code, Some(0));
+
+    let started = Instant::now();
+    let mut stream = client
+        .exec_stream_with_options(
+            "stream",
+            "app",
+            &["sleep".to_string(), "30".to_string()],
+            ExecStreamOptions {
+                pty: true,
+                ..ExecStreamOptions::default()
+            },
+        )
+        .expect("pty cancellable stream");
+    stream.cancel().expect("cancel pty");
+    let mut exit_code = None;
+    while let Some(frame) = stream.read_frame().expect("frame") {
+        if frame.frame_type == FrameType::Exit {
+            exit_code = serde_json::from_slice::<serde_json::Value>(&frame.payload)
+                .expect("exit json")["exit_code"]
+                .as_i64();
+            break;
+        }
+    }
+    assert_ne!(exit_code, Some(0), "pty cancel must not report success");
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "pty cancel took {:?}",
+        started.elapsed()
+    );
 
     let started = Instant::now();
     let mut stream = client

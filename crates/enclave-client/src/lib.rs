@@ -3,7 +3,7 @@ pub mod exec_stream;
 pub mod legacy;
 
 pub use error::ClientError;
-pub use exec_stream::ExecStream;
+pub use exec_stream::{ExecStream, ExecStreamOptions};
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};

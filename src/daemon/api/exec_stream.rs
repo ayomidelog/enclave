@@ -5,10 +5,10 @@
 //! stream with an exit frame. A write failure or a client disconnect cancels the
 //! command's process group.
 
+use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::process::ChildStdin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use crate::daemon::services::DaemonServices;
 use crate::daemon::{events, DaemonConfig};
-use crate::workspace::spawn_streaming;
+use crate::workspace::{spawn_streaming, StreamInput, StreamingOptions};
 
 use super::error::{Context, Target};
 
@@ -55,12 +55,20 @@ pub(super) fn upgrade(
         .get("cwd")
         .and_then(Value::as_str)
         .unwrap_or("/home");
+    let pty = stream_request
+        .body
+        .get("pty")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let rows = terminal_dimension(stream_request.body, "rows", 24);
+    let cols = terminal_dimension(stream_request.body, "cols", 80);
     let mut command = spawn_streaming(
         &stream_request.config.state_dir,
         stream_request.sandbox,
         stream_request.workspace,
         cwd,
         &argv,
+        StreamingOptions { pty, rows, cols },
     )
     .map_err(|error| {
         super::error::from_internal(
@@ -92,6 +100,7 @@ pub(super) fn upgrade(
             sandbox_id: command.sandbox_id().to_string(),
             workspace_id: command.workspace_id().to_string(),
             operation_id: stream_request.operation_id.to_string(),
+            pty,
         },
     ) {
         command.cancel();
@@ -108,6 +117,8 @@ pub(super) fn upgrade(
     );
 
     let pgid = command.pgid();
+    let pty_input = command.is_pty();
+    let pty_control = command.take_pty_control();
     let (stdout, stderr, stdin) = (
         command.take_stdout(),
         command.take_stderr(),
@@ -115,13 +126,20 @@ pub(super) fn upgrade(
     );
     let stdout_thread = stdout.map(|stdout| {
         let writer = Arc::clone(&writer);
-        std::thread::spawn(move || pump(stdout, FrameType::Stdout, writer, pgid))
+        std::thread::spawn(move || pump(stdout, FrameType::Stdout, writer, pgid, pty_input))
     });
     let stderr_thread = stderr.map(|stderr| {
         let writer = Arc::clone(&writer);
-        std::thread::spawn(move || pump(stderr, FrameType::Stderr, writer, pgid))
+        std::thread::spawn(move || pump(stderr, FrameType::Stderr, writer, pgid, false))
     });
-    let input_thread = spawn_input(stream, stdin, Arc::clone(&writer), Arc::clone(&done), pgid);
+    let input_thread = spawn_input(
+        stream,
+        stdin,
+        pty_control,
+        Arc::clone(&writer),
+        Arc::clone(&done),
+        pgid,
+    );
 
     let outcome = command.finish();
     done.store(true, Ordering::SeqCst);
@@ -192,6 +210,13 @@ fn record_finished(stream_request: &StreamRequest<'_>, state: &str, detail: Opti
     }
 }
 
+fn terminal_dimension(body: &Value, name: &str, default: u16) -> u16 {
+    body.get(name)
+        .and_then(Value::as_u64)
+        .map(|value| value.clamp(1, 1000) as u16)
+        .unwrap_or(default)
+}
+
 fn parse_argv(body: &Value) -> Result<Vec<String>, ApiError> {
     let argv = body
         .get("argv")
@@ -228,7 +253,7 @@ fn write_headers(stream: &mut UnixStream, job_id: &str, operation_id: &str) -> s
     stream.flush()
 }
 
-fn pump(mut reader: impl Read, kind: FrameType, writer: Arc<FrameWriter>, pgid: i32) {
+fn pump(mut reader: impl Read, kind: FrameType, writer: Arc<FrameWriter>, pgid: i32, pty: bool) {
     let mut buffer = vec![0_u8; MAX_FRAME_PAYLOAD];
     loop {
         match reader.read(&mut buffer) {
@@ -240,6 +265,7 @@ fn pump(mut reader: impl Read, kind: FrameType, writer: Arc<FrameWriter>, pgid: 
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) if pty && error.raw_os_error() == Some(libc::EIO) => return,
             Err(_) => {
                 crate::workspace::cancel_group(pgid);
                 return;
@@ -250,7 +276,8 @@ fn pump(mut reader: impl Read, kind: FrameType, writer: Arc<FrameWriter>, pgid: 
 
 fn spawn_input(
     stream: &UnixStream,
-    mut stdin: Option<ChildStdin>,
+    mut stdin: Option<StreamInput>,
+    pty: Option<File>,
     writer: Arc<FrameWriter>,
     done: Arc<AtomicBool>,
     pgid: i32,
@@ -276,7 +303,9 @@ fn spawn_input(
                             }
                         }
                     }
-                    FrameType::Control => handle_control(&frame.payload, &mut stdin, &writer, pgid),
+                    FrameType::Control => {
+                        handle_control(&frame.payload, &mut stdin, pty.as_ref(), &writer, pgid)
+                    }
                     FrameType::Ping => {
                         let _ = writer.send(FrameType::Ping, &frame.payload);
                     }
@@ -300,7 +329,13 @@ fn spawn_input(
     })
 }
 
-fn handle_control(payload: &[u8], stdin: &mut Option<ChildStdin>, writer: &FrameWriter, pgid: i32) {
+fn handle_control(
+    payload: &[u8],
+    stdin: &mut Option<StreamInput>,
+    pty: Option<&File>,
+    writer: &FrameWriter,
+    pgid: i32,
+) {
     let control: ExecStreamControl = match serde_json::from_slice(payload) {
         Ok(control) => control,
         Err(error) => {
@@ -325,11 +360,29 @@ fn handle_control(payload: &[u8], stdin: &mut Option<ChildStdin>, writer: &Frame
         stdin.take();
         crate::workspace::cancel_group(pgid);
     }
-    if control.resize.is_some() {
-        let _ = writer.send_json(
-            FrameType::Error,
-            &json!({ "code": "UNSUPPORTED_CAPABILITY", "message": "PTY resize is not supported" }),
-        );
+    if let Some(resize) = control.resize {
+        match pty {
+            Some(master) => {
+                if let Err(error) = crate::workspace::resize_pty(master, resize.cols, resize.rows) {
+                    let _ = writer.send_json(
+                        FrameType::Error,
+                        &json!({
+                            "code": "INTERNAL",
+                            "message": format!("resize failed: {error:#}")
+                        }),
+                    );
+                }
+            }
+            None => {
+                let _ = writer.send_json(
+                    FrameType::Error,
+                    &json!({
+                        "code": "UNSUPPORTED_CAPABILITY",
+                        "message": "PTY resize requires a PTY stream"
+                    }),
+                );
+            }
+        }
     }
 }
 

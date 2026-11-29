@@ -362,7 +362,20 @@ fn paths() -> Value {
                                     "items": { "type": "string" },
                                     "minItems": 1
                                 },
-                                "cwd": { "type": "string", "default": "/home" }
+                                "cwd": { "type": "string", "default": "/home" },
+                                "pty": { "type": "boolean", "default": false },
+                                "rows": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 1000,
+                                    "default": 24
+                                },
+                                "cols": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 1000,
+                                    "default": 80
+                                }
                             }
                         }
                     }

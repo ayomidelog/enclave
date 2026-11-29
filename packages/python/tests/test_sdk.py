@@ -18,6 +18,7 @@ def _frame(kind: int, payload: bytes) -> bytes:
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     records: list[dict[str, object]] = []
+    controls: list[dict] = []
 
     def log_message(self, format, *args):
         return
@@ -103,9 +104,14 @@ class Handler(BaseHTTPRequestHandler):
             )
             self.wfile.write(_frame(0x01, b"first\n"))
             self.wfile.flush()
-            header = self.rfile.read(5)
-            kind, length = header[0], struct.unpack(">I", header[1:])[0]
-            payload = self.rfile.read(length)
+            while True:
+                header = self.rfile.read(5)
+                kind, length = header[0], struct.unpack(">I", header[1:])[0]
+                payload = self.rfile.read(length)
+                if kind == 0x06:
+                    self.controls.append(json.loads(payload))
+                    continue
+                break
             self.wfile.write(_frame(0x01, b"got:" + payload))
             self.wfile.write(
                 _frame(0x04, json.dumps({"exit_code": 0, "duration_ms": 4}).encode())
@@ -179,6 +185,7 @@ class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 class SdkTest(unittest.TestCase):
     def setUp(self):
         Handler.records = []
+        Handler.controls = []
         self.directory = tempfile.TemporaryDirectory()
         socket_path = os.path.join(self.directory.name, "manager.sock")
         self.server = UnixServer(socket_path, Handler)
@@ -217,14 +224,18 @@ class SdkTest(unittest.TestCase):
 
     def test_exec_streams_output_and_stdin(self):
         enc = Enclave.connect(self.socket_path)
-        stream = enc.sandbox("demo").workspace("app").exec_stream(["cat"])
+        stream = enc.sandbox("demo").workspace("app").exec_stream(
+            ["cat"], pty=True, rows=30, cols=90
+        )
         self.assertEqual(stream.job_id, "job-1")
+        stream.resize(100, 40)
         stream.write_stdin("hello\n")
         output = list(stream)
         result = stream.wait()
         self.assertEqual([chunk.data for chunk in output], [b"first\n", b"got:hello\n"])
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(stream.meta["workspace_id"], "app-1")
+        self.assertEqual(Handler.controls, [{"resize": {"cols": 100, "rows": 40}}])
 
     def test_events_stream(self):
         enc = Enclave.connect(self.socket_path)

@@ -11,6 +11,7 @@
 mod args;
 mod credentials;
 mod detached;
+mod pty;
 mod streaming;
 
 use std::os::unix::net::UnixStream;
@@ -34,7 +35,8 @@ pub(crate) use args::runtime_exec_command_args;
 #[cfg(test)]
 pub(crate) use args::workspace_file_receive_args;
 pub(crate) use detached::spawn_workspace_command_detached;
-pub(crate) use streaming::{cancel_group, spawn as spawn_streaming};
+pub(crate) use pty::{attach_slave, resize as resize_pty};
+pub(crate) use streaming::{cancel_group, spawn as spawn_streaming, StreamInput, StreamingOptions};
 
 /// What a caller can ask of an exec.
 #[derive(Debug)]

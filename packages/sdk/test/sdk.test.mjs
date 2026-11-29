@@ -199,6 +199,7 @@ function frame(type, payload) {
 }
 
 test("streams exec output and stdin over the framed upgrade", async () => {
+  const observed = { resize: undefined };
   const daemon = await mockDaemon(
     (request, response) => {
       if (request.url === "/v1/daemon") {
@@ -226,6 +227,7 @@ test("streams exec output and stdin over the framed upgrade", async () => {
               sandbox_id: "demo-1",
               workspace_id: "app-1",
               operation_id: "op-test",
+              pty: true,
             }),
           ),
         ),
@@ -240,6 +242,10 @@ test("streams exec output and stdin over the framed upgrade", async () => {
           const type = buffered[0];
           const payload = buffered.subarray(5, 5 + length);
           buffered = buffered.subarray(5 + length);
+          if (type === 0x06) {
+            observed.resize = JSON.parse(payload.toString());
+            continue;
+          }
           if (type === 0x03) {
             socket.write(frame(0x01, Buffer.concat([Buffer.from("got:"), payload])));
             socket.write(frame(0x04, Buffer.from(JSON.stringify({ exit_code: 0, duration_ms: 5 }))));
@@ -253,8 +259,12 @@ test("streams exec output and stdin over the framed upgrade", async () => {
 
   try {
     const enc = await Enclave.connect({ socketPath: daemon.socketPath });
-    const stream = await enc.sandbox("demo").workspace("app").execStream(["cat"]);
+    const stream = await enc
+      .sandbox("demo")
+      .workspace("app")
+      .execStream(["cat"], { pty: true, rows: 30, cols: 90 });
     assert.equal(stream.jobId, "job-1");
+    stream.resize(100, 40);
     stream.writeStdin("hello\n");
     const output = [];
     for await (const chunk of stream) output.push(Buffer.from(chunk.data).toString());
@@ -262,6 +272,8 @@ test("streams exec output and stdin over the framed upgrade", async () => {
     assert.deepEqual(output, ["first\n", "got:hello\n"]);
     assert.equal(result.exitCode, 0);
     assert.equal(await stream.meta.then((meta) => meta.workspace_id), "app-1");
+    assert.equal(await stream.meta.then((meta) => meta.pty), true);
+    assert.deepEqual(observed.resize, { resize: { cols: 100, rows: 40 } });
   } finally {
     await daemon.close();
   }

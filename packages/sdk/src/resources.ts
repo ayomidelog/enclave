@@ -278,6 +278,9 @@ export class WorkspaceResource {
       workspace: this.name,
       argv,
       cwd: options.cwd ?? "/home",
+      pty: options.pty ?? false,
+      rows: options.rows ?? 24,
+      cols: options.cols ?? 80,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
   }

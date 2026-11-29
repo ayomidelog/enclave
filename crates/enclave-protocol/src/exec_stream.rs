@@ -15,6 +15,8 @@ pub struct ExecStreamMeta {
     pub sandbox_id: String,
     pub workspace_id: String,
     pub operation_id: String,
+    #[serde(default)]
+    pub pty: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

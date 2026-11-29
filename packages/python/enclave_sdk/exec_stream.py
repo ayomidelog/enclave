@@ -110,6 +110,9 @@ class ExecStream:
     def signal(self, name: str) -> None:
         self._send_control({"signal": name})
 
+    def resize(self, cols: int, rows: int) -> None:
+        self._send_control({"resize": {"cols": cols, "rows": rows}})
+
     def close(self) -> None:
         self._socket.close()
 

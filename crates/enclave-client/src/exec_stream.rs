@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 
 use enclave_protocol::envelope::Envelope;
-use enclave_protocol::exec_stream::{ExecStreamControl, UPGRADE_PROTOCOL};
+use enclave_protocol::exec_stream::{ExecStreamControl, ExecStreamResize, UPGRADE_PROTOCOL};
 use enclave_protocol::frame::{Frame, FrameType, MAX_FRAME_PAYLOAD};
 use enclave_protocol::http::Method;
 use enclave_protocol::version::{CLIENT_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION};
@@ -18,6 +18,25 @@ use serde_json::Value;
 use crate::error::ClientError;
 use crate::Client;
 
+#[derive(Debug, Clone)]
+pub struct ExecStreamOptions {
+    pub cwd: String,
+    pub pty: bool,
+    pub rows: u16,
+    pub cols: u16,
+}
+
+impl Default for ExecStreamOptions {
+    fn default() -> Self {
+        Self {
+            cwd: "/home".to_string(),
+            pty: false,
+            rows: 24,
+            cols: 80,
+        }
+    }
+}
+
 impl Client {
     /// Start a command and return its open frame stream.
     pub fn exec_stream(
@@ -26,6 +45,24 @@ impl Client {
         workspace: &str,
         argv: &[String],
         cwd: &str,
+    ) -> Result<ExecStream, ClientError> {
+        self.exec_stream_with_options(
+            sandbox,
+            workspace,
+            argv,
+            ExecStreamOptions {
+                cwd: cwd.to_string(),
+                ..ExecStreamOptions::default()
+            },
+        )
+    }
+
+    pub fn exec_stream_with_options(
+        &self,
+        sandbox: &str,
+        workspace: &str,
+        argv: &[String],
+        options: ExecStreamOptions,
     ) -> Result<ExecStream, ClientError> {
         if argv.is_empty() {
             return Err(ClientError::Protocol(
@@ -39,7 +76,10 @@ impl Client {
         );
         let payload = serde_json::to_vec(&serde_json::json!({
             "argv": argv,
-            "cwd": cwd,
+            "cwd": options.cwd,
+            "pty": options.pty,
+            "rows": options.rows,
+            "cols": options.cols,
         }))
         .map_err(|error| ClientError::Protocol(format!("invalid request body: {error}")))?;
         let mut stream = self.connect_stream()?;
@@ -156,6 +196,13 @@ impl ExecStream {
     pub fn signal(&mut self, signal: &str) -> Result<(), ClientError> {
         self.send_control(&ExecStreamControl {
             signal: Some(signal.to_string()),
+            ..ExecStreamControl::default()
+        })
+    }
+
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), ClientError> {
+        self.send_control(&ExecStreamControl {
+            resize: Some(ExecStreamResize { cols, rows }),
             ..ExecStreamControl::default()
         })
     }

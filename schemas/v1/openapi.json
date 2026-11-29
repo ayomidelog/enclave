@@ -1606,9 +1606,25 @@
                     "minItems": 1,
                     "type": "array"
                   },
+                  "cols": {
+                    "default": 80,
+                    "maximum": 1000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "cwd": {
                     "default": "/home",
                     "type": "string"
+                  },
+                  "pty": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "rows": {
+                    "default": 24,
+                    "maximum": 1000,
+                    "minimum": 1,
+                    "type": "integer"
                   }
                 },
                 "required": [

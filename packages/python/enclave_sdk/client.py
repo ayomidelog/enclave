@@ -316,12 +316,26 @@ class Workspace:
         return self.transport.request_json("POST", f"{self.base}/stop", {}, _idempotency_key())
 
     def exec_stream(
-        self, argv: list[str], cwd: str = "/home"
+        self,
+        argv: list[str],
+        cwd: str = "/home",
+        pty: bool = False,
+        rows: int = 24,
+        cols: int = 80,
     ) -> ExecStream:
         if not argv:
             raise ValueError("streaming exec requires a command")
         path = f"{self.base}/exec/stream"
-        sock, head, headers = self.transport.upgrade(path, {"argv": argv, "cwd": cwd})
+        sock, head, headers = self.transport.upgrade(
+            path,
+            {
+                "argv": argv,
+                "cwd": cwd,
+                "pty": pty,
+                "rows": rows,
+                "cols": cols,
+            },
+        )
         return ExecStream(
             sock, head, headers.get("enclave-job-id", ""), self.transport.socket_path
         )

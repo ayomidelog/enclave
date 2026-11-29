@@ -334,6 +334,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
         capabilities.iptables_backend = Some(iptables_backend());
     }
     capabilities.streaming = true;
+    capabilities.pty = true;
     capabilities.leases = true;
     capabilities.process_api = true;
     capabilities.templates = true;

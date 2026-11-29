@@ -26,6 +26,55 @@ pub(crate) fn run_workspace_command(args: WorkspaceCommandInternalArgs) -> Resul
     )?;
     enter_workspace_namespaces(&namespaces)?;
 
+    if let Some(slave) = args.pty_slave_fd {
+        if args.hold_process_group {
+            bail!("a pty command cannot be a detached process-group supervisor");
+        }
+        let child = unsafe { fork() }.context("failed to fork the pty command")?;
+        match child {
+            ForkResult::Parent { child } => {
+                unsafe {
+                    libc::close(slave);
+                }
+                if let Some(ready) = args.ready_fd {
+                    let mut ready = unsafe { File::from_raw_fd(ready) };
+                    if let Err(error) = writeln!(ready, "{}", child.as_raw()) {
+                        unsafe {
+                            libc::kill(child.as_raw(), libc::SIGKILL);
+                        }
+                        let _ = wait_pid_exit_code(child);
+                        return Err(error).context("failed to report the pty pid");
+                    }
+                }
+                let code = wait_pid_exit_code(child)?;
+                std::process::exit(code);
+            }
+            ForkResult::Child => {
+                if let Some(ready) = args.ready_fd {
+                    unsafe {
+                        libc::close(ready);
+                    }
+                }
+                if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 {
+                    return Err(std::io::Error::last_os_error())
+                        .context("failed to set the pty parent-death signal");
+                }
+                crate::workspace::attach_slave(slave)?;
+                if let Err(err) = run_workspace_command_child(
+                    &namespaces.root_dir,
+                    &args.cwd,
+                    &args.sandbox_id,
+                    &args.workspace_id,
+                    &args.command,
+                ) {
+                    eprintln!("enclave: {err:#}");
+                    std::process::exit(1);
+                }
+                unreachable!("pty workspace command child should exec or exit with an error");
+            }
+        }
+    }
+
     let child = unsafe { fork() }.context("failed to fork after namespace entry")?;
     match child {
         ForkResult::Parent { child } => {

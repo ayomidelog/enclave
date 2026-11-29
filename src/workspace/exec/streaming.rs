@@ -1,15 +1,75 @@
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 
 use crate::workspace::{jobs, workspace_metadata, workspace_runtime_info, ActivityKind};
 
+use super::pty;
+
+#[derive(Debug, Clone)]
+pub struct StreamingOptions {
+    pub pty: bool,
+    pub rows: u16,
+    pub cols: u16,
+}
+
+impl Default for StreamingOptions {
+    fn default() -> Self {
+        Self {
+            pty: false,
+            rows: 24,
+            cols: 80,
+        }
+    }
+}
+
+pub enum StreamInput {
+    Pipe(ChildStdin),
+    Pty(File),
+}
+
+impl StreamInput {
+    pub fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
+        match self {
+            Self::Pipe(pipe) => pipe.write_all(data),
+            Self::Pty(master) => master.write_all(data),
+        }
+    }
+
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Pipe(pipe) => pipe.flush(),
+            Self::Pty(master) => master.flush(),
+        }
+    }
+}
+
+pub enum StreamOutput {
+    Pipe(ChildStdout),
+    Pty(File),
+}
+
+impl Read for StreamOutput {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Pipe(pipe) => pipe.read(buffer),
+            Self::Pty(master) => master.read(buffer),
+        }
+    }
+}
+
 pub struct StreamingCommand {
     child: Child,
-    stdin: Option<ChildStdin>,
-    stdout: Option<ChildStdout>,
+    stdin: Option<StreamInput>,
+    stdout: Option<StreamOutput>,
     stderr: Option<ChildStderr>,
+    pty: Option<File>,
     job_id: String,
     pgid: i32,
     started: std::time::Instant,
@@ -29,6 +89,7 @@ pub fn spawn(
     workspace_selector: &str,
     cwd: &str,
     command: &[String],
+    options: StreamingOptions,
 ) -> Result<StreamingCommand> {
     if command.is_empty() {
         bail!("streaming exec requires a command");
@@ -64,13 +125,36 @@ pub fn spawn(
         ActivityKind::Process,
     )?;
 
+    let pty = if options.pty {
+        Some(pty::open(options.rows, options.cols)?)
+    } else {
+        None
+    };
+    let slave_fd = pty.as_ref().map(|pair| pair.slave.as_raw_fd());
+    let ready = if pty.is_some() {
+        let (reader, writer) =
+            UnixStream::pair().context("failed to create the pty readiness pipe")?;
+        pty::inherit(&writer)?;
+        Some((reader, writer))
+    } else {
+        None
+    };
+    let ready_fd = ready.as_ref().map(|(_, writer)| writer.as_raw_fd());
     let exe = std::env::current_exe().context("failed to resolve the enclave executable")?;
     let mut process = Command::new(exe);
     process
-        .args(args(&runtime, &effective_cwd, command))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .args(args(&runtime, &effective_cwd, command, slave_fd, ready_fd))
+        .stderr(Stdio::piped())
+        .stdin(if pty.is_some() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
+        .stdout(if pty.is_some() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        });
     unsafe {
         process.pre_exec(|| {
             if libc::setpgid(0, 0) == 0 {
@@ -90,22 +174,62 @@ pub fn spawn(
             return Err(error).context("failed to start streaming workspace command");
         }
     };
-    let pid = child.id() as i32;
-    job.pid = Some(pid as u32);
-    job.starttime_ticks = crate::workspace::session::process_starttime_ticks(pid as u32).ok();
-    job.process_group = Some(pid);
+    let helper_pid = child.id() as i32;
+    let pgid = match ready {
+        Some((reader, writer)) => {
+            drop(writer);
+            match read_pty_pid(reader) {
+                Ok(pid) => pid,
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    job.status = jobs::JobStatus::Failed;
+                    job.error = Some(format!("{error:#}"));
+                    job.finished_at = Some(crate::workspace::activity_now());
+                    jobs::persist(state_dir, &job)?;
+                    return Err(error);
+                }
+            }
+        }
+        None => helper_pid,
+    };
+    job.pid = Some(pgid as u32);
+    job.starttime_ticks = crate::workspace::session::process_starttime_ticks(pgid as u32).ok();
+    job.process_group = Some(pgid);
     jobs::persist(state_dir, &job)?;
 
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take();
     let stderr = child.stderr.take();
+    let (stdin, stdout, pty_control) = match pty {
+        Some(pair) => {
+            drop(pair.slave);
+            let input = pair
+                .master
+                .try_clone()
+                .context("failed to clone the pty master for input")?;
+            let output = pair
+                .master
+                .try_clone()
+                .context("failed to clone the pty master for output")?;
+            (
+                Some(StreamInput::Pty(input)),
+                Some(StreamOutput::Pty(output)),
+                Some(pair.master),
+            )
+        }
+        None => (
+            child.stdin.take().map(StreamInput::Pipe),
+            child.stdout.take().map(StreamOutput::Pipe),
+            None,
+        ),
+    };
     Ok(StreamingCommand {
         child,
         stdin,
         stdout,
         stderr,
+        pty: pty_control,
         job_id: job.id,
-        pgid: pid,
+        pgid,
         started: std::time::Instant::now(),
         sandbox_id: workspace.sandbox_id,
         workspace_id: workspace.id,
@@ -130,12 +254,20 @@ impl StreamingCommand {
         self.pgid
     }
 
-    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
+    pub fn is_pty(&self) -> bool {
+        self.pty.is_some()
+    }
+
+    pub fn take_stdin(&mut self) -> Option<StreamInput> {
         self.stdin.take()
     }
 
-    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+    pub fn take_stdout(&mut self) -> Option<StreamOutput> {
         self.stdout.take()
+    }
+
+    pub fn take_pty_control(&mut self) -> Option<File> {
+        self.pty.take()
     }
 
     pub fn take_stderr(&mut self) -> Option<ChildStderr> {
@@ -195,10 +327,28 @@ pub fn cancel_group(pgid: i32) {
     }
 }
 
+fn read_pty_pid(reader: UnixStream) -> Result<i32> {
+    reader.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut line = String::new();
+    BufReader::new(reader)
+        .read_line(&mut line)
+        .context("failed to read the pty command pid")?;
+    let pid = line
+        .trim()
+        .parse::<i32>()
+        .context("pty helper reported an invalid command pid")?;
+    if pid <= 0 {
+        bail!("pty helper reported an invalid command pid");
+    }
+    Ok(pid)
+}
+
 fn args(
     runtime: &crate::workspace::WorkspaceRuntimeInfo,
     cwd: &str,
     command: &[String],
+    pty_slave_fd: Option<i32>,
+    ready_fd: Option<i32>,
 ) -> Vec<String> {
     let mut args = vec![
         "internal".to_string(),
@@ -217,6 +367,14 @@ fn args(
     if let Some(cgroup_path) = runtime.cgroup_path.as_deref() {
         args.push("--cgroup-path".to_string());
         args.push(cgroup_path.to_string());
+    }
+    if let Some(fd) = pty_slave_fd {
+        args.push("--pty-slave-fd".to_string());
+        args.push(fd.to_string());
+    }
+    if let Some(fd) = ready_fd {
+        args.push("--ready-fd".to_string());
+        args.push(fd.to_string());
     }
     args.extend(command.iter().cloned());
     args

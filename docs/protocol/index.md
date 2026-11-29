@@ -82,8 +82,9 @@ confined to the workspace `/home` view.
 
 `POST .../workspaces/{workspace}/exec/stream` with `Upgrade: enclave-stream/1`
 and `Connection: Upgrade` switches the connection to binary frames after the
-request body (`{"argv": [...], "cwd": "/home"}`). The `101` response includes
-`Enclave-Job-Id` and `Enclave-Operation-Id`.
+request body (`{"argv": [...], "cwd": "/home", "pty": false, "rows": 24,
+"cols": 80}`). The `101` response includes `Enclave-Job-Id` and
+`Enclave-Operation-Id`.
 
 Each frame is one type byte, a big-endian `u32` payload length, and the payload;
 payloads are capped at 64 KiB. `META` carries JSON `job_id`, `sandbox_id`,
@@ -93,10 +94,15 @@ stream. `ERROR` carries JSON `code` and `message`.
 
 The client may send `STDIN` frames while reading; an empty `STDIN` is stdin EOF.
 `CONTROL` carries JSON `{"cancel": true}`, `{"signal": "SIGINT"}`,
-`{"close_stdin": true}`, or `{"resize": {...}}`. Cancel sends `SIGTERM` to the
-command process group, waits the configured grace window, then sends `SIGKILL`.
-A client that disconnects cancels the command unless it asked for a background
-job. PTY resize is not implemented and is answered with an `ERROR` frame.
+`{"close_stdin": true}`, or `{"resize": {"cols": 120, "rows": 40}}`. Cancel
+sends `SIGTERM` to the command process group, waits the configured grace
+window, then sends `SIGKILL`. A client that disconnects cancels the command
+unless it asked for a background job.
+
+With `"pty": true`, the command runs as a session leader with a pseudo-terminal
+as stdin, stdout, stderr, and controlling terminal; `rows` and `cols` set the
+initial window size. `CONTROL` resize updates the terminal window and fails
+with an `ERROR` frame when the stream has no PTY.
 
 ## Processes, jobs, and leases
 
