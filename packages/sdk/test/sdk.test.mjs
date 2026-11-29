@@ -7,10 +7,11 @@ import test from "node:test";
 
 import { Enclave, EnclaveError, isRetryable, withRetry } from "../dist/index.js";
 
-async function mockDaemon(handler) {
+async function mockDaemon(handler, upgrade) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-sdk-"));
   const socketPath = path.join(directory, "manager.sock");
   const server = http.createServer(handler);
+  if (upgrade !== undefined) server.on("upgrade", upgrade);
   await new Promise((resolve) => server.listen(socketPath, resolve));
   return {
     socketPath,
@@ -188,4 +189,80 @@ test("withRetry repeats a retryable action", async () => {
   });
   assert.equal(value, "ok");
   assert.equal(calls, 2);
+});
+
+function frame(type, payload) {
+  const header = Buffer.alloc(5);
+  header[0] = type;
+  header.writeUInt32BE(payload.length, 1);
+  return Buffer.concat([header, payload]);
+}
+
+test("streams exec output and stdin over the framed upgrade", async () => {
+  const daemon = await mockDaemon(
+    (request, response) => {
+      if (request.url === "/v1/daemon") {
+        envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+        return;
+      }
+      failure({ res: response }, 404, {
+        code: "PATH_NOT_FOUND",
+        message: "no",
+        retryable: false,
+      });
+    },
+    (request, socket) => {
+      assert.equal(request.url, "/v1/sandboxes/demo/workspaces/app/exec/stream");
+      socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: enclave-stream/1\r\n" +
+          "Connection: Upgrade\r\nEnclave-Job-Id: job-1\r\n\r\n",
+      );
+      socket.write(
+        frame(
+          0x0a,
+          Buffer.from(
+            JSON.stringify({
+              job_id: "job-1",
+              sandbox_id: "demo-1",
+              workspace_id: "app-1",
+              operation_id: "op-test",
+            }),
+          ),
+        ),
+      );
+      socket.write(frame(0x01, Buffer.from("first\n")));
+      let buffered = Buffer.alloc(0);
+      socket.on("data", (chunk) => {
+        buffered = Buffer.concat([buffered, chunk]);
+        while (buffered.length >= 5) {
+          const length = buffered.readUInt32BE(1);
+          if (buffered.length < 5 + length) return;
+          const type = buffered[0];
+          const payload = buffered.subarray(5, 5 + length);
+          buffered = buffered.subarray(5 + length);
+          if (type === 0x03) {
+            socket.write(frame(0x01, Buffer.concat([Buffer.from("got:"), payload])));
+            socket.write(frame(0x04, Buffer.from(JSON.stringify({ exit_code: 0, duration_ms: 5 }))));
+            socket.end();
+            return;
+          }
+        }
+      });
+    },
+  );
+
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const stream = await enc.sandbox("demo").workspace("app").execStream(["cat"]);
+    assert.equal(stream.jobId, "job-1");
+    stream.writeStdin("hello\n");
+    const output = [];
+    for await (const chunk of stream) output.push(Buffer.from(chunk.data).toString());
+    const result = await stream.result;
+    assert.deepEqual(output, ["first\n", "got:hello\n"]);
+    assert.equal(result.exitCode, 0);
+    assert.equal(await stream.meta.then((meta) => meta.workspace_id), "app-1");
+  } finally {
+    await daemon.close();
+  }
 });

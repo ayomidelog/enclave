@@ -143,22 +143,7 @@ impl StreamingCommand {
     }
 
     pub fn cancel(&self) {
-        unsafe {
-            libc::kill(-self.pgid, libc::SIGTERM);
-        }
-        let deadline = std::time::Instant::now() + crate::deadlines::runtime_term_grace().get();
-        while std::time::Instant::now() < deadline {
-            if !crate::workspace::process_group_has_members(
-                self.pgid,
-                crate::workspace::session::process_starttime_ticks(self.pgid as u32).ok(),
-            ) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        unsafe {
-            libc::kill(-self.pgid, libc::SIGKILL);
-        }
+        cancel_group(self.pgid);
     }
 
     pub fn finish(mut self) -> Result<StreamingExit> {

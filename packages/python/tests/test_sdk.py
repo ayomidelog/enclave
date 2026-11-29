@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import struct
 import socketserver
 import tempfile
 import threading
@@ -8,6 +9,10 @@ import unittest
 from http.server import BaseHTTPRequestHandler
 
 from enclave_sdk import Enclave, EnclaveError
+
+
+def _frame(kind: int, payload: bytes) -> bytes:
+    return bytes([kind]) + struct.pack(">I", len(payload)) + payload
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -77,6 +82,36 @@ class Handler(BaseHTTPRequestHandler):
                     "changes": [{"field": "workspace", "applied": "create"}],
                 }
             )
+        elif method == "POST" and self.path.endswith("/exec/stream"):
+            self.send_response_only(101)
+            self.send_header("Upgrade", "enclave-stream/1")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Enclave-Job-Id", "job-1")
+            self.end_headers()
+            self.wfile.write(
+                _frame(
+                    0x0A,
+                    json.dumps(
+                        {
+                            "job_id": "job-1",
+                            "sandbox_id": "demo-1",
+                            "workspace_id": "app-1",
+                            "operation_id": "op-test",
+                        }
+                    ).encode(),
+                )
+            )
+            self.wfile.write(_frame(0x01, b"first\n"))
+            self.wfile.flush()
+            header = self.rfile.read(5)
+            kind, length = header[0], struct.unpack(">I", header[1:])[0]
+            payload = self.rfile.read(length)
+            self.wfile.write(_frame(0x01, b"got:" + payload))
+            self.wfile.write(
+                _frame(0x04, json.dumps({"exit_code": 0, "duration_ms": 4}).encode())
+            )
+            self.wfile.flush()
+            self.close_connection = True
         elif method == "POST" and self.path.endswith("/exec"):
             self._envelope(
                 {
@@ -179,6 +214,17 @@ class SdkTest(unittest.TestCase):
         with self.assertRaises(EnclaveError) as caught:
             enc.sandbox("missing").get()
         self.assertEqual(caught.exception.code, "PATH_NOT_FOUND")
+
+    def test_exec_streams_output_and_stdin(self):
+        enc = Enclave.connect(self.socket_path)
+        stream = enc.sandbox("demo").workspace("app").exec_stream(["cat"])
+        self.assertEqual(stream.job_id, "job-1")
+        stream.write_stdin("hello\n")
+        output = list(stream)
+        result = stream.wait()
+        self.assertEqual([chunk.data for chunk in output], [b"first\n", b"got:hello\n"])
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(stream.meta["workspace_id"], "app-1")
 
     def test_events_stream(self):
         enc = Enclave.connect(self.socket_path)

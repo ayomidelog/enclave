@@ -68,6 +68,7 @@ class ExecStream:
         while True:
             frame = self.read_frame()
             if frame is None:
+                self._socket.close()
                 raise EnclaveProtocolError("exec stream closed before an exit frame")
             kind, payload = frame
             if kind == META:
@@ -80,11 +81,15 @@ class ExecStream:
                     exit_code=int(data["exit_code"]),
                     duration_ms=int(data["duration_ms"]),
                 )
+                self._socket.close()
                 return
             elif kind == ERROR:
+                self._socket.close()
                 raise EnclaveProtocolError(_error_message(payload))
 
     def wait(self) -> ExecStreamResult:
+        if self.result is not None:
+            return self.result
         for _ in self:
             pass
         if self.result is None:

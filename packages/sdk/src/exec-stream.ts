@@ -70,6 +70,7 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
   private ended = false;
   private failure: unknown;
   private resolveMeta!: (meta: ExecStreamMeta) => void;
+  private rejectMeta!: (error: unknown) => void;
   private resolveResult!: (result: ExecStreamResult) => void;
   private rejectResult!: (error: unknown) => void;
 
@@ -78,13 +79,16 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
     this.socketPath = socketPath;
     this.jobId = jobId;
     this.buffer = head;
-    this.meta = new Promise((resolve) => {
+    this.meta = new Promise((resolve, reject) => {
       this.resolveMeta = resolve;
+      this.rejectMeta = reject;
     });
+    void this.meta.catch(() => {});
     this.result = new Promise((resolve, reject) => {
       this.resolveResult = resolve;
       this.rejectResult = reject;
     });
+    void this.result.catch(() => {});
     socket.on("data", (chunk: Buffer) => this.push(chunk));
     socket.on("close", () => this.failIfOpen(new EnclaveConnectionError(socketPath, "stream closed")));
     socket.on("error", (error) => this.failIfOpen(new EnclaveConnectionError(socketPath, error)));
@@ -244,6 +248,7 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
       waiter.reject(error);
     }
     this.socket.destroy();
+    this.rejectMeta(error);
     this.rejectResult(error);
   }
 }
