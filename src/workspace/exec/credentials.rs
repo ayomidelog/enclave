@@ -5,7 +5,8 @@
 //! the answer current, and the scrub is what stops the answer leaving with the
 //! output.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 
@@ -97,20 +98,67 @@ pub(crate) fn stream_secrets(
 ) -> Result<(WorkspaceMetadata, Vec<String>)> {
     let workspace =
         crate::workspace::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let secrets = secrets_for_workspace(state_dir, &workspace);
+    Ok((workspace, secrets))
+}
+
+pub(crate) fn secrets_for_workspace(
+    state_dir: &Path,
+    workspace: &WorkspaceMetadata,
+) -> Vec<String> {
     let manager = crate::auth::AuthManager::new(state_dir.to_path_buf());
-    let tokens = manager.resolve_workspace_credentials(
-        workspace.owner.as_deref(),
-        &workspace.auth_providers,
-        &workspace.env_tokens,
-    );
-    Ok((
-        workspace,
-        tokens
-            .into_iter()
-            .map(|token| token.token)
-            .filter(|token| !token.is_empty())
-            .collect(),
-    ))
+    manager
+        .resolve_workspace_credentials(
+            workspace.owner.as_deref(),
+            &workspace.auth_providers,
+            &workspace.env_tokens,
+        )
+        .into_iter()
+        .map(|token| token.token)
+        .filter(|token| !token.is_empty())
+        .collect()
+}
+
+/// A scrubber that picks up credentials rotated while a stream is open.
+///
+/// The refresh is lazy and rate-limited: it runs before a chunk is scrubbed, so
+/// an idle follow stream pays nothing, and an active stream re-resolves at most
+/// once per second.
+pub(crate) struct RotatingScrubber {
+    scrubber: crate::auth::StreamingScrubber,
+    state_dir: PathBuf,
+    workspace: WorkspaceMetadata,
+    checked: Instant,
+}
+
+impl RotatingScrubber {
+    pub(crate) fn new(state_dir: &Path, workspace: WorkspaceMetadata, secrets: &[String]) -> Self {
+        Self {
+            scrubber: crate::auth::StreamingScrubber::new(secrets),
+            state_dir: state_dir.to_path_buf(),
+            workspace,
+            checked: Instant::now(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.refresh();
+        self.scrubber.push(bytes)
+    }
+
+    pub(crate) fn finish(&mut self) -> Vec<u8> {
+        self.refresh();
+        self.scrubber.finish()
+    }
+
+    fn refresh(&mut self) {
+        if self.checked.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.checked = Instant::now();
+        let secrets = secrets_for_workspace(&self.state_dir, &self.workspace);
+        self.scrubber.add_secrets(&secrets);
+    }
 }
 
 /// The runtime pid a command has to run against, or why it cannot.

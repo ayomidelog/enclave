@@ -32,9 +32,9 @@ Implemented in the current tree:
   source allow rules, declared plugin permissions with process/resource limits,
   shared-daemon project roles with workspace/running-workspace/request and
   memory/disk/CPU/process quotas, snapshot and project-template quotas,
-  equal-share fair queuing across project worker queues, and project-filtered
-  sandboxes, workspaces, templates, operations, events, leases, and audit
-  reads, and an opt-in Prometheus endpoint with documented operation,
+  equal-share fair queuing across project worker queues, live credential
+  rotation for open exec/file/log streams, and project-filtered sandboxes,
+  workspaces, templates, operations, events, leases, and audit reads, and an opt-in Prometheus endpoint with documented operation,
   queue, workspace, audit, event, and plugin metrics.
 
 Still open from the target design:
@@ -46,9 +46,6 @@ Still open from the target design:
 - Cancellation checkpoints for snapshot, clone, template, resize, update, and
   network operations. Starts can be cancelled before launch and during policy
   plugins; start/stop/destroy operations check before their first host step.
-- Per-stream token rotation for long-lived follow streams. Exec, file, and log
-  streams scrub injected values resolved when the stream opens; a token rotated
-  after a follow stream starts is not redacted until it is reopened.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
   zero-config connection files.
 - Advanced template inheritance/semver/TOML builds, a per-workspace DNS proxy,

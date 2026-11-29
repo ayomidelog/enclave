@@ -58,6 +58,9 @@
   busy project cannot occupy the whole pool.
 - Per-project `max_snapshots` and `max_templates` quotas, project-scoped template
   storage and lookup, and snapshot/template totals in project usage.
+- Live credential rotation in open exec, file, and log streams: the scrubber
+  re-resolves workspace credentials at most once per second and retains both old
+  and new values.
 - `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,
   file read/write/list, and typed error data.
 - A first out-of-process plugin extension point: `plugin.toml` discovery,

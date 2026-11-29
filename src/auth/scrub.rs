@@ -35,6 +35,27 @@ impl StreamingScrubber {
         }
     }
 
+    /// Add secrets discovered after the stream opened.
+    ///
+    /// Old values are retained. A token that was rotated away is still a
+    /// credential, and output produced before the rotation may still be in
+    /// flight.
+    pub fn add_secrets(&mut self, secrets: &[String]) {
+        for secret in secrets {
+            if secret.is_empty()
+                || self
+                    .secrets
+                    .iter()
+                    .any(|existing| existing.as_slice() == secret.as_bytes())
+            {
+                continue;
+            }
+            let bytes = secret.as_bytes().to_vec();
+            self.max_len = self.max_len.max(bytes.len());
+            self.secrets.push(bytes);
+        }
+    }
+
     pub fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.pending.extend_from_slice(bytes);
         self.drain(false)

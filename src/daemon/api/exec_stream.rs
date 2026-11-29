@@ -8,7 +8,6 @@
 use std::fs::File;
 use std::io::Read;
 
-use crate::auth::StreamingScrubber;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +24,7 @@ use serde_json::{json, Value};
 use super::frame_stream::{parse_window, write_headers, FlowControl, FrameWriter};
 use crate::daemon::services::DaemonServices;
 use crate::daemon::{events, DaemonConfig};
-use crate::workspace::{spawn_streaming, StreamInput, StreamingOptions};
+use crate::workspace::{spawn_streaming, RotatingScrubber, StreamInput, StreamingOptions};
 
 use super::error::{Context, Target};
 
@@ -121,6 +120,8 @@ pub(super) fn upgrade(
 
     let pgid = command.pgid();
     let secrets = command.secrets().to_vec();
+    let workspace = command.workspace().clone();
+    let state_dir = stream_request.config.state_dir.clone();
     let pty_input = command.is_pty();
     let pty_control = command.take_pty_control();
     let (stdout, stderr, stdin) = (
@@ -129,10 +130,13 @@ pub(super) fn upgrade(
         command.take_stdin(),
     );
     let stdout_secrets = secrets.clone();
+    let stdout_workspace = workspace.clone();
+    let stdout_state = state_dir.clone();
     let stdout_thread = stdout.map(|stdout| {
         let writer = Arc::clone(&writer);
         let flow = Arc::clone(&flow);
         std::thread::spawn(move || {
+            let scrubber = RotatingScrubber::new(&stdout_state, stdout_workspace, &stdout_secrets);
             pump(
                 stdout,
                 FrameType::Stdout,
@@ -140,7 +144,7 @@ pub(super) fn upgrade(
                 flow,
                 pgid,
                 pty_input,
-                stdout_secrets,
+                scrubber,
             )
         })
     });
@@ -148,6 +152,7 @@ pub(super) fn upgrade(
         let writer = Arc::clone(&writer);
         let flow = Arc::clone(&flow);
         std::thread::spawn(move || {
+            let scrubber = RotatingScrubber::new(&state_dir, workspace, &secrets);
             pump(
                 stderr,
                 FrameType::Stderr,
@@ -155,7 +160,7 @@ pub(super) fn upgrade(
                 flow,
                 pgid,
                 false,
-                secrets,
+                scrubber,
             )
         })
     });
@@ -274,9 +279,8 @@ fn pump(
     flow: Arc<FlowControl>,
     pgid: i32,
     pty: bool,
-    secrets: Vec<String>,
+    mut scrubber: RotatingScrubber,
 ) {
-    let mut scrubber = StreamingScrubber::new(&secrets);
     let mut buffer = vec![0_u8; MAX_FRAME_PAYLOAD];
     loop {
         match reader.read(&mut buffer) {

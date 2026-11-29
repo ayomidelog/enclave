@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 
-use crate::workspace::{jobs, workspace_metadata, workspace_runtime_info, ActivityKind};
+use crate::workspace::{
+    jobs, workspace_metadata, workspace_runtime_info, ActivityKind, WorkspaceMetadata,
+};
 
 use super::pty;
 
@@ -71,6 +73,7 @@ pub struct StreamingCommand {
     stderr: Option<ChildStderr>,
     pty: Option<File>,
     secrets: Vec<String>,
+    workspace: WorkspaceMetadata,
     job_id: String,
     pgid: i32,
     started: std::time::Instant,
@@ -231,6 +234,7 @@ pub fn spawn(
         stderr,
         pty: pty_control,
         secrets,
+        workspace: workspace.clone(),
         job_id: job.id,
         pgid,
         started: std::time::Instant::now(),
@@ -259,6 +263,10 @@ impl StreamingCommand {
 
     pub fn secrets(&self) -> &[String] {
         &self.secrets
+    }
+
+    pub fn workspace(&self) -> &WorkspaceMetadata {
+        &self.workspace
     }
 
     pub fn is_pty(&self) -> bool {

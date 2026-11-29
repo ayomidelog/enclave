@@ -21,7 +21,7 @@ pub(super) fn run(
     sandbox: &str,
     workspace_selector: &str,
 ) -> Result<(), ApiError> {
-    let (_, secrets) =
+    let (workspace_metadata, secrets) =
         crate::workspace::stream_secrets(&config.state_dir, sandbox, workspace_selector).map_err(
             |error| {
                 ApiError::new(
@@ -46,7 +46,8 @@ pub(super) fn run(
     let upgrade = begin(stream, operation_id)?;
     let writer = upgrade.writer();
     let flow = upgrade.flow();
-    let mut scrubber = crate::auth::StreamingScrubber::new(&secrets);
+    let mut scrubber =
+        crate::workspace::RotatingScrubber::new(&config.state_dir, workspace_metadata, &secrets);
     let mut first = true;
     let mut complete = false;
     loop {

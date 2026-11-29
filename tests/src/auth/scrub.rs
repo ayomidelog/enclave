@@ -83,3 +83,20 @@ fn streaming_text_without_secrets_is_unchanged() {
     assert_eq!(scrubber.push(b"plain "), b"plain ");
     assert_eq!(scrubber.finish(), b"");
 }
+
+#[test]
+fn secrets_added_after_the_stream_opened_are_redacted_and_old_ones_stay_redacted() {
+    let mut scrubber = StreamingScrubber::new(&["old-token".to_string()]);
+    assert_eq!(
+        String::from_utf8(scrubber.push(b"old-token ")).expect("utf8"),
+        "[REDACTED] "
+    );
+    scrubber.add_secrets(&["new-token".to_string()]);
+    let mut output = scrubber.push(b"new-token");
+    output.extend(scrubber.push(b" old-token"));
+    output.extend(scrubber.finish());
+    assert_eq!(
+        String::from_utf8(output).expect("utf8"),
+        "[REDACTED] [REDACTED]"
+    );
+}

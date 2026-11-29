@@ -196,3 +196,164 @@ fn read_until(stream: &mut enclave_client::FrameStream, needle: &[u8]) -> Vec<u8
     }
     output
 }
+
+const ROTATED_A: &str = "rotating-stream-token-alpha-9f3";
+const ROTATED_B: &str = "rotating-stream-token-bravo-4c1";
+const ROTATED_C: &str = "rotating-stream-token-charlie-7d2";
+const ROTATED_D: &str = "rotating-stream-token-delta-2e8";
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn a_rotated_token_is_redacted_from_open_exec_file_and_log_streams() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-auth-rotation");
+    let socket_dir = state_dir("enclave-int-auth-rotation-socket");
+    prepare_cached_rootfs(&state, "bookworm");
+    let manager = AuthManager::new(&state);
+    let scope = TokenScope::User("alice".to_string());
+    manager
+        .store_token(&scope, "github", ROTATED_A, false)
+        .expect("store initial token");
+
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start();
+    let client = Client::new(socket_dir.join("manager.sock"));
+    client
+        .put(
+            "/v1/sandboxes/auth-rotation",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put(
+            "/v1/sandboxes/auth-rotation/workspaces/vault",
+            Some(&json!({
+                "owner": "alice",
+                "auth": ["github"]
+            })),
+        )
+        .expect("ensure workspace");
+
+    let mut exec = client
+        .exec_stream("auth-rotation", "vault", &["/bin/cat".to_string()], "/home")
+        .expect("open exec stream");
+    exec.write_stdin(ROTATED_A.as_bytes())
+        .expect("write initial token");
+    let first = read_exec_until(&mut exec, b"[REDACTED]");
+    assert!(!contains(&first, ROTATED_A), "exec leaked the first token");
+
+    manager
+        .store_token(&scope, "github", ROTATED_B, true)
+        .expect("rotate to the second token");
+    std::thread::sleep(Duration::from_millis(1_200));
+    exec.write_stdin(ROTATED_B.as_bytes())
+        .expect("write rotated token");
+    let second = read_exec_until(&mut exec, b"[REDACTED]");
+    assert!(
+        !contains(&second, ROTATED_B),
+        "exec leaked the rotated token: {second:?}"
+    );
+    exec.close_stdin().expect("close exec stdin");
+    let _ = read_all_exec(&mut exec);
+
+    client
+        .write_file("auth-rotation", "vault", "/home/live.txt", b"begin\n", true)
+        .expect("seed live file");
+    let mut file = client
+        .stream_file("auth-rotation", "vault", "/home/live.txt", true, 0)
+        .expect("open follow file");
+    let _ = read_until(&mut file, b"begin");
+
+    manager
+        .store_token(&scope, "github", ROTATED_C, true)
+        .expect("rotate to the third token");
+    std::thread::sleep(Duration::from_millis(1_200));
+    client
+        .post(
+            "/v1/sandboxes/auth-rotation/workspaces/vault/exec",
+            Some(&json!({
+                "argv": [
+                    "/bin/sh",
+                    "-c",
+                    format!("printf '%s' '{ROTATED_C}' >> /home/live.txt")
+                ]
+            })),
+        )
+        .expect("append rotated token to live file");
+    let file_output = read_until(&mut file, b"[REDACTED]");
+    assert!(
+        !contains(&file_output, ROTATED_C),
+        "file stream leaked the rotated token: {file_output:?}"
+    );
+    file.cancel().expect("cancel file stream");
+
+    let workspace = enclave::workspace::workspace_metadata(&state, "auth-rotation", "vault")
+        .expect("workspace metadata");
+    let log_path = std::path::PathBuf::from(workspace.workspace_path).join("runtime/session.log");
+    let mut logs = client
+        .stream_logs("auth-rotation", "vault", true, None)
+        .expect("open log stream");
+    manager
+        .store_token(&scope, "github", ROTATED_D, true)
+        .expect("rotate to the fourth token");
+    std::thread::sleep(Duration::from_millis(1_200));
+    let mut log_file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .expect("open session log");
+    log_file
+        .write_all(ROTATED_D.as_bytes())
+        .expect("append rotated token to log");
+    log_file.flush().expect("flush log");
+    let log_output = read_until(&mut logs, b"[REDACTED]");
+    assert!(
+        !contains(&log_output, ROTATED_D),
+        "log stream leaked the rotated token: {log_output:?}"
+    );
+    logs.cancel().expect("cancel log stream");
+
+    client
+        .delete("/v1/sandboxes/auth-rotation")
+        .expect("destroy sandbox");
+    drop(daemon);
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+fn read_exec_until(stream: &mut enclave_client::ExecStream, needle: &[u8]) -> Vec<u8> {
+    let mut output = Vec::new();
+    loop {
+        let Some(frame) = stream.read_frame().expect("exec frame") else {
+            break;
+        };
+        match frame.frame_type {
+            FrameType::Stdout | FrameType::Stderr => {
+                output.extend_from_slice(&frame.payload);
+                if output.windows(needle.len()).any(|window| window == needle) {
+                    return output;
+                }
+            }
+            FrameType::Exit => break,
+            FrameType::Error => {
+                panic!(
+                    "exec stream error: {}",
+                    String::from_utf8_lossy(&frame.payload)
+                )
+            }
+            _ => {}
+        }
+    }
+    output
+}
+
+fn contains(haystack: &[u8], needle: &str) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle.as_bytes())
+}

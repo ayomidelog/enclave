@@ -35,13 +35,15 @@ pub(super) fn run(
             format!("{path} is not a regular file"),
         ));
     }
-    let (_, secrets) = crate::workspace::stream_secrets(&config.state_dir, sandbox, workspace)
-        .map_err(|error| {
-            ApiError::new(
-                ErrorCode::Internal,
-                format!("failed to resolve workspace credentials: {error:#}"),
-            )
-        })?;
+    let (workspace_metadata, secrets) =
+        crate::workspace::stream_secrets(&config.state_dir, sandbox, workspace).map_err(
+            |error| {
+                ApiError::new(
+                    ErrorCode::Internal,
+                    format!("failed to resolve workspace credentials: {error:#}"),
+                )
+            },
+        )?;
     let follow = request
         .query
         .get("follow")
@@ -66,7 +68,8 @@ pub(super) fn run(
         FrameType::Meta,
         &json!({ "stream": "file", "path": path, "offset": offset, "follow": follow }),
     );
-    let mut scrubber = crate::auth::StreamingScrubber::new(&secrets);
+    let mut scrubber =
+        crate::workspace::RotatingScrubber::new(&config.state_dir, workspace_metadata, &secrets);
     let mut buffer = vec![0_u8; CHUNK];
     let mut complete = false;
     loop {

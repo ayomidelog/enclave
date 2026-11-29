@@ -33,9 +33,10 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   streamed exec, file, and log bytes, including values split across frames. It
   does not cover an interactive `workspace enter` session, a command run with
   `--no-scrub`, a regular non-streaming file read, or anything a command writes
-  somewhere else — its own log, or a network request. Streams resolve the
-  credentials when they open, so a token rotated during a long-lived follow
-  stream is not redacted until the stream is reopened. A workspace holds the
+  somewhere else — its own log, or a network request. Open exec, file, and log
+  streams re-resolve the workspace credentials at most once per second when they
+  produce output, so values from a rotated token are redacted without reopening
+  the stream. Bytes emitted before the refresh are not rewritten retroactively. A workspace holds the
   token and can always print it; scrubbing keeps it out of the paths that travel
   further than the workspace does, not out of the workspace.
 - **A revoked credential is gone on the next daemon-run command, not everywhere**:
@@ -63,7 +64,9 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   different set from the next.
 - **A token is replaced, not rotated**: storing a token again overwrites the file,
   and a workspace picks it up on its next command. There is no expiry and no
-  overlap window where an old and a new value are both valid.
+  overlap window where an old and a new value are both valid. Open streams retain
+  the old value and add the replacement to their scrubber, so output from either
+  value is redacted.
 
 ## Operation cancellation
 
