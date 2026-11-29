@@ -730,6 +730,7 @@ benchmarks. See [CONTRIBUTING.md](CONTRIBUTING.md) for the conventions.
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Control Protocol](docs/protocol/index.md)
 - [Runtime Details](docs/runtime-details.md)
 - [Runtime, Preflight, and Services](docs/runtime.md)
 - [CI and Test Fixtures](docs/ci.md)
