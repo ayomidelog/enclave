@@ -132,6 +132,20 @@ jobs:
         working-directory: packages/testing
         run: npm test
 
+  python-sdk:
+    name: python-sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -e packages/python
+      - name: Test
+        run: python -m unittest discover -s packages/python/tests -v
+
   # The performance gate and the published report. The gate fails on a regression
   # rather than requiring an improvement. The report check compares commit times,
   # so it needs full history.
@@ -245,7 +259,7 @@ jobs:
   summary:
     name: summary
     if: always()
-    needs: [workflows, checks, sdk, perf, privileged, stress]
+    needs: [workflows, checks, sdk, python-sdk, perf, privileged, stress]
     runs-on: ubuntu-latest
     steps:
       - name: Write the job table
@@ -258,6 +272,7 @@ jobs:
             echo '| workflows | ${{ needs.workflows.result }} |'
             echo '| checks | ${{ needs.checks.result }} |'
             echo '| typescript-sdk | ${{ needs.sdk.result }} |'
+            echo '| python-sdk | ${{ needs.python-sdk.result }} |'
             echo '| perf | ${{ needs.perf.result }} |'
             echo '| privileged | ${{ needs.privileged.result }} |'
             echo '| stress | ${{ needs.stress.result }} |'

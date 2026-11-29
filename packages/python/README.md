@@ -1,0 +1,25 @@
+# enclave-sdk (Python)
+
+Python client for the Enclave v1 control API.
+
+```python
+from enclave_sdk import Enclave
+
+enc = Enclave.connect("/run/enclave/manager.sock")
+sandbox = enc.sandbox("devbox")
+sandbox.ensure(suite="bookworm")
+workspace = sandbox.workspace("app").ensure(memory_mb=1024)
+
+result = workspace.exec(["python", "--version"])
+print(result.stdout.decode(), result.exit_code)
+
+workspace.files.write("/home/notes.md", b"hello")
+print(workspace.files.list("/home"))
+
+for event in enc.events(sandbox="devbox"):
+    print(event.type, event.data)
+```
+
+Requires Python 3.10+ and a running Enclave daemon. The client uses only the
+standard library and has no runtime dependencies. Streaming exec is buffered in
+this release.

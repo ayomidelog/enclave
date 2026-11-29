@@ -1,0 +1,191 @@
+import base64
+import json
+import os
+import socketserver
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler
+
+from enclave_sdk import Enclave, EnclaveError
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    records: list[dict[str, object]] = []
+
+    def log_message(self, format, *args):
+        return
+
+    def _body(self) -> bytes:
+        length = int(self.headers.get("Content-Length", "0"))
+        return self.rfile.read(length) if length else b""
+
+    def _json(self, status: int, data: dict) -> None:
+        payload = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _envelope(self, data) -> None:
+        self._json(
+            200,
+            {"schema_version": 1, "ok": True, "operation_id": "op-test", "data": data},
+        )
+
+    def _error(self, status: int, code: str) -> None:
+        self._json(
+            status,
+            {
+                "schema_version": 1,
+                "ok": False,
+                "operation_id": "op-error",
+                "error": {
+                    "code": code,
+                    "message": "request failed",
+                    "retryable": status == 429,
+                },
+            },
+        )
+
+    def _route(self, method: str) -> None:
+        body = self._body()
+        self.records.append({"method": method, "path": self.path, "body": body})
+        if method == "GET" and self.path == "/v1/daemon":
+            self._envelope({"daemon_version": "2.5.0", "capabilities": {}})
+        elif method == "PUT" and self.path == "/v1/sandboxes/demo":
+            self._envelope(
+                {
+                    "sandbox": {"id": "demo-1", "name": "demo", "status": "running"},
+                    "changed": True,
+                    "changes": [{"field": "sandbox", "applied": "create"}],
+                }
+            )
+        elif method == "PUT" and self.path == "/v1/sandboxes/demo/workspaces/app":
+            self._envelope(
+                {
+                    "workspace": {
+                        "id": "app-1",
+                        "sandbox_id": "demo-1",
+                        "name": "app",
+                        "status": "running",
+                    },
+                    "changed": True,
+                    "changes": [{"field": "workspace", "applied": "create"}],
+                }
+            )
+        elif method == "POST" and self.path.endswith("/exec"):
+            self._envelope(
+                {
+                    "exit_code": 0,
+                    "stdout_base64": base64.b64encode(b"v3.12\n").decode(),
+                    "stderr_base64": "",
+                    "truncated": False,
+                    "duration_ms": 4,
+                    "effective_cwd": "/home",
+                }
+            )
+        elif method == "PUT" and "/files?" in self.path:
+            self._envelope({"bytes_written": len(body)})
+        elif method == "GET" and "/files?" in self.path:
+            payload = b"file-body"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(payload)
+        elif method == "GET" and "/ls?" in self.path:
+            self._envelope(
+                [
+                    {
+                        "name": "notes.md",
+                        "path": "/home/notes.md",
+                        "kind": "file",
+                        "size": 9,
+                        "mode": 420,
+                    }
+                ]
+            )
+        elif method == "GET" and self.path.startswith("/v1/events"):
+            payload = (
+                'id: 1\nevent: operation_started\ndata: {"seq":1,"type":"operation_started",'
+                '"at":"2026-01-01T00:00:00Z","project":"default","data":{}}\n\n'
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(payload)
+        else:
+            self._error(404, "PATH_NOT_FOUND")
+
+    def do_GET(self):
+        self._route("GET")
+
+    def do_PUT(self):
+        self._route("PUT")
+
+    def do_POST(self):
+        self._route("POST")
+
+    def do_DELETE(self):
+        self._route("DELETE")
+
+
+class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+class SdkTest(unittest.TestCase):
+    def setUp(self):
+        Handler.records = []
+        self.directory = tempfile.TemporaryDirectory()
+        socket_path = os.path.join(self.directory.name, "manager.sock")
+        self.server = UnixServer(socket_path, Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.socket_path = socket_path
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.directory.cleanup()
+
+    def test_connect_ensure_exec_and_files(self):
+        enc = Enclave.connect(self.socket_path)
+        sandbox = enc.sandbox("demo")
+        ensured = sandbox.ensure(suite="bookworm")
+        self.assertEqual(ensured.value.name, "demo")
+        self.assertTrue(ensured.changed)
+        workspace = sandbox.workspace("app").ensure(memory_mb=256)
+        self.assertEqual(workspace.value.status, "running")
+
+        result = sandbox.workspace("app").exec(["/bin/sh", "-lc", "python3 --version"])
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.stdout, b"v3.12\n")
+
+        sandbox.workspace("app").files.write("/home/notes.md", b"hello")
+        self.assertEqual(sandbox.workspace("app").files.read("/home/notes.md"), b"file-body")
+        self.assertEqual(sandbox.workspace("app").files.list("/home")[0].name, "notes.md")
+
+    def test_errors_are_typed(self):
+        enc = Enclave.connect(self.socket_path)
+        with self.assertRaises(EnclaveError) as caught:
+            enc.sandbox("missing").get()
+        self.assertEqual(caught.exception.code, "PATH_NOT_FOUND")
+
+    def test_events_stream(self):
+        enc = Enclave.connect(self.socket_path)
+        events = list(enc.events(since=0))
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].type, "operation_started")
+
+
+if __name__ == "__main__":
+    unittest.main()

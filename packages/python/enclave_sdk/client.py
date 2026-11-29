@@ -1,0 +1,478 @@
+from __future__ import annotations
+
+import base64
+import json
+import uuid
+from typing import Any, Iterator
+
+from .errors import EnclaveError
+from .models import (
+    Change,
+    EnsureResult,
+    Event,
+    ExecResult,
+    FileEntry,
+    Operation,
+    PreflightCheck,
+    SandboxInfo,
+    WorkspaceInfo,
+)
+from .transport import Transport, query, segment
+
+
+def _idempotency_key() -> str:
+    return str(uuid.uuid4())
+
+
+def _sandbox(data: dict[str, Any]) -> SandboxInfo:
+    return SandboxInfo(
+        id=str(data.get("id", "")),
+        name=str(data.get("name", "")),
+        status=str(data.get("status", "")),
+        data=data,
+    )
+
+
+def _workspace(data: dict[str, Any]) -> WorkspaceInfo:
+    return WorkspaceInfo(
+        id=str(data.get("id", "")),
+        sandbox_id=str(data.get("sandbox_id", "")),
+        name=str(data.get("name", "")),
+        status=str(data.get("status", "")),
+        data=data,
+    )
+
+
+def _changes(data: dict[str, Any]) -> list[Change]:
+    return [
+        Change(
+            field=str(change.get("field", "")),
+            applied=str(change.get("applied", "")),
+            previous=change.get("from"),
+            current=change.get("to"),
+        )
+        for change in data.get("changes", [])
+        if isinstance(change, dict)
+    ]
+
+
+class Enclave:
+    def __init__(self, transport: Transport):
+        self.transport = transport
+        self.operations = Operations(transport)
+
+    @classmethod
+    def connect(
+        cls,
+        socket_path: str | None = None,
+        timeout: float = 300.0,
+        client_name: str | None = None,
+    ) -> "Enclave":
+        import os
+
+        path = (
+            socket_path
+            or os.environ.get("ENCLAVE_SOCKET")
+            or (
+                f"{os.environ['XDG_RUNTIME_DIR']}/enclave/manager.sock"
+                if os.environ.get("XDG_RUNTIME_DIR")
+                else "/run/enclave/manager.sock"
+            )
+        )
+        transport = Transport(
+            path,
+            timeout=timeout,
+            client_name=client_name or "enclave-sdk-python/0.1.0",
+        )
+        enclave = cls(transport)
+        enclave.info()
+        return enclave
+
+    def info(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/daemon")
+
+    def health(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/daemon/health")
+
+    def preflight(self) -> tuple[bool, list[PreflightCheck]]:
+        data = self.transport.request_json("GET", "/v1/host/preflight")
+        return bool(data.get("ok")), [
+            PreflightCheck(
+                check=str(check.get("check", "")),
+                status=str(check.get("status", "")),
+                message=str(check.get("message", "")),
+                remediation=check.get("remediation"),
+                capability_impact=check.get("capability_impact"),
+            )
+            for check in data.get("checks", [])
+        ]
+
+    def sandboxes(self) -> list[SandboxInfo]:
+        return [
+            _sandbox(item)
+            for item in self.transport.request_json("GET", "/v1/sandboxes")
+        ]
+
+    def sandbox(self, name: str) -> "Sandbox":
+        return Sandbox(self.transport, name)
+
+    def events(
+        self,
+        since: int | None = None,
+        sandbox: str | None = None,
+        workspace: str | None = None,
+        event_type: str | None = None,
+    ) -> Iterator[Event]:
+        path = (
+            "/v1/events"
+            + query(
+                {
+                    "since": since,
+                    "sandbox": sandbox,
+                    "workspace": workspace,
+                    "type": event_type,
+                }
+            )
+        )
+        data_lines: list[str] = []
+        for line in self.transport.stream("GET", path):
+            text = line.decode(errors="replace").rstrip("\r\n")
+            if not text:
+                if data_lines:
+                    payload = json.loads("\n".join(data_lines))
+                    yield Event(
+                        seq=payload["seq"],
+                        type=payload["type"],
+                        at=payload["at"],
+                        project=payload["project"],
+                        data=payload.get("data"),
+                        sandbox=payload.get("sandbox"),
+                        workspace=payload.get("workspace"),
+                        operation_id=payload.get("operation_id"),
+                    )
+                    data_lines = []
+                continue
+            if text.startswith("data:"):
+                data_lines.append(text[5:].lstrip())
+
+
+class Sandbox:
+    def __init__(self, transport: Transport, name: str):
+        self.transport = transport
+        self.name = name
+
+    @property
+    def base(self) -> str:
+        return f"/v1/sandboxes/{segment(self.name)}"
+
+    def get(self) -> SandboxInfo:
+        return _sandbox(self.transport.request_json("GET", self.base))
+
+    def ensure(
+        self,
+        suite: str | None = None,
+        bootstrap_method: str | None = None,
+        mirror: str | None = None,
+        memory_mb: int | None = None,
+        disk_mb: int | None = None,
+        cpu_percent: float | None = None,
+        max_procs: int | None = None,
+        max_running_workspaces: int | None = None,
+        start: bool = True,
+    ) -> EnsureResult:
+        body = {
+            "suite": suite,
+            "bootstrap_method": bootstrap_method,
+            "mirror": mirror,
+            "memory_mb": memory_mb,
+            "disk_mb": disk_mb,
+            "cpu_percent": cpu_percent,
+            "max_procs": max_procs,
+            "max_running_workspaces": max_running_workspaces,
+            "start": start,
+        }
+        data = self.transport.request_json(
+            "PUT", self.base, _without_none(body), _idempotency_key()
+        )
+        return EnsureResult(
+            value=_sandbox(data.get("sandbox", {})),
+            changed=bool(data.get("changed")),
+            changes=_changes(data),
+        )
+
+    def delete(self) -> dict[str, Any]:
+        return self.transport.request_json(
+            "DELETE", self.base, None, _idempotency_key()
+        )
+
+    def start(self) -> dict[str, Any]:
+        return self.transport.request_json("POST", f"{self.base}/start", {}, _idempotency_key())
+
+    def stop(self) -> dict[str, Any]:
+        return self.transport.request_json("POST", f"{self.base}/stop", {}, _idempotency_key())
+
+    def pause(self) -> dict[str, Any]:
+        return self.transport.request_json("POST", f"{self.base}/pause", {}, _idempotency_key())
+
+    def resume(self) -> dict[str, Any]:
+        return self.transport.request_json("POST", f"{self.base}/resume", {}, _idempotency_key())
+
+    def workspace(self, name: str) -> "Workspace":
+        return Workspace(self.transport, self.name, name)
+
+    def workspaces(self) -> list[WorkspaceInfo]:
+        return [
+            _workspace(item)
+            for item in self.transport.request_json("GET", f"{self.base}/workspaces")
+        ]
+
+
+class Workspace:
+    def __init__(self, transport: Transport, sandbox: str, name: str):
+        self.transport = transport
+        self.sandbox = sandbox
+        self.name = name
+        self.files = Files(transport, sandbox, name)
+
+    @property
+    def base(self) -> str:
+        return (
+            f"/v1/sandboxes/{segment(self.sandbox)}/workspaces/{segment(self.name)}"
+        )
+
+    def get(self) -> WorkspaceInfo:
+        return _workspace(self.transport.request_json("GET", self.base))
+
+    def status(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", f"{self.base}/status")
+
+    def stats(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", f"{self.base}/stats")
+
+    def ensure(
+        self,
+        memory_mb: int | None = None,
+        disk_mb: int | None = None,
+        cpu_percent: float | None = None,
+        max_procs: int | None = None,
+        workspace_dir: str | None = None,
+        owner: str | None = None,
+        auth: list[str] | None = None,
+        env_tokens: list[str] | None = None,
+        ports: list[str] | None = None,
+        idle_stop_after_secs: int | None = None,
+        keep_running: bool | None = None,
+        start: bool = True,
+        allow_restart: bool = False,
+        wait_condition: str = "running",
+        timeout_ms: int = 30_000,
+    ) -> EnsureResult:
+        limits = _without_none(
+            {
+                "memory_mb": memory_mb,
+                "disk_mb": disk_mb,
+                "cpu_percent": cpu_percent,
+                "max_procs": max_procs,
+            }
+        )
+        body: dict[str, Any] = {
+            "start": start,
+            "allow_restart": allow_restart,
+            "wait": {"condition": wait_condition, "timeout_ms": timeout_ms},
+        }
+        body.update(limits)
+        for name, value in {
+            "workspace_dir": workspace_dir,
+            "owner": owner,
+            "auth": auth,
+            "env_tokens": env_tokens,
+            "ports": ports,
+            "idle_stop_after_secs": idle_stop_after_secs,
+            "keep_running": keep_running,
+        }.items():
+            if value is not None:
+                body[name] = value
+        data = self.transport.request_json(
+            "PUT", self.base, body, _idempotency_key()
+        )
+        return EnsureResult(
+            value=_workspace(data.get("workspace", {})),
+            changed=bool(data.get("changed")),
+            changes=_changes(data),
+        )
+
+    def delete(self) -> dict[str, Any]:
+        return self.transport.request_json(
+            "DELETE", self.base, None, _idempotency_key()
+        )
+
+    def start(self) -> dict[str, Any]:
+        return self.transport.request_json("POST", f"{self.base}/start", {}, _idempotency_key())
+
+    def stop(self) -> dict[str, Any]:
+        return self.transport.request_json("POST", f"{self.base}/stop", {}, _idempotency_key())
+
+    def exec(
+        self,
+        argv: list[str],
+        cwd: str = "/home",
+        timeout_ms: int | None = None,
+        max_output_bytes: int | None = None,
+        strict_cwd: bool = False,
+        scrub: bool = True,
+    ) -> ExecResult:
+        body = {
+            "argv": argv,
+            "cwd": cwd,
+            "timeout_ms": timeout_ms,
+            "max_output_bytes": max_output_bytes,
+            "strict_cwd": strict_cwd,
+            "scrub": scrub,
+        }
+        data = self.transport.request_json(
+            "POST", f"{self.base}/exec", _without_none(body), _idempotency_key()
+        )
+        return ExecResult(
+            exit_code=int(data.get("exit_code", 0)),
+            signal=data.get("signal"),
+            stdout=base64.b64decode(data.get("stdout_base64", "")),
+            stderr=base64.b64decode(data.get("stderr_base64", "")),
+            truncated=bool(data.get("truncated", False)),
+            duration_ms=int(data.get("duration_ms", 0)),
+            effective_cwd=str(data.get("effective_cwd", cwd)),
+            job_id=data.get("job_id"),
+        )
+
+    def processes(self) -> list[dict[str, Any]]:
+        return self.transport.request_json("GET", f"{self.base}/processes")
+
+    def signal(self, pid: int, signal: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/processes/{pid}/signal",
+            {"signal": signal},
+            _idempotency_key(),
+        )
+
+    def clone(self, new_name: str, from_snapshot: str | None = None) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/clone",
+            _without_none({"as": new_name, "from_snapshot": from_snapshot}),
+            _idempotency_key(),
+        )
+
+
+class Files:
+    def __init__(self, transport: Transport, sandbox: str, workspace: str):
+        self.transport = transport
+        self.sandbox = sandbox
+        self.workspace = workspace
+
+    @property
+    def base(self) -> str:
+        return (
+            f"/v1/sandboxes/{segment(self.sandbox)}/workspaces/"
+            f"{segment(self.workspace)}"
+        )
+
+    def read(self, path: str) -> bytes:
+        status, payload = self.transport.raw(
+            "GET", f"{self.base}/files{query({'path': path})}"
+        )
+        if status < 200 or status >= 300:
+            raise _error_from(status, payload)
+        return payload
+
+    def write(self, path: str, data: bytes, overwrite: bool = True) -> dict[str, Any]:
+        status, payload = self.transport.raw(
+            "PUT",
+            f"{self.base}/files{query({'path': path, 'overwrite': str(overwrite).lower()})}",
+            data,
+            _idempotency_key(),
+            content_type="application/octet-stream",
+        )
+        if status < 200 or status >= 300:
+            raise _error_from(status, payload)
+        return json.loads(payload).get("data")
+
+    def list(self, path: str, recursive: bool = False) -> list[FileEntry]:
+        entries = self.transport.request_json(
+            "GET", f"{self.base}/ls{query({'path': path, 'recursive': str(recursive).lower()})}"
+        )
+        return [
+            FileEntry(
+                name=str(entry.get("name", "")),
+                path=str(entry.get("path", "")),
+                kind=str(entry.get("kind", "")),
+                size=int(entry.get("size", 0)),
+                mode=int(entry.get("mode", 0)),
+                mtime=entry.get("mtime"),
+            )
+            for entry in entries
+        ]
+
+
+class Operations:
+    def __init__(self, transport: Transport):
+        self.transport = transport
+
+    def list(
+        self,
+        limit: int | None = None,
+        kind: str | None = None,
+        state: str | None = None,
+    ) -> list[Operation]:
+        data = self.transport.request_json(
+            "GET",
+            "/v1/operations"
+            + query({"limit": limit, "kind": kind, "state": state}),
+        )
+        return [_operation(item) for item in data]
+
+    def get(self, operation_id: str) -> Operation:
+        return _operation(
+            self.transport.request_json(
+                "GET", f"/v1/operations/{segment(operation_id)}"
+            )
+        )
+
+    def wait(self, operation_id: str, timeout_ms: int = 30_000) -> Operation:
+        return _operation(
+            self.transport.request_json(
+                "GET",
+                f"/v1/operations/{segment(operation_id)}/wait"
+                + query({"timeout_ms": timeout_ms}),
+            )
+        )
+
+
+def _operation(data: dict[str, Any]) -> Operation:
+    return Operation(
+        operation_id=str(data.get("operation_id", "")),
+        kind=str(data.get("kind", "")),
+        state=str(data.get("state", "")),
+        project=str(data.get("project", "")),
+        target=data.get("target", {}),
+        actor=data.get("actor", {}),
+        started_at=str(data.get("started_at", "")),
+        finished_at=data.get("finished_at"),
+        phases=data.get("phases", []),
+        result=data.get("result"),
+        error=data.get("error"),
+    )
+
+
+def _error_from(status: int, payload: bytes) -> Exception:
+    try:
+        envelope = json.loads(payload)
+        error = envelope.get("error")
+        if isinstance(error, dict):
+            return EnclaveError(error, envelope.get("operation_id"))
+    except json.JSONDecodeError:
+        pass
+    return ConnectionError(f"daemon returned HTTP {status}")
+
+
+def _without_none(values: dict[str, Any]) -> dict[str, Any]:
+    return {name: value for name, value in values.items() if value is not None}

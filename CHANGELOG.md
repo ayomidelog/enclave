@@ -43,6 +43,8 @@
   keep-on-failure artifact retention.
 - A composite GitHub Action that installs a verified release, starts an
   ephemeral daemon, and optionally reconciles an Enclavefile.
+- `enclave-sdk` for Python 3.10+: a standard-library client with ensure, exec,
+  files, operations, capability/preflight reads, events, and typed errors.
 
 ### Changed
 

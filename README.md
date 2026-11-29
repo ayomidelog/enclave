@@ -706,8 +706,9 @@ const result = await ws.exec(["node", "--version"]);
 console.log(result.stdout.toString());
 ```
 
-Run its tests with `make sdk-test`. Python and Rust SDKs follow from the same
-schemas.
+The Python client lives in `packages/python` and exposes the same resources
+with standard-library transport and typed errors. Run both with
+`make sdk-test`.
 
 ## Development
 
