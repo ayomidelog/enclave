@@ -113,6 +113,9 @@ pub(crate) fn dispatch(
         Action::DaemonHealth => dispatch_daemon_health(config, services),
         Action::AuditList => dispatch_audit_list(&request.params, config),
         Action::AuditVerify => dispatch_audit_verify(config),
+        Action::PluginList => Ok(serde_json::to_value(crate::plugin::list(
+            &config.state_dir,
+        )?)?),
         Action::DaemonDoctor => dispatch_daemon_doctor(config, port_publisher, services),
         Action::DaemonDoctorRepair => dispatch_daemon_doctor_repair(config, services),
         Action::Init => dispatch_init(config),

@@ -4,6 +4,7 @@ mod auth;
 mod common;
 mod daemon;
 mod observability;
+mod plugin;
 mod runtime;
 mod service;
 mod session;
@@ -32,6 +33,7 @@ pub use daemon::{RunArgs, StartArgs};
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, ObservabilityCommands, TraceArgs,
 };
+pub use plugin::{PluginCommands, PluginValidateArgs};
 pub use runtime::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,
     RuntimeUpgradeArgs, RuntimeUseArgs, RuntimeVerifyArgs,
@@ -191,6 +193,10 @@ pub enum Commands {
     Template {
         #[command(subcommand)]
         command: TemplateCommands,
+    },
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCommands,
     },
 }
 

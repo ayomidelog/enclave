@@ -120,6 +120,7 @@ pub(super) fn execute(
             _ => super::leases::get(id, env),
         },
         Route::RenewLease(id) => super::leases::renew(id, env),
+        Route::Plugins => env.call(Target::Daemon, None, None, "plugin.list", json!({})),
         Route::Templates => env.call(Target::Daemon, None, None, "template.list", json!({})),
         Route::Template(name, version) => env.call(
             Target::Daemon,
@@ -338,6 +339,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.clone = true;
     capabilities.clone_reflink = false;
     capabilities.snapshot_diff = true;
+    capabilities.plugins = true;
     capabilities.apparmor = env.config.workspace_apparmor_profile.is_some();
     capabilities.selinux = env.config.workspace_selinux_label.is_some();
     let info = DaemonInfo {

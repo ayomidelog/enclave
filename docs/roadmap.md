@@ -20,8 +20,8 @@ Implemented in the current tree:
   typed errors; `@enclave/testing` ephemeral fixtures; composite GitHub
   Action.
 - Snapshot-based workspace cloning, local workspace templates, snapshot
-  verification/diffs, hash-chained audit logs, and workspace network presets
-  plus CIDR/port egress rules.
+  verification/diffs, hash-chained audit logs, workspace network presets plus
+  CIDR/port egress rules, and a policy-hook plugin extension point.
 
 Still open from the target design:
 
@@ -36,8 +36,9 @@ Still open from the target design:
 - Advanced template inheritance/semver/TOML builds, FQDN/ingress network
   policy, auto-snapshot policies, clone reflink/freeze semantics, and
   cross-version/chaos/fuzz matrices.
-- Plugins, MCP/adapters, projects as a hard boundary, mTLS remote transport, and
-  the rootless profile.
+- Plugin supervision/permissions and the auth/storage/sink/lifecycle hook
+  families, MCP/adapters, projects as a hard boundary, mTLS remote transport,
+  and the rootless profile.
 
 ## Near term
 

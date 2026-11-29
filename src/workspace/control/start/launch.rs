@@ -15,6 +15,13 @@ pub fn launch_workspace_runtime(
     selinux_label: Option<&str>,
     reserved_ip: &str,
 ) -> Result<WorkspaceRuntimeStart> {
+    crate::plugin::authorize_workspace_start(
+        state_dir,
+        crate::operation::current().as_deref(),
+        sandbox_snapshot,
+        workspace_snapshot,
+    )?;
+
     // Each phase below is on the user-visible startup critical path. Timing
     // them separately is what makes a slow start attributable to storage,
     // namespace launch, cgroups, auth, or networking instead of "startup".

@@ -44,6 +44,10 @@
   `--count`. Host-mounted project directories are not copied, and published
   ports are not inherited.
 - `enclave validate --file` with typed diagnostics and line numbers.
+- A first out-of-process plugin extension point: `plugin.toml` discovery,
+  `enclave plugin list|validate`, `GET /v1/plugins`, and a fail-closed
+  `hook.pre_workspace_start` policy hook with timeout and JSON-RPC response
+  handling.
 - Workspace network policy: `internet`, `none`, `loopback-only`, and
   `internet-no-lan` presets plus CIDR/port allow-deny rules, enforced inside the
   workspace network namespace and updatable live via CLI or

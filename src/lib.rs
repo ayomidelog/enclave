@@ -25,5 +25,6 @@ mod parallel;
 mod paths;
 mod perf;
 mod pidfd;
+pub mod plugin;
 mod protocol;
 mod resource_limits;

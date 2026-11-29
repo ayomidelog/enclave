@@ -125,6 +125,7 @@ fn paths() -> Value {
         ("/v1/leases", "listLeases"),
         ("/v1/leases/{id}", "getLease"),
         ("/v1/templates", "listTemplates"),
+        ("/v1/plugins", "listPlugins"),
         ("/v1/templates/{name}/{version}", "getTemplate"),
         ("/v1/operations", "listOperations"),
         ("/v1/operations/{id}", "getOperation"),

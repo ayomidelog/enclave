@@ -21,6 +21,7 @@ mod network_policy;
 mod network_rules;
 mod pause_commit;
 mod pid_identity;
+mod plugin_policy;
 mod process_tree;
 mod quota_storage;
 mod repair;

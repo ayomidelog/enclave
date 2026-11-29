@@ -1,0 +1,234 @@
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginManifest {
+    pub plugin: PluginInfo,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginInfo {
+    pub name: String,
+    #[serde(default = "default_version")]
+    pub version: String,
+    pub kind: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginView {
+    pub name: String,
+    pub version: String,
+    pub kind: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub enabled: bool,
+    pub timeout_secs: Option<u64>,
+    pub path: String,
+}
+
+fn default_version() -> String {
+    "0.0.0".to_string()
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+pub fn plugins_root(state_dir: &Path) -> PathBuf {
+    state_dir.join("plugins")
+}
+
+pub fn list(state_dir: &Path) -> Result<Vec<PluginView>> {
+    let mut plugins = BTreeMap::new();
+    for root in roots(state_dir) {
+        for plugin in load_root(&root)? {
+            plugins.insert(plugin.name.clone(), plugin);
+        }
+    }
+    Ok(plugins.into_values().collect())
+}
+
+pub fn validate_path(path: &Path) -> Result<PluginView> {
+    let manifest_path = if path.is_dir() {
+        path.join("plugin.toml")
+    } else {
+        path.to_path_buf()
+    };
+    load_manifest(&manifest_path)
+}
+
+pub fn authorize_workspace_start(
+    state_dir: &Path,
+    operation_id: Option<&str>,
+    sandbox: &crate::sandbox::SandboxMetadata,
+    workspace: &crate::workspace::WorkspaceMetadata,
+) -> Result<()> {
+    let plugins = list(state_dir)?;
+    for plugin in plugins.into_iter().filter(|plugin| {
+        plugin.enabled && (plugin.kind == "policy" || plugin.kind == "policy-hook")
+    }) {
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "hook.pre_workspace_start",
+            "params": {
+                "operation_id": operation_id,
+                "project": "default",
+                "sandbox": { "id": sandbox.id, "name": sandbox.name },
+                "workspace": {
+                    "id": workspace.id,
+                    "name": workspace.name,
+                    "limits": workspace.limits,
+                },
+            }
+        });
+        let decision = run_plugin(&plugin, &request)?;
+        let allowed = decision
+            .pointer("/result/decision")
+            .or_else(|| decision.get("decision"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("allow");
+        if allowed == "deny" {
+            let message = decision
+                .pointer("/result/message")
+                .or_else(|| decision.get("message"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("workspace start denied by policy plugin");
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::PolicyDenied,
+                format!("plugin {} denied workspace start: {message}", plugin.name),
+            ));
+        }
+        if allowed != "allow" {
+            bail!(
+                "plugin {} returned an unknown decision '{allowed}'",
+                plugin.name
+            );
+        }
+    }
+    Ok(())
+}
+
+fn roots(state_dir: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![plugins_root(state_dir)];
+    roots.push(PathBuf::from("/etc/enclave/plugins.d"));
+    if let Some(home) = std::env::var_os("HOME") {
+        roots.push(Path::new(&home).join(".config/enclave/plugins.d"));
+    }
+    roots
+}
+
+fn load_root(root: &Path) -> Result<Vec<PluginView>> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", root.display()))
+        }
+    };
+    let mut plugins = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let manifest = entry.path().join("plugin.toml");
+        if manifest.is_file() {
+            plugins.push(load_manifest(&manifest)?);
+        }
+    }
+    Ok(plugins)
+}
+
+fn load_manifest(path: &Path) -> Result<PluginView> {
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let manifest: PluginManifest =
+        toml::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))?;
+    validate(&manifest.plugin)?;
+    Ok(PluginView {
+        name: manifest.plugin.name,
+        version: manifest.plugin.version,
+        kind: manifest.plugin.kind,
+        command: manifest.plugin.command,
+        args: manifest.plugin.args,
+        enabled: manifest.plugin.enabled,
+        timeout_secs: manifest.plugin.timeout_secs,
+        path: path.to_string_lossy().to_string(),
+    })
+}
+
+fn validate(info: &PluginInfo) -> Result<()> {
+    if info.name.is_empty()
+        || info.name.len() > 64
+        || !info
+            .name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        bail!("plugin name must be 1-64 safe characters");
+    }
+    if info.kind.is_empty() {
+        bail!("plugin kind must not be empty");
+    }
+    let command = Path::new(&info.command);
+    if !command.is_absolute() {
+        bail!("plugin command must be an absolute path");
+    }
+    if !command.is_file() {
+        bail!("plugin command {} is not a file", command.display());
+    }
+    if info.timeout_secs == Some(0) {
+        bail!("plugin timeout_secs must be greater than 0");
+    }
+    Ok(())
+}
+
+fn run_plugin(plugin: &PluginView, request: &serde_json::Value) -> Result<serde_json::Value> {
+    let timeout = plugin.timeout_secs.unwrap_or(10);
+    let mut command = Command::new("timeout");
+    command
+        .arg(format!("{timeout}s"))
+        .arg(&plugin.command)
+        .args(&plugin.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("failed to start plugin {}", plugin.name))?;
+    if let Some(stdin) = child.stdin.as_mut() {
+        serde_json::to_writer(&mut *stdin, request)?;
+        stdin.write_all(b"\n")?;
+    }
+    let output = child
+        .wait_with_output()
+        .with_context(|| format!("failed to wait for plugin {}", plugin.name))?;
+    if !output.status.success() {
+        bail!(
+            "plugin {} failed ({}): {}",
+            plugin.name,
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let line = output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .find(|line| !line.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("plugin {} returned no response", plugin.name))?;
+    serde_json::from_slice(line)
+        .with_context(|| format!("plugin {} returned invalid JSON", plugin.name))
+}

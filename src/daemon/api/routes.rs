@@ -16,6 +16,7 @@ pub(super) enum Route {
     AuditVerify,
     Templates,
     Template(String, String),
+    Plugins,
     BuildTemplate,
     InstantiateTemplate(String, String),
     RemoveTemplate(String, String),
@@ -111,6 +112,7 @@ impl Route {
             (Method::Delete, ["leases", id]) => Ok(Self::Lease(decode(id))),
             (Method::Post, ["leases", id, "renew"]) => Ok(Self::RenewLease(decode(id))),
             (Method::Get, ["templates"]) => Ok(Self::Templates),
+            (Method::Get, ["plugins"]) => Ok(Self::Plugins),
             (Method::Post, ["templates"]) => Ok(Self::BuildTemplate),
             (Method::Get, ["templates", name, version]) => {
                 Ok(Self::Template(decode(name), decode(version)))
@@ -286,6 +288,7 @@ impl Route {
             | Self::Leases
             | Self::Templates
             | Self::Template(_, _)
+            | Self::Plugins
             | Self::Events => "daemon.health",
             Self::Operations | Self::Operation(_) | Self::OperationWait(_) => "daemon.health",
             Self::CancelOperation(_) => "daemon.doctor",
@@ -469,6 +472,7 @@ impl Route {
             Self::AuditVerify => "audit.verify",
             Self::Leases => "lease.list",
             Self::Templates => "template.list",
+            Self::Plugins => "plugin.list",
             Self::Template(_, _) => "template.get",
             Self::BuildTemplate => "template.build",
             Self::InstantiateTemplate(_, _) => "template.instantiate",

@@ -104,6 +104,18 @@ Presets are `internet` (default), `none`, `loopback-only`, and
 enforced with iptables inside the workspace network namespace and apply live.
 FQDN targets are not supported; use CIDRs.
 
+## Plugins
+
+```bash
+enclave plugin list
+enclave plugin validate <path>
+```
+
+Plugins are out-of-process executables described by `plugin.toml`. The current
+extension point is a policy hook before workspace start. See
+[plugins.md](plugins.md) for the manifest, request/response format, discovery
+directories, and fail-closed behavior.
+
 ## Operator Tools
 
 ```bash
