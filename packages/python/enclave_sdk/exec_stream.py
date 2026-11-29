@@ -17,7 +17,10 @@ STDIN = 0x03
 EXIT = 0x04
 ERROR = 0x05
 CONTROL = 0x06
+WINDOW = 0x09
 META = 0x0A
+
+INITIAL_WINDOW_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,8 @@ class ExecStream:
         self.job_id = job_id
         self.meta: dict[str, Any] | None = None
         self.result: ExecStreamResult | None = None
+        self.ended = False
+        self._grant_initial()
 
     def read_frame(self) -> tuple[int, bytes] | None:
         header = self._read_exact(5)
@@ -74,6 +79,7 @@ class ExecStream:
             if kind == META:
                 self.meta = json.loads(payload)
             elif kind in (STDOUT, STDERR):
+                self._grant(len(payload))
                 yield StreamChunk("stdout" if kind == STDOUT else "stderr", payload)
             elif kind == EXIT:
                 data = json.loads(payload)
@@ -81,9 +87,11 @@ class ExecStream:
                     exit_code=int(data["exit_code"]),
                     duration_ms=int(data["duration_ms"]),
                 )
+                self.ended = True
                 self._socket.close()
                 return
             elif kind == ERROR:
+                self.ended = True
                 self._socket.close()
                 raise EnclaveProtocolError(_error_message(payload))
 
@@ -114,10 +122,22 @@ class ExecStream:
         self._send_control({"resize": {"cols": cols, "rows": rows}})
 
     def close(self) -> None:
+        self.ended = True
         self._socket.close()
 
     def _send_control(self, control: dict[str, Any]) -> None:
         self._write_frame(CONTROL, json.dumps(control).encode())
+
+    def _grant(self, payload_bytes: int) -> None:
+        if self.ended:
+            return
+        try:
+            self._write_frame(WINDOW, struct.pack(">I", min(payload_bytes, 0xFFFFFFFF)))
+        except (EnclaveConnectionError, OSError):
+            pass
+
+    def _grant_initial(self) -> None:
+        self._grant(INITIAL_WINDOW_BYTES)
 
     def _write_frame(self, kind: int, payload: bytes) -> None:
         if len(payload) > MAX_FRAME_PAYLOAD:

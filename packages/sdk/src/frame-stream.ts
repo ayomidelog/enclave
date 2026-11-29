@@ -18,7 +18,9 @@ const FRAME_EXIT = 0x04;
 const FRAME_ERROR = 0x05;
 const FRAME_CONTROL = 0x06;
 const FRAME_EVENT = 0x08;
+const FRAME_WINDOW = 0x09;
 const FRAME_META = 0x0a;
+const INITIAL_WINDOW_BYTES = 1024 * 1024;
 
 export type FramedMessage =
   | { type: "meta"; value: Record<string, unknown> }
@@ -27,6 +29,11 @@ export type FramedMessage =
   | { type: "event"; value: unknown }
   | { type: "error"; message: string }
   | { type: "exit"; exitCode: number };
+
+interface QueuedMessage {
+  message: FramedMessage;
+  bytes: number;
+}
 
 type Waiter = {
   resolve: (value: IteratorResult<FramedMessage>) => void;
@@ -43,7 +50,7 @@ interface OpenOptions {
 export class FrameStream implements AsyncIterable<FramedMessage> {
   private readonly socket: Socket;
   private readonly socketPath: string;
-  private readonly messages: FramedMessage[] = [];
+  private readonly messages: QueuedMessage[] = [];
   private readonly waiters: Waiter[] = [];
   private buffer: Buffer;
   private ended = false;
@@ -53,8 +60,11 @@ export class FrameStream implements AsyncIterable<FramedMessage> {
     this.socket = socket;
     this.socketPath = socketPath;
     this.buffer = head;
+    this.grant(INITIAL_WINDOW_BYTES);
     socket.on("data", (chunk: Buffer) => this.push(chunk));
-    socket.on("close", () => this.failIfOpen(new EnclaveConnectionError(socketPath, "stream closed")));
+    socket.on("close", () =>
+      this.failIfOpen(new EnclaveConnectionError(socketPath, "stream closed")),
+    );
     socket.on("error", (error) => this.failIfOpen(new EnclaveConnectionError(socketPath, error)));
     if (head.length > 0) {
       this.buffer = Buffer.alloc(0);
@@ -110,28 +120,44 @@ export class FrameStream implements AsyncIterable<FramedMessage> {
     }
   }
 
+  private grant(bytes: number): void {
+    if (this.ended) return;
+    const payload = Buffer.alloc(4);
+    payload.writeUInt32BE(Math.min(bytes, 0xffffffff), 0);
+    this.writeFrame(FRAME_WINDOW, payload);
+  }
+
   private handleFrame(type: number, payload: Buffer): void {
     if (type === FRAME_META) {
-      this.pushMessage({
-        type: "meta",
-        value: JSON.parse(payload.toString("utf8")) as Record<string, unknown>,
-      });
+      this.pushMessage(
+        {
+          type: "meta",
+          value: JSON.parse(payload.toString("utf8")) as Record<string, unknown>,
+        },
+        0,
+      );
       return;
     }
     if (type === FRAME_STDOUT || type === FRAME_STDERR) {
-      this.pushMessage({
-        type: type === FRAME_STDOUT ? "stdout" : "stderr",
-        data: new Uint8Array(payload),
-      });
+      this.pushMessage(
+        {
+          type: type === FRAME_STDOUT ? "stdout" : "stderr",
+          data: new Uint8Array(payload),
+        },
+        payload.length,
+      );
       return;
     }
     if (type === FRAME_EVENT) {
-      this.pushMessage({ type: "event", value: JSON.parse(payload.toString("utf8")) });
+      this.pushMessage(
+        { type: "event", value: JSON.parse(payload.toString("utf8")) },
+        payload.length,
+      );
       return;
     }
     if (type === FRAME_EXIT) {
       const exit = JSON.parse(payload.toString("utf8")) as { exit_code?: number };
-      this.pushMessage({ type: "exit", exitCode: exit.exit_code ?? 0 });
+      this.pushMessage({ type: "exit", exitCode: exit.exit_code ?? 0 }, 0);
       this.finish();
       return;
     }
@@ -143,17 +169,18 @@ export class FrameStream implements AsyncIterable<FramedMessage> {
       } catch {
         // The payload is already the message.
       }
-      this.pushMessage({ type: "error", message });
+      this.pushMessage({ type: "error", message }, 0);
       this.finish();
     }
   }
 
-  private pushMessage(message: FramedMessage): void {
+  private pushMessage(message: FramedMessage, bytes: number): void {
     const waiter = this.waiters.shift();
     if (waiter) {
+      this.grant(bytes);
       waiter.resolve({ done: false, value: message });
     } else {
-      this.messages.push(message);
+      this.messages.push({ message, bytes });
       if (this.messages.length >= 64) {
         this.socket.pause();
       }
@@ -161,12 +188,15 @@ export class FrameStream implements AsyncIterable<FramedMessage> {
   }
 
   private nextMessage(): Promise<IteratorResult<FramedMessage>> {
-    const message = this.messages.shift();
-    if (message !== undefined) {
+    const queued = this.messages.shift();
+    if (queued !== undefined) {
       if (this.messages.length < 32) {
         this.socket.resume();
       }
-      return Promise.resolve({ done: false, value: message });
+      if (!this.ended) {
+        this.grant(queued.bytes);
+      }
+      return Promise.resolve({ done: false, value: queued.message });
     }
     if (this.failure !== undefined) {
       return Promise.reject(this.failure);
@@ -185,7 +215,7 @@ export class FrameStream implements AsyncIterable<FramedMessage> {
     for (const waiter of this.waiters.splice(0)) {
       waiter.resolve({ done: true, value: undefined });
     }
-    this.socket.end();
+    this.socket.destroy();
   }
 
   private failIfOpen(error: unknown): void {

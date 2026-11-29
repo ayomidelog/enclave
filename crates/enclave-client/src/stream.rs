@@ -10,6 +10,7 @@ use enclave_protocol::version::{CLIENT_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION
 
 use crate::error::ClientError;
 use crate::exec_stream::{encode, read_headers, read_status, read_upgrade_error};
+use crate::flow;
 use crate::Client;
 
 pub struct FrameStream {
@@ -24,7 +25,14 @@ impl FrameStream {
     }
 
     pub fn read_frame(&mut self) -> Result<Option<Frame>, ClientError> {
-        Frame::decode(&mut self.reader).map_err(|error| ClientError::Protocol(error.to_string()))
+        let frame = Frame::decode(&mut self.reader)
+            .map_err(|error| ClientError::Protocol(error.to_string()))?;
+        if let Some(frame) = &frame {
+            if let Some(bytes) = flow::granted(frame) {
+                let _ = flow::send_window(&mut self.writer, bytes);
+            }
+        }
+        Ok(frame)
     }
 
     pub fn cancel(&mut self) -> Result<(), ClientError> {
@@ -122,9 +130,14 @@ impl Client {
             .into_iter()
             .find_map(|(name, value)| (name == "enclave-operation-id").then_some(value))
             .unwrap_or_default();
+        let mut writer = stream;
+        flow::send_initial_window(&mut writer).map_err(|source| ClientError::Io {
+            context: "failed to grant the initial stream window",
+            source,
+        })?;
         Ok(FrameStream {
             reader,
-            writer: stream,
+            writer,
             operation_id,
         })
     }

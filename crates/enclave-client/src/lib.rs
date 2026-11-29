@@ -1,5 +1,6 @@
 mod error;
 pub mod exec_stream;
+mod flow;
 pub mod legacy;
 pub mod stream;
 

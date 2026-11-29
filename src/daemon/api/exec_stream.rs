@@ -20,7 +20,7 @@ use enclave_protocol::http::HttpRequest;
 use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::{json, Value};
 
-use super::frame_stream::{write_headers, FrameWriter};
+use super::frame_stream::{parse_window, write_headers, FlowControl, FrameWriter};
 use crate::daemon::services::DaemonServices;
 use crate::daemon::{events, DaemonConfig};
 use crate::workspace::{spawn_streaming, StreamInput, StreamingOptions};
@@ -91,6 +91,7 @@ pub(super) fn upgrade(
         Arc::new(FrameWriter::new(stream.try_clone().map_err(|error| {
             ApiError::new(ErrorCode::Internal, error.to_string())
         })?));
+    let flow = Arc::new(FlowControl::new());
     let done = Arc::new(AtomicBool::new(false));
 
     if let Err(error) = writer.send_json(
@@ -126,17 +127,20 @@ pub(super) fn upgrade(
     );
     let stdout_thread = stdout.map(|stdout| {
         let writer = Arc::clone(&writer);
-        std::thread::spawn(move || pump(stdout, FrameType::Stdout, writer, pgid, pty_input))
+        let flow = Arc::clone(&flow);
+        std::thread::spawn(move || pump(stdout, FrameType::Stdout, writer, flow, pgid, pty_input))
     });
     let stderr_thread = stderr.map(|stderr| {
         let writer = Arc::clone(&writer);
-        std::thread::spawn(move || pump(stderr, FrameType::Stderr, writer, pgid, false))
+        let flow = Arc::clone(&flow);
+        std::thread::spawn(move || pump(stderr, FrameType::Stderr, writer, flow, pgid, false))
     });
     let input_thread = spawn_input(
         stream,
         stdin,
         pty_control,
         Arc::clone(&writer),
+        Arc::clone(&flow),
         Arc::clone(&done),
         pgid,
     );
@@ -239,13 +243,20 @@ fn parse_argv(body: &Value) -> Result<Vec<String>, ApiError> {
     Ok(argv)
 }
 
-fn pump(mut reader: impl Read, kind: FrameType, writer: Arc<FrameWriter>, pgid: i32, pty: bool) {
+fn pump(
+    mut reader: impl Read,
+    kind: FrameType,
+    writer: Arc<FrameWriter>,
+    flow: Arc<FlowControl>,
+    pgid: i32,
+    pty: bool,
+) {
     let mut buffer = vec![0_u8; MAX_FRAME_PAYLOAD];
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => return,
             Ok(read) => {
-                if writer.send(kind, &buffer[..read]).is_err() {
+                if writer.send_data(&flow, kind, &buffer[..read]).is_err() {
                     crate::workspace::cancel_group(pgid);
                     return;
                 }
@@ -265,6 +276,7 @@ fn spawn_input(
     mut stdin: Option<StreamInput>,
     pty: Option<File>,
     writer: Arc<FrameWriter>,
+    flow: Arc<FlowControl>,
     done: Arc<AtomicBool>,
     pgid: i32,
 ) -> std::thread::JoinHandle<()> {
@@ -289,8 +301,18 @@ fn spawn_input(
                             }
                         }
                     }
-                    FrameType::Control => {
-                        handle_control(&frame.payload, &mut stdin, pty.as_ref(), &writer, pgid)
+                    FrameType::Control => handle_control(
+                        &frame.payload,
+                        &mut stdin,
+                        pty.as_ref(),
+                        &writer,
+                        &flow,
+                        pgid,
+                    ),
+                    FrameType::Window => {
+                        if let Some(bytes) = parse_window(&frame.payload) {
+                            flow.grant(bytes);
+                        }
                     }
                     FrameType::Ping => {
                         let _ = writer.send(FrameType::Ping, &frame.payload);
@@ -298,12 +320,14 @@ fn spawn_input(
                     _ => {}
                 },
                 Ok(None) => {
+                    flow.close();
                     if !done.load(Ordering::SeqCst) {
                         crate::workspace::cancel_group(pgid);
                     }
                     return;
                 }
                 Err(_) => {
+                    flow.close();
                     if !done.load(Ordering::SeqCst) {
                         crate::workspace::cancel_group(pgid);
                     }
@@ -320,6 +344,7 @@ fn handle_control(
     stdin: &mut Option<StreamInput>,
     pty: Option<&File>,
     writer: &FrameWriter,
+    flow: &FlowControl,
     pgid: i32,
 ) {
     let control: ExecStreamControl = match serde_json::from_slice(payload) {
@@ -344,6 +369,7 @@ fn handle_control(
     }
     if control.cancel == Some(true) {
         stdin.take();
+        flow.close();
         crate::workspace::cancel_group(pgid);
     }
     if let Some(resize) = control.resize {

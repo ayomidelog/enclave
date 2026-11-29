@@ -134,6 +134,13 @@ The same upgrade serves one-way streams:
 All three use the same `CONTROL` cancel frame and the same `EXIT` frame when they
 end. `META` is sent before the first data frame.
 
+Data frames are credit-controlled. A `WINDOW` frame carries a four-byte
+big-endian byte count that grants the server permission to send that many more
+payload bytes. The daemon starts with a 256 KiB window and caps outstanding
+credit at 4 MiB. Clients grant credit after consuming data; `META`, `EXIT`,
+`ERROR`, and `PING` frames do not consume credit. A client that stops granting
+window causes the producer to block with at most one frame of buffered data.
+
 ## Processes, jobs, and leases
 
 `GET .../processes` returns namespace PIDs with their host PID, parent, group,

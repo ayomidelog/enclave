@@ -61,6 +61,11 @@
   `enclave operation list|show|wait|cancel`, a terminal `cancelled` journal
   state, cancellation-aware policy plugins, and safe points in sandbox and
   workspace start, stop, and destroy paths.
+- WINDOW-based credit flow control over `enclave-stream/1`: clients grant
+  credit as they consume data, producers block at the daemon's bounded initial
+  window, and the Rust, TypeScript, and Python clients replenish automatically.
+  A privileged test proves a slow consumer keeps daemon memory bounded and that
+  a stream stalls until a window grant resumes it.
 - Framed file, log, and stats streams over `enclave-stream/1`, exposed as
   `streamFile`, `streamLogs`, and `streamStats` in the TypeScript SDK and
   `stream_file`, `stream_logs`, and `stream_stats` in the Python SDK, plus

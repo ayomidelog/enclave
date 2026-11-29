@@ -31,7 +31,8 @@ print(stream.result.exit_code)
 needs a terminal; `stream.resize(cols, rows)` updates its window.
 `stream_file(path, follow=True)`, `stream_logs(follow=True)`, and
 `stream_stats(interval_ms=1000)` return framed streams with `meta`, `stdout`,
-`event`, and `exit` messages. Use `exec` for a buffered, scrubbed result.
+`event`, and `exit` messages; data windows are replenished automatically as
+messages are consumed. Use `exec` for a buffered, scrubbed result.
 
 Requires Python 3.10+ and a running Enclave daemon. The client uses only the
 standard library and has no runtime dependencies.

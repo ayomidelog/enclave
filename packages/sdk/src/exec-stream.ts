@@ -18,7 +18,9 @@ const FRAME_STDIN = 0x03;
 const FRAME_EXIT = 0x04;
 const FRAME_ERROR = 0x05;
 const FRAME_CONTROL = 0x06;
+const FRAME_WINDOW = 0x09;
 const FRAME_META = 0x0a;
+const INITIAL_WINDOW_BYTES = 1024 * 1024;
 
 export interface ExecStreamOptions {
   cwd?: string;
@@ -46,6 +48,11 @@ export interface ExecStreamResult {
   durationMs: number;
 }
 
+interface QueuedChunk {
+  chunk: ExecStreamChunk;
+  bytes: number;
+}
+
 type Waiter = {
   resolve: (value: IteratorResult<ExecStreamChunk>) => void;
   reject: (error: unknown) => void;
@@ -71,7 +78,7 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
 
   private readonly socket: Socket;
   private readonly socketPath: string;
-  private readonly chunks: ExecStreamChunk[] = [];
+  private readonly chunks: QueuedChunk[] = [];
   private readonly waiters: Waiter[] = [];
   private buffer: Buffer;
   private ended = false;
@@ -86,6 +93,7 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
     this.socketPath = socketPath;
     this.jobId = jobId;
     this.buffer = head;
+    this.grant(INITIAL_WINDOW_BYTES);
     this.meta = new Promise((resolve, reject) => {
       this.resolveMeta = resolve;
       this.rejectMeta = reject;
@@ -170,6 +178,13 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
     }
   }
 
+  private grant(bytes: number): void {
+    if (this.ended) return;
+    const payload = Buffer.alloc(4);
+    payload.writeUInt32BE(Math.min(bytes, 0xffffffff), 0);
+    this.writeFrame(FRAME_WINDOW, payload);
+  }
+
   private handleFrame(type: number, payload: Buffer): void {
     switch (type) {
       case FRAME_META:
@@ -183,9 +198,10 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
         };
         const waiter = this.waiters.shift();
         if (waiter) {
+          this.grant(payload.length);
           waiter.resolve({ done: false, value: chunk });
         } else {
-          this.chunks.push(chunk);
+          this.chunks.push({ chunk, bytes: payload.length });
           if (this.chunks.length >= 64) {
             this.socket.pause();
           }
@@ -217,12 +233,15 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
   }
 
   private nextChunk(): Promise<IteratorResult<ExecStreamChunk>> {
-    const chunk = this.chunks.shift();
-    if (chunk !== undefined) {
+    const queued = this.chunks.shift();
+    if (queued !== undefined) {
       if (this.chunks.length < 32) {
         this.socket.resume();
       }
-      return Promise.resolve({ done: false, value: chunk });
+      if (!this.ended) {
+        this.grant(queued.bytes);
+      }
+      return Promise.resolve({ done: false, value: queued.chunk });
     }
     if (this.failure !== undefined) {
       return Promise.reject(this.failure);

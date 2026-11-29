@@ -158,14 +158,13 @@ pub(crate) use control::start_workspace_with_security;
 pub use control::stop_workspace_with_certificate;
 pub use control::{
     destroy_all_workspaces, destroy_workspace, destroy_workspace_with_mode, list_workspace_items,
-    list_workspaces, remove_workspace, start_workspace, stop_workspace, workspace_status,
-    BatchDestroyReport, WorkspaceDestroyReport,
+    list_workspaces, remove_workspace, start_workspace, stop_workspace, workspace_metadata,
+    workspace_status, BatchDestroyReport, WorkspaceDestroyReport,
 };
 pub(crate) use control::{
     freeze_workspaces_in_sandbox, reconcile_workspace_runtime_state,
     resize_workspace_with_security, stop_running_workspaces_in_sandbox,
-    update_workspace_definition, workspace_metadata, workspace_runtime_is_active,
-    WorkspaceDefinitionUpdate,
+    update_workspace_definition, workspace_runtime_is_active, WorkspaceDefinitionUpdate,
 };
 pub use cp::copy_workspace_path;
 pub(crate) use cp::copy_workspace_path_with_connection;

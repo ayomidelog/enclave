@@ -54,6 +54,7 @@ pub(super) fn run(
 
     let upgrade = begin(stream, operation_id)?;
     let writer = upgrade.writer();
+    let flow = upgrade.flow();
     let _ = writer.send_json(
         FrameType::Meta,
         &json!({ "stream": "file", "path": path, "offset": offset, "follow": follow }),
@@ -67,7 +68,10 @@ pub(super) fn run(
             Ok(0) if follow => upgrade.sleep(FOLLOW_POLL),
             Ok(0) => break,
             Ok(read) => {
-                if writer.send(FrameType::Stdout, &buffer[..read]).is_err() {
+                if writer
+                    .send_data(&flow, FrameType::Stdout, &buffer[..read])
+                    .is_err()
+                {
                     break;
                 }
             }

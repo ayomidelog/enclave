@@ -11,11 +11,19 @@ async function mockDaemon(handler, upgrade) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-sdk-"));
   const socketPath = path.join(directory, "manager.sock");
   const server = http.createServer(handler);
-  if (upgrade !== undefined) server.on("upgrade", upgrade);
+  const upgraded = new Set();
+  if (upgrade !== undefined) {
+    server.on("upgrade", (request, socket, head) => {
+      upgraded.add(socket);
+      socket.on("close", () => upgraded.delete(socket));
+      upgrade(request, socket, head);
+    });
+  }
   await new Promise((resolve) => server.listen(socketPath, resolve));
   return {
     socketPath,
     close: async () => {
+      for (const socket of upgraded) socket.destroy();
       await new Promise((resolve) => server.close(resolve));
       await fs.rm(directory, { recursive: true, force: true });
     },

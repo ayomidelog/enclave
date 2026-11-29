@@ -111,6 +111,8 @@ class Handler(BaseHTTPRequestHandler):
                 if kind == 0x06:
                     self.controls.append(json.loads(payload))
                     continue
+                if kind == 0x09:
+                    continue
                 break
             self.wfile.write(_frame(0x01, b"got:" + payload))
             self.wfile.write(

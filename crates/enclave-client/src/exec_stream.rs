@@ -16,6 +16,7 @@ use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::Value;
 
 use crate::error::ClientError;
+use crate::flow;
 use crate::Client;
 
 #[derive(Debug, Clone)]
@@ -123,9 +124,14 @@ impl Client {
             .into_iter()
             .find_map(|(name, value)| (name == "enclave-job-id").then_some(value))
             .unwrap_or_default();
+        let mut writer = stream;
+        flow::send_initial_window(&mut writer).map_err(|source| ClientError::Io {
+            context: "failed to grant the initial stream window",
+            source,
+        })?;
         Ok(ExecStream {
             reader,
-            writer: stream,
+            writer,
             job_id,
         })
     }
@@ -165,7 +171,14 @@ impl ExecStream {
 
     /// Read the next frame, or `None` when the daemon closes the stream.
     pub fn read_frame(&mut self) -> Result<Option<Frame>, ClientError> {
-        Frame::decode(&mut self.reader).map_err(|error| ClientError::Protocol(error.to_string()))
+        let frame = Frame::decode(&mut self.reader)
+            .map_err(|error| ClientError::Protocol(error.to_string()))?;
+        if let Some(frame) = &frame {
+            if let Some(bytes) = flow::granted(frame) {
+                let _ = flow::send_window(&mut self.writer, bytes);
+            }
+        }
+        Ok(frame)
     }
 
     pub fn write_stdin(&mut self, data: &[u8]) -> Result<(), ClientError> {

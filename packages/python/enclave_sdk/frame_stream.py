@@ -16,8 +16,11 @@ STDERR = 0x02
 EXIT = 0x04
 ERROR = 0x05
 CONTROL = 0x06
+WINDOW = 0x09
 EVENT = 0x08
 META = 0x0A
+
+INITIAL_WINDOW_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -36,6 +39,7 @@ class FrameStream:
         self._write_lock = threading.Lock()
         self._socket_path = socket_path
         self.ended = False
+        self._grant_initial()
 
     def __iter__(self) -> Iterator[FramedMessage]:
         while True:
@@ -47,10 +51,13 @@ class FrameStream:
             if kind == META:
                 yield FramedMessage("meta", value=json.loads(payload))
             elif kind == STDOUT:
+                self._grant(len(payload))
                 yield FramedMessage("stdout", data=payload)
             elif kind == STDERR:
+                self._grant(len(payload))
                 yield FramedMessage("stderr", data=payload)
             elif kind == EVENT:
+                self._grant(len(payload))
                 yield FramedMessage("event", value=json.loads(payload))
             elif kind == EXIT:
                 data = json.loads(payload)
@@ -91,6 +98,17 @@ class FrameStream:
             self._socket.close()
         except OSError:
             pass
+
+    def _grant(self, payload_bytes: int) -> None:
+        if self.ended:
+            return
+        try:
+            self._write_frame(WINDOW, struct.pack(">I", min(payload_bytes, 0xFFFFFFFF)))
+        except (EnclaveConnectionError, OSError):
+            pass
+
+    def _grant_initial(self) -> None:
+        self._grant(INITIAL_WINDOW_BYTES)
 
     def _write_frame(self, kind: int, payload: bytes) -> None:
         if self.ended:

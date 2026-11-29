@@ -36,6 +36,7 @@ pub(super) fn run(
     )?;
     let upgrade = begin(stream, operation_id)?;
     let writer = upgrade.writer();
+    let flow = upgrade.flow();
     let _ = writer.send_json(
         FrameType::Meta,
         &serde_json::json!({
@@ -49,7 +50,14 @@ pub(super) fn run(
         }
         match workspace::workspace_stats(&config.state_dir, sandbox, workspace_selector) {
             Ok(report) => {
-                if writer.send_json(FrameType::Event, &report).is_err() {
+                let payload = match serde_json::to_vec(&report) {
+                    Ok(payload) => payload,
+                    Err(error) => {
+                        send_error(&writer, format!("stats serialization failed: {error}"));
+                        break;
+                    }
+                };
+                if writer.send_data(&flow, FrameType::Event, &payload).is_err() {
                     break;
                 }
             }

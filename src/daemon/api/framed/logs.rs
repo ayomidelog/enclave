@@ -46,6 +46,7 @@ pub(super) fn run(
     let mut stream_id = request.query.get("stream_id").cloned();
     let upgrade = begin(stream, operation_id)?;
     let writer = upgrade.writer();
+    let flow = upgrade.flow();
     let mut first = true;
     loop {
         if upgrade.cancelled() {
@@ -79,7 +80,7 @@ pub(super) fn run(
         }
         if !result.content.is_empty()
             && writer
-                .send(FrameType::Stdout, result.content.as_bytes())
+                .send_data(&flow, FrameType::Stdout, result.content.as_bytes())
                 .is_err()
         {
             break;
