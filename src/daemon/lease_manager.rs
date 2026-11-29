@@ -46,6 +46,8 @@ pub struct LeaseView {
     pub ttl_ms: u64,
     pub on_release: OnRelease,
     pub uid: u32,
+    #[serde(default)]
+    pub connection_bound: bool,
 }
 
 struct Lease {
@@ -71,6 +73,7 @@ impl LeaseManager {
         holder: String,
         ttl: Option<Duration>,
         on_release: OnRelease,
+        connection_bound: bool,
     ) -> LeaseView {
         let ttl = ttl
             .unwrap_or(DEFAULT_TTL)
@@ -86,6 +89,7 @@ impl LeaseManager {
             ttl_ms: ttl.as_millis() as u64,
             on_release,
             uid,
+            connection_bound,
         };
         self.state
             .lock()
@@ -122,11 +126,11 @@ impl LeaseManager {
 
     pub fn list(&self) -> Vec<LeaseView> {
         let now = Instant::now();
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state.leases.retain(|_, lease| lease.expires > now);
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let mut leases = state
             .leases
             .values()
+            .filter(|lease| lease.view.connection_bound || lease.expires > now)
             .map(|lease| lease.view.clone())
             .collect::<Vec<_>>();
         leases.sort_by(|left, right| left.lease_id.cmp(&right.lease_id));
@@ -139,7 +143,7 @@ impl LeaseManager {
         let expired = state
             .leases
             .iter()
-            .filter(|(_, lease)| lease.expires <= now)
+            .filter(|(_, lease)| !lease.view.connection_bound && lease.expires <= now)
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
         expired
@@ -150,12 +154,14 @@ impl LeaseManager {
 
     pub fn blocking_workspace_name(&self, workspace: &str) -> Option<LeaseView> {
         let now = Instant::now();
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state.leases.retain(|_, lease| lease.expires > now);
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
             .leases
             .values()
-            .find(|lease| lease.view.target.workspace.as_deref() == Some(workspace))
+            .find(|lease| {
+                (lease.view.connection_bound || lease.expires > now)
+                    && lease.view.target.workspace.as_deref() == Some(workspace)
+            })
             .map(|lease| lease.view.clone())
     }
 
@@ -165,11 +171,11 @@ impl LeaseManager {
         workspace: Option<&str>,
     ) -> Option<LeaseView> {
         let now = Instant::now();
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state.leases.retain(|_, lease| lease.expires > now);
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
             .leases
             .values()
+            .filter(|lease| lease.view.connection_bound || lease.expires > now)
             .find(|lease| match workspace {
                 Some(workspace) => {
                     lease.view.target.workspace.as_deref() == Some(workspace)

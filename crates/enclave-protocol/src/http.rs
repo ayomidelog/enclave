@@ -245,6 +245,7 @@ pub struct HttpResponse {
     pub status: u16,
     pub content_type: &'static str,
     pub body: Vec<u8>,
+    pub keep_alive: bool,
 }
 
 impl HttpResponse {
@@ -253,6 +254,7 @@ impl HttpResponse {
             status,
             content_type: "application/json",
             body,
+            keep_alive: false,
         }
     }
 
@@ -261,17 +263,28 @@ impl HttpResponse {
             status,
             content_type: "text/plain; charset=utf-8",
             body: body.into(),
+            keep_alive: false,
         }
+    }
+
+    pub fn keep_alive(mut self) -> Self {
+        self.keep_alive = true;
+        self
     }
 
     pub fn write_to<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         write!(
             writer,
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n",
             self.status,
             reason_phrase(self.status),
             self.content_type,
-            self.body.len()
+            self.body.len(),
+            if self.keep_alive {
+                "keep-alive"
+            } else {
+                "close"
+            }
         )?;
         writer.write_all(&self.body)?;
         writer.flush()

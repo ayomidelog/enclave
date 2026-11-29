@@ -133,6 +133,7 @@ fn process(
                 status: 200,
                 content_type: "text/plain; version=0.0.4; charset=utf-8",
                 body,
+                keep_alive: false,
             }),
             Err(error) => Processed::Buffered(failure(operation_id, error)),
         };
@@ -312,9 +313,50 @@ fn process(
         }
     }
 
+    let mut connection_bound = false;
+    if matches!(route, routes::Route::AcquireLease)
+        && body
+            .get("bind")
+            .or_else(|| body.get("connection_bound"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        if let Ok((_, value, replayed)) = &outcome {
+            if !replayed {
+                if let Some(lease_id) = value
+                    .pointer("/data/lease_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                {
+                    match stream.try_clone() {
+                        Ok(monitor) => {
+                            leases::spawn_connection_monitor(
+                                config.clone(),
+                                services.clone(),
+                                lease_id,
+                                monitor,
+                            );
+                            connection_bound = true;
+                        }
+                        Err(error) => {
+                            tracing::warn!("failed to retain connection-bound lease: {error}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     match outcome {
         Ok((status, value, _)) => match serde_json::to_vec(&value) {
-            Ok(body) => Processed::Buffered(HttpResponse::json(status, body)),
+            Ok(body) => {
+                let response = HttpResponse::json(status, body);
+                Processed::Buffered(if connection_bound {
+                    response.keep_alive()
+                } else {
+                    response
+                })
+            }
             Err(error) => Processed::Buffered(failure(
                 operation_id,
                 ApiError::new(

@@ -77,6 +77,21 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   and histograms reset on daemon restart; use the audit log and operation journal
   for durable history. Dashboards and usage accounting are not shipped.
 
+## Leases
+
+- **A bound lease holds a socket and a monitor thread**: `"bind": true` keeps the
+  request connection open until the client closes it, so the daemon can release
+  on disconnect or crash without a TTL guess. Bound leases ignore their TTL and
+  last until the connection closes; a client that keeps the socket open while
+  wedged keeps the lease. Each bound lease consumes one monitor thread and one
+  Unix socket.
+- **Expiry follows the sweep interval**: a TTL lease is removed and its
+  `on_release` action starts on the next sweep, not at the exact millisecond the
+  TTL ends. That can be up to `sweep_interval_secs` later.
+- **Disconnect and expiry apply the lease's policy**: if `on_release` names
+  `stop`, `pause`, or `destroy`, losing the connection can stop or remove the
+  target. Use `keep` when only exclusion is wanted.
+
 ## Storage and lifecycle
 
 - **Idle stop and destroy are separate, and both are opt-in at the daemon level**: a running workspace is stopped only when the daemon has an idle window and the sweep is enabled; its files are then kept until a separately configured retention window expires. `keep_running` protects a workspace from idle stop and destroy-after retention deletion. An ordinary background job does not pin its workspace unless it was started with `keep_running` or the Enclavefile sets `run_keep_running`.

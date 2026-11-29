@@ -1,11 +1,13 @@
 mod error;
 pub mod exec_stream;
 mod flow;
+pub mod lease;
 pub mod legacy;
 pub mod stream;
 
 pub use error::ClientError;
 pub use exec_stream::{ExecStream, ExecStreamOptions};
+pub use lease::BoundLease;
 pub use stream::FrameStream;
 
 use std::collections::BTreeMap;

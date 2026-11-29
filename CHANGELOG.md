@@ -61,6 +61,9 @@
   `enclave operation list|show|wait|cancel`, a terminal `cancelled` journal
   state, cancellation-aware policy plugins, and safe points in sandbox and
   workspace start, stop, and destroy paths.
+- Connection-bound leases: `bind: true` keeps a lease alive for the owning
+  connection, drops it when the socket closes, and applies `on_release` on
+  disconnect and TTL expiry. The Rust client exposes `BoundLease`.
 - Credential-scrubbed streaming output: exec, file, and log streams now redact
   injected token values across frame boundaries, and authenticated workspaces
   can use streaming exec instead of falling back to buffered exec.

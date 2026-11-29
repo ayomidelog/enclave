@@ -1,3 +1,5 @@
+use std::io::Read;
+use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use enclave_protocol::{ApiError, ErrorCode};
@@ -44,11 +46,19 @@ pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
         })?
         .unwrap_or_default();
     let uid = body.get("uid").and_then(Value::as_u64).unwrap_or(0) as u32;
-    serde_json::to_value(
-        env.services
-            .lease_manager
-            .acquire(uid, target, holder, ttl, on_release),
-    )
+    let connection_bound = body
+        .get("bind")
+        .or_else(|| body.get("connection_bound"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    serde_json::to_value(env.services.lease_manager.acquire(
+        uid,
+        target,
+        holder,
+        ttl,
+        on_release,
+        connection_bound,
+    ))
     .map_err(internal)
 }
 
@@ -78,52 +88,54 @@ pub(super) fn release(id: &str, env: &Env<'_>) -> Result<Value, ApiError> {
         .lease_manager
         .release(id)
         .ok_or_else(|| not_found(id))?;
-    let action = lease.on_release.workspaces.clone();
-    if action == "keep" {
-        return Ok(json!({ "lease_id": id, "released": true, "action": "keep" }));
-    }
-    if action != "stop" && action != "destroy" && action != "pause" {
-        return Ok(json!({
-            "lease_id": id,
-            "released": true,
-            "action": "keep",
-            "warning": format!("unknown on_release action {action}; kept"),
-        }));
-    }
-    if lease.on_release.if_last.as_deref() == Some("if_last")
-        && env
-            .services
-            .lease_manager
-            .blocking_lease(
-                lease.target.sandbox.as_deref(),
-                lease.target.workspace.as_deref(),
-            )
-            .is_some()
-    {
-        return Ok(json!({
-            "lease_id": id,
-            "released": true,
-            "action": "keep",
-            "because": "another lease is still live",
-        }));
-    }
-    let (sandbox, workspace) = (lease.target.sandbox.clone(), lease.target.workspace.clone());
-    let result =
-        super::handlers::run_release_action(env, &action, sandbox.as_deref(), workspace.as_deref());
-    match result {
-        Ok(value) => Ok(json!({
-            "lease_id": id,
-            "released": true,
-            "action": action,
-            "result": value,
-        })),
-        Err(error) => Ok(json!({
-            "lease_id": id,
-            "released": true,
-            "action": action,
-            "error": error,
-        })),
-    }
+    Ok(crate::daemon::lease_release::release(
+        env.config,
+        env.services,
+        &lease,
+    ))
+}
+
+pub(super) fn spawn_connection_monitor(
+    config: crate::daemon::DaemonConfig,
+    services: crate::daemon::services::DaemonServices,
+    lease_id: String,
+    mut stream: UnixStream,
+) {
+    let _ = std::thread::Builder::new()
+        .name(format!("enclave-lease-{lease_id}"))
+        .spawn(move || {
+            let mut buffer = [0_u8; 64];
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+            let Some(lease) = services.lease_manager.release(&lease_id) else {
+                return;
+            };
+            let release = crate::daemon::lease_release::release(&config, &services, &lease);
+            tracing::info!(
+                lease = %lease.lease_id,
+                holder = %lease.holder,
+                "connection-bound lease released after disconnect"
+            );
+            services.events.publish(
+                enclave_protocol::EventType::DaemonStateChanged,
+                lease.target.sandbox.clone(),
+                lease.target.workspace.clone(),
+                None,
+                json!({
+                    "lease_id": lease.lease_id,
+                    "holder": lease.holder,
+                    "state": "released",
+                    "reason": "connection_closed",
+                    "release": release,
+                }),
+            );
+        });
 }
 
 fn not_found(id: &str) -> ApiError {

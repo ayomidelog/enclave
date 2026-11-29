@@ -717,58 +717,6 @@ pub(super) fn with_identity(body: &Value, key: &str, value: &str, extra: &[(&str
     Value::Object(object)
 }
 
-pub(super) fn run_release_action(
-    env: &Env<'_>,
-    action: &str,
-    sandbox: Option<&str>,
-    workspace: Option<&str>,
-) -> Result<Value, ApiError> {
-    match (action, sandbox, workspace) {
-        ("stop", Some(sandbox), Some(workspace)) => env.call(
-            Target::Workspace,
-            Some(sandbox),
-            Some(workspace),
-            "workspace.stop",
-            json!({ "sandbox": sandbox, "workspace": workspace }),
-        ),
-        ("stop", Some(sandbox), None) => env.call(
-            Target::Sandbox,
-            Some(sandbox),
-            None,
-            "sandbox.stop",
-            json!({ "sandbox": sandbox }),
-        ),
-        ("destroy", Some(sandbox), Some(workspace)) => env.call(
-            Target::Workspace,
-            Some(sandbox),
-            Some(workspace),
-            "workspace.destroy",
-            json!({ "sandbox": sandbox, "workspace": workspace }),
-        ),
-        ("destroy", Some(sandbox), None) => env.call(
-            Target::Sandbox,
-            Some(sandbox),
-            None,
-            "sandbox.destroy",
-            json!({ "sandbox": sandbox }),
-        ),
-        ("pause", Some(sandbox), None) => env.call(
-            Target::Sandbox,
-            Some(sandbox),
-            None,
-            "sandbox.pause",
-            json!({ "sandbox": sandbox }),
-        ),
-        ("pause", _, Some(_)) => Err(error::unsupported(
-            "workspace pause is not available; stop the workspace instead",
-        )),
-        _ => Err(ApiError::new(
-            ErrorCode::InvalidArgument,
-            format!("lease release action {action} has no target"),
-        )),
-    }
-}
-
 pub(super) fn body_object(body: &Value) -> Map<String, Value> {
     body.as_object().cloned().unwrap_or_else(Map::new)
 }

@@ -18,6 +18,7 @@ mod api;
 mod dispatch;
 mod events;
 pub(crate) mod lease_manager;
+mod lease_release;
 pub(crate) mod leases;
 mod notify;
 pub(crate) mod policy;

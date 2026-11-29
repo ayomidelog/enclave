@@ -27,15 +27,15 @@ Implemented in the current tree:
   PTY allocation, live terminal resize, framed file, log, and stats streams,
   and WINDOW-based credit flow control in the Rust, TypeScript, and Python
   clients, cooperative lifecycle-operation cancellation with a terminal
-  `cancelled` journal state, and an opt-in Prometheus endpoint with documented
+  `cancelled` journal state, connection-bound leases with disconnect release and
+  `on_release` on expiry, and an opt-in Prometheus endpoint with documented
   operation, queue, workspace, audit, event, and plugin metrics.
 
 Still open from the target design:
 
-- Connection-bound leases (the tree has TTL leases; expiry does not run
-  `on_release`), drain endpoints, per-operation log retrieval, and shipped
-  dashboards/usage accounting. Socket-group access and non-root daemon-client
-  commands are available.
+- Drain endpoints, per-operation log retrieval, and shipped dashboards/usage
+  accounting. Socket-group access and non-root daemon-client commands are
+  available.
 - Cancellation checkpoints for snapshot, clone, template, resize, update, and
   network operations. Starts can be cancelled before launch and during policy
   plugins; start/stop/destroy operations check before their first host step.

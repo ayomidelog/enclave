@@ -156,6 +156,14 @@ blocks stop and destroy with `SANDBOX_BUSY`. `DELETE /v1/leases/{id}` releases i
 and applies `on_release` (`keep`, `stop`, `pause`, `destroy`, optionally
 `if_last`). `POST /v1/leases/{id}/renew` extends the TTL.
 
+Add `"bind": true` to keep the lease tied to the acquiring connection. The
+response uses `Connection: keep-alive`; the daemon holds the lease until the
+client closes the socket (including a crash), ignoring the TTL, then applies the
+same `on_release` policy. The Rust client exposes this as a `BoundLease`, which keeps
+the connection open until it is dropped or explicitly released. TTL leases
+remain available for clients that cannot hold a connection; their expiry also
+applies `on_release` on the next sweep.
+
 ## Network policy
 
 `GET/PUT .../workspaces/{workspace}/network` reads and replaces a workspace

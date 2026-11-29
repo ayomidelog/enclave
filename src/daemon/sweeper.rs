@@ -73,6 +73,7 @@ pub(crate) fn sweep_at(
             holder = %lease.holder,
             "lease expired"
         );
+        let release = super::lease_release::release(config, services, &lease);
         services.events.publish(
             enclave_protocol::EventType::DaemonStateChanged,
             lease.target.sandbox.clone(),
@@ -82,6 +83,7 @@ pub(crate) fn sweep_at(
                 "lease_id": lease.lease_id,
                 "holder": lease.holder,
                 "state": "expired",
+                "release": release,
             }),
         );
     }
