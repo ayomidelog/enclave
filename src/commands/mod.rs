@@ -56,43 +56,6 @@ pub(crate) use transition::print_state_transition;
 
 pub fn run() -> Result<()> {
     let _cli_total = crate::perf::Timer::new("cli.total");
-    let args: Vec<_> = std::env::args_os().collect();
-    let first_arg_is_help = args.get(1).is_some_and(|a| a == "help");
-    let first_arg_is_init = args.get(1).is_some_and(|a| a == "init");
-    let has_help_or_version_flag = args
-        .iter()
-        .skip(1)
-        .take_while(|a| *a != "--")
-        .any(|a| a == "--help" || a == "-h" || a == "--version" || a == "-V");
-    let first_arg_is_runtime = args
-        .iter()
-        .skip(1)
-        .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "runtime");
-    let first_arg_is_completions = args
-        .iter()
-        .skip(1)
-        .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "completions");
-    let first_arg_is_validate = args
-        .iter()
-        .skip(1)
-        .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "validate");
-    let first_arg_is_print_unit = args
-        .windows(2)
-        .any(|pair| pair[0] == "service" && pair[1] == "print-unit");
-    let bypass_root_check = first_arg_is_help
-        || first_arg_is_init
-        || first_arg_is_runtime
-        || first_arg_is_print_unit
-        || first_arg_is_validate
-        || first_arg_is_completions;
-    let is_help_or_version = bypass_root_check || has_help_or_version_flag;
-    if !is_help_or_version {
-        ensure_root_execution()?;
-    }
-
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches)?;
     set_json(cli.json);
@@ -104,6 +67,7 @@ pub fn run() -> Result<()> {
     let file_config = crate::config::load_config(cli.config.as_deref())?;
     config_defaults::apply_config_defaults(&mut cli, &matches, &file_config);
     daemon::configure_automatic_start_defaults(&file_config, cli.start_daemon);
+    ensure_command_permissions(&cli.command)?;
     match cli.command {
         Commands::Internal { command } => match *command {
             InternalCommands::WorkspaceSessionLaunch(args) => {
@@ -221,14 +185,22 @@ pub fn run() -> Result<()> {
     }
 }
 
-/// Refuse to run anything that touches host state as a non-root user.
+/// Refuse the local commands that must run as root.
 ///
-/// `--help`, `--version`, and `init` are exempt: they read nothing and change
-/// nothing, and requiring root to see the help text is a poor first impression.
-fn ensure_root_execution() -> Result<()> {
-    let euid = unsafe { libc::geteuid() };
-    if euid == 0 {
-        return Ok(());
+/// Daemon client commands are allowed for non-root callers when the socket is
+/// group-accessible and the daemon policy grants the action. Local token, rootfs,
+/// service, and daemon process management still require root.
+fn ensure_command_permissions(command: &Commands) -> Result<()> {
+    let root_required = match command {
+        Commands::Internal { .. }
+        | Commands::Auth { .. }
+        | Commands::Rootfs { .. }
+        | Commands::Service { .. } => true,
+        Commands::Daemon { command } => !matches!(command, crate::cli::DaemonCommands::Status),
+        _ => false,
+    };
+    if root_required && unsafe { libc::geteuid() } != 0 {
+        bail!("this command requires root privileges. Re-run with sudo.");
     }
-    bail!("enclave commands require root privileges. Re-run with sudo.");
+    Ok(())
 }

@@ -110,6 +110,13 @@ pub(crate) fn ensure_daemon_running_for_action(socket: &Path, action: &str) -> R
         );
     }
 
+    if unsafe { libc::geteuid() } != 0 {
+        bail!(
+            "daemon is not running at {}; start it as root with `sudo enclave daemon start`",
+            socket.display()
+        );
+    }
+
     let defaults = AUTO_START_DEFAULTS
         .get()
         .cloned()

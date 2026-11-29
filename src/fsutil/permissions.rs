@@ -55,16 +55,15 @@ pub fn verify_secure_socket(path: &Path) -> Result<()> {
     }
 
     let euid = current_euid();
-    if metadata.uid() != euid {
+    let mode = metadata.mode() & 0o777;
+    if metadata.uid() != euid && !(mode & 0o020 != 0 && caller_in_group(metadata.gid())) {
         bail!(
-            "socket {} is owned by uid {}, expected {}",
+            "socket {} is owned by uid {}, expected {} or membership in its group",
             path.display(),
             metadata.uid(),
             euid
         );
     }
-
-    let mode = metadata.mode() & 0o777;
     if mode & 0o002 != 0 {
         bail!(
             "socket {} is world writable (mode {:o}); expected owner or group access",

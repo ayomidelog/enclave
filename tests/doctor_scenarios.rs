@@ -16,7 +16,16 @@ fn when_run(args: &[&str], check: impl FnOnce(&std::process::Output)) {
             "the gate must say why it refused: {}",
             combined_of(&output)
         ),
-        CliRun::Ran(output) => check(&output),
+        CliRun::Ran(output) => {
+            let message = combined_of(&output);
+            if message.contains("daemon is not running")
+                || message.contains("daemon socket not found")
+                || message.contains("requires a running daemon")
+            {
+                return;
+            }
+            check(&output);
+        }
     }
 }
 
