@@ -126,6 +126,9 @@ The journal remains the durable record of the outcome.
 
 ## Projects
 
+A dedicated project runs its own daemon, socket, state directory, registry,
+policy, auth store, and jobs:
+
 ```bash
 enclave project create alpha
 enclave project list
@@ -137,11 +140,45 @@ enclave project shutdown alpha
 enclave project destroy alpha
 ```
 
-A project owns a dedicated daemon, socket, state directory, registry, policy,
-auth store, and jobs. `--project NAME` selects its socket for every client
-command. The default project home is `$ENCLAVE_PROJECT_HOME`,
-`$XDG_DATA_HOME/enclave/projects`, or `~/.local/share/enclave/projects`.
-Projects are the hard isolation boundary between unrelated applications.
+Projects can also share one daemon and socket. This is the multi-tenant mode:
+the daemon keeps one registry and filters every project-scoped read.
+
+```bash
+enclave project shared create alpha --max-workspaces 4 --max-running-workspaces 2 \
+  --max-requests-per-minute 120
+enclave project shared list
+enclave project shared show alpha
+enclave project shared usage alpha
+enclave project shared set-role alpha 1001 operator
+enclave project shared remove-role alpha 1001
+enclave project shared remove alpha
+
+# Select the shared namespace for any client command.
+ENCLAVE_PROJECT=alpha enclave create devbox
+enclave --project alpha list
+```
+
+`--project NAME` selects the dedicated daemon socket when a dedicated project
+with that name exists; otherwise it selects the shared-daemon namespace.
+`ENCLAVE_PROJECT` has the same effect for clients that do not take the flag.
+The default project starts as the legacy namespace, where any UID with socket
+access is an admin. Creating the first shared project turns tenancy on: after
+that, the default project is available to root and explicit members only. Add a
+UID with `enclave project shared set-role default UID ROLE`.
+
+| Role | Allows |
+|---|---|
+| `viewer` | Project, sandbox, workspace, operation, lease, audit, event, log, and stats reads. |
+| `operator` | Viewer reads plus lifecycle, exec, file, network, snapshot, and lease mutations in the project. |
+| `admin` | Operator actions plus project role and quota management. |
+
+Host-wide actions (policy, auth, registry repair, daemon repair, shutdown,
+sandboxes with `wipe`, templates, plugins, the metrics endpoint, and audit
+verification) stay in the default project. Workspace counts, running-workspace counts, and request
+rates are enforced per project; `project shared usage` reports the current
+counts. The default project home for dedicated projects is
+`$ENCLAVE_PROJECT_HOME`, `$XDG_DATA_HOME/enclave/projects`, or
+`~/.local/share/enclave/projects`.
 
 ## Plugins
 

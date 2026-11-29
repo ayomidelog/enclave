@@ -71,6 +71,7 @@ fn error_code(error: &Error, context: &Context<'_>) -> ErrorCode {
         crate::error::ErrorCode::Conflict => conflict_code(&message, context.target),
         crate::error::ErrorCode::RateLimited => ErrorCode::RateLimited,
         crate::error::ErrorCode::PolicyDenied => ErrorCode::PolicyDenied,
+        crate::error::ErrorCode::ProjectForbidden => ErrorCode::ProjectForbidden,
         crate::error::ErrorCode::Unsupported => ErrorCode::UnsupportedCapability,
         crate::error::ErrorCode::Timeout => context.target.timeout(),
         crate::error::ErrorCode::Cancelled => ErrorCode::OperationCancelled,

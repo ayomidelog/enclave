@@ -9,27 +9,33 @@ pub(super) fn dispatch_daemon_health(
     config: &DaemonConfig,
     services: &crate::daemon::services::DaemonServices,
 ) -> Result<Value> {
-    Ok(json!({
+    let project = crate::project::current();
+    let default = project == crate::project::DEFAULT_PROJECT;
+    let active = services
+        .active_operations
+        .in_flight()
+        .into_iter()
+        .filter(|operation| default || operation.project == project)
+        .map(|operation| operation.describe())
+        .collect::<Vec<_>>();
+    let last = if default {
+        crate::operation::latest(&config.state_dir)?
+    } else {
+        crate::operation::latest_for(&config.state_dir, &project)?
+    };
+    let mut health = json!({
         "status": "ok",
         "pid": std::process::id(),
-        "state_dir": config.state_dir.to_string_lossy(),
-        "socket_path": config.socket_path.to_string_lossy(),
-        // Lifecycle operations running right now, so a slow daemon can be
-        // explained without reading the log.
-        "active_operations": services
-            .active_operations
-            .in_flight()
-            .iter()
-            .map(crate::daemon::active_operations::ActiveOperation::describe)
-            .collect::<Vec<_>>(),
-        // The last lifecycle operation the daemon ran, so a status report can
-        // name it without the operator reading the journal directory.
-        "last_operation": crate::operation::latest(&config.state_dir)?,
-        // The deadlines actually in force, so a wait that ended early or late
-        // can be explained without reading the environment of the daemon.
-        "deadlines": crate::deadlines::describe_all(),
-        "metrics": crate::perf::metrics(),
-    }))
+        "active_operations": active,
+        "last_operation": last,
+    });
+    if default {
+        health["state_dir"] = json!(config.state_dir.to_string_lossy());
+        health["socket_path"] = json!(config.socket_path.to_string_lossy());
+        health["deadlines"] = crate::deadlines::describe_all();
+        health["metrics"] = crate::perf::metrics();
+    }
+    Ok(health)
 }
 
 pub(super) fn dispatch_daemon_doctor(
@@ -97,6 +103,7 @@ pub(super) fn dispatch_audit_list(params: &Value, config: &DaemonConfig) -> Resu
         &config.state_dir,
         since,
         action,
+        &crate::project::current(),
     )?)?)
 }
 

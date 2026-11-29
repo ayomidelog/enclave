@@ -99,7 +99,14 @@ pub(crate) fn dispatch(
     services: &crate::daemon::services::DaemonServices,
     client_stream: Option<&UnixStream>,
 ) -> Result<Value> {
+    let _project = crate::project::ProjectScope::enter(request.project.as_deref());
     let action = Action::parse(&request.action)?;
+    super::project_scope::ensure_action_allowed(
+        &config.state_dir,
+        &services.projects,
+        &request.action,
+        &request.params,
+    )?;
     let port_publisher = &services.port_publisher;
     // Serialize the requests that touch the same resources. Read-only and
     // per-command requests take no lease, so they keep answering while a

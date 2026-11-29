@@ -30,14 +30,17 @@ Implemented in the current tree:
   `cancelled` journal state, connection-bound leases with disconnect release and
   `on_release` on expiry, exact-FQDN egress with sweep-based refresh, ingress
   source allow rules, declared plugin permissions with process/resource limits,
-  and an opt-in Prometheus endpoint with documented operation, queue, workspace,
-  audit, event, and plugin metrics.
+  shared-daemon project roles with workspace/running-workspace/request quotas
+  and project-filtered sandboxes, workspaces, operations, events, leases, and
+  audit reads, and an opt-in Prometheus endpoint with documented operation,
+  queue, workspace, audit, event, and plugin metrics.
 
 Still open from the target design:
 
-- Drain endpoints, per-operation log retrieval, and shipped dashboards/usage
-  accounting. Socket-group access and non-root daemon-client commands are
-  available.
+- Drain endpoints, per-operation log retrieval, and shipped dashboards or
+  long-range usage history. Per-project live usage is available through
+  `GET /v1/projects/{name}/usage`. Socket-group access and non-root
+  daemon-client commands are available.
 - Cancellation checkpoints for snapshot, clone, template, resize, update, and
   network operations. Starts can be cancelled before launch and during policy
   plugins; start/stop/destroy operations check before their first host step.
@@ -50,9 +53,10 @@ Still open from the target design:
   wildcard FQDN rules, source filtering for published ports, auto-snapshot
   policies, clone reflink/freeze semantics, and cross-version/chaos/fuzz
   matrices.
-- Plugin supervision/permissions and the auth/storage/sink/lifecycle hook
-  families, shared-daemon project scoping/roles/quotas, mTLS remote transport,
-  and the rootless profile.
+- Plugin supervision and the auth/storage/sink/lifecycle hook families,
+  per-project fair queuing and memory/disk/CPU/snapshot/template quotas,
+  per-project state directories and audit chains, mTLS remote transport, and the
+  rootless profile.
 
 ## Near term
 

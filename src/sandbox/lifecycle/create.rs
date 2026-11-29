@@ -189,6 +189,12 @@ pub fn create_sandbox_with_options(
         status: SandboxStatus::Stopped,
     };
 
+    if let Err(error) = crate::project::write_sandbox_project(&metadata, &crate::project::current())
+    {
+        let _ = fs::remove_dir_all(&sandbox_dir);
+        return Err(error);
+    }
+
     let metadata_path = sandbox_dir.join("sandbox.json");
     let metadata_json = serde_json::to_string_pretty(&metadata)?;
     crate::fsutil::write_file_atomic(&metadata_path, metadata_json.as_bytes(), 0o600)

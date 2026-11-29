@@ -11,6 +11,7 @@ mod metrics;
 mod operations;
 mod processes;
 mod project;
+mod projects;
 mod routes;
 mod stream;
 
@@ -23,7 +24,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use enclave_protocol::http::{HttpRequest, HttpResponse, Method};
 use enclave_protocol::version::{
-    DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_HEADER_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION,
+    DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_HEADER_BYTES, PROJECT_HEADER, PROTOCOL_HEADER,
+    PROTOCOL_VERSION,
 };
 use enclave_protocol::{ApiError, Envelope, ErrorCode};
 use serde_json::Value;
@@ -102,12 +104,18 @@ fn process(
         Err(error) => return Processed::Buffered(failure(operation_id, error)),
     };
 
+    let project = request
+        .header(PROJECT_HEADER)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(crate::project::DEFAULT_PROJECT)
+        .to_string();
+    let _project = crate::project::ProjectScope::enter(Some(&project));
     let route = match routes::Route::parse(request.method, &request.path) {
         Ok(route) => route,
         Err(error) => return Processed::Buffered(failure(operation_id, error)),
     };
 
-    let peer_uid = match authorize(&route, stream, config, services, &operation_id) {
+    let peer_uid = match authorize(&route, stream, config, services, &operation_id, &project) {
         Ok(uid) => uid,
         Err(response) => return Processed::Buffered(response),
     };
@@ -119,9 +127,12 @@ fn process(
         _ => "-".to_string(),
     };
     let active = route.is_mutating().then(|| {
-        services
-            .active_operations
-            .begin(&operation_id, route.operation_kind(), &target_label)
+        services.active_operations.begin(
+            &operation_id,
+            route.operation_kind(),
+            &target_label,
+            &crate::project::current(),
+        )
     });
     let _cancellation = operation::CancellationScope::enter(
         active.as_ref().map(|guard| guard.cancellation_token()),
@@ -375,6 +386,7 @@ fn authorize(
     config: &DaemonConfig,
     services: &DaemonServices,
     operation_id: &str,
+    project: &str,
 ) -> Result<u32, HttpResponse> {
     let peer_uid = super::request::peer_uid(stream).map_err(|error| {
         failure(
@@ -395,6 +407,51 @@ fn authorize(
             .with_retry_after_ms(1_000),
         ));
     }
+    if project != crate::project::DEFAULT_PROJECT
+        && matches!(route, routes::Route::Metrics | routes::Route::AuditVerify)
+    {
+        return Err(failure(
+            operation_id.to_string(),
+            ApiError::new(
+                ErrorCode::ProjectForbidden,
+                "this host-wide endpoint is only available in the default project",
+            ),
+        ));
+    }
+    if let Err(error) = super::project_scope::authorize(
+        &services.projects,
+        project,
+        peer_uid,
+        route.policy_action(),
+    ) {
+        return Err(failure(
+            operation_id.to_string(),
+            error::from_internal(
+                &error,
+                &error::Context {
+                    target: route.target(),
+                    sandbox: route.sandbox(),
+                    workspace: route.workspace(),
+                    action: route.policy_action(),
+                },
+            ),
+        ));
+    }
+    if let Err(error) = super::project_scope::check_request(&services.projects, project) {
+        let mut api = error::from_internal(
+            &error,
+            &error::Context {
+                target: route.target(),
+                sandbox: route.sandbox(),
+                workspace: route.workspace(),
+                action: route.policy_action(),
+            },
+        );
+        if api.code == ErrorCode::RateLimited {
+            api = api.with_retry_after_ms(60_000);
+        }
+        return Err(failure(operation_id.to_string(), api));
+    }
     if let Err(error) = crate::policy::authorize(&config.state_dir, peer_uid, route.policy_action())
     {
         return Err(failure(
@@ -403,6 +460,25 @@ fn authorize(
                 serde_json::json!({ "action": route.policy_action(), "uid": peer_uid }),
             ),
         ));
+    }
+    if let Some(sandbox) = route.sandbox() {
+        if let Err(error) = super::project_scope::ensure_resource(
+            &config.state_dir,
+            &serde_json::json!({ "sandbox": sandbox }),
+        ) {
+            return Err(failure(
+                operation_id.to_string(),
+                error::from_internal(
+                    &error,
+                    &error::Context {
+                        target: route.target(),
+                        sandbox: Some(sandbox),
+                        workspace: route.workspace(),
+                        action: route.policy_action(),
+                    },
+                ),
+            ));
+        }
     }
     Ok(peer_uid)
 }

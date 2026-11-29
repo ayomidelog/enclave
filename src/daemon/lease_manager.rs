@@ -48,6 +48,8 @@ pub struct LeaseView {
     pub uid: u32,
     #[serde(default)]
     pub connection_bound: bool,
+    #[serde(default)]
+    pub project: String,
 }
 
 struct Lease {
@@ -65,16 +67,28 @@ pub struct LeaseManager {
     state: Mutex<State>,
 }
 
+#[derive(Debug, Clone)]
+pub struct LeaseRequest {
+    pub uid: u32,
+    pub target: LeaseTarget,
+    pub holder: String,
+    pub ttl: Option<Duration>,
+    pub on_release: OnRelease,
+    pub connection_bound: bool,
+    pub project: String,
+}
+
 impl LeaseManager {
-    pub fn acquire(
-        &self,
-        uid: u32,
-        target: LeaseTarget,
-        holder: String,
-        ttl: Option<Duration>,
-        on_release: OnRelease,
-        connection_bound: bool,
-    ) -> LeaseView {
+    pub fn acquire(&self, request: LeaseRequest) -> LeaseView {
+        let LeaseRequest {
+            uid,
+            target,
+            holder,
+            ttl,
+            on_release,
+            connection_bound,
+            project,
+        } = request;
         let ttl = ttl
             .unwrap_or(DEFAULT_TTL)
             .min(MAX_TTL)
@@ -90,6 +104,7 @@ impl LeaseManager {
             on_release,
             uid,
             connection_bound,
+            project,
         };
         self.state
             .lock()
@@ -105,9 +120,12 @@ impl LeaseManager {
         view
     }
 
-    pub fn renew(&self, id: &str) -> Option<LeaseView> {
+    pub fn renew_for(&self, id: &str, project: &str) -> Option<LeaseView> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let lease = state.leases.get_mut(id)?;
+        if lease.view.project != project {
+            return None;
+        }
         let ttl = Duration::from_millis(lease.view.ttl_ms);
         lease.expires = Instant::now() + ttl;
         lease.view.expires_at = (Utc::now() + chrono::Duration::from_std(ttl).unwrap_or_default())
@@ -124,13 +142,33 @@ impl LeaseManager {
             .map(|lease| lease.view)
     }
 
+    pub fn release_for(&self, id: &str, project: &str) -> Option<LeaseView> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if state
+            .leases
+            .get(id)
+            .is_none_or(|lease| lease.view.project != project)
+        {
+            return None;
+        }
+        state.leases.remove(id).map(|lease| lease.view)
+    }
+
+    #[cfg(test)]
     pub fn list(&self) -> Vec<LeaseView> {
+        self.list_for(crate::project::current().as_str())
+    }
+
+    pub fn list_for(&self, project: &str) -> Vec<LeaseView> {
         let now = Instant::now();
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let mut leases = state
             .leases
             .values()
-            .filter(|lease| lease.view.connection_bound || lease.expires > now)
+            .filter(|lease| {
+                lease.view.project == project
+                    && (lease.view.connection_bound || lease.expires > now)
+            })
             .map(|lease| lease.view.clone())
             .collect::<Vec<_>>();
         leases.sort_by(|left, right| left.lease_id.cmp(&right.lease_id));
@@ -152,14 +190,15 @@ impl LeaseManager {
             .collect()
     }
 
-    pub fn blocking_workspace_name(&self, workspace: &str) -> Option<LeaseView> {
+    pub fn blocking_workspace_name_in(&self, project: &str, workspace: &str) -> Option<LeaseView> {
         let now = Instant::now();
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
             .leases
             .values()
             .find(|lease| {
-                (lease.view.connection_bound || lease.expires > now)
+                lease.view.project == project
+                    && (lease.view.connection_bound || lease.expires > now)
                     && lease.view.target.workspace.as_deref() == Some(workspace)
             })
             .map(|lease| lease.view.clone())
@@ -170,12 +209,24 @@ impl LeaseManager {
         sandbox: Option<&str>,
         workspace: Option<&str>,
     ) -> Option<LeaseView> {
+        self.blocking_lease_in(crate::project::current().as_str(), sandbox, workspace)
+    }
+
+    pub fn blocking_lease_in(
+        &self,
+        project: &str,
+        sandbox: Option<&str>,
+        workspace: Option<&str>,
+    ) -> Option<LeaseView> {
         let now = Instant::now();
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
             .leases
             .values()
-            .filter(|lease| lease.view.connection_bound || lease.expires > now)
+            .filter(|lease| {
+                lease.view.project == project
+                    && (lease.view.connection_bound || lease.expires > now)
+            })
             .find(|lease| match workspace {
                 Some(workspace) => {
                     lease.view.target.workspace.as_deref() == Some(workspace)

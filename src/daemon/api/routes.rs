@@ -18,6 +18,12 @@ pub(super) enum Route {
     Templates,
     Template(String, String),
     Plugins,
+    Projects,
+    CreateProject,
+    Project(String),
+    ProjectRemove(String),
+    ProjectRole(String, u32),
+    ProjectUsage(String),
     BuildTemplate,
     InstantiateTemplate(String, String),
     RemoveTemplate(String, String),
@@ -119,6 +125,17 @@ impl Route {
             (Method::Post, ["leases", id, "renew"]) => Ok(Self::RenewLease(decode(id))),
             (Method::Get, ["templates"]) => Ok(Self::Templates),
             (Method::Get, ["plugins"]) => Ok(Self::Plugins),
+            (Method::Get, ["projects"]) => Ok(Self::Projects),
+            (Method::Post, ["projects"]) => Ok(Self::CreateProject),
+            (Method::Get, ["projects", name]) => Ok(Self::Project(decode(name))),
+            (Method::Delete, ["projects", name]) => Ok(Self::ProjectRemove(decode(name))),
+            (Method::Put, ["projects", name, "members", uid]) => {
+                Ok(Self::ProjectRole(decode(name), parse_pid(uid)?))
+            }
+            (Method::Delete, ["projects", name, "members", uid]) => {
+                Ok(Self::ProjectRole(decode(name), parse_pid(uid)?))
+            }
+            (Method::Get, ["projects", name, "usage"]) => Ok(Self::ProjectUsage(decode(name))),
             (Method::Post, ["templates"]) => Ok(Self::BuildTemplate),
             (Method::Get, ["templates", name, version]) => {
                 Ok(Self::Template(decode(name), decode(version)))
@@ -309,6 +326,11 @@ impl Route {
             | Self::Template(_, _)
             | Self::Plugins
             | Self::Events => "daemon.health",
+            Self::Projects => "project.list",
+            Self::Project(_) | Self::ProjectUsage(_) => "project.get",
+            Self::ProjectRemove(_) => "project.remove",
+            Self::CreateProject => "project.create",
+            Self::ProjectRole(_, _) => "project.role",
             Self::Operations | Self::Operation(_) | Self::OperationWait(_) => "daemon.health",
             Self::CancelOperation(_) => "daemon.doctor",
             Self::AcquireLease | Self::Lease(_) | Self::RenewLease(_) => "daemon.health",
@@ -488,6 +510,9 @@ impl Route {
                 | Self::BuildTemplate
                 | Self::InstantiateTemplate(_, _)
                 | Self::RemoveTemplate(_, _)
+                | Self::CreateProject
+                | Self::ProjectRemove(_)
+                | Self::ProjectRole(_, _)
         )
     }
 
@@ -507,6 +532,12 @@ impl Route {
             Self::Templates => "template.list",
             Self::Plugins => "plugin.list",
             Self::Template(_, _) => "template.get",
+            Self::Projects => "project.list",
+            Self::CreateProject => "project.create",
+            Self::Project(_) => "project.get",
+            Self::ProjectRemove(_) => "project.remove",
+            Self::ProjectRole(_, _) => "project.role",
+            Self::ProjectUsage(_) => "project.usage",
             Self::BuildTemplate => "template.build",
             Self::InstantiateTemplate(_, _) => "template.instantiate",
             Self::RemoveTemplate(_, _) => "template.remove",

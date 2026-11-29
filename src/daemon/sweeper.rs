@@ -134,7 +134,8 @@ pub(crate) fn sweep_at(
             "lease expired"
         );
         let release = super::lease_release::release(config, services, &lease);
-        services.events.publish(
+        services.events.publish_in(
+            &lease.project,
             enclave_protocol::EventType::DaemonStateChanged,
             lease.target.sandbox.clone(),
             lease.target.workspace.clone(),
@@ -208,9 +209,12 @@ pub(crate) fn sweep_at(
             Ok(workspace) => workspace,
             Err(_) => continue,
         };
+        let project =
+            crate::project::sandbox_project_for_id(&config.state_dir, &current.sandbox_id)?
+                .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string());
         if services
             .lease_manager
-            .blocking_workspace_name(&current.name)
+            .blocking_workspace_name_in(&project, &current.name)
             .is_some()
         {
             tracing::info!(
@@ -312,6 +316,10 @@ pub(crate) fn sweep_at(
             Ok(current) => current,
             Err(_) => continue,
         };
+        let project =
+            crate::project::sandbox_project_for_id(&config.state_dir, &current.sandbox_id)?
+                .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string());
+        let _project = crate::project::ProjectScope::enter(Some(&project));
         if current.status != WorkspaceStatus::Stopped
             || current.keep_running
             || services

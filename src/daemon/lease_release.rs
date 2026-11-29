@@ -32,7 +32,8 @@ pub(crate) fn release(
     if lease.on_release.if_last.as_deref() == Some("if_last")
         && services
             .lease_manager
-            .blocking_lease(
+            .blocking_lease_in(
+                &lease.project,
                 lease.target.sandbox.as_deref(),
                 lease.target.workspace.as_deref(),
             )
@@ -54,26 +55,31 @@ pub(crate) fn release(
             action: "workspace.stop".to_string(),
             params: json!({ "sandbox": sandbox, "workspace": workspace }),
             operation_id: Some(operation::new_id()),
+            project: Some(lease.project.clone()),
         },
         ("stop", Some(sandbox), None) => Request {
             action: "sandbox.stop".to_string(),
             params: json!({ "sandbox": sandbox }),
             operation_id: Some(operation::new_id()),
+            project: Some(lease.project.clone()),
         },
         ("destroy", Some(sandbox), Some(workspace)) => Request {
             action: "workspace.destroy".to_string(),
             params: json!({ "sandbox": sandbox, "workspace": workspace }),
             operation_id: Some(operation::new_id()),
+            project: Some(lease.project.clone()),
         },
         ("destroy", Some(sandbox), None) => Request {
             action: "sandbox.destroy".to_string(),
             params: json!({ "sandbox": sandbox }),
             operation_id: Some(operation::new_id()),
+            project: Some(lease.project.clone()),
         },
         ("pause", Some(sandbox), None) => Request {
             action: "sandbox.pause".to_string(),
             params: json!({ "sandbox": sandbox }),
             operation_id: Some(operation::new_id()),
+            project: Some(lease.project.clone()),
         },
         ("pause", _, Some(_)) => {
             return json!({

@@ -42,6 +42,25 @@ impl EventBroker {
         operation_id: Option<String>,
         data: Value,
     ) {
+        self.publish_in(
+            &crate::project::current(),
+            event_type,
+            sandbox,
+            workspace,
+            operation_id,
+            data,
+        );
+    }
+
+    pub(crate) fn publish_in(
+        &self,
+        project: &str,
+        event_type: EventType,
+        sandbox: Option<String>,
+        workspace: Option<String>,
+        operation_id: Option<String>,
+        data: Value,
+    ) {
         let mut state = self.lock();
         let seq = state.next_seq;
         state.next_seq += 1;
@@ -49,7 +68,7 @@ impl EventBroker {
             seq,
             event_type,
             at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-            project: "default".to_string(),
+            project: project.to_string(),
             sandbox,
             workspace,
             operation_id,

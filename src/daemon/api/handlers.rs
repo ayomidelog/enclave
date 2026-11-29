@@ -66,6 +66,7 @@ impl Env<'_> {
             action: action.to_string(),
             params,
             operation_id: operation::current(),
+            project: Some(crate::project::current()),
         };
         dispatch::dispatch(
             request,
@@ -128,6 +129,15 @@ pub(super) fn execute(
         },
         Route::RenewLease(id) => super::leases::renew(id, env),
         Route::Plugins => env.call(Target::Daemon, None, None, "plugin.list", json!({})),
+        Route::Projects => super::projects::list(env),
+        Route::CreateProject => super::projects::create(body, env),
+        Route::Project(name) => super::projects::get(name, env),
+        Route::ProjectRemove(name) => super::projects::remove(name, env),
+        Route::ProjectRole(name, uid) => match request.method {
+            enclave_protocol::http::Method::Delete => super::projects::remove_role(name, *uid, env),
+            _ => super::projects::set_role(name, *uid, body, env),
+        },
+        Route::ProjectUsage(name) => super::projects::usage(name, env),
         Route::Templates => env.call(Target::Daemon, None, None, "template.list", json!({})),
         Route::Template(name, version) => env.call(
             Target::Daemon,
@@ -171,6 +181,7 @@ pub(super) fn execute(
                 &env.config.state_dir,
                 since,
                 request.query.get("action").map(String::as_str),
+                &crate::project::current(),
             )
             .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
             serde_json::to_value(entries).map_err(internal)
@@ -191,17 +202,28 @@ pub(super) fn execute(
                 request.query.get("kind").map(String::as_str),
                 request.query.get("state").map(String::as_str),
                 request.query.get("target").map(String::as_str),
+                &crate::project::current(),
             )
         }
-        Route::Operation(id) => operations::get(&env.config.state_dir, id),
+        Route::Operation(id) => {
+            operations::get(&env.config.state_dir, id, &crate::project::current())
+        }
         Route::OperationWait(id) => {
             let timeout = request.query_u64("timeout_ms").unwrap_or(30_000);
             let timeout = Duration::from_millis(timeout.clamp(1, 300_000));
-            operations::wait(&env.config.state_dir, id, timeout)
+            operations::wait(
+                &env.config.state_dir,
+                id,
+                timeout,
+                &crate::project::current(),
+            )
         }
-        Route::CancelOperation(id) => {
-            operations::cancel(&env.config.state_dir, id, &env.services.active_operations)
-        }
+        Route::CancelOperation(id) => operations::cancel(
+            &env.config.state_dir,
+            id,
+            &env.services.active_operations,
+            &crate::project::current(),
+        ),
         Route::Events => Err(error::unsupported(
             "the event stream is not available in this build",
         )),
@@ -350,6 +372,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.clone = true;
     capabilities.clone_reflink = false;
     capabilities.snapshot_diff = true;
+    capabilities.projects = true;
     capabilities.plugins = true;
     capabilities.apparmor = env.config.workspace_apparmor_profile.is_some();
     capabilities.selinux = env.config.workspace_selinux_label.is_some();

@@ -34,7 +34,9 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many(
         specs.len(),
         crate::parallel::parallelism(),
     );
+    let project = crate::project::current();
     let results = crate::parallel::map_bounded(specs, workers, |spec| {
+        let _project = crate::project::ProjectScope::enter(Some(&project));
         dispatch_workspace_start_many_item(&spec, config, port_publisher, services)
     });
 

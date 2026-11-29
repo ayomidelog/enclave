@@ -13,9 +13,14 @@ pub fn list_workspaces(
                 .sandboxes
                 .get(&sandbox_id)
                 .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-            workspaces.extend(sandbox.workspaces.values().cloned());
+            if crate::project::sandbox_project(&sandbox.metadata) == crate::project::current() {
+                workspaces.extend(sandbox.workspaces.values().cloned());
+            }
         } else {
             for sandbox in registry.sandboxes.values() {
+                if crate::project::sandbox_project(&sandbox.metadata) != crate::project::current() {
+                    continue;
+                }
                 workspaces.extend(sandbox.workspaces.values().cloned());
             }
         }
@@ -34,6 +39,9 @@ pub fn list_workspace_items(
             .sandboxes
             .get(&sandbox_id)
             .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+        if crate::project::sandbox_project(&sandbox.metadata) != crate::project::current() {
+            anyhow::bail!("sandbox '{}' was not found", sandbox_selector);
+        }
 
         let mut items = Vec::new();
         for workspace in sandbox.workspaces.values() {

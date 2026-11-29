@@ -1,0 +1,260 @@
+//! Project membership, role, quota, and resource isolation checks.
+
+use anyhow::Result;
+
+use crate::error::{coded, ErrorCode};
+use crate::project::{self, ProjectCatalog};
+
+pub(crate) fn authorize(
+    catalog: &ProjectCatalog,
+    project: &str,
+    uid: u32,
+    action: &str,
+) -> Result<()> {
+    let role = catalog.role_for(project, uid).ok_or_else(|| {
+        coded(
+            ErrorCode::ProjectForbidden,
+            format!("uid {uid} is not a member of project '{project}'"),
+        )
+    })?;
+    if !role.allows(action) {
+        return Err(coded(
+            ErrorCode::ProjectForbidden,
+            format!(
+                "project '{}' role '{}' cannot perform {action}",
+                project,
+                role.as_str()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_request(catalog: &ProjectCatalog, project: &str) -> Result<()> {
+    if catalog.check_request(project) {
+        Ok(())
+    } else {
+        Err(coded(
+            ErrorCode::RateLimited,
+            format!("project '{project}' request quota exceeded"),
+        ))
+    }
+}
+
+pub(crate) fn ensure_resource(
+    state_dir: &std::path::Path,
+    params: &serde_json::Value,
+) -> Result<()> {
+    let Some(selector) = params
+        .get("sandbox")
+        .or_else(|| params.get("sandbox_id"))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(());
+    };
+    let found = crate::registry::with_registry(state_dir, |registry| {
+        Ok(crate::sandbox::resolve_sandbox_id(registry, selector)
+            .ok()
+            .and_then(|id| registry.sandboxes.get(&id).cloned()))
+    })?;
+    let Some(sandbox) = found else {
+        return Ok(());
+    };
+    let project = crate::project::sandbox_project(&sandbox.metadata);
+    if project != crate::project::current() {
+        return Err(coded(
+            ErrorCode::ProjectForbidden,
+            format!("sandbox '{selector}' belongs to another project"),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_action_allowed(
+    state_dir: &std::path::Path,
+    catalog: &ProjectCatalog,
+    action: &str,
+    params: &serde_json::Value,
+) -> Result<()> {
+    let project = crate::project::current();
+    ensure_resource(state_dir, params)?;
+    if project != project::DEFAULT_PROJECT && project::is_host_global_action(action) {
+        return Err(coded(
+            ErrorCode::PolicyDenied,
+            format!("{action} is not available inside shared project '{project}'"),
+        ));
+    }
+    ensure_quota(state_dir, catalog, &project, action, params)?;
+    Ok(())
+}
+
+fn ensure_quota(
+    state_dir: &std::path::Path,
+    catalog: &ProjectCatalog,
+    project: &str,
+    action: &str,
+    params: &serde_json::Value,
+) -> Result<()> {
+    if !matches!(
+        action,
+        "workspace.create"
+            | "workspace.clone"
+            | "workspace.start"
+            | "workspace.start_many"
+            | "template.instantiate"
+    ) {
+        return Ok(());
+    }
+    let Some(definition) = catalog.get(project) else {
+        return Ok(());
+    };
+    if definition.quotas.max_workspaces.is_none()
+        && definition.quotas.max_running_workspaces.is_none()
+    {
+        return Ok(());
+    }
+    let usage = project::project_usage(state_dir, catalog, project)?;
+    match action {
+        "workspace.create" | "workspace.clone" | "template.instantiate" => {
+            if definition
+                .quotas
+                .max_workspaces
+                .is_some_and(|limit| usage.total_workspaces >= limit)
+            {
+                return Err(coded(
+                    ErrorCode::Conflict,
+                    format!(
+                        "project '{project}' workspace capacity is {} and is already full",
+                        definition.quotas.max_workspaces.unwrap_or(0)
+                    ),
+                ));
+            }
+        }
+        "workspace.start" => {
+            let already_running = already_running(state_dir, params)?;
+            if definition
+                .quotas
+                .max_running_workspaces
+                .is_some_and(|limit| usage.running_workspaces >= limit)
+                && !already_running
+            {
+                return Err(running_capacity(project, &definition));
+            }
+        }
+        "workspace.start_many" => {
+            let (new_workspaces, not_running) = batch_counts(state_dir, params)?;
+            if definition
+                .quotas
+                .max_workspaces
+                .is_some_and(|limit| usage.total_workspaces + new_workspaces > limit)
+            {
+                return Err(workspace_capacity(project, &definition));
+            }
+            if definition
+                .quotas
+                .max_running_workspaces
+                .is_some_and(|limit| usage.running_workspaces + not_running > limit)
+            {
+                return Err(running_capacity(project, &definition));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn workspace_capacity(project: &str, definition: &project::SharedProject) -> anyhow::Error {
+    coded(
+        ErrorCode::Conflict,
+        format!(
+            "project '{project}' workspace capacity is {} and is already full",
+            definition.quotas.max_workspaces.unwrap_or(0)
+        ),
+    )
+}
+
+fn running_capacity(project: &str, definition: &project::SharedProject) -> anyhow::Error {
+    coded(
+        ErrorCode::Conflict,
+        format!(
+            "project '{project}' running workspace capacity is {} and is already full",
+            definition.quotas.max_running_workspaces.unwrap_or(0)
+        ),
+    )
+}
+
+fn batch_counts(state_dir: &std::path::Path, params: &serde_json::Value) -> Result<(usize, usize)> {
+    let specs = params
+        .get("workspaces")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    crate::registry::with_registry(state_dir, |registry| {
+        let mut new_workspaces = 0;
+        let mut not_running = 0;
+        for spec in &specs {
+            let sandbox_selector = spec
+                .get("sandbox")
+                .or_else(|| spec.get("sandbox_id"))
+                .and_then(serde_json::Value::as_str);
+            let workspace_selector = spec
+                .get("workspace")
+                .or_else(|| spec.get("workspace_id"))
+                .or_else(|| spec.get("name"))
+                .and_then(serde_json::Value::as_str);
+            let Some(sandbox_selector) = sandbox_selector else {
+                continue;
+            };
+            let Some(workspace_selector) = workspace_selector else {
+                continue;
+            };
+            let sandbox = crate::sandbox::resolve_sandbox_id(registry, sandbox_selector)
+                .ok()
+                .and_then(|id| registry.sandboxes.get(&id));
+            let workspace = sandbox.and_then(|sandbox| {
+                sandbox.workspaces.values().find(|entry| {
+                    entry.id == workspace_selector || entry.name == workspace_selector
+                })
+            });
+            match workspace {
+                Some(workspace) => {
+                    if !workspace.status.is_running() {
+                        not_running += 1;
+                    }
+                }
+                None => {
+                    new_workspaces += 1;
+                    not_running += 1;
+                }
+            }
+        }
+        Ok((new_workspaces, not_running))
+    })
+}
+
+fn already_running(state_dir: &std::path::Path, params: &serde_json::Value) -> Result<bool> {
+    let Some(sandbox) = params
+        .get("sandbox")
+        .or_else(|| params.get("sandbox_id"))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(false);
+    };
+    let Some(workspace) = params
+        .get("workspace")
+        .or_else(|| params.get("workspace_id"))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(false);
+    };
+    crate::registry::with_registry(state_dir, |registry| {
+        Ok(crate::sandbox::resolve_sandbox_id(registry, sandbox)
+            .ok()
+            .and_then(|id| registry.sandboxes.get(&id))
+            .is_some_and(|sandbox| {
+                sandbox.workspaces.values().any(|entry| {
+                    (entry.id == workspace || entry.name == workspace) && entry.status.is_running()
+                })
+            }))
+    })
+}

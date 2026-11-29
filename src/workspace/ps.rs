@@ -21,6 +21,9 @@ pub fn list_process_status(state_dir: &std::path::Path) -> Result<Vec<ProcessEnt
     let probes = with_registry(state_dir, |registry| {
         let mut probes = Vec::new();
         for sandbox in registry.sandboxes.values() {
+            if crate::project::sandbox_project(&sandbox.metadata) != crate::project::current() {
+                continue;
+            }
             for workspace in sandbox.workspaces.values() {
                 probes.push(ProcessProbe {
                     sandbox: sandbox.metadata.name.clone(),

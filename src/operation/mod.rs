@@ -30,7 +30,7 @@ pub use record::{OperationRecord, OperationStatus, RecordedPhase};
 #[cfg(test)]
 pub(crate) use store::JOURNAL_TERMINAL_LIMIT;
 pub use store::{
-    cancel_record, close_unfinished_records, latest, list, load, mark_cancelling,
+    cancel_record, close_unfinished_records, latest, latest_for, list, load, mark_cancelling,
     prune_terminal_records,
 };
 

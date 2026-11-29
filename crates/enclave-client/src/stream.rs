@@ -98,7 +98,7 @@ impl Client {
     fn open_stream(&self, path: &str) -> Result<FrameStream, ClientError> {
         let mut stream = self.connect_stream()?;
         let request = format!(
-            "{} {} HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\n\
+            "{} {} HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\n{}\
              Upgrade: {}\r\nConnection: Upgrade\r\n\r\n",
             Method::Get.as_str(),
             path,
@@ -106,6 +106,7 @@ impl Client {
             PROTOCOL_VERSION,
             CLIENT_HEADER,
             self.config.client_name,
+            self.project_header(),
             UPGRADE_PROTOCOL,
         );
         stream

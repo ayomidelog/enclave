@@ -29,6 +29,9 @@ pub enum ErrorCode {
     RateLimited,
     /// The caller is not permitted to run this action.
     PolicyDenied,
+    /// The caller is not a member of the project, or the resource belongs to
+    /// another project.
+    ProjectForbidden,
     /// The host cannot provide something the request needs, such as cgroup v2
     /// or a required host program.
     Unsupported,
@@ -51,6 +54,7 @@ impl ErrorCode {
             Self::Conflict => "conflict",
             Self::RateLimited => "rate_limited",
             Self::PolicyDenied => "policy_denied",
+            Self::ProjectForbidden => "project_forbidden",
             Self::Unsupported => "unsupported",
             Self::Timeout => "timeout",
             Self::Cancelled => "cancelled",

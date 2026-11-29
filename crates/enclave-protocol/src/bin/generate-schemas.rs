@@ -126,6 +126,9 @@ fn paths() -> Value {
         ("/v1/leases/{id}", "getLease"),
         ("/v1/templates", "listTemplates"),
         ("/v1/plugins", "listPlugins"),
+        ("/v1/projects", "listProjects"),
+        ("/v1/projects/{name}", "getProject"),
+        ("/v1/projects/{name}/usage", "getProjectUsage"),
         ("/v1/templates/{name}/{version}", "getTemplate"),
         ("/v1/operations", "listOperations"),
         ("/v1/operations/{id}", "getOperation"),
@@ -204,6 +207,7 @@ fn paths() -> Value {
     paths.insert("/v1/daemon".to_string(), daemon);
 
     let puts = [
+        ("/v1/projects/{name}/members/{uid}", "setProjectRole"),
         ("/v1/sandboxes/{sandbox}", "ensureSandbox"),
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}",
@@ -224,6 +228,8 @@ fn paths() -> Value {
     }
 
     let deletes = [
+        ("/v1/projects/{name}", "removeProject"),
+        ("/v1/projects/{name}/members/{uid}", "removeProjectRole"),
         ("/v1/sandboxes/{sandbox}", "deleteSandbox"),
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}",
@@ -250,6 +256,7 @@ fn paths() -> Value {
     }
 
     let posts = [
+        ("/v1/projects", "createProject"),
         ("/v1/daemon/drain", "drainDaemon"),
         ("/v1/daemon/stop", "stopDaemon"),
         ("/v1/doctor", "runDoctor"),

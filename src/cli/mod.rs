@@ -37,7 +37,10 @@ pub use observability::{
 };
 pub use operation::{OperationCommands, OperationIdArgs, OperationListArgs, OperationWaitArgs};
 pub use plugin::{PluginCommands, PluginValidateArgs};
-pub use project::{ProjectCommands, ProjectNameArgs};
+pub use project::{
+    ProjectCommands, ProjectNameArgs, SharedProjectCommands, SharedProjectCreateArgs,
+    SharedProjectMemberArgs, SharedProjectRoleArgs,
+};
 pub use runtime::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,
     RuntimeUpgradeArgs, RuntimeUseArgs, RuntimeVerifyArgs,
@@ -80,7 +83,12 @@ pub struct Cli {
     pub start_daemon: bool,
     #[arg(long, global = true, help = "emit phase timing diagnostics to stderr")]
     pub verbose: bool,
-    #[arg(long, global = true, value_name = "NAME")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "NAME",
+        help = "project namespace: a dedicated project daemon when one exists, otherwise a shared-daemon project"
+    )]
     pub project: Option<String>,
     #[arg(
         long,

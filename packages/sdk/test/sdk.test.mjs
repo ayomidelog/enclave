@@ -52,7 +52,12 @@ test("connects, ensures resources, execs, reads and writes files", async () => {
   const seen = [];
   const daemon = await mockDaemon(async (request, response) => {
     const payload = await body({ req: request });
-    seen.push({ method: request.method, url: request.url, payload: payload.toString() });
+    seen.push({
+      method: request.method,
+      url: request.url,
+      payload: payload.toString(),
+      project: request.headers["enclave-project"],
+    });
     if (request.method === "GET" && request.url === "/v1/daemon") {
       envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
       return;
@@ -282,6 +287,27 @@ test("streams exec output and stdin over the framed upgrade", async () => {
     assert.equal(await stream.meta.then((meta) => meta.workspace_id), "app-1");
     assert.equal(await stream.meta.then((meta) => meta.pty), true);
     assert.deepEqual(observed.resize, { resize: { cols: 100, rows: 40 } });
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("sends the selected shared project on requests", async () => {
+  const daemon = await mockDaemon((request, response) => {
+    if (request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    if (request.url === "/v1/sandboxes") {
+      assert.equal(request.headers["enclave-project"], "alpha");
+      envelope({ res: response }, 200, []);
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: "no", retryable: false });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath, project: "alpha" });
+    assert.deepEqual(await enc.sandboxes.list(), []);
   } finally {
     await daemon.close();
   }

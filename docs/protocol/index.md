@@ -8,6 +8,8 @@ Rust client, SDKs, and integrations are all clients of this protocol.
 - Unix domain socket, HTTP/1.1, UTF-8 JSON.
 - Base path `/v1/`.
 - Every request sends `Enclave-Protocol: 1` and `Enclave-Client: name/version`.
+- `Enclave-Project: name` selects a shared-daemon project; an absent header
+  means the `default` project.
 - Mutating requests may send `Idempotency-Key`.
 - The connection is closed after one response unless the request upgrades it to a frame stream.
 
@@ -58,6 +60,16 @@ An absent field is left alone, a present field is converged, and an explicit
 `null` removes a limit. The response reports `changed` and the applied changes.
 A disk change to a running workspace returns `RESTART_REQUIRED` unless
 `allow_restart` is true.
+
+## Projects
+
+`GET /v1/projects` lists projects visible to the caller, `POST /v1/projects`
+creates one in the default project, and `GET /v1/projects/{name}` and
+`GET /v1/projects/{name}/usage` read one project and its counts. Membership is
+managed with `PUT /v1/projects/{name}/members/{uid}` (`{"role": "viewer" |
+"operator" | "admin"}`) and `DELETE` on the same path. Cross-project resource
+access returns `PROJECT_FORBIDDEN`. A project request-rate quota returns
+`RATE_LIMITED` with `retry_after_ms`.
 
 ## Operations
 

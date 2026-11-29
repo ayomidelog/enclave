@@ -51,13 +51,14 @@ impl Client {
         .map_err(|error| ClientError::Protocol(format!("invalid lease request: {error}")))?;
         let mut socket = self.connect_stream()?;
         let request = format!(
-            "{} /v1/leases HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\n\
+            "{} /v1/leases HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\n{}\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
             Method::Post.as_str(),
             PROTOCOL_HEADER,
             PROTOCOL_VERSION,
             CLIENT_HEADER,
             self.config.client_name,
+            self.project_header(),
             body.len()
         );
         socket

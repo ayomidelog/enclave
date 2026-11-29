@@ -13,6 +13,7 @@ export interface TransportOptions {
   socketPath: string;
   clientName?: string;
   timeoutMs?: number;
+  project?: string;
 }
 
 export interface RawResponse {
@@ -25,11 +26,13 @@ export class Transport {
   readonly socketPath: string;
   readonly clientName: string;
   readonly timeoutMs: number;
+  readonly project: string | undefined;
 
   constructor(options: TransportOptions) {
     this.socketPath = options.socketPath;
     this.clientName = options.clientName ?? "enclave-sdk-ts/0.1.0";
     this.timeoutMs = options.timeoutMs ?? 300_000;
+    this.project = options.project ?? process.env["ENCLAVE_PROJECT"];
   }
 
   async request<T>(
@@ -65,6 +68,9 @@ export class Transport {
     if (idempotencyKey !== undefined) {
       headers["Idempotency-Key"] = idempotencyKey;
     }
+    if (this.project !== undefined) {
+      headers["Enclave-Project"] = this.project;
+    }
     const response = await this.send(method, path, headers, body, signal);
     return response;
   }
@@ -85,6 +91,7 @@ export class Transport {
             "Enclave-Protocol": "1",
             "Enclave-Client": this.clientName,
             Accept: "text/event-stream",
+            ...(this.project === undefined ? {} : { "Enclave-Project": this.project }),
           },
           signal,
         },

@@ -59,7 +59,12 @@ pub fn send_request_response(
     config: &LegacyConfig,
 ) -> Result<LegacyResponse> {
     let mut stream = connect(socket_path, config)?;
-    let request = serde_json::json!({"action": action, "params": params});
+    let project = std::env::var("ENCLAVE_PROJECT").ok();
+    let request = serde_json::json!({
+        "action": action,
+        "params": params,
+        "project": project,
+    });
     write_line(&mut stream, &serde_json::to_vec(&request)?)?;
     let line = read_line(stream, config.max_response_bytes)?;
     parse_payload(&line)
@@ -166,6 +171,7 @@ fn legacy_code(code: &str, message: &str) -> enclave_protocol::ErrorCode {
         "conflict" => ErrorCode::RestartRequired,
         "rate_limited" => ErrorCode::RateLimited,
         "policy_denied" => ErrorCode::PolicyDenied,
+        "project_forbidden" => ErrorCode::ProjectForbidden,
         "unsupported" => ErrorCode::UnsupportedCapability,
         "timeout" => ErrorCode::OperationTimeout,
         "cancelled" => ErrorCode::OperationCancelled,

@@ -69,6 +69,7 @@ class Enclave:
         socket_path: str | None = None,
         timeout: float = 300.0,
         client_name: str | None = None,
+        project: str | None = None,
     ) -> "Enclave":
         import os
 
@@ -85,6 +86,7 @@ class Enclave:
             path,
             timeout=timeout,
             client_name=client_name or "enclave-sdk-python/0.1.0",
+            project=project,
         )
         enclave = cls(transport)
         enclave.info()

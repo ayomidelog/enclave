@@ -14,6 +14,8 @@ pub struct AuditEntry {
     pub seq: u64,
     pub ts: String,
     pub actor_uid: u32,
+    #[serde(default = "default_project")]
+    pub project: String,
     pub action: String,
     pub target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -78,6 +80,7 @@ impl AuditLog {
             seq,
             ts: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
             actor_uid,
+            project: crate::project::current(),
             action: action.to_string(),
             target: target.to_string(),
             operation_id: operation_id.map(str::to_string),
@@ -102,7 +105,12 @@ impl AuditLog {
     }
 }
 
-pub fn list(state_dir: &Path, since: Option<u64>, action: Option<&str>) -> Result<Vec<AuditEntry>> {
+pub fn list(
+    state_dir: &Path,
+    since: Option<u64>,
+    action: Option<&str>,
+    project: &str,
+) -> Result<Vec<AuditEntry>> {
     let path = state_dir.join("audit.log");
     let entries = match fs::File::open(&path) {
         Ok(file) => read_entries(BufReader::new(file))?,
@@ -111,6 +119,7 @@ pub fn list(state_dir: &Path, since: Option<u64>, action: Option<&str>) -> Resul
     };
     Ok(entries
         .into_iter()
+        .filter(|entry| entry.project == project)
         .filter(|entry| since.is_none_or(|since| entry.seq > since))
         .filter(|entry| action.is_none_or(|action| entry.action == action))
         .collect())
@@ -199,6 +208,8 @@ fn hash_entry(entry: &AuditEntry) -> Result<String> {
         result: &'a str,
         error_code: Option<&'a str>,
         prev_hash: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<&'a str>,
     }
     let payload = Payload {
         seq: entry.seq,
@@ -210,6 +221,8 @@ fn hash_entry(entry: &AuditEntry) -> Result<String> {
         result: &entry.result,
         error_code: entry.error_code.as_deref(),
         prev_hash: &entry.prev_hash,
+        project: (entry.project != crate::project::DEFAULT_PROJECT)
+            .then_some(entry.project.as_str()),
     };
     let encoded = serde_json::to_vec(&payload)?;
     let mut digest = Sha256::new();
@@ -220,3 +233,7 @@ fn hash_entry(entry: &AuditEntry) -> Result<String> {
 #[cfg(test)]
 #[path = "../../tests/src/audit.rs"]
 mod tests;
+
+fn default_project() -> String {
+    crate::project::DEFAULT_PROJECT.to_string()
+}

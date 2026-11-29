@@ -8,8 +8,15 @@ use enclave_protocol::{
 use crate::daemon::active_operations::ActiveOperations;
 use crate::operation::{self, OperationRecord, OperationStatus};
 
-pub(super) fn get(state_dir: &Path, id: &str) -> Result<serde_json::Value, ApiError> {
+pub(super) fn get(
+    state_dir: &Path,
+    id: &str,
+    project: &str,
+) -> Result<serde_json::Value, ApiError> {
     let record = operation::load(state_dir, id).map_err(|_| not_found(id))?;
+    if record.project != project {
+        return Err(not_found(id));
+    }
     serde_json::to_value(to_api(record))
         .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()))
 }
@@ -20,11 +27,13 @@ pub(super) fn list(
     kind: Option<&str>,
     state: Option<&str>,
     target: Option<&str>,
+    project: &str,
 ) -> Result<serde_json::Value, ApiError> {
     let records = operation::list(state_dir, limit)
         .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
     let records = records.into_iter().filter(|record| {
-        kind.is_none_or(|kind| record.kind == kind)
+        record.project == project
+            && kind.is_none_or(|kind| record.kind == kind)
             && state.is_none_or(|state| status_wire(&record.status) == state)
             && target.is_none_or(|target| record.target.contains(target))
     });
@@ -37,10 +46,14 @@ pub(super) fn wait(
     state_dir: &Path,
     id: &str,
     timeout: Duration,
+    project: &str,
 ) -> Result<serde_json::Value, ApiError> {
     let started = Instant::now();
     loop {
         let record = operation::load(state_dir, id).map_err(|_| not_found(id))?;
+        if record.project != project {
+            return Err(not_found(id));
+        }
         if record.status.is_terminal() {
             return serde_json::to_value(to_api(record))
                 .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()));
@@ -63,17 +76,24 @@ pub(super) fn cancel(
     state_dir: &Path,
     id: &str,
     active: &ActiveOperations,
+    project: &str,
 ) -> Result<serde_json::Value, ApiError> {
     let requested = active.request_cancel(id);
     let record = match operation::load(state_dir, id) {
         Ok(record) => record,
         Err(_) if requested => {
             let operation = active.get(id).ok_or_else(|| not_found(id))?;
+            if operation.project != project {
+                return Err(not_found(id));
+            }
             return serde_json::to_value(active_to_api(&operation))
                 .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()));
         }
         Err(_) => return Err(not_found(id)),
     };
+    if record.project != project {
+        return Err(not_found(id));
+    }
     if record.status.is_terminal() {
         return serde_json::to_value(to_api(record))
             .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()));
@@ -98,7 +118,7 @@ fn active_to_api(operation: &crate::daemon::active_operations::ActiveOperation) 
         operation_id: operation.id.clone(),
         kind: operation.action.clone(),
         state: OperationState::Running,
-        project: "default".to_string(),
+        project: operation.project.clone(),
         target: target_value(&operation.target),
         actor: OperationActor {
             uid: 0,
@@ -165,7 +185,7 @@ fn to_api(record: OperationRecord) -> Operation {
         operation_id: record.id,
         kind: record.kind,
         state,
-        project: "default".to_string(),
+        project: record.project,
         target,
         actor: OperationActor {
             uid: 0,

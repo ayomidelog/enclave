@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import socket
 from typing import Any, Iterator
 from urllib.parse import quote, urlencode
@@ -39,10 +40,12 @@ class Transport:
         socket_path: str,
         client_name: str = "enclave-sdk-python/0.1.0",
         timeout: float = 300.0,
+        project: str | None = None,
     ):
         self.socket_path = socket_path
         self.client_name = client_name
         self.timeout = timeout
+        self.project = project if project is not None else os.environ.get("ENCLAVE_PROJECT")
 
     def request_json(
         self,
@@ -73,6 +76,8 @@ class Transport:
         }
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
+        if self.project is not None:
+            headers["Enclave-Project"] = self.project
         connection = UnixHTTPConnection(self.socket_path, timeout=self.timeout)
         try:
             connection.request(method, path, body=body, headers=headers)
@@ -99,8 +104,10 @@ class Transport:
         request = (
             f"{method} {path} HTTP/1.1\r\nHost: enclave\r\n"
             f"Enclave-Protocol: 1\r\nEnclave-Client: {self.client_name}\r\n"
-            "Upgrade: enclave-stream/1\r\nConnection: Upgrade\r\n"
         )
+        if self.project is not None:
+            request += f"Enclave-Project: {self.project}\r\n"
+        request += "Upgrade: enclave-stream/1\r\nConnection: Upgrade\r\n"
         if body is not None:
             request += (
                 f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n"
@@ -150,6 +157,11 @@ class Transport:
                 "Enclave-Protocol": "1",
                 "Enclave-Client": self.client_name,
                 "Accept": "text/event-stream",
+                **(
+                    {"Enclave-Project": self.project}
+                    if self.project is not None
+                    else {}
+                ),
             },
         )
         response = connection.getresponse()

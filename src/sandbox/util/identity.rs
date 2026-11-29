@@ -132,25 +132,40 @@ pub fn resolve_sandbox_id(registry: &Registry, selector: &str) -> Result<String>
         return Ok(selector.to_string());
     }
 
+    let project = crate::project::current();
     let mut matches = Vec::new();
+    let mut in_project = Vec::new();
     for (id, sandbox) in &registry.sandboxes {
-        if sandbox.metadata.name == selector {
-            matches.push(id.clone());
+        if sandbox.metadata.name != selector {
+            continue;
+        }
+        matches.push(id.clone());
+        if crate::project::sandbox_project(&sandbox.metadata) == project {
+            in_project.push(id.clone());
         }
     }
 
-    match matches.len() {
+    // A name is scoped to a project. When the same name exists in more than one
+    // project, the caller's project decides which one it means. A single match
+    // in another project is returned so the daemon's project boundary can
+    // report PROJECT_FORBIDDEN rather than pretending the object does not exist.
+    let mut candidates = if in_project.is_empty() {
+        matches
+    } else {
+        in_project
+    };
+    match candidates.len() {
         0 => Err(crate::error::coded(
             crate::error::ErrorCode::NotFound,
             format!("sandbox '{}' not found (by id or name)", selector),
         )),
-        1 => Ok(matches.remove(0)),
+        1 => Ok(candidates.remove(0)),
         _ => Err(crate::error::coded(
             crate::error::ErrorCode::Conflict,
             format!(
                 "sandbox name '{}' is ambiguous; use id instead (matches: {})",
                 selector,
-                matches.join(", ")
+                candidates.join(", ")
             ),
         )),
     }

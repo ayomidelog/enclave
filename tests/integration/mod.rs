@@ -32,6 +32,7 @@ mod plugin_permissions;
 mod plugin_policy;
 mod process_tree;
 mod project;
+mod project_tenancy;
 mod quota_storage;
 mod repair;
 mod snapshot;

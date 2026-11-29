@@ -67,6 +67,12 @@ pub(super) fn handle_client(
         }
     };
 
+    let project = request
+        .project
+        .clone()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string());
+    let _project = crate::project::ProjectScope::enter(Some(&project));
     // One request is one operation. The id is the trace id the caller is told
     // about, the id the lifecycle journal records, and the id every log line and
     // phase timing for this request carries.
@@ -97,6 +103,7 @@ pub(super) fn handle_client(
             &operation_id,
             &request.action,
             &operation_target(&request.params),
+            &project,
         )
     });
     let _cancellation = operation::CancellationScope::enter(
@@ -122,6 +129,26 @@ pub(super) fn handle_client(
                 RATE_LIMIT_MAX_REQUESTS,
                 RATE_LIMIT_WINDOW.as_secs()
             ),
+            operation_id,
+        );
+        write_response(&mut stream, &response)?;
+        return Ok(());
+    }
+    if let Err(error) =
+        super::project_scope::authorize(&services.projects, &project, peer_uid, &request.action)
+    {
+        let response = Response::err_code(
+            crate::error::code_of(&error),
+            format!("{error:#}"),
+            operation_id,
+        );
+        write_response(&mut stream, &response)?;
+        return Ok(());
+    }
+    if let Err(error) = super::project_scope::check_request(&services.projects, &project) {
+        let response = Response::err_code(
+            crate::error::code_of(&error),
+            format!("{error:#}"),
             operation_id,
         );
         write_response(&mut stream, &response)?;

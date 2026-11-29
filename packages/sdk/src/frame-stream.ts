@@ -43,6 +43,7 @@ type Waiter = {
 interface OpenOptions {
   socketPath: string;
   clientName: string;
+  project?: string;
   path: string;
   signal?: AbortSignal;
 }
@@ -258,6 +259,7 @@ export function openFrameStream(options: OpenOptions): Promise<FrameStream> {
         headers: {
           "Enclave-Protocol": "1",
           "Enclave-Client": options.clientName,
+          ...(options.project === undefined ? {} : { "Enclave-Project": options.project }),
           Upgrade: UPGRADE_PROTOCOL,
           Connection: "Upgrade",
         },

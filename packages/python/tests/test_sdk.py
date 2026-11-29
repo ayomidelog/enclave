@@ -59,7 +59,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method: str) -> None:
         body = self._body()
-        self.records.append({"method": method, "path": self.path, "body": body})
+        self.records.append(
+            {
+                "method": method,
+                "path": self.path,
+                "body": body,
+                "project": self.headers.get("Enclave-Project"),
+            }
+        )
         if method == "GET" and self.path == "/v1/daemon":
             self._envelope({"daemon_version": "2.5.0", "capabilities": {}})
         elif method == "PUT" and self.path == "/v1/sandboxes/demo":
@@ -244,6 +251,11 @@ class SdkTest(unittest.TestCase):
         sandbox.workspace("app").files.write("/home/notes.md", b"hello")
         self.assertEqual(sandbox.workspace("app").files.read("/home/notes.md"), b"file-body")
         self.assertEqual(sandbox.workspace("app").files.list("/home")[0].name, "notes.md")
+
+    def test_shared_project_header(self):
+        enclave = Enclave.connect(socket_path=self.socket_path, project="alpha")
+        self.assertEqual(enclave.transport.project, "alpha")
+        self.assertEqual(Handler.records[0]["project"], "alpha")
 
     def test_errors_are_typed(self):
         enc = Enclave.connect(self.socket_path)

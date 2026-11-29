@@ -9,6 +9,9 @@ pub fn list_sandbox_items(state_dir: &Path) -> Result<Vec<SandboxListItem>> {
         for entry in registry.sandboxes.values() {
             let mut metadata = entry.metadata.clone();
             normalize_sandbox_metadata(&mut metadata);
+            if crate::project::sandbox_project(&metadata) != crate::project::current() {
+                continue;
+            }
             items.push(SandboxListItem {
                 id: metadata.id,
                 name: metadata.name,

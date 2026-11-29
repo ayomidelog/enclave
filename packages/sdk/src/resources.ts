@@ -284,6 +284,7 @@ export class WorkspaceResource {
     return openFrameStream({
       socketPath: this.transport.socketPath,
       clientName: this.transport.clientName,
+      ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
       path: `${workspaceStreamPath(this.sandboxName, this.name)}/files/stream${suffix}`,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -296,6 +297,7 @@ export class WorkspaceResource {
     return openFrameStream({
       socketPath: this.transport.socketPath,
       clientName: this.transport.clientName,
+      ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
       path: `${workspaceStreamPath(this.sandboxName, this.name)}/logs/stream${suffix}`,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -308,6 +310,7 @@ export class WorkspaceResource {
     return openFrameStream({
       socketPath: this.transport.socketPath,
       clientName: this.transport.clientName,
+      ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
       path: `${workspaceStreamPath(this.sandboxName, this.name)}/stats/stream${suffix}`,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -317,6 +320,7 @@ export class WorkspaceResource {
     return openExecStream({
       socketPath: this.transport.socketPath,
       clientName: this.transport.clientName,
+      ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
       sandbox: this.sandboxName,
       workspace: this.name,
       argv,
@@ -524,6 +528,7 @@ export class Enclave {
       socketPath: options.socketPath ?? defaultSocketPath(),
       ...(options.clientName !== undefined ? { clientName: options.clientName } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.project !== undefined ? { project: options.project } : {}),
     });
     const enclave = new Enclave(transport);
     await enclave.info();

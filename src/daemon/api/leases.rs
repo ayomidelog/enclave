@@ -10,7 +10,12 @@ use crate::daemon::lease_manager::LeaseTarget;
 use super::handlers::Env;
 
 pub(super) fn list(env: &Env<'_>) -> Result<Value, ApiError> {
-    serde_json::to_value(env.services.lease_manager.list()).map_err(internal)
+    serde_json::to_value(
+        env.services
+            .lease_manager
+            .list_for(crate::project::current().as_str()),
+    )
+    .map_err(internal)
 }
 
 pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
@@ -23,6 +28,34 @@ pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
             ErrorCode::InvalidArgument,
             "lease target must name a sandbox or workspace",
         ));
+    }
+    if let Some(sandbox) = target.sandbox.as_deref() {
+        super::super::project_scope::ensure_resource(
+            &env.config.state_dir,
+            &json!({ "sandbox": sandbox }),
+        )
+        .map_err(|error| {
+            super::error::from_internal(
+                &error,
+                &super::error::Context {
+                    target: super::error::Target::Sandbox,
+                    sandbox: Some(sandbox),
+                    workspace: None,
+                    action: "lease.acquire",
+                },
+            )
+        })?;
+    } else if let Some(workspace) = target.workspace.as_deref() {
+        let exists = crate::workspace::list_workspaces(&env.config.state_dir, None)
+            .map_err(internal_anyhow)?
+            .iter()
+            .any(|entry| entry.id == workspace || entry.name == workspace);
+        if !exists {
+            return Err(ApiError::new(
+                ErrorCode::WorkspaceNotFound,
+                format!("workspace '{workspace}' was not found in this project"),
+            ));
+        }
     }
     let holder = body
         .get("holder")
@@ -52,12 +85,15 @@ pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     serde_json::to_value(env.services.lease_manager.acquire(
-        uid,
-        target,
-        holder,
-        ttl,
-        on_release,
-        connection_bound,
+        crate::daemon::lease_manager::LeaseRequest {
+            uid,
+            target,
+            holder,
+            ttl,
+            on_release,
+            connection_bound,
+            project: crate::project::current(),
+        },
     ))
     .map_err(internal)
 }
@@ -66,7 +102,7 @@ pub(super) fn get(id: &str, env: &Env<'_>) -> Result<Value, ApiError> {
     let lease = env
         .services
         .lease_manager
-        .list()
+        .list_for(crate::project::current().as_str())
         .into_iter()
         .find(|lease| lease.lease_id == id)
         .ok_or_else(|| not_found(id))?;
@@ -77,7 +113,7 @@ pub(super) fn renew(id: &str, env: &Env<'_>) -> Result<Value, ApiError> {
     let lease = env
         .services
         .lease_manager
-        .renew(id)
+        .renew_for(id, &crate::project::current())
         .ok_or_else(|| not_found(id))?;
     serde_json::to_value(lease).map_err(internal)
 }
@@ -86,7 +122,7 @@ pub(super) fn release(id: &str, env: &Env<'_>) -> Result<Value, ApiError> {
     let lease = env
         .services
         .lease_manager
-        .release(id)
+        .release_for(id, &crate::project::current())
         .ok_or_else(|| not_found(id))?;
     Ok(crate::daemon::lease_release::release(
         env.config,
@@ -148,4 +184,8 @@ fn not_found(id: &str) -> ApiError {
 
 fn internal(error: serde_json::Error) -> ApiError {
     ApiError::new(ErrorCode::Internal, error.to_string())
+}
+
+fn internal_anyhow(error: anyhow::Error) -> ApiError {
+    ApiError::new(ErrorCode::Internal, format!("{error:#}"))
 }

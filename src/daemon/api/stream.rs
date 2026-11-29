@@ -57,7 +57,7 @@ fn send_batch(
                 seq: first.saturating_sub(1),
                 event_type: EventType::StreamGap,
                 at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-                project: "default".to_string(),
+                project: crate::project::current(),
                 sandbox: None,
                 workspace: None,
                 operation_id: None,
@@ -77,6 +77,9 @@ fn send_batch(
 }
 
 fn matches_filter(request: &HttpRequest, event: &Event) -> bool {
+    if event.project != crate::project::current() {
+        return false;
+    }
     let field = |name: &str| request.query.get(name);
     if let Some(sandbox) = field("sandbox") {
         if event.sandbox.as_deref() != Some(sandbox.as_str()) {

@@ -61,6 +61,7 @@ type Waiter = {
 interface OpenOptions {
   socketPath: string;
   clientName: string;
+  project?: string;
   sandbox: string;
   workspace: string;
   argv: string[];
@@ -315,6 +316,7 @@ export function openExecStream(options: OpenOptions): Promise<ExecStream> {
         headers: {
           "Enclave-Protocol": "1",
           "Enclave-Client": options.clientName,
+          ...(options.project === undefined ? {} : { "Enclave-Project": options.project }),
           "Content-Type": "application/json",
           "Content-Length": String(body.length),
           Upgrade: UPGRADE_PROTOCOL,

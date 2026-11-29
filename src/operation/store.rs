@@ -195,6 +195,14 @@ pub fn cancel_record(state_dir: &Path, id: &str, reason: &str) -> Result<Operati
 }
 
 pub fn latest(state_dir: &Path) -> Result<Option<OperationRecord>> {
+    latest_in(state_dir, None)
+}
+
+pub fn latest_for(state_dir: &Path, project: &str) -> Result<Option<OperationRecord>> {
+    latest_in(state_dir, Some(project))
+}
+
+fn latest_in(state_dir: &Path, project: Option<&str>) -> Result<Option<OperationRecord>> {
     let root = state_dir.join("operations");
     let entries = match fs::read_dir(&root) {
         Ok(entries) => entries,
@@ -223,6 +231,9 @@ pub fn latest(state_dir: &Path) -> Result<Option<OperationRecord>> {
         let Ok(record) = serde_json::from_slice::<OperationRecord>(&raw) else {
             continue;
         };
+        if project.is_some_and(|project| record.project != project) {
+            continue;
+        }
         let newer = latest
             .as_ref()
             .is_none_or(|current| record.updated_at > current.updated_at);

@@ -46,6 +46,8 @@ pub struct OperationRecord {
     pub error: Option<String>,
     #[serde(default)]
     pub actor_uid: u32,
+    #[serde(default = "default_project")]
+    pub project: String,
     #[serde(default)]
     pub phases: Vec<RecordedPhase>,
 }
@@ -63,6 +65,7 @@ impl OperationRecord {
             updated_at: now,
             error: None,
             actor_uid: current::actor().unwrap_or(0),
+            project: crate::project::current(),
             phases: Vec::new(),
         }
     }
@@ -113,4 +116,8 @@ pub(super) fn record_for(kind: impl Into<String>, target: impl Into<String>) -> 
 
 fn timestamp() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn default_project() -> String {
+    crate::project::DEFAULT_PROJECT.to_string()
 }

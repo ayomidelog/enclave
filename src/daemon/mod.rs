@@ -23,6 +23,7 @@ pub(crate) mod leases;
 mod notify;
 pub(crate) mod policy;
 mod ports;
+mod project_scope;
 mod rate_limiter;
 mod request;
 mod services;
@@ -180,6 +181,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         events: events::EventBroker::new(),
         audit: Arc::new(crate::audit::AuditLog::open(&config.state_dir)?),
         fqdn_cache: Arc::new(crate::network::fqdn::FqdnCache::default()),
+        projects: Arc::new(crate::project::ProjectCatalog::load(&config.state_dir)?),
         started_at: std::time::Instant::now(),
     };
     if let Err(error) = services.activity.load_live_jobs(&config.state_dir) {

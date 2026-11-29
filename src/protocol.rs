@@ -10,6 +10,8 @@ pub struct Request {
     /// repeats. Ignored unless it is a plain UUID.
     #[serde(default)]
     pub operation_id: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

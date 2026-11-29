@@ -47,6 +47,12 @@
 - Dedicated project daemons: `project create|list|show|start|shutdown|destroy`
   and global `--project` selection, with separate state, socket, registry,
   policy, auth, and jobs per project.
+- Shared-daemon projects: `project shared create`, `list`, `show`, `remove`,
+  `set-role`, `remove-role`, and `usage`; `GET/POST /v1/projects`; per-project
+  `viewer`/`operator`/`admin` roles; workspace and request quotas; and
+  project-filtered sandboxes, workspaces, operations, events, leases, and audit
+  entries. `--project` selects a dedicated daemon when one exists and otherwise
+  selects the shared project namespace.
 - `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,
   file read/write/list, and typed error data.
 - A first out-of-process plugin extension point: `plugin.toml` discovery,

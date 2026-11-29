@@ -188,7 +188,7 @@ pub fn run() -> Result<()> {
         Commands::Completions(args) => inspect::run_completions(args.shell),
         Commands::Template { command } => template::run_template_command(&cli.socket, command),
         Commands::Plugin { command } => plugin::run_plugin_command(&cli.socket, command),
-        Commands::Project { command } => project::run_project_command(command),
+        Commands::Project { command } => project::run_project_command(&cli.socket, command),
     }
 }
 
@@ -203,9 +203,12 @@ fn ensure_command_permissions(command: &Commands) -> Result<()> {
         | Commands::Auth { .. }
         | Commands::Rootfs { .. }
         | Commands::Service { .. } => true,
-        Commands::Project { command } => !matches!(
+        Commands::Project { command } => matches!(
             command,
-            crate::cli::ProjectCommands::List | crate::cli::ProjectCommands::Show(_)
+            crate::cli::ProjectCommands::Create(_)
+                | crate::cli::ProjectCommands::Start(_)
+                | crate::cli::ProjectCommands::Shutdown(_)
+                | crate::cli::ProjectCommands::Destroy(_)
         ),
         Commands::Daemon { command } => !matches!(command, crate::cli::DaemonCommands::Status),
         _ => false,

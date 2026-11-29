@@ -1,3 +1,13 @@
+mod context;
+mod shared;
+
+pub use context::{current, ProjectScope};
+pub use shared::{
+    is_host_global_action, sandbox_project, sandbox_project_for_id, usage as project_usage,
+    validate_project_name as validate_shared_project_name, write_sandbox_project, ProjectCatalog,
+    ProjectQuotas, ProjectRole, ProjectUsage, SharedProject, DEFAULT_PROJECT,
+};
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};

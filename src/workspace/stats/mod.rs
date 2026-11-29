@@ -60,6 +60,9 @@ pub fn list_running_workspace_stats(state_dir: &Path) -> Result<Vec<WorkspaceSta
     let workspaces = with_registry(state_dir, |registry| {
         let mut workspaces = Vec::new();
         for sandbox in registry.sandboxes.values() {
+            if crate::project::sandbox_project(&sandbox.metadata) != crate::project::current() {
+                continue;
+            }
             for workspace in sandbox.workspaces.values() {
                 if workspace.status.is_running() {
                     workspaces.push((workspace.clone(), sandbox.metadata.limits.clone()));

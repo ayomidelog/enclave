@@ -2,9 +2,9 @@ use anyhow::Result;
 
 use crate::cli::ProjectCommands;
 
-use super::{emit_json, is_json};
+use super::super::{emit_json, is_json};
 
-pub(crate) fn run_project_command(command: ProjectCommands) -> Result<()> {
+pub(super) fn run(command: ProjectCommands) -> Result<()> {
     match command {
         ProjectCommands::Create(args) => {
             let project = crate::project::create(&args.name)?;
@@ -62,61 +62,6 @@ pub(crate) fn run_project_command(command: ProjectCommands) -> Result<()> {
             println!("destroyed project {}", args.name);
             Ok(())
         }
+        ProjectCommands::Shared(_) => unreachable!("shared projects are dispatched separately"),
     }
-}
-
-pub(crate) fn apply_selection(cli: &mut crate::cli::Cli, matches: &clap::ArgMatches) -> Result<()> {
-    let Some(name) = cli.project.clone() else {
-        return Ok(());
-    };
-    let project = crate::project::get(&name)?;
-    if socket_is_default(matches) {
-        cli.socket = project.socket_path.clone();
-    }
-    if let crate::cli::Commands::Daemon { command } = &mut cli.command {
-        match command {
-            crate::cli::DaemonCommands::Run(args) => {
-                let nested = matches
-                    .subcommand_matches("daemon")
-                    .and_then(|matches| matches.subcommand_matches("run"));
-                if arg_is_default(nested, "state_dir") {
-                    args.state_dir = project.state_dir.clone();
-                }
-                if arg_is_default(nested, "pid_file") {
-                    args.pid_file = project.pid_file.clone();
-                }
-            }
-            crate::cli::DaemonCommands::Start(args) => {
-                let nested = matches
-                    .subcommand_matches("daemon")
-                    .and_then(|matches| matches.subcommand_matches("start"));
-                if arg_is_default(nested, "state_dir") {
-                    args.state_dir = project.state_dir.clone();
-                }
-                if arg_is_default(nested, "pid_file") {
-                    args.pid_file = project.pid_file.clone();
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn socket_is_default(matches: &clap::ArgMatches) -> bool {
-    use clap::parser::ValueSource;
-    matches
-        .value_source("socket")
-        .is_none_or(|source| source == ValueSource::DefaultValue)
-}
-
-fn arg_is_default(matches: Option<&clap::ArgMatches>, name: &str) -> bool {
-    use clap::parser::ValueSource;
-    matches
-        .map(|matches| {
-            matches
-                .value_source(name)
-                .is_none_or(|source| source == ValueSource::DefaultValue)
-        })
-        .unwrap_or(true)
 }

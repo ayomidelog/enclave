@@ -19,7 +19,7 @@ use std::time::Duration;
 use enclave_protocol::envelope::Envelope;
 use enclave_protocol::http::Method;
 use enclave_protocol::version::{
-    CLIENT_HEADER, IDEMPOTENCY_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION,
+    CLIENT_HEADER, IDEMPOTENCY_HEADER, PROJECT_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION,
 };
 use serde_json::Value;
 
@@ -30,6 +30,7 @@ pub struct ClientConfig {
     pub read_timeout: Duration,
     pub write_timeout: Duration,
     pub max_response_bytes: usize,
+    pub project: Option<String>,
 }
 
 impl ClientConfig {
@@ -40,6 +41,7 @@ impl ClientConfig {
             read_timeout: Duration::from_secs(300),
             write_timeout: Duration::from_secs(300),
             max_response_bytes: 64 * 1024 * 1024,
+            project: std::env::var("ENCLAVE_PROJECT").ok(),
         }
     }
 }
@@ -58,6 +60,20 @@ impl Client {
 
     pub fn with_config(config: ClientConfig) -> Self {
         Self { config }
+    }
+
+    pub fn with_project(&self, project: impl Into<String>) -> Self {
+        let mut config = self.config.clone();
+        config.project = Some(project.into());
+        Self { config }
+    }
+
+    pub(crate) fn project_header(&self) -> String {
+        self.config
+            .project
+            .as_deref()
+            .map(|project| format!("{PROJECT_HEADER}: {project}\r\n"))
+            .unwrap_or_default()
     }
 
     pub fn socket_path(&self) -> &Path {
@@ -246,6 +262,12 @@ impl Client {
         ));
         if let Some(key) = idempotency_key {
             request.push_str(&format!("{IDEMPOTENCY_HEADER}: {key}\r\n"));
+        }
+        if let Some(project) = self.config.project.as_deref() {
+            request.push_str(&format!(
+                "{}: {project}\r\n",
+                enclave_protocol::version::PROJECT_HEADER
+            ));
         }
         request.push_str("\r\n");
         stream
