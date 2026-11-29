@@ -88,10 +88,17 @@ export interface EgressRule {
   protocol?: "tcp" | "udp";
 }
 
+export interface IngressRule {
+  from: string[];
+  ports?: number[];
+  protocol?: "tcp" | "udp";
+}
+
 export interface NetworkPolicy {
   preset?: string;
   default?: "allow" | "deny";
   egress?: EgressRule[];
+  ingress?: IngressRule[];
 }
 
 export interface WorkspaceSpec {

@@ -25,5 +25,6 @@ pub(crate) struct DaemonServices {
     pub(crate) policy: Arc<super::policy::IdlePolicy>,
     pub(crate) events: Arc<super::events::EventBroker>,
     pub(crate) audit: Arc<crate::audit::AuditLog>,
+    pub(crate) fqdn_cache: Arc<crate::network::fqdn::FqdnCache>,
     pub(crate) started_at: Instant,
 }

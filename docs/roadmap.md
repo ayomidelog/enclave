@@ -28,7 +28,8 @@ Implemented in the current tree:
   and WINDOW-based credit flow control in the Rust, TypeScript, and Python
   clients, cooperative lifecycle-operation cancellation with a terminal
   `cancelled` journal state, connection-bound leases with disconnect release and
-  `on_release` on expiry, and an opt-in Prometheus endpoint with documented
+  `on_release` on expiry, exact-FQDN egress with sweep-based refresh, ingress
+  source allow rules, and an opt-in Prometheus endpoint with documented
   operation, queue, workspace, audit, event, and plugin metrics.
 
 Still open from the target design:
@@ -44,9 +45,10 @@ Still open from the target design:
   after a follow stream starts is not redacted until it is reopened.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
   zero-config connection files.
-- Advanced template inheritance/semver/TOML builds, FQDN/ingress network
-  policy, auto-snapshot policies, clone reflink/freeze semantics, and
-  cross-version/chaos/fuzz matrices.
+- Advanced template inheritance/semver/TOML builds, a per-workspace DNS proxy,
+  wildcard FQDN rules, source filtering for published ports, auto-snapshot
+  policies, clone reflink/freeze semantics, and cross-version/chaos/fuzz
+  matrices.
 - Plugin supervision/permissions and the auth/storage/sink/lifecycle hook
   families, shared-daemon project scoping/roles/quotas, mTLS remote transport,
   and the rootless profile.

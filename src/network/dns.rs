@@ -13,6 +13,29 @@ const FALLBACK_RESOLV_CONF: &str = "";
 const DEFAULT_HOSTS_CONTENT: &str =
     "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n";
 
+/// The DNS servers the provisioned `resolv.conf` points at.
+///
+/// Network policy allows these destinations so a workspace can resolve names
+/// without opening port 53 to the whole internet. A stub resolver in
+/// `/etc/resolv.conf` is replaced by the upstream file, matching provisioning.
+#[allow(dead_code)]
+pub(crate) fn resolver_ips() -> Vec<std::net::IpAddr> {
+    let Ok(source) = resolver_source_content() else {
+        return Vec::new();
+    };
+    source
+        .content
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            (parts.next() == Some("nameserver"))
+                .then(|| parts.next())
+                .flatten()
+                .and_then(|raw| raw.parse::<std::net::IpAddr>().ok())
+        })
+        .collect()
+}
+
 pub fn provision_resolv_conf(rootfs: &Path) -> Result<()> {
     validate_rootfs_path(rootfs)?;
 

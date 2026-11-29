@@ -345,6 +345,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.process_api = true;
     capabilities.templates = true;
     capabilities.network_policy = true;
+    capabilities.network_fqdn = true;
     capabilities.audit_chain = true;
     capabilities.clone = true;
     capabilities.clone_reflink = false;

@@ -1,4 +1,5 @@
-use std::net::IpAddr;
+use std::collections::BTreeSet;
+use std::net::{IpAddr, ToSocketAddrs};
 use std::path::Path;
 use std::str::FromStr;
 
@@ -48,6 +49,16 @@ pub struct EgressRule {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IngressRule {
+    #[serde(default)]
+    pub from: Vec<String>,
+    #[serde(default)]
+    pub ports: Vec<u16>,
+    #[serde(default)]
+    pub protocol: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkspaceNetworkPolicy {
     #[serde(default)]
     pub preset: Option<String>,
@@ -55,6 +66,8 @@ pub struct WorkspaceNetworkPolicy {
     pub default: PolicyDefault,
     #[serde(default)]
     pub egress: Vec<EgressRule>,
+    #[serde(default)]
+    pub ingress: Vec<IngressRule>,
 }
 
 impl Default for WorkspaceNetworkPolicy {
@@ -63,6 +76,7 @@ impl Default for WorkspaceNetworkPolicy {
             preset: None,
             default: PolicyDefault::Allow,
             egress: Vec::new(),
+            ingress: Vec::new(),
         }
     }
 }
@@ -75,11 +89,13 @@ impl WorkspaceNetworkPolicy {
                 preset: Some(preset.to_string()),
                 default: PolicyDefault::Deny,
                 egress: Vec::new(),
+                ingress: Vec::new(),
             },
             "internet-no-lan" => Self {
                 preset: Some(preset.to_string()),
                 default: PolicyDefault::Allow,
                 egress: private_deny_rules(),
+                ingress: Vec::new(),
             },
             other => bail!("unknown network preset '{other}'"),
         };
@@ -97,36 +113,81 @@ impl WorkspaceNetworkPolicy {
         }
         for (index, rule) in self.egress.iter().enumerate() {
             for target in &rule.to {
-                validate_target(target)
+                validate_destination(target)
                     .with_context(|| format!("network egress rule {index} target"))?;
             }
-            if let Some(protocol) = rule.protocol.as_deref() {
-                if !matches!(protocol, "tcp" | "udp") {
-                    bail!("network egress rule {index}: protocol must be tcp or udp");
-                }
-                if rule.ports.is_empty() {
-                    bail!("network egress rule {index}: ports are required with a protocol");
-                }
+            validate_transport(index, &rule.ports, rule.protocol.as_deref(), "egress")?;
+        }
+        for (index, rule) in self.ingress.iter().enumerate() {
+            for source in &rule.from {
+                validate_target(source)
+                    .with_context(|| format!("network ingress rule {index} source"))?;
             }
-            if !rule.ports.is_empty() && rule.protocol.is_none() {
-                bail!("network egress rule {index}: ports require a protocol");
-            }
-            if rule.ports.iter().any(|port| *port == 0) {
-                bail!("network egress rule {index}: port 0 is not valid");
-            }
+            validate_transport(index, &rule.ports, rule.protocol.as_deref(), "ingress")?;
         }
         Ok(())
     }
 
     pub fn requires_rules(&self) -> bool {
-        self.default == PolicyDefault::Deny || !self.egress.is_empty()
+        self.default == PolicyDefault::Deny || !self.egress.is_empty() || !self.ingress.is_empty()
+    }
+
+    pub fn has_fqdn(&self) -> bool {
+        self.egress
+            .iter()
+            .flat_map(|rule| rule.to.iter())
+            .any(|target| IpAddr::from_str(target).is_err() && !target.contains('/'))
+    }
+
+    /// Resolve FQDN destinations into IPv4 rules.
+    ///
+    /// The workspace path does not get a DNS proxy in this build, so the
+    /// daemon's host resolver is used when the policy is applied and on each
+    /// refresh. Only IPv4 addresses are installed because the enforcement path
+    /// is the IPv4 iptables tables.
+    pub fn resolved(&self) -> Result<Self> {
+        let mut resolved = self.clone();
+        for rule in &mut resolved.egress {
+            let mut destinations = Vec::new();
+            for target in &rule.to {
+                if target.contains('/') || IpAddr::from_str(target).is_ok() {
+                    destinations.push(target.clone());
+                    continue;
+                }
+                let addresses = (target.as_str(), 0)
+                    .to_socket_addrs()
+                    .with_context(|| format!("failed to resolve FQDN {target}"))?;
+                let mut found = BTreeSet::new();
+                for address in addresses {
+                    if let IpAddr::V4(address) = address.ip() {
+                        found.insert(address.to_string());
+                    }
+                }
+                if found.is_empty() {
+                    bail!("FQDN {target} has no IPv4 address");
+                }
+                destinations.extend(found);
+            }
+            destinations.sort();
+            destinations.dedup();
+            rule.to = destinations;
+        }
+        Ok(resolved)
     }
 
     pub fn apply(&self, pid: u32) -> Result<()> {
         if !self.requires_rules() {
             return Ok(());
         }
-        let script = self.restore_script();
+        let resolved = self.resolved()?;
+        self.apply_resolved(pid, &resolved)
+    }
+
+    pub fn apply_resolved(&self, pid: u32, resolved: &Self) -> Result<()> {
+        if !self.requires_rules() {
+            return Ok(());
+        }
+        let script = resolved.restore_script();
         let output = HostCommand::new("iptables-restore")
             .arg("--noflush")
             .netns(pid)
@@ -144,10 +205,17 @@ impl WorkspaceNetworkPolicy {
     }
 
     pub fn apply_replacing(&self, pid: u32) -> Result<()> {
+        let resolved = self.resolved()?;
+        self.apply_resolved_replacing(pid, &resolved)
+    }
+
+    pub fn apply_resolved_replacing(&self, pid: u32, resolved: &Self) -> Result<()> {
         let iptables = super::nat::detect_iptables()?;
         for args in [
             vec!["-t", "filter", "-F", "ENCLAVE_EGRESS"],
             vec!["-t", "filter", "-D", "OUTPUT", "-j", "ENCLAVE_EGRESS"],
+            vec!["-t", "filter", "-F", "ENCLAVE_INGRESS"],
+            vec!["-t", "filter", "-D", "INPUT", "-j", "ENCLAVE_INGRESS"],
         ] {
             let _ = HostCommand::new(&iptables)
                 .args(args)
@@ -155,22 +223,35 @@ impl WorkspaceNetworkPolicy {
                 .discard_output()
                 .run();
         }
-        self.apply(pid)
+        self.apply_resolved(pid, resolved)
     }
 
     pub fn restore_script(&self) -> String {
         let chain = "ENCLAVE_EGRESS";
+        let ingress = "ENCLAVE_INGRESS";
         let mut script = format!(
-            "*filter\n:{chain} - [0:0]\n-A {chain} -o lo -j ACCEPT\n\
+            "*filter\n:{chain} - [0:0]\n:{ingress} - [0:0]\n\
+             -A {chain} -o lo -j ACCEPT\n\
              -A {chain} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n"
         );
         if !self.egress.is_empty() {
-            script.push_str(&format!(
-                "-A {chain} -d {}/32 -p udp --dport 53 -j ACCEPT\n\
-                 -A {chain} -d {}/32 -p tcp --dport 53 -j ACCEPT\n",
-                ipam::GATEWAY_IP,
-                ipam::GATEWAY_IP
-            ));
+            let mut resolvers = vec![ipam::GATEWAY_IP.to_string()];
+            resolvers.extend(
+                super::dns::resolver_ips()
+                    .into_iter()
+                    .filter_map(|address| match address {
+                        IpAddr::V4(address) => Some(address.to_string()),
+                        IpAddr::V6(_) => None,
+                    }),
+            );
+            resolvers.sort();
+            resolvers.dedup();
+            for resolver in resolvers {
+                script.push_str(&format!(
+                    "-A {chain} -d {resolver} -p udp --dport 53 -j ACCEPT\n\
+                     -A {chain} -d {resolver} -p tcp --dport 53 -j ACCEPT\n"
+                ));
+            }
         }
         for rule in &self.egress {
             let target = match rule.action {
@@ -206,6 +287,44 @@ impl WorkspaceNetworkPolicy {
         if self.default == PolicyDefault::Deny {
             script.push_str(&format!("-A {chain} -j DROP\n"));
         }
+        if !self.ingress.is_empty() {
+            script.push_str(&format!(
+                "-A {ingress} -i lo -j ACCEPT\n\
+                 -A {ingress} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n"
+            ));
+            for rule in &self.ingress {
+                let sources = if rule.from.is_empty() {
+                    vec![None]
+                } else {
+                    rule.from
+                        .iter()
+                        .map(|source| Some(source.as_str()))
+                        .collect()
+                };
+                let protocol = rule.protocol.as_deref();
+                for source in sources {
+                    if protocol.is_none() || rule.ports.is_empty() {
+                        script.push_str(&format!(
+                            "-A {ingress}{} -j ACCEPT\n",
+                            source
+                                .map(|source| format!(" -s {source}"))
+                                .unwrap_or_default()
+                        ));
+                        continue;
+                    }
+                    for port in &rule.ports {
+                        script.push_str(&format!(
+                            "-A {ingress}{} -p {} --dport {port} -j ACCEPT\n",
+                            source
+                                .map(|source| format!(" -s {source}"))
+                                .unwrap_or_default(),
+                            protocol.unwrap_or("tcp")
+                        ));
+                    }
+                }
+            }
+            script.push_str(&format!("-A {ingress} -j DROP\n-A INPUT -j {ingress}\n"));
+        }
         script.push_str(&format!("-A OUTPUT -j {chain}\nCOMMIT\n"));
         script
     }
@@ -233,6 +352,59 @@ impl WorkspaceNetworkPolicy {
 
 pub fn policy_path(workspace_path: &Path) -> std::path::PathBuf {
     workspace_path.join("network-policy.json")
+}
+
+fn validate_destination(value: &str) -> Result<()> {
+    if value.contains('/') || IpAddr::from_str(value).is_ok() {
+        return validate_target(value);
+    }
+    validate_domain(value)
+}
+
+fn validate_domain(value: &str) -> Result<()> {
+    if value.starts_with("*.") {
+        bail!("wildcard FQDN {value} requires a DNS proxy, which is not available");
+    }
+    if value.is_empty() || value.len() > 253 {
+        bail!("invalid FQDN {value}");
+    }
+    for label in value.split('.') {
+        if label.is_empty() || label.len() > 63 {
+            bail!("invalid FQDN label in {value}");
+        }
+        if !label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            || label.starts_with('-')
+            || label.ends_with('-')
+        {
+            bail!("invalid FQDN label in {value}");
+        }
+    }
+    Ok(())
+}
+
+fn validate_transport(
+    index: usize,
+    ports: &[u16],
+    protocol: Option<&str>,
+    direction: &str,
+) -> Result<()> {
+    if let Some(protocol) = protocol {
+        if !matches!(protocol, "tcp" | "udp") {
+            bail!("network {direction} rule {index}: protocol must be tcp or udp");
+        }
+        if ports.is_empty() {
+            bail!("network {direction} rule {index}: ports are required with a protocol");
+        }
+    }
+    if !ports.is_empty() && protocol.is_none() {
+        bail!("network {direction} rule {index}: ports require a protocol");
+    }
+    if ports.iter().any(|port| *port == 0) {
+        bail!("network {direction} rule {index}: port 0 is not valid");
+    }
+    Ok(())
 }
 
 fn validate_target(value: &str) -> Result<()> {

@@ -1,6 +1,7 @@
 pub mod bridge;
 mod cleanup;
 pub mod dns;
+pub(crate) mod fqdn;
 pub mod ipam;
 pub mod nat;
 pub mod policy;

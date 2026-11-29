@@ -13,6 +13,8 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 
 - **TCP loopback publishing only**: v1 host access is limited to explicit `127.0.0.1` TCP publishes. UDP and non-loopback/public binds are not supported.
 - **No first-class service networking**: workspaces share the Enclave bridge, but direct workspace-to-workspace forwarding is blocked by default. There is no built-in service discovery, service mesh, or allow-list workflow for selectively re-enabling cross-workspace traffic.
+- **Ingress rules are netns-local**: `ingress` source rules are enforced by the workspace `ENCLAVE_INGRESS` chain. The host bridge guard still blocks direct host-to-workspace connections, and the published-port proxy enters through workspace loopback, so source rules do not currently filter published ports. Traffic that does reach the workspace interface is filtered as configured.
+- **FQDN rules are exact-name, IPv4, and resolver-based**: a policy FQDN is resolved through the daemon host's resolver and installed as short-lived IP rules refreshed on the sweep. Wildcards and a per-workspace DNS proxy are not supported; direct-IP traffic is governed by CIDR rules and the default action. A DNS answer change can take up to one sweep interval to reach the rules.
 - **UID-based policy only**: the policy engine operates per-UID. Per-workspace or per-sandbox ACLs are not yet supported.
 
 ## Credentials and command output

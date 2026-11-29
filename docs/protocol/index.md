@@ -167,9 +167,14 @@ applies `on_release` on the next sweep.
 ## Network policy
 
 `GET/PUT .../workspaces/{workspace}/network` reads and replaces a workspace
-egress policy. `default` is `allow` or `deny`; `egress` rules carry `action`,
-`to` CIDRs, and optional `ports`/`protocol`. The daemon applies the policy inside
-the workspace network namespace, including live updates to a running workspace.
+policy. `default` is `allow` or `deny`; `egress` rules carry `action`, `to`
+CIDRs or exact FQDNs, and optional `ports`/`protocol`. FQDN destinations
+are resolved through the daemon's host resolver when the policy is applied and
+refreshed on the sweep; only IPv4 addresses are installed. `ingress` is a list
+of allow rules with `from` IP/CIDR sources and optional `ports`/`protocol`; a
+non-empty list installs an `ENCLAVE_INGRESS` chain and drops anything not
+matched, after allowing loopback and established connections. The daemon applies
+the policy inside the workspace network namespace, including live updates.
 
 ## Snapshots and clone
 

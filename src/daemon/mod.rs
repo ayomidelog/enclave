@@ -179,6 +179,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         }),
         events: events::EventBroker::new(),
         audit: Arc::new(crate::audit::AuditLog::open(&config.state_dir)?),
+        fqdn_cache: Arc::new(crate::network::fqdn::FqdnCache::default()),
         started_at: std::time::Instant::now(),
     };
     if let Err(error) = services.activity.load_live_jobs(&config.state_dir) {

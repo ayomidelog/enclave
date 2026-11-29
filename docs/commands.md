@@ -100,10 +100,12 @@ enclave workspace network set <sandbox> <workspace> --policy-file policy.json
 
 Presets are `internet` (default), `none`, `loopback-only`, and
 `internet-no-lan`. A custom policy is a JSON object with `default` (`allow` or
-`deny`) and `egress` rules containing `action` (`allow` or `deny`), `to`
-(IP/CIDR list), and optional `ports` with `protocol` (`tcp` or `udp`). Rules are
-enforced with iptables inside the workspace network namespace and apply live.
-FQDN targets are not supported; use CIDRs.
+`deny`), `egress` rules containing `action` (`allow` or `deny`), `to` (IP/CIDR
+or exact FQDN list), and optional `ports` with `protocol` (`tcp` or `udp`), and
+`ingress` allow rules with `from` IP/CIDR sources and optional ports/protocol.
+Rules are enforced with iptables inside the workspace network namespace and apply
+live. FQDNs resolve through the host resolver when the policy is applied and are
+refreshed on the sweep; wildcards and a DNS proxy are not supported.
 
 ## Operations
 

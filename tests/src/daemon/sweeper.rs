@@ -68,6 +68,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         }),
         events: crate::daemon::events::EventBroker::new(),
         audit: Arc::new(crate::audit::AuditLog::open(&state_dir).expect("audit log")),
+        fqdn_cache: Arc::new(crate::network::fqdn::FqdnCache::default()),
         started_at: std::time::Instant::now(),
     };
     (state_dir, config, services)

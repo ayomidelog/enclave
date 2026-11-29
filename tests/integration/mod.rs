@@ -22,6 +22,7 @@ mod interrupted_launch;
 mod lifecycle;
 mod metrics;
 mod network_collision;
+mod network_fqdn_ingress;
 mod network_policy;
 mod network_rules;
 mod operation_cancel;

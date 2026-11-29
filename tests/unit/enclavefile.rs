@@ -243,7 +243,7 @@ suite = "bookworm"
 name = "api"
 
 [[workspace.api.network.egress]]
-to = ["not-a-cidr"]
+to = ["bad..address"]
 "#;
     let error = parse_enclavefile(content).expect_err("invalid target");
     assert!(format!("{error:#}").contains("network"));

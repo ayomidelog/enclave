@@ -61,6 +61,11 @@
   `enclave operation list|show|wait|cancel`, a terminal `cancelled` journal
   state, cancellation-aware policy plugins, and safe points in sandbox and
   workspace start, stop, and destroy paths.
+- FQDN and ingress network policy: exact hostnames in egress rules are resolved
+  to IPv4 and refreshed on the sweep, ingress source/port allow rules install an
+  `ENCLAVE_INGRESS` chain with a default drop, and `network_fqdn` discovery is
+  enabled. Wildcards, a DNS proxy, and published-port source filtering remain
+  documented gaps.
 - Connection-bound leases: `bind: true` keeps a lease alive for the owning
   connection, drops it when the socket closes, and applies `on_release` on
   disconnect and TTL expiry. The Rust client exposes `BoundLease`.

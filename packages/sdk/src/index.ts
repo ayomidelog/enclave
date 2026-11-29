@@ -39,6 +39,7 @@ export type {
   ExecResult,
   FileEntry,
   EgressRule,
+  IngressRule,
   Limits,
   Lifecycle,
   NetworkPolicy,
