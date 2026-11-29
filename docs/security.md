@@ -241,3 +241,12 @@ Enclave is designed for local Linux development isolation. It is not intended to
 - Only use trusted setup commands in Enclavefiles.
 - On systems with cgroup v2, verify that the unified hierarchy is mounted for hard resource enforcement.
 - If you enable AppArmor or SELinux options, verify that the corresponding host profile or label actually exists before starting the daemon.
+
+
+## Socket group access
+
+The daemon socket is owner-only by default. `--socket-group GROUP` makes it
+`root:GROUP` mode `0660`; clients accept a group-writable socket only when the
+caller is a member of that group. Group membership grants connection access, not
+authorization: non-root callers still need policy grants for non-exempt actions.
+`enclave service setup-access --user NAME` creates the group and adds the user.

@@ -47,6 +47,7 @@ sudo enclave service status
 sudo enclave service logs --follow
 sudo enclave service uninstall
 enclave service print-unit          # render without installing
+sudo enclave service setup-access --user alice
 ```
 
 The unit runs `Type=notify`; the daemon sends `READY=1` after the socket listens
