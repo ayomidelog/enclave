@@ -20,6 +20,7 @@ mod lifecycle;
 mod network_collision;
 mod network_policy;
 mod network_rules;
+mod operation_cancel;
 mod pause_commit;
 mod pid_identity;
 mod plugin_policy;

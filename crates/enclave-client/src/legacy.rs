@@ -168,6 +168,7 @@ fn legacy_code(code: &str, message: &str) -> enclave_protocol::ErrorCode {
         "policy_denied" => ErrorCode::PolicyDenied,
         "unsupported" => ErrorCode::UnsupportedCapability,
         "timeout" => ErrorCode::OperationTimeout,
+        "cancelled" => ErrorCode::OperationCancelled,
         "cleanup_incomplete" => ErrorCode::CleanupIncomplete,
         _ => ErrorCode::Internal,
     }

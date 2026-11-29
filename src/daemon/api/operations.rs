@@ -5,6 +5,7 @@ use enclave_protocol::{
     ApiError, ErrorCode, Operation, OperationActor, OperationPhase, OperationState, OperationTarget,
 };
 
+use crate::daemon::active_operations::ActiveOperations;
 use crate::operation::{self, OperationRecord, OperationStatus};
 
 pub(super) fn get(state_dir: &Path, id: &str) -> Result<serde_json::Value, ApiError> {
@@ -58,18 +59,68 @@ pub(super) fn wait(
     }
 }
 
-pub(super) fn cancel(state_dir: &Path, id: &str) -> Result<serde_json::Value, ApiError> {
-    let record = operation::load(state_dir, id).map_err(|_| not_found(id))?;
+pub(super) fn cancel(
+    state_dir: &Path,
+    id: &str,
+    active: &ActiveOperations,
+) -> Result<serde_json::Value, ApiError> {
+    let requested = active.request_cancel(id);
+    let record = match operation::load(state_dir, id) {
+        Ok(record) => record,
+        Err(_) if requested => {
+            let operation = active.get(id).ok_or_else(|| not_found(id))?;
+            return serde_json::to_value(active_to_api(&operation))
+                .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()));
+        }
+        Err(_) => return Err(not_found(id)),
+    };
     if record.status.is_terminal() {
         return serde_json::to_value(to_api(record))
             .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()));
     }
-    Err(ApiError::new(
-        ErrorCode::OperationInProgress,
-        format!("operation {id} is already committed and cannot be cancelled"),
-    )
-    .with_details(serde_json::json!({ "operation_id": id }))
-    .with_hint("wait for the operation to finish, then inspect whether it needs doctor --repair"))
+    let record = if requested {
+        let _ = operation::mark_cancelling(state_dir, id);
+        operation::load(state_dir, id).unwrap_or(record)
+    } else {
+        operation::cancel_record(
+            state_dir,
+            id,
+            "operation was not running in this daemon; marked cancelled",
+        )
+        .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?
+    };
+    serde_json::to_value(to_api(record))
+        .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()))
+}
+
+fn active_to_api(operation: &crate::daemon::active_operations::ActiveOperation) -> Operation {
+    Operation {
+        operation_id: operation.id.clone(),
+        kind: operation.action.clone(),
+        state: OperationState::Running,
+        project: "default".to_string(),
+        target: target_value(&operation.target),
+        actor: OperationActor {
+            uid: 0,
+            client: None,
+        },
+        started_at: operation.started_at.clone(),
+        finished_at: None,
+        phases: Vec::new(),
+        result: None,
+        error: None,
+    }
+}
+
+fn target_value(target: &str) -> OperationTarget {
+    let mut value = OperationTarget::empty();
+    if let Some((sandbox, workspace)) = target.split_once('/') {
+        value.sandbox = Some(sandbox.to_string());
+        value.workspace = Some(workspace.to_string());
+    } else if target != "-" {
+        value.sandbox = Some(target.to_string());
+    }
+    value
 }
 
 fn not_found(id: &str) -> ApiError {
@@ -86,6 +137,7 @@ fn status_wire(status: &OperationStatus) -> &'static str {
         OperationStatus::Running => "running",
         OperationStatus::Succeeded => "succeeded",
         OperationStatus::Failed => "failed",
+        OperationStatus::Cancelled => "cancelled",
     }
 }
 
@@ -94,15 +146,21 @@ fn to_api(record: OperationRecord) -> Operation {
         OperationStatus::Planned | OperationStatus::Running => OperationState::Running,
         OperationStatus::Succeeded => OperationState::Succeeded,
         OperationStatus::Failed => OperationState::Failed,
+        OperationStatus::Cancelled => OperationState::Cancelled,
     };
-    let mut target = OperationTarget::empty();
-    if let Some((sandbox, workspace)) = record.target.split_once('/') {
-        target.sandbox = Some(sandbox.to_string());
-        target.workspace = Some(workspace.to_string());
-    } else if record.target != "-" {
-        target.sandbox = Some(record.target.clone());
-    }
-    let finished_at = (record.updated_at != record.started_at).then_some(record.updated_at.clone());
+    let target = target_value(&record.target);
+    let finished_at = record
+        .status
+        .is_terminal()
+        .then(|| record.updated_at.clone());
+    let phases = record
+        .phases
+        .iter()
+        .map(|phase| OperationPhase {
+            name: phase.name.clone(),
+            ms: phase.ms,
+        })
+        .collect();
     Operation {
         operation_id: record.id,
         kind: record.kind,
@@ -115,10 +173,14 @@ fn to_api(record: OperationRecord) -> Operation {
         },
         started_at: record.started_at,
         finished_at,
-        phases: Vec::<OperationPhase>::new(),
+        phases,
         result: None,
-        error: record
-            .error
-            .map(|message| ApiError::new(ErrorCode::Internal, message)),
+        error: record.error.map(|message| {
+            if record.status == OperationStatus::Cancelled {
+                ApiError::new(ErrorCode::OperationCancelled, message)
+            } else {
+                ApiError::new(ErrorCode::Internal, message)
+            }
+        }),
     }
 }

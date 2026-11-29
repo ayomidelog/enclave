@@ -21,6 +21,16 @@ impl Journal {
         kind: impl Into<String>,
         target: impl Into<String>,
     ) -> Result<Self> {
+        let id = super::current();
+        Self::begin_for(state_dir, kind, target, id.as_deref())
+    }
+
+    pub fn begin_for(
+        state_dir: &Path,
+        kind: impl Into<String>,
+        target: impl Into<String>,
+        id: Option<&str>,
+    ) -> Result<Self> {
         let root = state_dir.join("operations");
         fs::create_dir_all(&root)
             .with_context(|| format!("failed to create operation journal {}", root.display()))?;
@@ -28,6 +38,9 @@ impl Journal {
         // same statement, and writing them separately cost an extra fsync of the
         // file and the directory on every operation.
         let mut record = record_for(kind, target);
+        if let Some(id) = id {
+            record.id = id.to_string();
+        }
         record.begin("starting");
         let journal = Self {
             root,
@@ -46,6 +59,10 @@ impl Journal {
         &self.record
     }
 
+    pub fn check_cancelled(&self) -> Result<()> {
+        crate::operation::check_cancelled()
+    }
+
     pub fn phase(&mut self, phase: impl Into<String>) -> Result<()> {
         self.close_phase();
         self.record.phase(phase);
@@ -58,6 +75,12 @@ impl Journal {
     }
 
     pub fn succeed(mut self) -> Result<OperationRecord> {
+        if crate::operation::cancellation_detected() {
+            self.close_phase();
+            self.record.cancel("operation cancelled");
+            self.persist(Durability::Required)?;
+            return Err(crate::operation::cancelled_error());
+        }
         self.close_phase();
         self.record.succeed();
         self.persist(Durability::Required)?;
@@ -66,7 +89,15 @@ impl Journal {
 
     pub fn fail(mut self, error: impl Into<String>) -> Result<OperationRecord> {
         self.close_phase();
-        self.record.fail(error);
+        if crate::operation::cancellation_detected() {
+            self.record.phases.push(super::record::RecordedPhase {
+                name: "cancelling".to_string(),
+                ms: 0,
+            });
+            self.record.cancel(error);
+        } else {
+            self.record.fail(error);
+        }
         self.persist(Durability::Required)?;
         Ok(self.record)
     }

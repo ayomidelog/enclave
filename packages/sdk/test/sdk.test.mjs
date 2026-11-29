@@ -278,3 +278,35 @@ test("streams exec output and stdin over the framed upgrade", async () => {
     await daemon.close();
   }
 });
+
+test("cancels an operation through the client", async () => {
+  const daemon = await mockDaemon((request, response) => {
+    if (request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/operations/op-1/cancel") {
+      envelope({ res: response }, 200, {
+        operation_id: "op-1",
+        kind: "workspace.start",
+        state: "cancelled",
+        project: "default",
+        target: { sandbox: "demo-1", workspace: "app-1" },
+        actor: { uid: 0 },
+        started_at: "2026-01-01T00:00:00Z",
+        finished_at: "2026-01-01T00:00:01Z",
+        phases: [],
+      });
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: "no", retryable: false });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const operation = await enc.operations.cancel("op-1");
+    assert.equal(operation.operation_id, "op-1");
+    assert.equal(operation.state, "cancelled");
+  } finally {
+    await daemon.close();
+  }
+});

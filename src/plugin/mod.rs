@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -205,30 +207,49 @@ fn run_plugin(plugin: &PluginView, request: &serde_json::Value) -> Result<serde_
         .args(&plugin.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .process_group(0);
     let mut child = command
         .spawn()
         .with_context(|| format!("failed to start plugin {}", plugin.name))?;
-    if let Some(stdin) = child.stdin.as_mut() {
-        serde_json::to_writer(&mut *stdin, request)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        serde_json::to_writer(&mut stdin, request)?;
         stdin.write_all(b"\n")?;
     }
-    let output = child
-        .wait_with_output()
-        .with_context(|| format!("failed to wait for plugin {}", plugin.name))?;
-    if !output.status.success() {
-        bail!(
-            "plugin {} failed ({}): {}",
-            plugin.name,
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .with_context(|| format!("failed to wait for plugin {}", plugin.name))?
+        {
+            let mut stdout = Vec::new();
+            if let Some(mut pipe) = child.stdout.take() {
+                pipe.read_to_end(&mut stdout)?;
+            }
+            let mut stderr = Vec::new();
+            if let Some(mut pipe) = child.stderr.take() {
+                pipe.read_to_end(&mut stderr)?;
+            }
+            if !status.success() {
+                bail!(
+                    "plugin {} failed ({}): {}",
+                    plugin.name,
+                    status,
+                    String::from_utf8_lossy(&stderr).trim()
+                );
+            }
+            let line = stdout
+                .split(|byte| *byte == b'\n')
+                .find(|line| !line.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("plugin {} returned no response", plugin.name))?;
+            return serde_json::from_slice(line)
+                .with_context(|| format!("plugin {} returned invalid JSON", plugin.name));
+        }
+        if crate::operation::cancellation_detected() || crate::operation::check_cancelled().is_err()
+        {
+            crate::workspace::cancel_group(child.id() as i32);
+            let _ = child.wait();
+            return Err(crate::operation::cancelled_error());
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
-    let line = output
-        .stdout
-        .split(|byte| *byte == b'\n')
-        .find(|line| !line.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("plugin {} returned no response", plugin.name))?;
-    serde_json::from_slice(line)
-        .with_context(|| format!("plugin {} returned invalid JSON", plugin.name))
 }

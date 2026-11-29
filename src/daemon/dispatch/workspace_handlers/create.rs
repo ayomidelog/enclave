@@ -67,6 +67,14 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
             network_policy,
         },
     )?;
+    let start = params.get("start").and_then(Value::as_bool).unwrap_or(true);
+    if !start {
+        return Ok(with_transition(
+            serde_json::to_value(metadata)?,
+            ABSENT,
+            WorkspaceStatus::Stopped.as_str(),
+        ));
+    }
     let started = workspace::start_workspace_with_security(
         &config.state_dir,
         sandbox_id,
@@ -75,8 +83,8 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
         config.workspace_selinux_label.as_deref(),
     )?;
     let started = ensure_workspace_ports_started(&config.state_dir, &started, port_publisher)?;
-    // Creating a workspace also starts it, so the response describes the whole
-    // change: there was no workspace, and there is now a running one.
+    // Creating a workspace also starts it by default, so the response describes
+    // the whole change: there was no workspace, and there is now a running one.
     Ok(with_transition(
         serde_json::to_value(started)?,
         ABSENT,

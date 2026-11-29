@@ -106,6 +106,7 @@ error_codes! {
     OperationTimeout => ("OPERATION_TIMEOUT", 504, false, 7, Operation),
     OperationDeclined => ("OPERATION_DECLINED", 412, false, 8, Operation),
     OperationInProgress => ("OPERATION_IN_PROGRESS", 409, true, 3, Operation),
+    OperationCancelled => ("OPERATION_CANCELLED", 499, false, 1, Operation),
     IdempotencyConflict => ("IDEMPOTENCY_CONFLICT", 409, false, 5, Operation),
     InvalidArgument => ("INVALID_ARGUMENT", 400, false, 2, Request),
     UnsupportedCapability => ("UNSUPPORTED_CAPABILITY", 501, false, 1, Request),

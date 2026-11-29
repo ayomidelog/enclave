@@ -139,6 +139,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(payload)
+        elif method == "POST" and self.path == "/v1/operations/op-1/cancel":
+            self._envelope(
+                {
+                    "operation_id": "op-1",
+                    "kind": "workspace.start",
+                    "state": "cancelled",
+                    "project": "default",
+                    "target": {"sandbox": "demo-1", "workspace": "app-1"},
+                    "actor": {"uid": 0},
+                    "started_at": "2026-01-01T00:00:00Z",
+                    "finished_at": "2026-01-01T00:00:01Z",
+                    "phases": [],
+                }
+            )
         elif method == "GET" and "/ls?" in self.path:
             self._envelope(
                 [
@@ -236,6 +250,12 @@ class SdkTest(unittest.TestCase):
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(stream.meta["workspace_id"], "app-1")
         self.assertEqual(Handler.controls, [{"resize": {"cols": 100, "rows": 40}}])
+
+    def test_operations_can_be_cancelled(self):
+        enc = Enclave.connect(self.socket_path)
+        operation = enc.operations.cancel("op-1")
+        self.assertEqual(operation.operation_id, "op-1")
+        self.assertEqual(operation.state, "cancelled")
 
     def test_events_stream(self):
         enc = Enclave.connect(self.socket_path)

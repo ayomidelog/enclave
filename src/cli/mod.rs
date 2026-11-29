@@ -4,6 +4,7 @@ mod auth;
 mod common;
 mod daemon;
 mod observability;
+mod operation;
 mod plugin;
 mod project;
 mod runtime;
@@ -34,6 +35,7 @@ pub use daemon::{RunArgs, StartArgs};
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, ObservabilityCommands, TraceArgs,
 };
+pub use operation::{OperationCommands, OperationIdArgs, OperationListArgs, OperationWaitArgs};
 pub use plugin::{PluginCommands, PluginValidateArgs};
 pub use project::{ProjectCommands, ProjectNameArgs};
 pub use runtime::{
@@ -197,6 +199,12 @@ pub enum Commands {
     Template {
         #[command(subcommand)]
         command: TemplateCommands,
+    },
+    /// Inspect or cancel lifecycle operations.
+    #[command(visible_alias = "operations")]
+    Operation {
+        #[command(subcommand)]
+        command: OperationCommands,
     },
     Plugin {
         #[command(subcommand)]

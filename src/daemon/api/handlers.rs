@@ -195,7 +195,9 @@ pub(super) fn execute(
             let timeout = Duration::from_millis(timeout.clamp(1, 300_000));
             operations::wait(&env.config.state_dir, id, timeout)
         }
-        Route::CancelOperation(id) => operations::cancel(&env.config.state_dir, id),
+        Route::CancelOperation(id) => {
+            operations::cancel(&env.config.state_dir, id, &env.services.active_operations)
+        }
         Route::Events => Err(error::unsupported(
             "the event stream is not available in this build",
         )),

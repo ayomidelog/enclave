@@ -473,6 +473,13 @@ class Operations:
             )
         )
 
+    def cancel(self, operation_id: str) -> Operation:
+        return _operation(
+            self.transport.request_json(
+                "POST", f"/v1/operations/{segment(operation_id)}/cancel"
+            )
+        )
+
     def wait(self, operation_id: str, timeout_ms: int = 30_000) -> Operation:
         return _operation(
             self.transport.request_json(

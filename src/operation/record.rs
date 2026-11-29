@@ -18,11 +18,12 @@ pub enum OperationStatus {
     Running,
     Succeeded,
     Failed,
+    Cancelled,
 }
 
 impl OperationStatus {
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed)
+        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
     }
 }
 
@@ -90,6 +91,13 @@ impl OperationRecord {
         self.phase = "failed".to_string();
         self.updated_at = timestamp();
         self.error = Some(error.into());
+    }
+
+    pub fn cancel(&mut self, reason: impl Into<String>) {
+        self.status = OperationStatus::Cancelled;
+        self.phase = "cancelled".to_string();
+        self.updated_at = timestamp();
+        self.error = Some(reason.into());
     }
 }
 

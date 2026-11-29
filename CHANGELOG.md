@@ -53,6 +53,10 @@
   `enclave plugin list|validate`, `GET /v1/plugins`, and a fail-closed
   `hook.pre_workspace_start` policy hook with timeout and JSON-RPC response
   handling.
+- Cooperative operation cancellation: `POST /v1/operations/{id}/cancel`,
+  `enclave operation list|show|wait|cancel`, a terminal `cancelled` journal
+  state, cancellation-aware policy plugins, and safe points in sandbox and
+  workspace start, stop, and destroy paths.
 - Framed streaming exec: `POST .../exec/stream` upgrades an HTTP connection with
   `Upgrade: enclave-stream/1` and carries stdout, stderr, stdin, control, and
   exit frames. The Rust client, TypeScript SDK, and Python SDK expose streaming

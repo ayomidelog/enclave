@@ -52,6 +52,10 @@ pub fn destroy_sandbox_with_mode(
     })?;
     let mut journal =
         crate::operation::Journal::begin(state_dir, "sandbox.destroy", sandbox_id.clone())?;
+    if let Err(error) = journal.check_cancelled() {
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
     journal.phase("destroy_workspaces")?;
 
     let mut retained: Vec<RetainedResource> = Vec::new();

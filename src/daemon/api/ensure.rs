@@ -199,6 +199,8 @@ pub(super) fn workspace(
             }))
         }
         Err(error) if error.code == ErrorCode::WorkspaceNotFound => {
+            let mut create_body = create_body;
+            create_body["start"] = Value::Bool(start);
             let created = env.call(
                 Target::Workspace,
                 Some(sandbox),

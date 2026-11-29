@@ -22,17 +22,21 @@ Implemented in the current tree:
 - Snapshot-based workspace cloning, local workspace templates, snapshot
   verification/diffs, hash-chained audit logs, workspace network presets plus
   CIDR/port egress rules, a policy-hook plugin extension point, an MCP adapter,
-  dedicated project daemons with global `--project` selection, and framed
+  dedicated project daemons with global `--project` selection, framed
   streaming exec over `Upgrade: enclave-stream/1` with stdin, cancellation,
   PTY allocation, and live terminal resize in the Rust, TypeScript, and Python
-  clients.
+  clients, and cooperative lifecycle-operation cancellation with a terminal
+  `cancelled` journal state.
 
 Still open from the target design:
 
 - Connection-bound leases (the tree has TTL leases; expiry does not run
-  `on_release`), real operation cancellation, drain endpoints, Prometheus
-  metrics, and per-operation log retrieval. Socket-group access and non-root
-  daemon-client commands are available.
+  `on_release`), drain endpoints, Prometheus metrics, and per-operation log
+  retrieval. Socket-group access and non-root daemon-client commands are
+  available.
+- Cancellation checkpoints for snapshot, clone, template, resize, update, and
+  network operations. Starts can be cancelled before launch and during policy
+  plugins; start/stop/destroy operations check before their first host step.
 - Framed log/file/stats streams and credit-based flow control. Streaming exec
   uses bounded pipe and socket backpressure, and remains unavailable for
   workspaces with injected credentials because chunked output is not scrubbed.

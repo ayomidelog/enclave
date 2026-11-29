@@ -77,9 +77,15 @@ pub fn start_workspace_with_security(
     // with no operation that will ever finish it.
     let intent_timer = crate::perf::Timer::new("workspace.start.intent");
     let journal_target = format!("{}/{}", sandbox_id, workspace_id);
+    let journal_operation = crate::operation::current();
     let (journal_result, reserve_result) = std::thread::scope(|scope| {
         let journal = scope.spawn(|| {
-            crate::operation::Journal::begin(state_dir, "workspace.start", journal_target)
+            crate::operation::Journal::begin_for(
+                state_dir,
+                "workspace.start",
+                journal_target,
+                journal_operation.as_deref(),
+            )
         });
         let reserve =
             scope.spawn(|| mark_workspace_starting(state_dir, &sandbox_id, &workspace_id));
@@ -126,6 +132,11 @@ pub fn start_workspace_with_security(
         // The reservation is already recorded by this point, so a failed pre-flight
         // has to give it back as well as close the journal. Leaving it would keep the
         // workspace `Starting` with the address held and nothing that will finish it.
+        let _ = mark_workspace_start_failed(state_dir, &sandbox_id, &workspace_id);
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
+    if let Err(error) = journal.check_cancelled() {
         let _ = mark_workspace_start_failed(state_dir, &sandbox_id, &workspace_id);
         let _ = journal.fail(format!("{error:#}"));
         return Err(error);

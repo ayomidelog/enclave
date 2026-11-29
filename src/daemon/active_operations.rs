@@ -6,6 +6,7 @@
 //! shutdown either waited silently or gave no clue about what it interrupted.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,8 @@ pub(crate) struct ActiveOperation {
     pub(crate) action: String,
     pub(crate) target: String,
     started: Instant,
+    pub(crate) started_at: String,
+    cancel: Arc<AtomicBool>,
 }
 
 impl ActiveOperation {
@@ -48,17 +51,38 @@ impl ActiveOperations {
         action: &str,
         target: &str,
     ) -> ActiveOperationGuard {
+        let cancel = Arc::new(AtomicBool::new(false));
         let operation = ActiveOperation {
             id: id.to_string(),
             action: action.to_string(),
             target: target.to_string(),
             started: Instant::now(),
+            started_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            cancel: Arc::clone(&cancel),
         };
         self.lock().insert(operation.id.clone(), operation);
         ActiveOperationGuard {
             active: Arc::clone(self),
             id: id.to_string(),
+            cancel,
         }
+    }
+
+    /// Ask an in-flight operation to stop at its next cancellation point.
+    pub(crate) fn request_cancel(&self, id: &str) -> bool {
+        let state = self.lock();
+        match state.get(id) {
+            Some(operation) => {
+                operation.cancel.store(true, Ordering::SeqCst);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// One operation, when it is still running.
+    pub(crate) fn get(&self, id: &str) -> Option<ActiveOperation> {
+        self.lock().get(id).cloned()
     }
 
     /// The operations running now.
@@ -94,6 +118,13 @@ impl ActiveOperations {
 pub(crate) struct ActiveOperationGuard {
     active: Arc<ActiveOperations>,
     id: String,
+    cancel: Arc<AtomicBool>,
+}
+
+impl ActiveOperationGuard {
+    pub(crate) fn cancellation_token(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
 }
 
 impl Drop for ActiveOperationGuard {

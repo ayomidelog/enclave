@@ -3,6 +3,10 @@ use super::*;
 pub fn start_sandbox(state_dir: &Path, selector: &str) -> Result<SandboxMetadata> {
     let mut journal =
         crate::operation::Journal::begin(state_dir, "sandbox.start", selector.to_string())?;
+    if let Err(error) = journal.check_cancelled() {
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
     journal.phase("mark_starting")?;
     // Record the in-flight transition durably: a crash between mounting the
     // rootfs and committing `running` then leaves evidence that the next

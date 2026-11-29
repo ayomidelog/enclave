@@ -15,17 +15,24 @@
 //! is what lets the CLI, the logs, and the journal name the same operation without
 //! threading an id through every signature.
 
+mod cancel;
 mod current;
 mod journal;
 mod record;
 mod store;
 
+pub use cancel::{
+    cancelled_error, check as check_cancelled, detected as cancellation_detected, CancellationScope,
+};
 pub use current::{actor, current, is_valid_id, new_id, set_actor, set_current};
 pub use journal::Journal;
 pub use record::{OperationRecord, OperationStatus, RecordedPhase};
 #[cfg(test)]
 pub(crate) use store::JOURNAL_TERMINAL_LIMIT;
-pub use store::{close_unfinished_records, latest, list, load, prune_terminal_records};
+pub use store::{
+    cancel_record, close_unfinished_records, latest, list, load, mark_cancelling,
+    prune_terminal_records,
+};
 
 #[cfg(test)]
 #[path = "../../tests/src/operation/mod.rs"]

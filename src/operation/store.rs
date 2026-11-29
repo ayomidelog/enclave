@@ -169,6 +169,31 @@ pub fn load(state_dir: &Path, id: &str) -> Result<OperationRecord> {
 /// unexpectedly: the last thing the daemon did, and whether it finished. The
 /// record is chosen by its update time rather than by file name, because the file
 /// name is a UUID and carries no ordering.
+/// Record that a cancellation request was accepted while the work continues.
+pub fn mark_cancelling(state_dir: &Path, id: &str) -> Result<()> {
+    let mut record = load(state_dir, id)?;
+    if record.status.is_terminal() || record.phase == "cancelling" {
+        return Ok(());
+    }
+    record.phase("cancelling");
+    persist_record(
+        &state_dir.join("operations"),
+        &record,
+        Durability::BestEffort,
+    )
+}
+
+/// Close a record whose work is no longer running.
+pub fn cancel_record(state_dir: &Path, id: &str, reason: &str) -> Result<OperationRecord> {
+    let mut record = load(state_dir, id)?;
+    if record.status.is_terminal() {
+        return Ok(record);
+    }
+    record.cancel(reason);
+    persist_record(&state_dir.join("operations"), &record, Durability::Required)?;
+    Ok(record)
+}
+
 pub fn latest(state_dir: &Path) -> Result<Option<OperationRecord>> {
     let root = state_dir.join("operations");
     let entries = match fs::read_dir(&root) {

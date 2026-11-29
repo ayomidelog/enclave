@@ -104,6 +104,23 @@ Presets are `internet` (default), `none`, `loopback-only`, and
 enforced with iptables inside the workspace network namespace and apply live.
 FQDN targets are not supported; use CIDRs.
 
+## Operations
+
+```bash
+enclave operation list [--limit N] [--kind KIND] [--state STATE] [--target TEXT]
+enclave operation show OPERATION_ID
+enclave operation wait OPERATION_ID [--timeout-ms N]
+enclave operation cancel OPERATION_ID
+```
+
+`cancel` asks a running lifecycle operation to stop at its next cancellation
+point and returns the current record; use `wait` to observe the terminal
+`cancelled` state. Cancellation is cooperative: a start can be cancelled before
+launch or while a policy plugin is running, and start/stop/destroy operations
+check before their first host-side step. Once an operation has passed its last
+checkpoint, the cancel request is too late and the operation finishes normally.
+The journal remains the durable record of the outcome.
+
 ## Projects
 
 ```bash

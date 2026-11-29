@@ -90,13 +90,16 @@ pub(super) fn handle_client(
     // interrupted, and so a report of "nothing was running" is evidence rather
     // than silence. Read-only requests are not registered: they are short, and
     // registering them would make shutdown wait on status polling.
-    let _active = dispatch::action_is_lifecycle(&request.action).then(|| {
+    let active = dispatch::action_is_lifecycle(&request.action).then(|| {
         services.active_operations.begin(
             &operation_id,
             &request.action,
             &operation_target(&request.params),
         )
     });
+    let _cancellation = operation::CancellationScope::enter(
+        active.as_ref().map(|guard| guard.cancellation_token()),
+    );
 
     if dispatch::action_is_lifecycle(&request.action) {
         tracing::info!(

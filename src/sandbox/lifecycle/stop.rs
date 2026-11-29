@@ -3,6 +3,10 @@ use super::*;
 pub fn stop_sandbox(state_dir: &Path, selector: &str) -> Result<SandboxMetadata> {
     let mut journal =
         crate::operation::Journal::begin(state_dir, "sandbox.stop", selector.to_string())?;
+    if let Err(error) = journal.check_cancelled() {
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
     journal.phase("mark_stopping")?;
     // Record the in-flight transition durably so a crash before the rootfs is
     // unmounted is visible to the next daemon start, which completes the stop.

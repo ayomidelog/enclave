@@ -21,6 +21,7 @@ pub fn launch_workspace_runtime(
         sandbox_snapshot,
         workspace_snapshot,
     )?;
+    crate::operation::check_cancelled()?;
 
     // Each phase below is on the user-visible startup critical path. Timing
     // them separately is what makes a slow start attributable to storage,

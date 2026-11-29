@@ -34,6 +34,8 @@ pub enum ErrorCode {
     Unsupported,
     /// A wait hit its deadline before the condition it waited for was met.
     Timeout,
+    /// A cooperative cancellation request stopped the operation.
+    Cancelled,
     /// The operation ran but could not release every resource it owns.
     CleanupIncomplete,
     /// Anything the raising code did not classify.
@@ -51,6 +53,7 @@ impl ErrorCode {
             Self::PolicyDenied => "policy_denied",
             Self::Unsupported => "unsupported",
             Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
             Self::CleanupIncomplete => "cleanup_incomplete",
             Self::Internal => "internal",
         }

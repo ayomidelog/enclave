@@ -219,6 +219,10 @@ pub fn destroy_workspace_with_mode(
         "workspace.destroy",
         format!("{}/{}", sandbox.id, workspace_id),
     )?;
+    if let Err(error) = journal.check_cancelled() {
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
     let destroyed = match destroy_one(
         state_dir,
         &sandbox.id,

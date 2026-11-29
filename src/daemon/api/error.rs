@@ -73,6 +73,7 @@ fn error_code(error: &Error, context: &Context<'_>) -> ErrorCode {
         crate::error::ErrorCode::PolicyDenied => ErrorCode::PolicyDenied,
         crate::error::ErrorCode::Unsupported => ErrorCode::UnsupportedCapability,
         crate::error::ErrorCode::Timeout => context.target.timeout(),
+        crate::error::ErrorCode::Cancelled => ErrorCode::OperationCancelled,
         crate::error::ErrorCode::CleanupIncomplete => ErrorCode::CleanupIncomplete,
         crate::error::ErrorCode::Internal => ErrorCode::Internal,
     }

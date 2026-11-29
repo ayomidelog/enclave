@@ -113,11 +113,14 @@ fn process(
         (Some(sandbox), None) => sandbox.to_string(),
         _ => "-".to_string(),
     };
-    let _active = route.is_mutating().then(|| {
+    let active = route.is_mutating().then(|| {
         services
             .active_operations
             .begin(&operation_id, route.operation_kind(), &target_label)
     });
+    let _cancellation = operation::CancellationScope::enter(
+        active.as_ref().map(|guard| guard.cancellation_token()),
+    );
 
     if let routes::Route::ExecStream(sandbox, workspace) = &route {
         let stream_request = exec_stream::StreamRequest {

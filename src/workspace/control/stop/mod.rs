@@ -70,9 +70,15 @@ pub fn stop_workspace_with_certificate(
     // out rather than chained: each half is undone on its own below.
     let intent_timer = crate::perf::Timer::new("workspace.stop.intent");
     let journal_target = format!("{}/{}", sandbox_id, workspace_id);
+    let journal_operation = crate::operation::current();
     let (journal_result, stopping_result) = std::thread::scope(|scope| {
         let journal = scope.spawn(|| {
-            crate::operation::Journal::begin(state_dir, "workspace.stop", journal_target)
+            crate::operation::Journal::begin_for(
+                state_dir,
+                "workspace.stop",
+                journal_target,
+                journal_operation.as_deref(),
+            )
         });
         let stopping =
             scope.spawn(|| mark_workspace_stopping(state_dir, &sandbox_id, &workspace_id));
@@ -105,7 +111,10 @@ pub fn stop_workspace_with_certificate(
     // The phase note is the last thing the stop writes before it commits to tearing
     // the runtime down, so a failure here gives the `Stopping` transition back the
     // same way a journal failure does.
-    if let Err(error) = journal.phase("stop_runtime") {
+    let stop_phase = journal
+        .check_cancelled()
+        .and_then(|_| journal.phase("stop_runtime"));
+    if let Err(error) = stop_phase {
         let _ = journal.fail(format!("{error:#}"));
         rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
         return Err(error);

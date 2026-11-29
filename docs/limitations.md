@@ -56,6 +56,16 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   and a workspace picks it up on its next command. There is no expiry and no
   overlap window where an old and a new value are both valid.
 
+## Operation cancellation
+
+- **Cancellation is cooperative and checkpoint-based**: `operation cancel` marks
+  a running operation and the work stops at its next defined checkpoint. Starts
+  check before launch and while a policy plugin runs; start, stop, and destroy
+  operations check before their first host-side step. Snapshot, clone, template,
+  resize, update, and network operations do not have checkpoints yet, and an
+  operation that passed its last checkpoint finishes normally instead of being
+  interrupted.
+
 ## Storage and lifecycle
 
 - **Idle stop and destroy are separate, and both are opt-in at the daemon level**: a running workspace is stopped only when the daemon has an idle window and the sweep is enabled; its files are then kept until a separately configured retention window expires. `keep_running` protects a workspace from idle stop and destroy-after retention deletion. An ordinary background job does not pin its workspace unless it was started with `keep_running` or the Enclavefile sets `run_keep_running`.

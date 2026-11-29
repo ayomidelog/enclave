@@ -56,6 +56,7 @@ pub fn emit_failure(error: &Error) {
                 crate::error::ErrorCode::PolicyDenied => ErrorCode::PolicyDenied,
                 crate::error::ErrorCode::Unsupported => ErrorCode::UnsupportedCapability,
                 crate::error::ErrorCode::Timeout => ErrorCode::OperationTimeout,
+                crate::error::ErrorCode::Cancelled => ErrorCode::OperationCancelled,
                 crate::error::ErrorCode::CleanupIncomplete => ErrorCode::CleanupIncomplete,
                 crate::error::ErrorCode::Internal => ErrorCode::Internal,
             };

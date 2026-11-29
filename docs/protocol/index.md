@@ -68,6 +68,12 @@ journal, `GET /v1/operations/{id}` reads one, and
 the original envelope and a different request under the same key returns
 `IDEMPOTENCY_CONFLICT`.
 
+`POST /v1/operations/{id}/cancel` requests cooperative cancellation. It returns
+the current record and marks the journal phase `cancelling`; the operation then
+stops at its next cancellation point and becomes `cancelled`, or finishes
+normally when it has already passed the last point. The original request fails
+with `OPERATION_CANCELLED`, and the record keeps its phases and error.
+
 ## Events and files
 
 `GET /v1/events?since=` streams server-sent events with monotonic `seq`.
