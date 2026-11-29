@@ -150,6 +150,10 @@ fn apply_daemon_common_defaults(
         args.max_running_workspaces_mut()
             .clone_from(&file_config.max_running_workspaces);
     }
+    if arg_is_unset_opt(matches, "socket_group") {
+        args.socket_group_mut()
+            .clone_from(&file_config.socket_group);
+    }
 }
 
 fn apply_sweep_defaults(
@@ -244,6 +248,7 @@ trait DaemonDefaults {
     fn default_workspace_cpu_percent_mut(&mut self) -> &mut Option<f64>;
     fn default_workspace_max_processes_mut(&mut self) -> &mut Option<u64>;
     fn max_running_workspaces_mut(&mut self) -> &mut Option<usize>;
+    fn socket_group_mut(&mut self) -> &mut Option<String>;
 }
 
 /// The single path the rootfs commands share.
@@ -282,6 +287,9 @@ impl DaemonDefaults for crate::cli::RunArgs {
     fn max_running_workspaces_mut(&mut self) -> &mut Option<usize> {
         &mut self.max_running_workspaces
     }
+    fn socket_group_mut(&mut self) -> &mut Option<String> {
+        &mut self.socket_group
+    }
 }
 
 impl DaemonDefaults for crate::cli::StartArgs {
@@ -314,6 +322,9 @@ impl DaemonDefaults for crate::cli::StartArgs {
     }
     fn max_running_workspaces_mut(&mut self) -> &mut Option<usize> {
         &mut self.max_running_workspaces
+    }
+    fn socket_group_mut(&mut self) -> &mut Option<String> {
+        &mut self.socket_group
     }
 }
 

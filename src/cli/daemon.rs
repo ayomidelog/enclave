@@ -40,6 +40,9 @@ pub struct RunArgs {
     /// Create a fresh state directory for this daemon and remove it on stop.
     #[arg(long)]
     pub ephemeral: bool,
+    /// Group allowed to connect to the Unix socket.
+    #[arg(long, value_parser = parse_non_empty_arg, value_name = "GROUP")]
+    pub socket_group: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -79,4 +82,7 @@ pub struct StartArgs {
     /// Create a fresh state directory for this daemon and remove it on stop.
     #[arg(long)]
     pub ephemeral: bool,
+    /// Group allowed to connect to the Unix socket.
+    #[arg(long, value_parser = parse_non_empty_arg, value_name = "GROUP")]
+    pub socket_group: Option<String>,
 }

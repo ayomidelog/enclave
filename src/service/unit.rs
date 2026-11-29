@@ -7,6 +7,7 @@ pub struct UnitConfig {
     pub binary: PathBuf,
     pub state_dir: PathBuf,
     pub socket: PathBuf,
+    pub socket_group: Option<String>,
 }
 
 pub fn render_unit(config: &UnitConfig) -> String {
@@ -19,7 +20,7 @@ Wants=network-online.target\n\
 \n\
 [Service]\n\
 Type=notify\n\
-ExecStart={} --socket {} daemon run --state-dir {}\n\
+ExecStart={} --socket {} daemon run --state-dir {}{}\n\
 Restart=on-failure\n\
 RestartSec=2s\n\
 Delegate=yes\n\
@@ -35,7 +36,12 @@ LimitNOFILE=1048576\n\
 WantedBy=multi-user.target\n",
         config.binary.display(),
         config.socket.display(),
-        config.state_dir.display()
+        config.state_dir.display(),
+        config
+            .socket_group
+            .as_ref()
+            .map(|group| format!(" --socket-group {group}"))
+            .unwrap_or_default()
     )
 }
 

@@ -35,6 +35,8 @@ pub struct FileConfig {
     pub sweep_enabled: Option<bool>,
     /// Whether idle policy is enforced or only reported by doctor.
     pub evict_idle: Option<bool>,
+    /// Group allowed to connect to the daemon socket.
+    pub socket_group: Option<String>,
 }
 
 pub fn load_config(explicit_path: Option<&Path>) -> Result<FileConfig> {

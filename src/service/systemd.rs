@@ -12,6 +12,7 @@ pub struct InstallOptions {
     pub socket: PathBuf,
     pub enable: bool,
     pub start: bool,
+    pub socket_group: Option<String>,
 }
 
 pub fn install(options: &InstallOptions) -> Result<PathBuf> {
@@ -22,6 +23,7 @@ pub fn install(options: &InstallOptions) -> Result<PathBuf> {
         binary: options.binary.clone(),
         state_dir: options.state_dir.clone(),
         socket: options.socket.clone(),
+        socket_group: options.socket_group.clone(),
     });
     crate::fsutil::write_file_atomic(Path::new(SYSTEM_UNIT_PATH), unit.as_bytes(), 0o644)
         .with_context(|| format!("failed to write {SYSTEM_UNIT_PATH}"))?;

@@ -22,6 +22,7 @@ pid_file = "/run/enclave/manager.pid"
 debootstrap_binary = "debootstrap"
 workspace_apparmor_profile = "enclave-workspace"
 workspace_selinux_label = "system_u:system_r:container_t:s0"
+socket_group = "enclave"
 suite = "bookworm"
 mirror = "http://deb.debian.org/debian"
 bootstrap_method = "debootstrap"
@@ -52,6 +53,7 @@ Since Enclave requires root privileges, the defaults below are the values used w
 | `debootstrap_binary` | `debootstrap` | Name or path of the `debootstrap` binary. Required only when creating a sandbox with the `debootstrap` bootstrap method. |
 | `workspace_apparmor_profile` | unset | Optional AppArmor profile name applied to workspace runtime helpers via `setpriv`. The profile must already exist on the host. |
 | `workspace_selinux_label` | unset | Optional SELinux label applied to workspace runtime helpers via `setpriv`. The label must already exist and be valid on the host. |
+| `socket_group` | unset | Group allowed to connect to the daemon socket. The socket becomes `root:<group>` mode `0660`; callers still need policy grants for non-exempt actions. |
 | `suite` | `bookworm` | Default Debian suite for sandbox creation. |
 | `mirror` | `http://deb.debian.org/debian` | Default Debian mirror URL. |
 | `bootstrap_method` | `debootstrap` | Default bootstrap method for sandbox creation (`debootstrap` or `cached_rootfs`). |

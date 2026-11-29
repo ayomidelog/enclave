@@ -43,6 +43,7 @@ struct AutoStartDefaults {
     sweep_interval_secs: u64,
     sweep_enabled: bool,
     evict_idle: bool,
+    socket_group: Option<String>,
 }
 
 /// Set once by the CLI entry point from the config file.
@@ -80,6 +81,7 @@ pub(crate) fn configure_automatic_start_defaults(
         sweep_interval_secs: file_config.sweep_interval_secs.unwrap_or(30),
         sweep_enabled: file_config.sweep_enabled.unwrap_or(true),
         evict_idle: file_config.evict_idle.unwrap_or(true),
+        socket_group: file_config.socket_group.clone(),
     });
     let _ = EXPLICIT_DAEMON_START.set(explicit_daemon_start);
 }
@@ -130,6 +132,7 @@ pub(crate) fn ensure_daemon_running_for_action(socket: &Path, action: &str) -> R
         sweep_enabled: defaults.sweep_enabled,
         evict_idle: defaults.evict_idle,
         ephemeral: false,
+        socket_group: defaults.socket_group,
     };
     start_daemon(socket, args)
 }
@@ -176,6 +179,7 @@ fn default_auto_start_defaults() -> AutoStartDefaults {
         sweep_interval_secs: 30,
         sweep_enabled: true,
         evict_idle: true,
+        socket_group: None,
     }
 }
 

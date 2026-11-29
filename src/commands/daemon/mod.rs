@@ -60,6 +60,7 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
                 sweep_enabled: args.sweep_enabled,
                 evict_idle: args.evict_idle,
                 ephemeral: args.ephemeral,
+                socket_group: args.socket_group,
             })
         }
         DaemonCommands::Start(args) => start::start_daemon(socket, args),

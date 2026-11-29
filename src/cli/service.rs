@@ -28,6 +28,9 @@ pub struct ServiceInstallArgs {
     pub no_enable: bool,
     #[arg(long)]
     pub no_start: bool,
+    /// Group allowed to connect to the socket.
+    #[arg(long)]
+    pub socket_group: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -46,4 +49,6 @@ pub struct ServicePrintUnitArgs {
     pub state_dir: PathBuf,
     #[arg(long, default_value = "/run/enclave/manager.sock")]
     pub socket: PathBuf,
+    #[arg(long)]
+    pub socket_group: Option<String>,
 }

@@ -77,3 +77,25 @@ pub(super) fn cleanup_files(socket_path: &Path, pid_file: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+pub(super) fn apply_group(socket_path: &Path, group: &str) -> Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::fs::PermissionsExt;
+
+    let name = CString::new(group).map_err(|_| anyhow::anyhow!("socket group contains NUL"))?;
+    let entry = unsafe { libc::getgrnam(name.as_ptr()) };
+    if entry.is_null() {
+        bail!("socket group '{}' does not exist", group);
+    }
+    let gid = unsafe { (*entry).gr_gid };
+    let path = CString::new(socket_path.as_os_str().as_encoded_bytes())
+        .map_err(|_| anyhow::anyhow!("socket path contains NUL"))?;
+    let result = unsafe { libc::chown(path.as_ptr(), u32::MAX, gid) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("failed to set group on {}", socket_path.display()));
+    }
+    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o660))
+        .with_context(|| format!("failed to set mode on {}", socket_path.display()))?;
+    Ok(())
+}

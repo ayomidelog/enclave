@@ -65,9 +65,16 @@ pub fn verify_secure_socket(path: &Path) -> Result<()> {
     }
 
     let mode = metadata.mode() & 0o777;
-    if mode & 0o022 != 0 {
+    if mode & 0o002 != 0 {
         bail!(
-            "socket {} is group/world writable (mode {:o}); expected owner-only access",
+            "socket {} is world writable (mode {:o}); expected owner or group access",
+            path.display(),
+            mode
+        );
+    }
+    if mode & 0o020 != 0 && !caller_in_group(metadata.gid()) {
+        bail!(
+            "socket {} is group writable (mode {:o}) for a group the caller is not in",
             path.display(),
             mode
         );
@@ -96,4 +103,18 @@ pub(crate) fn temporary_path_for(path: &Path) -> PathBuf {
 
 pub(crate) fn current_euid() -> u32 {
     unsafe { libc::geteuid() as u32 }
+}
+
+fn caller_in_group(gid: u32) -> bool {
+    let euid = unsafe { libc::geteuid() };
+    if euid == 0 || unsafe { libc::getegid() } == gid {
+        return true;
+    }
+    let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
+    if count <= 0 {
+        return false;
+    }
+    let mut groups = vec![0 as libc::gid_t; count as usize];
+    let read = unsafe { libc::getgroups(count, groups.as_mut_ptr()) };
+    read > 0 && groups[..read as usize].contains(&gid)
 }

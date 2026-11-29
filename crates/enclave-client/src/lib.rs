@@ -194,6 +194,8 @@ impl Client {
         if !self.config.socket_path.exists() {
             return Err(ClientError::SocketMissing(self.config.socket_path.clone()));
         }
+        crate::legacy::verify_socket(&self.config.socket_path)
+            .map_err(|error| ClientError::Protocol(format!("{error:#}")))?;
         let mut stream = UnixStream::connect(&self.config.socket_path).map_err(|source| {
             ClientError::ConnectionFailed {
                 socket_path: self.config.socket_path.clone(),

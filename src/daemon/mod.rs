@@ -78,6 +78,7 @@ pub struct DaemonConfig {
     pub sweep_enabled: bool,
     pub evict_idle: bool,
     pub ephemeral: bool,
+    pub socket_group: Option<String>,
 }
 
 pub fn run_daemon(config: DaemonConfig) -> Result<()> {
@@ -203,8 +204,11 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
 
     let listener = UnixListener::bind(&config.socket_path)
         .with_context(|| format!("failed to bind socket {}", config.socket_path.display()))?;
-    fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("failed to set mode on {}", config.socket_path.display()))?;
+    match config.socket_group.as_deref() {
+        Some(group) => socket::apply_group(&config.socket_path, group)?,
+        None => fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("failed to set mode on {}", config.socket_path.display()))?,
+    }
     crate::fsutil::verify_secure_socket(&config.socket_path)?;
     fs::write(&config.pid_file, std::process::id().to_string())
         .with_context(|| format!("failed to write pid file {}", config.pid_file.display()))?;

@@ -40,6 +40,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         sweep_enabled: true,
         evict_idle: true,
         ephemeral: false,
+        socket_group: None,
     };
     let services = DaemonServices {
         rate_limiter: Arc::new(RateLimiter::with_global_limit(

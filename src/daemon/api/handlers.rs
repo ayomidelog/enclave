@@ -269,12 +269,14 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
         capabilities.iptables_backend = Some(iptables_backend());
     }
     capabilities.streaming = false;
-    capabilities.leases = false;
-    capabilities.process_api = true;
     capabilities.leases = true;
+    capabilities.process_api = true;
     capabilities.templates = false;
     capabilities.network_policy = false;
-    capabilities.audit_chain = false;
+    capabilities.audit_chain = true;
+    capabilities.clone = true;
+    capabilities.clone_reflink = false;
+    capabilities.snapshot_diff = true;
     capabilities.apparmor = env.config.workspace_apparmor_profile.is_some();
     capabilities.selinux = env.config.workspace_selinux_label.is_some();
     let info = DaemonInfo {

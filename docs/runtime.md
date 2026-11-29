@@ -52,7 +52,9 @@ enclave service print-unit          # render without installing
 The unit runs `Type=notify`; the daemon sends `READY=1` after the socket listens
 and the state lock is held. It uses `/var/lib/enclave` for state,
 `/run/enclave/manager.sock` for the socket, `Delegate=yes`, and a stop timeout
-large enough for workspace teardown.
+large enough for workspace teardown. `--socket-group GROUP` makes the socket
+`root:GROUP` mode `0660`; non-root callers also need policy grants for the
+actions they run.
 
 ## Ephemeral daemons
 

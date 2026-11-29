@@ -100,6 +100,12 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
             Vec::new()
         })
         .args(
+            args.socket_group
+                .as_ref()
+                .map(|group| vec!["--socket-group".to_string(), group.clone()])
+                .unwrap_or_default(),
+        )
+        .args(
             args.workspace_selinux_label
                 .as_ref()
                 .map(|value| vec!["--workspace-selinux-label".to_string(), value.clone()])
