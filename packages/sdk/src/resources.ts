@@ -1,4 +1,6 @@
 import { EnclaveError } from "./errors.js";
+import { openExecStream } from "./exec-stream.js";
+import type { ExecStream, ExecStreamOptions } from "./exec-stream.js";
 import { newIdempotencyKey, query, segment, Transport } from "./transport.js";
 import type {
   Change,
@@ -266,6 +268,18 @@ export class WorkspaceResource {
       "GET",
       `${this.base}/wait${query({ condition, timeout_ms: timeoutMs })}`,
     );
+  }
+
+  execStream(argv: string[], options: ExecStreamOptions = {}): Promise<ExecStream> {
+    return openExecStream({
+      socketPath: this.transport.socketPath,
+      clientName: this.transport.clientName,
+      sandbox: this.sandboxName,
+      workspace: this.name,
+      argv,
+      cwd: options.cwd ?? "/home",
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
   }
 
   async exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {

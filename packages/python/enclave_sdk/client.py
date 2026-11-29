@@ -6,6 +6,7 @@ import uuid
 from typing import Any, Iterator
 
 from .errors import EnclaveError
+from .exec_stream import ExecStream
 from .models import (
     Change,
     EnsureResult,
@@ -313,6 +314,17 @@ class Workspace:
 
     def stop(self) -> dict[str, Any]:
         return self.transport.request_json("POST", f"{self.base}/stop", {}, _idempotency_key())
+
+    def exec_stream(
+        self, argv: list[str], cwd: str = "/home"
+    ) -> ExecStream:
+        if not argv:
+            raise ValueError("streaming exec requires a command")
+        path = f"{self.base}/exec/stream"
+        sock, head, headers = self.transport.upgrade(path, {"argv": argv, "cwd": cwd})
+        return ExecStream(
+            sock, head, headers.get("enclave-job-id", ""), self.transport.socket_path
+        )
 
     def exec(
         self,

@@ -9,7 +9,7 @@ Rust client, SDKs, and integrations are all clients of this protocol.
 - Base path `/v1/`.
 - Every request sends `Enclave-Protocol: 1` and `Enclave-Client: name/version`.
 - Mutating requests may send `Idempotency-Key`.
-- The connection is closed after one response until streaming upgrades land.
+- The connection is closed after one response unless the request upgrades it to a frame stream.
 
 ## Envelope
 
@@ -77,6 +77,26 @@ A gap is announced with a `stream_gap` event. Filters are `sandbox`,
 `GET .../files?path=/home/...` streams file bytes, `PUT` writes atomically, and
 `GET .../ls?path=/home/...&recursive=` returns typed directory entries. Paths are
 confined to the workspace `/home` view.
+
+## Framed exec stream
+
+`POST .../workspaces/{workspace}/exec/stream` with `Upgrade: enclave-stream/1`
+and `Connection: Upgrade` switches the connection to binary frames after the
+request body (`{"argv": [...], "cwd": "/home"}`). The `101` response includes
+`Enclave-Job-Id` and `Enclave-Operation-Id`.
+
+Each frame is one type byte, a big-endian `u32` payload length, and the payload;
+payloads are capped at 64 KiB. `META` carries JSON `job_id`, `sandbox_id`,
+`workspace_id`, and `operation_id`. `STDOUT` and `STDERR` carry raw output as it
+is written. `EXIT` carries JSON `exit_code` and `duration_ms` and ends the
+stream. `ERROR` carries JSON `code` and `message`.
+
+The client may send `STDIN` frames while reading; an empty `STDIN` is stdin EOF.
+`CONTROL` carries JSON `{"cancel": true}`, `{"signal": "SIGINT"}`,
+`{"close_stdin": true}`, or `{"resize": {...}}`. Cancel sends `SIGTERM` to the
+command process group, waits the configured grace window, then sends `SIGKILL`.
+A client that disconnects cancels the command unless it asked for a background
+job. PTY resize is not implemented and is answered with an `ERROR` frame.
 
 ## Processes, jobs, and leases
 

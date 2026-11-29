@@ -31,6 +31,14 @@ fn parses_the_control_surface() {
         Route::ProcessSignal("demo".into(), "app".into(), 3)
     );
     assert_eq!(
+        Route::parse(
+            Method::Post,
+            "/v1/sandboxes/demo/workspaces/app/exec/stream"
+        )
+        .unwrap(),
+        Route::ExecStream("demo".into(), "app".into())
+    );
+    assert_eq!(
         Route::parse(Method::Get, "/v1/health/live").unwrap(),
         Route::HealthLive
     );

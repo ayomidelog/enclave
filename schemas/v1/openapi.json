@@ -1573,6 +1573,87 @@
         }
       }
     },
+    "/v1/sandboxes/{sandbox}/workspaces/{workspace}/exec/stream": {
+      "post": {
+        "operationId": "streamWorkspaceExec",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "argv": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "cwd": {
+                    "default": "/home",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "argv"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "101": {
+            "description": "Switched to enclave-stream/1 frames",
+            "headers": {
+              "Enclave-Job-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Enclave-Operation-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upgrade": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
     "/v1/sandboxes/{sandbox}/workspaces/{workspace}/jobs": {
       "get": {
         "operationId": "listJobs",

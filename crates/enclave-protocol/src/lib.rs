@@ -2,6 +2,7 @@ pub mod capabilities;
 pub mod envelope;
 pub mod error;
 pub mod event;
+pub mod exec_stream;
 pub mod frame;
 pub mod http;
 pub mod operation;

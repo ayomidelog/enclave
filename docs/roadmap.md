@@ -22,7 +22,9 @@ Implemented in the current tree:
 - Snapshot-based workspace cloning, local workspace templates, snapshot
   verification/diffs, hash-chained audit logs, workspace network presets plus
   CIDR/port egress rules, a policy-hook plugin extension point, an MCP adapter,
-  and dedicated project daemons with global `--project` selection.
+  dedicated project daemons with global `--project` selection, and framed
+  streaming exec over `Upgrade: enclave-stream/1` with stdin and cancellation
+  in the Rust, TypeScript, and Python clients.
 
 Still open from the target design:
 
@@ -30,8 +32,10 @@ Still open from the target design:
   `on_release`), real operation cancellation, drain endpoints, Prometheus
   metrics, and per-operation log retrieval. Socket-group access and non-root
   daemon-client commands are available.
-- Streaming exec/PTY/file streams and the framed upgrade; current exec is
-  buffered.
+- PTY allocation and resize, framed log/file/stats streams, and credit-based
+  flow control. Streaming exec uses bounded pipe and socket backpressure, and
+  remains unavailable for workspaces with injected credentials because chunked
+  output is not scrubbed.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
   zero-config connection files.
 - Advanced template inheritance/semver/TOML builds, FQDN/ingress network

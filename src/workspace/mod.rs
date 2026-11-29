@@ -173,6 +173,7 @@ pub(crate) use cp::CopyOptions;
 pub(crate) use create::sandbox_workspace_disk_bytes;
 pub use create::{create_workspace, create_workspace_with_options, WorkspaceCreateOptions};
 pub(crate) use exec::spawn_workspace_command_detached;
+pub(crate) use exec::{cancel_group, spawn_streaming};
 pub use exec::{exec_workspace_command, exec_workspace_command_with_options, WorkspaceExecOptions};
 pub use inventory::{ResourceIdentity, ResourceInventory, ResourceKind};
 pub use jobs::{JobMode, JobRecord, JobStatus};

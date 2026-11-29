@@ -53,6 +53,11 @@
   `enclave plugin list|validate`, `GET /v1/plugins`, and a fail-closed
   `hook.pre_workspace_start` policy hook with timeout and JSON-RPC response
   handling.
+- Framed streaming exec: `POST .../exec/stream` upgrades an HTTP connection with
+  `Upgrade: enclave-stream/1` and carries stdout, stderr, stdin, control, and
+  exit frames. The Rust client, TypeScript SDK, and Python SDK expose streaming
+  output, stdin, and cancellation, with a live test that proves output arrives
+  before the command exits.
 - Workspace network policy: `internet`, `none`, `loopback-only`, and
   `internet-no-lan` presets plus CIDR/port allow-deny rules, enforced inside the
   workspace network namespace and updatable live via CLI or

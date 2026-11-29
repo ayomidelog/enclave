@@ -96,6 +96,9 @@ pub(super) fn execute(
 ) -> Result<Value, ApiError> {
     match route {
         Route::DaemonInfo => daemon_info(env),
+        Route::ExecStream(_, _) => Err(error::unsupported(
+            "the exec stream must be handled by the upgrade path",
+        )),
         Route::Health => {
             let health = env.call(Target::Daemon, None, None, "daemon.health", json!({}))?;
             Ok(json!({ "state": "ready", "detail": health }))
@@ -330,7 +333,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     if crate::doctor::iptables_available() {
         capabilities.iptables_backend = Some(iptables_backend());
     }
-    capabilities.streaming = false;
+    capabilities.streaming = true;
     capabilities.leases = true;
     capabilities.process_api = true;
     capabilities.templates = true;

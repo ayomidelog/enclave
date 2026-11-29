@@ -39,6 +39,7 @@ pub(super) enum Route {
     EnsureWorkspace(String, String),
     DeleteWorkspace(String, String),
     WorkspaceAction(String, String, WorkspaceAction),
+    ExecStream(String, String),
     Processes(String, String),
     ProcessSignal(String, String, u32),
     ProcessKill(String, String, u32),
@@ -196,6 +197,9 @@ impl Route {
                     WorkspaceAction::SnapshotCreate,
                 ))
             }
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "exec", "stream"]) => {
+                Ok(Self::ExecStream(decode(sandbox), decode(workspace)))
+            }
             (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, action]) => {
                 Ok(Self::WorkspaceAction(
                     decode(sandbox),
@@ -313,6 +317,7 @@ impl Route {
             Self::EnsureWorkspace(_, _) => "workspace.create",
             Self::DeleteWorkspace(_, _) => "workspace.destroy",
             Self::SnapshotVerify(_, _, _) | Self::SnapshotDiff(_, _) => "workspace.snapshot",
+            Self::ExecStream(_, _) => "workspace.exec",
             Self::WorkspaceNetworkGet(_, _) => "workspace.status",
             Self::WorkspaceNetworkSet(_, _) => "workspace.update",
             Self::WorkspaceRuntime(_, _) => "workspace.status",
@@ -386,6 +391,7 @@ impl Route {
             | Self::EnsureWorkspace(sandbox, _)
             | Self::DeleteWorkspace(sandbox, _)
             | Self::WorkspaceAction(sandbox, _, _)
+            | Self::ExecStream(sandbox, _)
             | Self::Processes(sandbox, _)
             | Self::ProcessSignal(sandbox, _, _)
             | Self::ProcessKill(sandbox, _, _)
@@ -406,6 +412,7 @@ impl Route {
             | Self::EnsureWorkspace(_, workspace)
             | Self::DeleteWorkspace(_, workspace)
             | Self::WorkspaceAction(_, workspace, _)
+            | Self::ExecStream(_, workspace)
             | Self::Processes(_, workspace)
             | Self::ProcessSignal(_, workspace, _)
             | Self::ProcessKill(_, workspace, _)
@@ -453,6 +460,7 @@ impl Route {
                 | Self::AcquireLease
                 | Self::Lease(_)
                 | Self::RenewLease(_)
+                | Self::ExecStream(_, _)
                 | Self::BuildTemplate
                 | Self::InstantiateTemplate(_, _)
                 | Self::RemoveTemplate(_, _)
@@ -505,6 +513,7 @@ impl Route {
             Self::ProcessKill(_, _, _) => "workspace.process.kill",
             Self::Jobs(_, _) => "workspace.jobs",
             Self::JobCancel(_, _, _) => "workspace.job.cancel",
+            Self::ExecStream(_, _) => "workspace.exec.stream",
             Self::SnapshotVerify(_, _, _) => "workspace.snapshot.verify",
             Self::SnapshotDiff(_, _) => "workspace.snapshot.diff",
             Self::WorkspaceNetworkGet(_, _) => "workspace.network.get",

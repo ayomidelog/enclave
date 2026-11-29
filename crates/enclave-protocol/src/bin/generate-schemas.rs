@@ -297,6 +297,10 @@ fn paths() -> Value {
             "execWorkspace",
         ),
         (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/exec/stream",
+            "streamWorkspaceExec",
+        ),
+        (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/cp",
             "copyFiles",
         ),
@@ -344,6 +348,35 @@ fn paths() -> Value {
             },
             "responses": { "200": envelope_response("Successful response") }
         });
+        if operation_id == "streamWorkspaceExec" {
+            entry["post"]["requestBody"] = json!({
+                "required": true,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["argv"],
+                            "properties": {
+                                "argv": {
+                                    "type": "array",
+                                    "items": { "type": "string" },
+                                    "minItems": 1
+                                },
+                                "cwd": { "type": "string", "default": "/home" }
+                            }
+                        }
+                    }
+                }
+            });
+            entry["post"]["responses"]["101"] = json!({
+                "description": "Switched to enclave-stream/1 frames",
+                "headers": {
+                    "Upgrade": { "schema": { "type": "string" } },
+                    "Enclave-Job-Id": { "schema": { "type": "string" } },
+                    "Enclave-Operation-Id": { "schema": { "type": "string" } }
+                }
+            });
+        }
     }
 
     for path in ["/v1/files", "/v1/ls"] {

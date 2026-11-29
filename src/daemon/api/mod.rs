@@ -1,5 +1,6 @@
 mod ensure;
 mod error;
+mod exec_stream;
 mod files;
 mod handlers;
 mod idempotency;
@@ -117,6 +118,22 @@ fn process(
             .active_operations
             .begin(&operation_id, route.operation_kind(), &target_label)
     });
+
+    if let routes::Route::ExecStream(sandbox, workspace) = &route {
+        let stream_request = exec_stream::StreamRequest {
+            config,
+            services,
+            sandbox,
+            workspace,
+            body: &body,
+            operation_id: &operation_id,
+            peer_uid,
+        };
+        return match exec_stream::upgrade(stream, request, stream_request) {
+            Ok(()) => Processed::Streamed,
+            Err(error) => Processed::Buffered(failure(operation_id, error)),
+        };
+    }
 
     if matches!(route, routes::Route::Events) {
         if let Err(error) = stream::stream(stream, request, &services.events) {

@@ -1,0 +1,354 @@
+import http from "node:http";
+import type { IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
+
+import {
+  EnclaveConnectionError,
+  EnclaveError,
+  EnclaveProtocolError,
+} from "./errors.js";
+import { segment } from "./transport.js";
+
+const UPGRADE_PROTOCOL = "enclave-stream/1";
+const MAX_FRAME_PAYLOAD = 64 * 1024;
+
+const FRAME_STDOUT = 0x01;
+const FRAME_STDERR = 0x02;
+const FRAME_STDIN = 0x03;
+const FRAME_EXIT = 0x04;
+const FRAME_ERROR = 0x05;
+const FRAME_CONTROL = 0x06;
+const FRAME_META = 0x0a;
+
+export interface ExecStreamOptions {
+  cwd?: string;
+  signal?: AbortSignal;
+}
+
+export interface ExecStreamChunk {
+  stream: "stdout" | "stderr";
+  data: Uint8Array;
+}
+
+export interface ExecStreamMeta {
+  job_id: string;
+  sandbox_id: string;
+  workspace_id: string;
+  operation_id: string;
+}
+
+export interface ExecStreamResult {
+  exitCode: number;
+  durationMs: number;
+}
+
+type Waiter = {
+  resolve: (value: IteratorResult<ExecStreamChunk>) => void;
+  reject: (error: unknown) => void;
+};
+
+interface OpenOptions {
+  socketPath: string;
+  clientName: string;
+  sandbox: string;
+  workspace: string;
+  argv: string[];
+  cwd: string;
+  signal?: AbortSignal;
+}
+
+export class ExecStream implements AsyncIterable<ExecStreamChunk> {
+  readonly jobId: string;
+  readonly meta: Promise<ExecStreamMeta>;
+  readonly result: Promise<ExecStreamResult>;
+
+  private readonly socket: Socket;
+  private readonly socketPath: string;
+  private readonly chunks: ExecStreamChunk[] = [];
+  private readonly waiters: Waiter[] = [];
+  private buffer: Buffer;
+  private ended = false;
+  private failure: unknown;
+  private resolveMeta!: (meta: ExecStreamMeta) => void;
+  private resolveResult!: (result: ExecStreamResult) => void;
+  private rejectResult!: (error: unknown) => void;
+
+  constructor(socket: Socket, head: Buffer, socketPath: string, jobId: string) {
+    this.socket = socket;
+    this.socketPath = socketPath;
+    this.jobId = jobId;
+    this.buffer = head;
+    this.meta = new Promise((resolve) => {
+      this.resolveMeta = resolve;
+    });
+    this.result = new Promise((resolve, reject) => {
+      this.resolveResult = resolve;
+      this.rejectResult = reject;
+    });
+    socket.on("data", (chunk: Buffer) => this.push(chunk));
+    socket.on("close", () => this.failIfOpen(new EnclaveConnectionError(socketPath, "stream closed")));
+    socket.on("error", (error) => this.failIfOpen(new EnclaveConnectionError(socketPath, error)));
+    if (this.buffer.length > 0) {
+      const buffered = this.buffer;
+      this.buffer = Buffer.alloc(0);
+      this.push(buffered);
+    }
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<ExecStreamChunk> {
+    return { next: () => this.nextChunk() };
+  }
+
+  writeStdin(data: string | Uint8Array): void {
+    const bytes = typeof data === "string" ? Buffer.from(data) : Buffer.from(data);
+    this.writeFrame(FRAME_STDIN, bytes);
+  }
+
+  endStdin(): void {
+    this.writeFrame(FRAME_STDIN, Buffer.alloc(0));
+  }
+
+  cancel(): void {
+    this.sendControl({ cancel: true });
+  }
+
+  signal(name: string): void {
+    this.sendControl({ signal: name });
+  }
+
+  private sendControl(control: Record<string, unknown>): void {
+    this.writeFrame(FRAME_CONTROL, Buffer.from(JSON.stringify(control)));
+  }
+
+  private writeFrame(type: number, payload: Buffer): void {
+    if (this.ended) {
+      throw new EnclaveProtocolError("exec stream has already ended");
+    }
+    if (payload.length > MAX_FRAME_PAYLOAD) {
+      throw new EnclaveProtocolError(`frame payload exceeds ${MAX_FRAME_PAYLOAD} bytes`);
+    }
+    const frame = Buffer.alloc(5 + payload.length);
+    frame[0] = type;
+    frame.writeUInt32BE(payload.length, 1);
+    payload.copy(frame, 5);
+    this.socket.write(frame);
+  }
+
+  private push(chunk: Buffer): void {
+    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
+    while (this.buffer.length >= 5) {
+      const length = this.buffer.readUInt32BE(1);
+      if (length > MAX_FRAME_PAYLOAD) {
+        this.fail(new EnclaveProtocolError(`frame payload exceeds ${MAX_FRAME_PAYLOAD} bytes`));
+        return;
+      }
+      if (this.buffer.length < 5 + length) {
+        return;
+      }
+      const type = this.buffer[0] ?? 0;
+      const payload = this.buffer.subarray(5, 5 + length);
+      this.buffer = this.buffer.subarray(5 + length);
+      this.handleFrame(type, payload);
+      if (this.ended) {
+        return;
+      }
+    }
+  }
+
+  private handleFrame(type: number, payload: Buffer): void {
+    switch (type) {
+      case FRAME_META:
+        this.resolveMeta(JSON.parse(payload.toString("utf8")) as ExecStreamMeta);
+        return;
+      case FRAME_STDOUT:
+      case FRAME_STDERR: {
+        const chunk: ExecStreamChunk = {
+          stream: type === FRAME_STDOUT ? "stdout" : "stderr",
+          data: new Uint8Array(payload),
+        };
+        const waiter = this.waiters.shift();
+        if (waiter) {
+          waiter.resolve({ done: false, value: chunk });
+        } else {
+          this.chunks.push(chunk);
+          if (this.chunks.length >= 64) {
+            this.socket.pause();
+          }
+        }
+        return;
+      }
+      case FRAME_EXIT: {
+        const exit = JSON.parse(payload.toString("utf8")) as {
+          exit_code: number;
+          duration_ms: number;
+        };
+        this.finish({ exitCode: exit.exit_code, durationMs: exit.duration_ms });
+        return;
+      }
+      case FRAME_ERROR: {
+        let message = payload.toString("utf8");
+        try {
+          const parsed = JSON.parse(message) as { code?: string; message?: string };
+          message = parsed.message ?? message;
+        } catch {
+          // The payload is already the message.
+        }
+        this.fail(new EnclaveProtocolError(message));
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  private nextChunk(): Promise<IteratorResult<ExecStreamChunk>> {
+    const chunk = this.chunks.shift();
+    if (chunk !== undefined) {
+      if (this.chunks.length < 32) {
+        this.socket.resume();
+      }
+      return Promise.resolve({ done: false, value: chunk });
+    }
+    if (this.failure !== undefined) {
+      return Promise.reject(this.failure);
+    }
+    if (this.ended) {
+      return Promise.resolve({ done: true, value: undefined });
+    }
+    return new Promise((resolve, reject) => {
+      this.waiters.push({ resolve, reject });
+    });
+  }
+
+  private finish(result: ExecStreamResult): void {
+    if (this.ended) return;
+    this.ended = true;
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.resolve({ done: true, value: undefined });
+    }
+    this.socket.end();
+    this.resolveResult(result);
+  }
+
+  private failIfOpen(error: unknown): void {
+    if (!this.ended) {
+      this.fail(error);
+    }
+  }
+
+  private fail(error: unknown): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.failure = error;
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.reject(error);
+    }
+    this.socket.destroy();
+    this.rejectResult(error);
+  }
+}
+
+export function openExecStream(options: OpenOptions): Promise<ExecStream> {
+  return new Promise((resolve, reject) => {
+    let stream: ExecStream | undefined;
+    const onAbort = (): void => {
+      if (stream === undefined) {
+        request.destroy(new Error("exec stream aborted"));
+      } else {
+        stream.cancel();
+      }
+    };
+    const body = Buffer.from(JSON.stringify({ argv: options.argv, cwd: options.cwd }));
+    const request = http.request(
+      {
+        socketPath: options.socketPath,
+        path: `/v1/sandboxes/${segment(options.sandbox)}/workspaces/${segment(options.workspace)}/exec/stream`,
+        method: "POST",
+        agent: false,
+        headers: {
+          "Enclave-Protocol": "1",
+          "Enclave-Client": options.clientName,
+          "Content-Type": "application/json",
+          "Content-Length": String(body.length),
+          Upgrade: UPGRADE_PROTOCOL,
+          Connection: "Upgrade",
+        },
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => {
+          const payload = Buffer.concat(chunks);
+          try {
+            const envelope = JSON.parse(payload.toString("utf8")) as {
+              ok?: boolean;
+              error?: {
+                code: string;
+                message: string;
+                retryable: boolean;
+                retry_after_ms?: number;
+                details?: unknown;
+                hint?: string;
+              };
+              operation_id?: string;
+            };
+            if (envelope.error !== undefined) {
+              reject(
+                new EnclaveError(
+                  {
+                    code: envelope.error.code as never,
+                    message: envelope.error.message,
+                    retryable: envelope.error.retryable,
+                    ...(envelope.error.retry_after_ms === undefined
+                      ? {}
+                      : { retry_after_ms: envelope.error.retry_after_ms }),
+                    ...(envelope.error.details === undefined
+                      ? {}
+                      : { details: envelope.error.details }),
+                    ...(envelope.error.hint === undefined ? {} : { hint: envelope.error.hint }),
+                  },
+                  envelope.operation_id,
+                ),
+              );
+              return;
+            }
+            reject(
+              new EnclaveProtocolError(
+                `daemon returned HTTP ${response.statusCode ?? 0} for an exec stream`,
+              ),
+            );
+          } catch (error) {
+            reject(new EnclaveProtocolError(`invalid upgrade error: ${String(error)}`));
+          }
+        });
+        response.on("error", (error) =>
+          reject(new EnclaveConnectionError(options.socketPath, error)),
+        );
+      },
+    );
+    request.on("upgrade", (response: IncomingMessage, socket: Socket, head: Buffer) => {
+      if (response.statusCode !== 101) {
+        socket.destroy();
+        reject(
+          new EnclaveProtocolError(`daemon returned HTTP ${response.statusCode ?? 0} for an exec stream`),
+        );
+        return;
+      }
+      const jobId = String(response.headers["enclave-job-id"] ?? "");
+      stream = new ExecStream(socket, head, options.socketPath, jobId);
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+      resolve(stream);
+    });
+    request.on("error", (error) =>
+      reject(new EnclaveConnectionError(options.socketPath, error)),
+    );
+    if (options.signal !== undefined) {
+      if (options.signal.aborted) {
+        request.destroy(new Error("exec stream aborted"));
+      } else {
+        options.signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
+    request.end(body);
+  });
+}

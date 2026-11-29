@@ -18,8 +18,16 @@ print(workspace.files.list("/home"))
 
 for event in enc.events(sandbox="devbox"):
     print(event.type, event.data)
+
+stream = workspace.exec_stream(["sh", "-c", "echo start; sleep 2; echo done"])
+for chunk in stream:
+    print(chunk.stream, chunk.data)
+print(stream.result.exit_code)
 ```
 
+`exec_stream` streams output while the command runs, accepts
+`stream.write_stdin(...)` and `stream.close_stdin()`, and supports
+`stream.cancel()`. Use `exec` for a buffered, scrubbed result.
+
 Requires Python 3.10+ and a running Enclave daemon. The client uses only the
-standard library and has no runtime dependencies. Streaming exec is buffered in
-this release.
+standard library and has no runtime dependencies.

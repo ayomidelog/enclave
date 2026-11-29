@@ -21,8 +21,18 @@ console.log(await ws.files.list("/home"));
 for await (const event of enc.events({ sandbox: "devbox" })) {
   console.log(event.type, event.data);
 }
+
+const stream = await ws.execStream(["sh", "-c", "echo start; sleep 2; echo done"]);
+for await (const chunk of stream) {
+  process.stdout.write(chunk.data);
+}
+const exit = await stream.result;
+console.log(exit.exitCode);
 ```
 
+`execStream` keeps the connection open, streams stdout and stderr while the
+command runs, accepts `stream.writeStdin(...)` / `stream.endStdin()`, and
+supports `stream.cancel()`. Use `exec` for a buffered, scrubbed result.
+
 Requirements: Node 18+, a running Enclave daemon, and access to its Unix
-socket. The SDK has no runtime dependencies. Streaming exec is buffered in this
-release; the wire frame format is reserved for the streaming upgrade.
+socket. The SDK has no runtime dependencies.

@@ -14,6 +14,7 @@ mod destroy_contract;
 mod detached_commands;
 mod disk_lifecycle;
 mod dns_rollback;
+mod exec_stream;
 mod interrupted_launch;
 mod lifecycle;
 mod network_collision;

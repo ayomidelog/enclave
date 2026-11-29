@@ -82,6 +82,58 @@ class Transport:
         finally:
             connection.close()
 
+    def upgrade(
+        self, path: str, body: dict[str, Any]
+    ) -> tuple[socket.socket, bytes, dict[str, str]]:
+        payload = json.dumps(body).encode()
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        try:
+            sock.connect(self.socket_path)
+        except OSError as error:
+            sock.close()
+            raise EnclaveConnectionError(self.socket_path, error) from error
+        request = (
+            f"POST {path} HTTP/1.1\r\nHost: enclave\r\n"
+            f"Enclave-Protocol: 1\r\nEnclave-Client: {self.client_name}\r\n"
+            "Upgrade: enclave-stream/1\r\nConnection: Upgrade\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n"
+        ).encode() + payload
+        try:
+            sock.sendall(request)
+            buffer = b""
+            while b"\r\n\r\n" not in buffer:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    raise EnclaveProtocolError(
+                        "daemon closed the connection before upgrade headers"
+                    )
+                buffer += chunk
+            head, rest = buffer.split(b"\r\n\r\n", 1)
+            lines = head.decode(errors="replace").split("\r\n")
+            parts = lines[0].split()
+            status = int(parts[1]) if len(parts) > 1 else 0
+            headers = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    name, value = line.split(":", 1)
+                    headers[name.strip().lower()] = value.strip()
+            if status == 101:
+                return sock, rest, headers
+            length = int(headers.get("content-length", "0"))
+            while len(rest) < length:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                rest += chunk
+            self._parse(status, rest)
+            raise EnclaveProtocolError(
+                f"daemon returned HTTP {status} instead of an exec stream"
+            )
+        except Exception:
+            sock.close()
+            raise
+
     def stream(self, method: str, path: str) -> Iterator[bytes]:
         connection = UnixHTTPConnection(self.socket_path, timeout=self.timeout)
         connection.request(
