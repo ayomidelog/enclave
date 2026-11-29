@@ -110,7 +110,32 @@ impl RequestWorkerPool {
                 .project
                 .filter(|project| !project.is_empty())
                 .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string()),
+            peer_uid: None,
         };
+        self.submit_job(job, class)
+    }
+
+    /// Submit a connection whose caller identity was established by a trusted
+    /// transport, such as a client certificate.
+    pub(super) fn submit_with_peer_uid(&self, stream: UnixStream, peer_uid: u32) -> Result<()> {
+        let peeked = peek_request(&stream);
+        let class = peeked.class;
+        let workspace_key = (class == RequestClass::Exec)
+            .then_some(peeked.workspace_key)
+            .flatten();
+        let job = RequestJob {
+            stream,
+            workspace_key,
+            project: peeked
+                .project
+                .filter(|project| !project.is_empty())
+                .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string()),
+            peer_uid: Some(peer_uid),
+        };
+        self.submit_job(job, class)
+    }
+
+    fn submit_job(&self, job: RequestJob, class: RequestClass) -> Result<()> {
         let queue = match class {
             RequestClass::Exec => &self.exec_queue,
             RequestClass::Transfer => &self.transfer_queue,
@@ -198,8 +223,9 @@ fn spawn_workers(
                 crate::metrics::queue_dequeued(class);
                 let workspace_key = job.workspace_key.clone();
                 let project = job.project.clone();
-                let outcome =
-                    run_request(|| handle_client(job.stream, &config, &shutdown, &services));
+                let outcome = run_request(|| {
+                    handle_client(job.stream, &config, &shutdown, &services, job.peer_uid)
+                });
                 queue.finish(&project, workspace_key.as_deref());
                 match outcome {
                     RequestOutcome::Finished => {}

@@ -47,6 +47,7 @@ pub(super) fn handle_http(
     config: &DaemonConfig,
     shutdown: &Arc<AtomicBool>,
     services: &DaemonServices,
+    peer_uid: u32,
 ) -> Result<()> {
     let cloned = stream
         .try_clone()
@@ -70,7 +71,7 @@ pub(super) fn handle_http(
         }
     };
 
-    match process(&request, config, shutdown, services, stream) {
+    match process(&request, config, shutdown, services, stream, peer_uid) {
         Processed::Buffered(response) => write_response(stream, response),
         Processed::Streamed => Ok(()),
     }
@@ -82,6 +83,7 @@ fn process(
     shutdown: &Arc<AtomicBool>,
     services: &DaemonServices,
     stream: &mut UnixStream,
+    peer_uid: u32,
 ) -> Processed {
     let operation_id = operation::new_id();
     operation::set_current(Some(operation_id.clone()));
@@ -115,7 +117,7 @@ fn process(
         Err(error) => return Processed::Buffered(failure(operation_id, error)),
     };
 
-    let peer_uid = match authorize(&route, stream, config, services, &operation_id, &project) {
+    let peer_uid = match authorize(&route, config, services, &operation_id, &project, peer_uid) {
         Ok(uid) => uid,
         Err(response) => return Processed::Buffered(response),
     };
@@ -382,21 +384,12 @@ fn process(
 
 fn authorize(
     route: &routes::Route,
-    stream: &UnixStream,
     config: &DaemonConfig,
     services: &DaemonServices,
     operation_id: &str,
     project: &str,
+    peer_uid: u32,
 ) -> Result<u32, HttpResponse> {
-    let peer_uid = super::request::peer_uid(stream).map_err(|error| {
-        failure(
-            operation_id.to_string(),
-            ApiError::new(
-                ErrorCode::Internal,
-                format!("failed to resolve caller identity: {error:#}"),
-            ),
-        )
-    })?;
     if !services.rate_limiter.allow(peer_uid) {
         return Err(failure(
             operation_id.to_string(),

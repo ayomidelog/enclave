@@ -32,6 +32,7 @@ pub(super) fn handle_client(
     config: &DaemonConfig,
     shutdown: &Arc<AtomicBool>,
     services: &services::DaemonServices,
+    peer_uid_override: Option<u32>,
 ) -> Result<()> {
     crate::perf::record_request();
     let request_raw = match read_request_line(&stream) {
@@ -51,7 +52,18 @@ pub(super) fn handle_client(
     };
 
     if is_http_request(&request_raw) {
-        return super::api::handle_http(&mut stream, request_raw, config, shutdown, services);
+        let peer_uid = match peer_uid_override {
+            Some(uid) => uid,
+            None => super::request::peer_uid(&stream).context("failed to resolve peer uid")?,
+        };
+        return super::api::handle_http(
+            &mut stream,
+            request_raw,
+            config,
+            shutdown,
+            services,
+            peer_uid,
+        );
     }
 
     let request: Request = match serde_json::from_str(&request_raw) {
@@ -118,7 +130,10 @@ pub(super) fn handle_client(
         );
     }
 
-    let peer_uid = peer_uid(&stream).context("failed to resolve peer uid")?;
+    let peer_uid = match peer_uid_override {
+        Some(uid) => uid,
+        None => peer_uid(&stream).context("failed to resolve peer uid")?,
+    };
     operation::set_actor(Some(peer_uid));
     if !services.rate_limiter.allow(peer_uid) {
         let response = Response::err_code(

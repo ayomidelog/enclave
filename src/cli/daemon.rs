@@ -46,6 +46,8 @@ pub struct RunArgs {
     /// Serve opt-in Prometheus metrics on GET /v1/metrics.
     #[arg(long)]
     pub metrics_enabled: bool,
+    #[command(flatten)]
+    pub tls: super::TlsServerArgs,
 }
 
 #[derive(Args, Debug)]
@@ -91,4 +93,6 @@ pub struct StartArgs {
     /// Serve opt-in Prometheus metrics on GET /v1/metrics.
     #[arg(long)]
     pub metrics_enabled: bool,
+    #[command(flatten)]
+    pub tls: super::TlsServerArgs,
 }

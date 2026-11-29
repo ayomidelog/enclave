@@ -135,6 +135,12 @@ impl Client {
     }
 
     pub(crate) fn connect_stream(&self) -> Result<UnixStream, ClientError> {
+        if self.config.tls.is_some() {
+            return Err(ClientError::Protocol(
+                "frame streams are not available over the TLS transport; use the Unix socket"
+                    .to_string(),
+            ));
+        }
         if !self.config.socket_path.exists() {
             return Err(ClientError::SocketMissing(self.config.socket_path.clone()));
         }

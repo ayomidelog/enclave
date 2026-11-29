@@ -26,7 +26,7 @@ pub(crate) fn apply_config_defaults(cli: &mut Cli, matches: &ArgMatches, file_co
     }
 
     match &mut cli.command {
-        Commands::Daemon { command } => match command {
+        Commands::Daemon { command } => match command.as_mut() {
             DaemonCommands::Run(args) => {
                 let run_matches = nested_subcommand_matches(matches, &["daemon", "run"]);
                 apply_daemon_common_defaults(args, run_matches, file_config);

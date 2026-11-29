@@ -38,6 +38,7 @@ mod service;
 mod stats;
 mod table;
 mod template;
+mod tls;
 mod transition;
 mod workspace;
 
@@ -66,6 +67,7 @@ pub fn run() -> Result<()> {
         cli.non_interactive || !std::io::IsTerminal::is_terminal(&std::io::stdin());
     set_confirmation_policy(non_interactive, cli.yes);
     crate::perf::set_verbose(cli.verbose);
+    tls::configure(&cli)?;
     let _config_load = crate::perf::Timer::new("cli.config_load");
     let file_config = crate::config::load_config(cli.config.as_deref())?;
     config_defaults::apply_config_defaults(&mut cli, &matches, &file_config);
@@ -94,7 +96,7 @@ pub fn run() -> Result<()> {
                 internal::run_workspace_file_receive(args)
             }
         },
-        Commands::Daemon { command } => daemon::run_daemon_command(&cli.socket, command),
+        Commands::Daemon { command } => daemon::run_daemon_command(&cli.socket, *command),
         Commands::Ping => {
             let result = send(&cli.socket, "ping", json!({}))?;
             if is_json() {
@@ -210,7 +212,9 @@ fn ensure_command_permissions(command: &Commands) -> Result<()> {
                 | crate::cli::ProjectCommands::Shutdown(_)
                 | crate::cli::ProjectCommands::Destroy(_)
         ),
-        Commands::Daemon { command } => !matches!(command, crate::cli::DaemonCommands::Status),
+        Commands::Daemon { command } => {
+            !matches!(command.as_ref(), crate::cli::DaemonCommands::Status)
+        }
         _ => false,
     };
     if root_required && unsafe { libc::geteuid() } != 0 {

@@ -85,7 +85,7 @@ fn wait_for_listener_returns_when_a_connection_is_ready() {
     });
 
     let shutdown_wait = super::shutdown::install_shutdown_wait().expect("create the wakeup pipe");
-    wait_for_listener(&listener, &shutdown_wait).expect("poll should report readiness");
+    wait_for_listener(&listener, None, &shutdown_wait).expect("poll should report readiness");
     assert!(listener.accept().is_ok());
     connector.join().expect("connector thread");
     let _ = fs::remove_dir_all(&dir);
@@ -112,7 +112,7 @@ fn wait_for_listener_returns_when_a_shutdown_is_requested() {
     });
 
     let started = std::time::Instant::now();
-    wait_for_listener(&listener, &shutdown_wait).expect("a wakeup should end the wait");
+    wait_for_listener(&listener, None, &shutdown_wait).expect("a wakeup should end the wait");
     assert!(
         started.elapsed() < Duration::from_secs(1),
         "the wait must end on the wakeup rather than on a timer"

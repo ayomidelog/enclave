@@ -31,6 +31,7 @@ mod shutdown;
 mod socket;
 pub(crate) mod state_lock;
 mod sweeper;
+pub mod tls;
 mod workers;
 
 use std::fs;
@@ -82,6 +83,7 @@ pub struct DaemonConfig {
     pub ephemeral: bool,
     pub socket_group: Option<String>,
     pub metrics_enabled: bool,
+    pub tls: Option<tls::TlsConfig>,
 }
 
 pub fn run_daemon(config: DaemonConfig) -> Result<()> {
@@ -215,6 +217,13 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             .with_context(|| format!("failed to set mode on {}", config.socket_path.display()))?,
     }
     crate::fsutil::verify_secure_socket(&config.socket_path)?;
+    let tls_listener = match config.tls.as_ref().map(tls::TlsListener::bind).transpose() {
+        Ok(listener) => listener,
+        Err(error) => {
+            let _ = socket::cleanup_files(&config.socket_path, &config.pid_file);
+            return Err(error);
+        }
+    };
     fs::write(&config.pid_file, std::process::id().to_string())
         .with_context(|| format!("failed to write pid file {}", config.pid_file.display()))?;
     notify::ready();
@@ -232,7 +241,14 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     } else {
         None
     };
-    let workers = match serve(listener, &config, &shutdown, &services, &shutdown_wait) {
+    let workers = match serve(
+        listener,
+        tls_listener,
+        &config,
+        &shutdown,
+        &services,
+        &shutdown_wait,
+    ) {
         Ok(workers) => workers,
         Err(err) => {
             tracing::error!("daemon accept loop failed: {err:#}");
@@ -296,6 +312,7 @@ fn finish_shutdown(
 
 fn serve(
     listener: UnixListener,
+    tls_listener: Option<tls::TlsListener>,
     config: &DaemonConfig,
     shutdown: &Arc<AtomicBool>,
     services: &services::DaemonServices,
@@ -310,9 +327,17 @@ fn serve(
             break;
         }
 
-        wait_for_listener(&listener, shutdown_wait)?;
+        let tls_ready = wait_for_listener(&listener, tls_listener.as_ref(), shutdown_wait)?;
         if shutdown_requested(shutdown) {
             break;
+        }
+
+        if tls_ready {
+            if let Some(tls_listener) = &tls_listener {
+                if let Err(error) = tls_listener.accept(&workers) {
+                    tracing::warn!("TLS accept failed: {error:#}");
+                }
+            }
         }
 
         let stream = match listener.accept() {
@@ -339,7 +364,11 @@ fn serve(
 /// periodic wakeup. The shutdown side is a pipe: the signal handler and the worker
 /// that serves a shutdown request both write one byte to it, which is the only
 /// thing a signal handler is allowed to do to interrupt a wait.
-fn wait_for_listener(listener: &UnixListener, shutdown_wait: &OwnedFd) -> Result<()> {
+fn wait_for_listener(
+    listener: &UnixListener,
+    tls_listener: Option<&tls::TlsListener>,
+    shutdown_wait: &OwnedFd,
+) -> Result<bool> {
     let mut descriptors = [
         libc::pollfd {
             fd: listener.as_raw_fd(),
@@ -351,14 +380,26 @@ fn wait_for_listener(listener: &UnixListener, shutdown_wait: &OwnedFd) -> Result
             events: libc::POLLIN,
             revents: 0,
         },
+        libc::pollfd {
+            fd: tls_listener.map_or(-1, |tls| tls.listener().as_raw_fd()),
+            events: libc::POLLIN,
+            revents: 0,
+        },
     ];
+    let count = if tls_listener.is_some() { 3 } else { 2 };
     loop {
-        let result = unsafe { libc::poll(descriptors.as_mut_ptr(), 2, -1) };
+        let result = unsafe { libc::poll(descriptors.as_mut_ptr(), count, -1) };
         if result > 0 {
             if descriptors[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
                 bail!(
                     "daemon listener became unusable (poll events 0x{:x})",
                     descriptors[0].revents
+                );
+            }
+            if descriptors[2].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                bail!(
+                    "daemon TLS listener became unusable (poll events 0x{:x})",
+                    descriptors[2].revents
                 );
             }
             if descriptors[1].revents != 0 {
@@ -367,7 +408,7 @@ fn wait_for_listener(listener: &UnixListener, shutdown_wait: &OwnedFd) -> Result
                 let mut byte = [0u8; 1];
                 unsafe { libc::read(descriptors[1].fd, byte.as_mut_ptr().cast(), 1) };
             }
-            return Ok(());
+            return Ok(descriptors[2].revents & libc::POLLIN != 0);
         }
         let error = std::io::Error::last_os_error();
         if error.kind() == std::io::ErrorKind::Interrupted {

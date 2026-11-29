@@ -28,8 +28,8 @@ pub use admin::{
 pub use audit::{AuditCommands, AuditListArgs};
 pub use auth::{AuthListArgs, AuthStoreArgs, AuthTokenArgs};
 pub use common::{
-    CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, UpArgs,
-    ValidateArgs, WipeArgs,
+    CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, TlsServerArgs,
+    UpArgs, ValidateArgs, WipeArgs,
 };
 pub use daemon::{RunArgs, StartArgs};
 pub use observability::{
@@ -90,6 +90,17 @@ pub struct Cli {
         help = "project namespace: a dedicated project daemon when one exists, otherwise a shared-daemon project"
     )]
     pub project: Option<String>,
+    /// Connect to a mutually authenticated TLS control listener.
+    #[arg(long, global = true, value_name = "HOST:PORT")]
+    pub tls_address: Option<String>,
+    #[arg(long = "tls-ca", global = true, value_name = "PATH")]
+    pub tls_remote_ca: Option<PathBuf>,
+    #[arg(long = "tls-client-cert", global = true, value_name = "PATH")]
+    pub tls_remote_cert: Option<PathBuf>,
+    #[arg(long = "tls-client-key", global = true, value_name = "PATH")]
+    pub tls_remote_key: Option<PathBuf>,
+    #[arg(long, global = true, value_name = "NAME")]
+    pub tls_server_name: Option<String>,
     #[arg(
         long,
         global = true,
@@ -123,7 +134,7 @@ pub enum Commands {
     },
     Daemon {
         #[command(subcommand)]
-        command: DaemonCommands,
+        command: Box<DaemonCommands>,
     },
     Ping,
     Health,

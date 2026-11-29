@@ -54,6 +54,46 @@ enclave --start-daemon workspace destroy mybox agent1
 enclave --start-daemon doctor --repair
 ```
 
+## Remote mTLS
+
+The daemon can expose the same control API over TCP with mutual TLS 1.3. It is
+disabled unless every TLS option is supplied:
+
+```bash
+enclave daemon start \
+  --tls-bind 0.0.0.0:7443 \
+  --tls-cert /etc/enclave/server.crt \
+  --tls-key /etc/enclave/server.key \
+  --tls-client-ca /etc/enclave/clients-ca.crt \
+  --tls-principal alice=1001 --tls-principal bob=1002
+```
+
+A client certificate's common name is mapped to a UID by `--tls-principal
+CN=UID`. Project roles and the UID policy engine then apply exactly as they do
+for a Unix-socket caller. A certificate whose common name has no mapping is
+rejected after the TLS handshake.
+
+Point a client at the remote listener with the global TLS flags:
+
+```bash
+enclave --tls-address host:7443 \
+  --tls-ca /etc/enclave/clients-ca.crt \
+  --tls-client-cert ~/.config/enclave/client.crt \
+  --tls-client-key ~/.config/enclave/client.key \
+  --tls-server-name enclave.example.test \
+  --project alpha list
+```
+
+The equivalent environment variables are `ENCLAVE_TLS_ADDRESS`,
+`ENCLAVE_TLS_CA`, `ENCLAVE_TLS_CERT`, `ENCLAVE_TLS_KEY`, and
+`ENCLAVE_TLS_SERVER_NAME`. `--tls-server-name` defaults to the host part of the
+address.
+
+The TLS transport currently carries one request per connection and does not
+forward frame upgrades, server-sent events, connection-bound leases, or
+interactive `workspace enter` sessions. Use the Unix socket or an SSH tunnel for
+those.
+
 ## Runtime, Preflight, and Service
 
 ```bash

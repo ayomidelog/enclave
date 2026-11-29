@@ -243,6 +243,22 @@ Enclave is designed for local Linux development isolation. It is not intended to
 - If you enable AppArmor or SELinux options, verify that the corresponding host profile or label actually exists before starting the daemon.
 
 
+## Remote mTLS
+
+The optional TLS listener authenticates clients with X.509 certificates signed
+by the configured client CA. Only TLS 1.3 is accepted, and a client certificate
+is mandatory. The certificate common name must be mapped to a UID with
+`--tls-principal CN=UID`; the daemon then applies the same project roles and UID
+policy as for a local Unix-socket caller. There is no token or password fallback
+and no certificate revocation list yet; rotate the client CA or principal map to
+retire a certificate.
+
+The TLS transport is a control-plane path. It accepts one HTTP or legacy JSON
+request per connection and rejects frame upgrades, event streams, and
+connection-bound leases with `UNSUPPORTED_CAPABILITY`. Handshakes are accepted
+serially with a bounded handshake timeout; a stalled TLS client can delay the
+next TLS connection until that timeout.
+
 ## Socket group access
 
 The daemon socket is owner-only by default. `--socket-group GROUP` makes it

@@ -94,6 +94,7 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
                 .unwrap_or_default(),
         )
         .args(policy_args)
+        .args(tls_args(&args.tls))
         .args(if args.ephemeral {
             vec!["--ephemeral".to_string()]
         } else {
@@ -156,6 +157,26 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
 }
 
 /// Forward the daemon policy flags to the detached `daemon run` process.
+fn tls_args(args: &crate::cli::TlsServerArgs) -> Vec<String> {
+    let mut rendered = Vec::new();
+    if let Some(value) = &args.tls_bind {
+        rendered.extend(["--tls-bind".to_string(), value.clone()]);
+    }
+    if let Some(value) = &args.tls_cert {
+        rendered.extend(["--tls-cert".to_string(), value.display().to_string()]);
+    }
+    if let Some(value) = &args.tls_key {
+        rendered.extend(["--tls-key".to_string(), value.display().to_string()]);
+    }
+    if let Some(value) = &args.tls_client_ca {
+        rendered.extend(["--tls-client-ca".to_string(), value.display().to_string()]);
+    }
+    for principal in &args.tls_principal {
+        rendered.extend(["--tls-principal".to_string(), principal.clone()]);
+    }
+    rendered
+}
+
 fn daemon_policy_args(args: &StartArgs) -> Vec<String> {
     let mut rendered = vec![
         "--sweep-interval-secs".to_string(),

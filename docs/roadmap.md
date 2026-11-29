@@ -33,8 +33,9 @@ Implemented in the current tree:
   shared-daemon project roles with workspace/running-workspace/request and
   memory/disk/CPU/process quotas, snapshot and project-template quotas,
   equal-share fair queuing across project worker queues, live credential
-  rotation for open exec/file/log streams, and project-filtered sandboxes,
-  workspaces, templates, operations, events, leases, and audit reads, and an opt-in Prometheus endpoint with documented operation,
+  rotation for open exec/file/log streams, mutual TLS 1.3 with certificate-to-UID
+  project authentication, and project-filtered sandboxes, workspaces, templates,
+  operations, events, leases, and audit reads, and an opt-in Prometheus endpoint with documented operation,
   queue, workspace, audit, event, and plugin metrics.
 
 Still open from the target design:
@@ -54,8 +55,8 @@ Still open from the target design:
   matrices.
 - Plugin supervision and the auth/storage/sink/lifecycle hook families,
   configurable weighted fair shares and per-project queue-depth metrics,
-  per-project state directories and audit chains, mTLS remote transport, and the
-  rootless profile.
+  per-project state directories and audit chains, remote token and SSH-tunnel
+  modes, and the rootless profile.
 
 ## Near term
 

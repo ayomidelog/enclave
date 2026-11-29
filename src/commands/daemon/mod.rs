@@ -62,6 +62,7 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
                 ephemeral: args.ephemeral,
                 socket_group: args.socket_group,
                 metrics_enabled: args.metrics_enabled,
+                tls: tls_config(&args.tls)?,
             })
         }
         DaemonCommands::Start(args) => start::start_daemon(socket, args),
@@ -118,6 +119,43 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
 /// took longer) without the cause. Only the overrides are printed, because the
 /// defaults are the documented behaviour and printing every one of them on each
 /// status call would bury the one that changed.
+fn tls_config(args: &crate::cli::TlsServerArgs) -> Result<Option<crate::daemon::tls::TlsConfig>> {
+    let Some(bind) = args.tls_bind.clone() else {
+        return Ok(None);
+    };
+    let Some(cert) = args.tls_cert.clone() else {
+        bail!("--tls-cert is required with --tls-bind");
+    };
+    let Some(key) = args.tls_key.clone() else {
+        bail!("--tls-key is required with --tls-bind");
+    };
+    let Some(client_ca) = args.tls_client_ca.clone() else {
+        bail!("--tls-client-ca is required with --tls-bind");
+    };
+    let mut principals = std::collections::BTreeMap::new();
+    for entry in &args.tls_principal {
+        let (name, uid) = entry
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("--tls-principal must be CN=UID"))?;
+        if name.trim().is_empty() {
+            bail!("--tls-principal must name a non-empty common name");
+        }
+        let uid = uid
+            .parse::<u32>()
+            .with_context(|| format!("invalid UID in --tls-principal '{entry}'"))?;
+        if principals.insert(name.trim().to_string(), uid).is_some() {
+            bail!("duplicate TLS principal for common name '{}'", name.trim());
+        }
+    }
+    Ok(Some(crate::daemon::tls::TlsConfig {
+        bind,
+        cert,
+        key,
+        client_ca,
+        principals,
+    }))
+}
+
 fn report_deadline_overrides(health: &Value) {
     let Some(deadlines) = health.get("deadlines").and_then(Value::as_array) else {
         return;

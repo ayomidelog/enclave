@@ -4,11 +4,13 @@ mod flow;
 pub mod lease;
 pub mod legacy;
 pub mod stream;
+mod tls;
 
 pub use error::ClientError;
 pub use exec_stream::{ExecStream, ExecStreamOptions};
 pub use lease::BoundLease;
 pub use stream::FrameStream;
+pub use tls::TlsOptions;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -31,6 +33,7 @@ pub struct ClientConfig {
     pub write_timeout: Duration,
     pub max_response_bytes: usize,
     pub project: Option<String>,
+    pub tls: Option<TlsOptions>,
 }
 
 impl ClientConfig {
@@ -42,6 +45,7 @@ impl ClientConfig {
             write_timeout: Duration::from_secs(300),
             max_response_bytes: 64 * 1024 * 1024,
             project: std::env::var("ENCLAVE_PROJECT").ok(),
+            tls: TlsOptions::from_env(),
         }
     }
 }
@@ -65,6 +69,12 @@ impl Client {
     pub fn with_project(&self, project: impl Into<String>) -> Self {
         let mut config = self.config.clone();
         config.project = Some(project.into());
+        Self { config }
+    }
+
+    pub fn with_tls(&self, tls: TlsOptions) -> Self {
+        let mut config = self.config.clone();
+        config.tls = Some(tls);
         Self { config }
     }
 
@@ -223,29 +233,35 @@ impl Client {
         content_type: &str,
         idempotency_key: Option<&str>,
     ) -> Result<RawResponse, ClientError> {
-        if !self.config.socket_path.exists() {
-            return Err(ClientError::SocketMissing(self.config.socket_path.clone()));
-        }
-        crate::legacy::verify_socket(&self.config.socket_path)
-            .map_err(|error| ClientError::Protocol(format!("{error:#}")))?;
-        let mut stream = UnixStream::connect(&self.config.socket_path).map_err(|source| {
-            ClientError::ConnectionFailed {
-                socket_path: self.config.socket_path.clone(),
-                source,
+        let mut stream = match &self.config.tls {
+            Some(tls) => tls::connect(tls, self.config.read_timeout, self.config.write_timeout)?,
+            None => {
+                if !self.config.socket_path.exists() {
+                    return Err(ClientError::SocketMissing(self.config.socket_path.clone()));
+                }
+                crate::legacy::verify_socket(&self.config.socket_path)
+                    .map_err(|error| ClientError::Protocol(format!("{error:#}")))?;
+                let stream = UnixStream::connect(&self.config.socket_path).map_err(|source| {
+                    ClientError::ConnectionFailed {
+                        socket_path: self.config.socket_path.clone(),
+                        source,
+                    }
+                })?;
+                stream
+                    .set_read_timeout(Some(self.config.read_timeout))
+                    .map_err(|source| ClientError::Io {
+                        context: "failed to set socket read timeout",
+                        source,
+                    })?;
+                stream
+                    .set_write_timeout(Some(self.config.write_timeout))
+                    .map_err(|source| ClientError::Io {
+                        context: "failed to set socket write timeout",
+                        source,
+                    })?;
+                tls::ClientStream::Unix(stream)
             }
-        })?;
-        stream
-            .set_read_timeout(Some(self.config.read_timeout))
-            .map_err(|source| ClientError::Io {
-                context: "failed to set socket read timeout",
-                source,
-            })?;
-        stream
-            .set_write_timeout(Some(self.config.write_timeout))
-            .map_err(|source| ClientError::Io {
-                context: "failed to set socket write timeout",
-                source,
-            })?;
+        };
 
         let mut request = format!(
             "{} {} HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\nConnection: close\r\n",
@@ -353,7 +369,7 @@ struct RawResponse {
     body: Vec<u8>,
 }
 
-fn read_response(stream: UnixStream, max_bytes: usize) -> Result<RawResponse, ClientError> {
+fn read_response(stream: impl Read, max_bytes: usize) -> Result<RawResponse, ClientError> {
     let mut reader = BufReader::new(stream);
     let mut status_line = String::new();
     reader

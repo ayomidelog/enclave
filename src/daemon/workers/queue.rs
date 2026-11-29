@@ -10,6 +10,7 @@ pub(super) struct RequestJob {
     pub(super) stream: UnixStream,
     pub(super) workspace_key: Option<String>,
     pub(super) project: String,
+    pub(super) peer_uid: Option<u32>,
 }
 
 pub(super) enum QueueError {

@@ -27,7 +27,7 @@ pub(crate) fn apply_selection(cli: &mut crate::cli::Cli, matches: &clap::ArgMatc
             cli.socket = project.socket_path.clone();
         }
         if let crate::cli::Commands::Daemon { command } = &mut cli.command {
-            match command {
+            match command.as_mut() {
                 crate::cli::DaemonCommands::Run(args) => {
                     let nested = matches
                         .subcommand_matches("daemon")

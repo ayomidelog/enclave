@@ -61,6 +61,9 @@
 - Live credential rotation in open exec, file, and log streams: the scrubber
   re-resolves workspace credentials at most once per second and retains both old
   and new values.
+- Optional mutual TLS 1.3 for the control API over TCP, with a client CA,
+  certificate-common-name to UID mapping, project-role enforcement, Rust client
+  and CLI flags, and certificate-authentication live tests.
 - `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,
   file read/write/list, and typed error data.
 - A first out-of-process plugin extension point: `plugin.toml` discovery,

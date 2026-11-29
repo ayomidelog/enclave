@@ -21,6 +21,7 @@ pub struct LegacyConfig {
     pub write_timeout: std::time::Duration,
     pub max_response_bytes: usize,
     pub project: Option<String>,
+    pub tls: Option<crate::TlsOptions>,
 }
 
 impl LegacyConfig {
@@ -30,6 +31,7 @@ impl LegacyConfig {
             write_timeout,
             max_response_bytes: 512 * 1024,
             project: std::env::var("ENCLAVE_PROJECT").ok(),
+            tls: crate::TlsOptions::from_env(),
         }
     }
 
@@ -40,6 +42,11 @@ impl LegacyConfig {
 
     pub fn with_project(mut self, project: impl Into<String>) -> Self {
         self.project = Some(project.into());
+        self
+    }
+
+    pub fn with_tls(mut self, tls: crate::TlsOptions) -> Self {
+        self.tls = Some(tls);
         self
     }
 }
@@ -76,7 +83,11 @@ pub fn send_request_response(
     parse_payload(&line)
 }
 
-fn connect(socket_path: &Path, config: &LegacyConfig) -> Result<std::os::unix::net::UnixStream> {
+fn connect(socket_path: &Path, config: &LegacyConfig) -> Result<crate::tls::ClientStream> {
+    if let Some(tls) = &config.tls {
+        return crate::tls::connect(tls, config.read_timeout, config.write_timeout)
+            .map_err(anyhow::Error::new);
+    }
     if !socket_path.exists() {
         return Err(anyhow::Error::new(Unreachable::SocketMissing(
             socket_path.to_path_buf(),
@@ -95,18 +106,17 @@ fn connect(socket_path: &Path, config: &LegacyConfig) -> Result<std::os::unix::n
     stream
         .set_write_timeout(Some(config.write_timeout))
         .context("failed to set daemon write timeout")?;
-    Ok(stream)
+    Ok(crate::tls::ClientStream::Unix(stream))
 }
 
-fn write_line(stream: &mut std::os::unix::net::UnixStream, payload: &[u8]) -> Result<()> {
-    use std::io::Write;
+fn write_line(stream: &mut impl std::io::Write, payload: &[u8]) -> Result<()> {
     stream.write_all(payload)?;
     stream.write_all(b"\n")?;
     stream.flush()?;
     Ok(())
 }
 
-fn read_line(stream: std::os::unix::net::UnixStream, max_response_bytes: usize) -> Result<String> {
+fn read_line(stream: impl std::io::Read, max_response_bytes: usize) -> Result<String> {
     use std::io::{BufRead, BufReader, Read};
     let mut line = String::new();
     let mut reader = BufReader::new(stream);

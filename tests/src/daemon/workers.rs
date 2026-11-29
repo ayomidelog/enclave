@@ -113,6 +113,7 @@ fn the_control_queue_alternates_between_projects() {
                 stream,
                 workspace_key: None,
                 project: project.to_string(),
+                peer_uid: None,
             })
             .ok()
             .expect("queue a request");
@@ -187,6 +188,7 @@ fn one_workspace_cannot_fill_the_exec_queue() {
                 stream,
                 workspace_key: Some(key.to_string()),
                 project: format!("project-{key}"),
+                peer_uid: None,
             })
             .ok()
             .expect("queue a request");
@@ -259,6 +261,7 @@ fn one_workspace_admits_its_configured_share_and_queues_the_rest() {
                 stream,
                 workspace_key: Some("busy".to_string()),
                 project: "alpha".to_string(),
+                peer_uid: None,
             })
             .ok()
             .expect("queue a request");
@@ -291,6 +294,7 @@ fn unlimited_workspace_admission_does_not_hide_requests_behind_a_share() {
                 stream,
                 workspace_key: Some("busy".to_string()),
                 project: "alpha".to_string(),
+                peer_uid: None,
             })
             .ok()
             .expect("queue a request");
@@ -312,6 +316,7 @@ fn a_disconnected_client_does_not_consume_the_exec_queue() {
             stream: active,
             workspace_key: Some("busy".to_string()),
             project: "alpha".to_string(),
+            peer_uid: None,
         })
         .ok()
         .expect("queue the active request");
@@ -323,6 +328,7 @@ fn a_disconnected_client_does_not_consume_the_exec_queue() {
             stream: abandoned,
             workspace_key: Some("busy".to_string()),
             project: "alpha".to_string(),
+            peer_uid: None,
         })
         .ok()
         .expect("queue the abandoned request");
@@ -334,6 +340,7 @@ fn a_disconnected_client_does_not_consume_the_exec_queue() {
             stream: replacement,
             workspace_key: Some("other".to_string()),
             project: "alpha".to_string(),
+            peer_uid: None,
         })
         .ok()
         .expect("a disconnected request must not fill the queue");
@@ -356,6 +363,7 @@ fn a_busy_project_cannot_take_the_whole_exec_pool() {
                 stream,
                 workspace_key: Some(format!("{project}-workspace")),
                 project: project.to_string(),
+                peer_uid: None,
             })
             .ok()
             .expect("queue a request");

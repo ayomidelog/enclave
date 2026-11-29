@@ -102,6 +102,14 @@ pub(crate) fn ensure_daemon_running_for_action(socket: &Path, action: &str) -> R
         }
     }
 
+    if let Ok(address) = std::env::var("ENCLAVE_TLS_ADDRESS") {
+        if !address.is_empty() {
+            bail!(
+                "the remote TLS daemon at {address} is not reachable; an automatic local start is disabled for TLS clients"
+            );
+        }
+    }
+
     if destructive_action_requires_explicit_start(action)
         && !EXPLICIT_DAEMON_START.get().copied().unwrap_or(false)
     {
@@ -143,6 +151,7 @@ pub(crate) fn ensure_daemon_running_for_action(socket: &Path, action: &str) -> R
         ephemeral: false,
         socket_group: defaults.socket_group,
         metrics_enabled: defaults.metrics_enabled,
+        tls: Default::default(),
     };
     start_daemon(socket, args)
 }

@@ -1,7 +1,28 @@
+use std::path::PathBuf;
+
 use clap::Args;
 
 use crate::resource_limits::validate_cpu_percent;
 use crate::sandbox::{BootstrapMethod, DEFAULT_DEBIAN_MIRROR, DEFAULT_DEBIAN_SUITE};
+
+#[derive(Args, Debug, Clone, Default)]
+pub struct TlsServerArgs {
+    /// Bind the mutually authenticated TLS control listener on HOST:PORT.
+    #[arg(long, value_name = "HOST:PORT")]
+    pub tls_bind: Option<String>,
+    /// PEM server certificate chain for the TLS listener.
+    #[arg(long, value_name = "PATH", requires = "tls_bind")]
+    pub tls_cert: Option<PathBuf>,
+    /// PEM private key for the TLS server certificate.
+    #[arg(long, value_name = "PATH", requires = "tls_bind")]
+    pub tls_key: Option<PathBuf>,
+    /// PEM CA used to verify client certificates.
+    #[arg(long, value_name = "PATH", requires = "tls_bind")]
+    pub tls_client_ca: Option<PathBuf>,
+    /// Map a client certificate common name to a UID: CN=UID.
+    #[arg(long, value_name = "CN=UID", requires = "tls_bind", action = clap::ArgAction::Append)]
+    pub tls_principal: Vec<String>,
+}
 
 #[derive(Args, Debug)]
 pub struct DoctorArgs {

@@ -1,0 +1,161 @@
+//! TLS 1.3 client transport for a remote daemon.
+
+use std::fs::File;
+use std::io::{self, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+
+use crate::ClientError;
+
+#[derive(Debug, Clone)]
+pub struct TlsOptions {
+    pub address: String,
+    pub ca: PathBuf,
+    pub cert: PathBuf,
+    pub key: PathBuf,
+    pub server_name: Option<String>,
+}
+
+impl TlsOptions {
+    pub fn from_env() -> Option<Self> {
+        let address = std::env::var("ENCLAVE_TLS_ADDRESS").ok()?;
+        if address.trim().is_empty() {
+            return None;
+        }
+        Some(Self {
+            address,
+            ca: std::env::var_os("ENCLAVE_TLS_CA")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+            cert: std::env::var_os("ENCLAVE_TLS_CERT")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+            key: std::env::var_os("ENCLAVE_TLS_KEY")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+            server_name: std::env::var("ENCLAVE_TLS_SERVER_NAME")
+                .ok()
+                .filter(|name| !name.is_empty()),
+        })
+    }
+}
+
+pub(crate) enum ClientStream {
+    Unix(UnixStream),
+    Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
+}
+
+impl Read for ClientStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Unix(stream) => stream.read(buffer),
+            Self::Tls(stream) => stream.read(buffer),
+        }
+    }
+}
+
+impl Write for ClientStream {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Unix(stream) => stream.write(buffer),
+            Self::Tls(stream) => stream.write(buffer),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Unix(stream) => stream.flush(),
+            Self::Tls(stream) => stream.flush(),
+        }
+    }
+}
+
+pub(crate) fn connect(
+    options: &TlsOptions,
+    read_timeout: Duration,
+    write_timeout: Duration,
+) -> Result<ClientStream, ClientError> {
+    if options.ca.as_os_str().is_empty()
+        || options.cert.as_os_str().is_empty()
+        || options.key.as_os_str().is_empty()
+    {
+        return Err(ClientError::Protocol(
+            "TLS requires ENCLAVE_TLS_CA, ENCLAVE_TLS_CERT, and ENCLAVE_TLS_KEY".to_string(),
+        ));
+    }
+    let mut roots = RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(read_certs(&options.ca)?);
+    if added == 0 {
+        return Err(ClientError::Protocol(format!(
+            "TLS CA {} contains no usable certificates",
+            options.ca.display()
+        )));
+    }
+    let certs = read_certs(&options.cert)?;
+    let key = read_key(&options.key)?;
+    let config = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_client_auth_cert(certs, key)
+        .map_err(|error| ClientError::Protocol(format!("invalid TLS client identity: {error}")))?;
+    let server_name = options
+        .server_name
+        .clone()
+        .unwrap_or_else(|| default_server_name(&options.address));
+    let server_name = ServerName::try_from(server_name.clone())
+        .map_err(|_| ClientError::Protocol(format!("invalid TLS server name '{server_name}'")))?;
+    let tcp =
+        TcpStream::connect(&options.address).map_err(|source| ClientError::ConnectionFailed {
+            socket_path: PathBuf::from(&options.address),
+            source,
+        })?;
+    tcp.set_read_timeout(Some(read_timeout))
+        .map_err(|source| ClientError::Io {
+            context: "failed to set TLS read timeout",
+            source,
+        })?;
+    tcp.set_write_timeout(Some(write_timeout))
+        .map_err(|source| ClientError::Io {
+            context: "failed to set TLS write timeout",
+            source,
+        })?;
+    tcp.set_nodelay(true).ok();
+    let connection = ClientConnection::new(Arc::new(config), server_name)
+        .map_err(|error| ClientError::Protocol(format!("failed to start TLS: {error}")))?;
+    Ok(ClientStream::Tls(Box::new(StreamOwned::new(
+        connection, tcp,
+    ))))
+}
+
+fn default_server_name(address: &str) -> String {
+    address
+        .rsplit_once(':')
+        .map(|(host, _)| host.trim_matches(['[', ']']))
+        .unwrap_or(address)
+        .to_string()
+}
+
+fn read_certs(path: &PathBuf) -> Result<Vec<CertificateDer<'static>>, ClientError> {
+    let mut reader = BufReader::new(File::open(path).map_err(|source| ClientError::Io {
+        context: "failed to open TLS certificate",
+        source,
+    })?);
+    rustls_pemfile::certs(&mut reader)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| ClientError::Protocol(format!("invalid TLS certificate: {error}")))
+}
+
+fn read_key(path: &PathBuf) -> Result<PrivateKeyDer<'static>, ClientError> {
+    let mut reader = BufReader::new(File::open(path).map_err(|source| ClientError::Io {
+        context: "failed to open TLS key",
+        source,
+    })?);
+    rustls_pemfile::private_key(&mut reader)
+        .map_err(|error| ClientError::Protocol(format!("invalid TLS key: {error}")))?
+        .ok_or_else(|| ClientError::Protocol("TLS key file contains no private key".to_string()))
+}

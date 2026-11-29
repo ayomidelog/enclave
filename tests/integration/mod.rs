@@ -21,6 +21,7 @@ mod framed_streams;
 mod interrupted_launch;
 mod lifecycle;
 mod metrics;
+mod mtls;
 mod network_collision;
 mod network_fqdn_ingress;
 mod network_policy;
