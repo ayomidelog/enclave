@@ -132,7 +132,9 @@ The same upgrade serves one-way streams:
   the workspace stats JSON, once per interval, until cancelled.
 
 All three use the same `CONTROL` cancel frame and the same `EXIT` frame when they
-end. `META` is sent before the first data frame.
+end. `META` is sent before the first data frame. For a workspace with injected
+credentials, exec, file, and log frames are scrubbed of the current token values
+before they are sent; a value split across frames is replaced once complete.
 
 Data frames are credit-controlled. A `WINDOW` frame carries a four-byte
 big-endian byte count that grants the server permission to send that many more

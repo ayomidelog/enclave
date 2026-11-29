@@ -89,6 +89,30 @@ pub(super) fn record_injection(
     }
 }
 
+/// The credential values that must be scrubbed from a workspace's streamed output.
+pub(crate) fn stream_secrets(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+) -> Result<(WorkspaceMetadata, Vec<String>)> {
+    let workspace =
+        crate::workspace::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let manager = crate::auth::AuthManager::new(state_dir.to_path_buf());
+    let tokens = manager.resolve_workspace_credentials(
+        workspace.owner.as_deref(),
+        &workspace.auth_providers,
+        &workspace.env_tokens,
+    );
+    Ok((
+        workspace,
+        tokens
+            .into_iter()
+            .map(|token| token.token)
+            .filter(|token| !token.is_empty())
+            .collect(),
+    ))
+}
+
 /// The runtime pid a command has to run against, or why it cannot.
 pub(super) fn running_runtime_pid(workspace: &WorkspaceMetadata) -> Result<u32> {
     workspace.runtime_pid.ok_or_else(|| {

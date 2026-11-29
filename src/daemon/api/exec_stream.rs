@@ -7,6 +7,8 @@
 
 use std::fs::File;
 use std::io::Read;
+
+use crate::auth::StreamingScrubber;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,6 +120,7 @@ pub(super) fn upgrade(
     );
 
     let pgid = command.pgid();
+    let secrets = command.secrets().to_vec();
     let pty_input = command.is_pty();
     let pty_control = command.take_pty_control();
     let (stdout, stderr, stdin) = (
@@ -125,15 +128,36 @@ pub(super) fn upgrade(
         command.take_stderr(),
         command.take_stdin(),
     );
+    let stdout_secrets = secrets.clone();
     let stdout_thread = stdout.map(|stdout| {
         let writer = Arc::clone(&writer);
         let flow = Arc::clone(&flow);
-        std::thread::spawn(move || pump(stdout, FrameType::Stdout, writer, flow, pgid, pty_input))
+        std::thread::spawn(move || {
+            pump(
+                stdout,
+                FrameType::Stdout,
+                writer,
+                flow,
+                pgid,
+                pty_input,
+                stdout_secrets,
+            )
+        })
     });
     let stderr_thread = stderr.map(|stderr| {
         let writer = Arc::clone(&writer);
         let flow = Arc::clone(&flow);
-        std::thread::spawn(move || pump(stderr, FrameType::Stderr, writer, flow, pgid, false))
+        std::thread::spawn(move || {
+            pump(
+                stderr,
+                FrameType::Stderr,
+                writer,
+                flow,
+                pgid,
+                false,
+                secrets,
+            )
+        })
     });
     let input_thread = spawn_input(
         stream,
@@ -250,19 +274,34 @@ fn pump(
     flow: Arc<FlowControl>,
     pgid: i32,
     pty: bool,
+    secrets: Vec<String>,
 ) {
+    let mut scrubber = StreamingScrubber::new(&secrets);
     let mut buffer = vec![0_u8; MAX_FRAME_PAYLOAD];
     loop {
         match reader.read(&mut buffer) {
-            Ok(0) => return,
+            Ok(0) => {
+                let tail = scrubber.finish();
+                if !tail.is_empty() && writer.send_data(&flow, kind, &tail).is_err() {
+                    crate::workspace::cancel_group(pgid);
+                }
+                return;
+            }
             Ok(read) => {
-                if writer.send_data(&flow, kind, &buffer[..read]).is_err() {
+                let clean = scrubber.push(&buffer[..read]);
+                if !clean.is_empty() && writer.send_data(&flow, kind, &clean).is_err() {
                     crate::workspace::cancel_group(pgid);
                     return;
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) if pty && error.raw_os_error() == Some(libc::EIO) => return,
+            Err(error) if pty && error.raw_os_error() == Some(libc::EIO) => {
+                let tail = scrubber.finish();
+                if !tail.is_empty() {
+                    let _ = writer.send_data(&flow, kind, &tail);
+                }
+                return;
+            }
             Err(_) => {
                 crate::workspace::cancel_group(pgid);
                 return;

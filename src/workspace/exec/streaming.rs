@@ -70,6 +70,7 @@ pub struct StreamingCommand {
     stdout: Option<StreamOutput>,
     stderr: Option<ChildStderr>,
     pty: Option<File>,
+    secrets: Vec<String>,
     job_id: String,
     pgid: i32,
     started: std::time::Instant,
@@ -102,13 +103,14 @@ pub fn spawn(
             workspace.status.as_str()
         );
     }
-    if !workspace.auth_providers.is_empty() || !workspace.env_tokens.is_empty() {
-        return Err(crate::error::coded(
-            crate::error::ErrorCode::Unsupported,
-            "streaming exec is unavailable for workspaces with injected credentials; use buffered exec",
-        ));
-    }
     let runtime = workspace_runtime_info(state_dir, sandbox_selector, workspace_selector)?;
+    let injected = super::credentials::refresh(state_dir, &workspace, runtime.runtime_pid)?;
+    super::credentials::record_injection(state_dir, &workspace, &injected);
+    let secrets: Vec<String> = injected
+        .into_iter()
+        .map(|credential| credential.token)
+        .filter(|token| !token.is_empty())
+        .collect();
     let effective_cwd = crate::workspace::sanitize_workspace_cwd(cwd);
 
     let mut job = jobs::JobRecord::new(
@@ -228,6 +230,7 @@ pub fn spawn(
         stdout,
         stderr,
         pty: pty_control,
+        secrets,
         job_id: job.id,
         pgid,
         started: std::time::Instant::now(),
@@ -252,6 +255,10 @@ impl StreamingCommand {
 
     pub fn pgid(&self) -> i32 {
         self.pgid
+    }
+
+    pub fn secrets(&self) -> &[String] {
+        &self.secrets
     }
 
     pub fn is_pty(&self) -> bool {

@@ -25,5 +25,5 @@ pub use manager::{AuthManager, WorkspaceAuthTarget, WorkspaceAuthToken};
 pub use names::{slot_for_env_token, validate_env_token_name, validate_token_name};
 pub use providers::{provider_env_var, provider_for_env_var, supported_providers};
 pub use scope::{validate_user_id, TokenScope};
-pub use scrub::scrub_secrets;
+pub use scrub::{scrub_secrets, StreamingScrubber};
 pub use storage::{StoreOutcome, StoredToken};

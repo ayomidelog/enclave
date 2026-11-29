@@ -131,10 +131,7 @@ impl Client {
             .find_map(|(name, value)| (name == "enclave-operation-id").then_some(value))
             .unwrap_or_default();
         let mut writer = stream;
-        flow::send_initial_window(&mut writer).map_err(|source| ClientError::Io {
-            context: "failed to grant the initial stream window",
-            source,
-        })?;
+        let _ = flow::send_initial_window(&mut writer);
         Ok(FrameStream {
             reader,
             writer,

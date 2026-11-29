@@ -39,9 +39,9 @@ Still open from the target design:
 - Cancellation checkpoints for snapshot, clone, template, resize, update, and
   network operations. Starts can be cancelled before launch and during policy
   plugins; start/stop/destroy operations check before their first host step.
-- Credential-scrubbed streaming output. Streams use bounded WINDOW credit and
-  remain unavailable for workspaces with injected credentials because chunked
-  output is not scrubbed.
+- Per-stream token rotation for long-lived follow streams. Exec, file, and log
+  streams scrub injected values resolved when the stream opens; a token rotated
+  after a follow stream starts is not redacted until it is reopened.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
   zero-config connection files.
 - Advanced template inheritance/semver/TOML builds, FQDN/ingress network

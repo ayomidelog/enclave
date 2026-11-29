@@ -61,6 +61,9 @@
   `enclave operation list|show|wait|cancel`, a terminal `cancelled` journal
   state, cancellation-aware policy plugins, and safe points in sandbox and
   workspace start, stop, and destroy paths.
+- Credential-scrubbed streaming output: exec, file, and log streams now redact
+  injected token values across frame boundaries, and authenticated workspaces
+  can use streaming exec instead of falling back to buffered exec.
 - WINDOW-based credit flow control over `enclave-stream/1`: clients grant
   credit as they consume data, producers block at the daemon's bounded initial
   window, and the Rust, TypeScript, and Python clients replenish automatically.

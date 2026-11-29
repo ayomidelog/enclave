@@ -182,7 +182,11 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
     if (this.ended) return;
     const payload = Buffer.alloc(4);
     payload.writeUInt32BE(Math.min(bytes, 0xffffffff), 0);
-    this.writeFrame(FRAME_WINDOW, payload);
+    try {
+      this.writeFrame(FRAME_WINDOW, payload);
+    } catch {
+      // A finite stream may have closed before the grant is written.
+    }
   }
 
   private handleFrame(type: number, payload: Buffer): void {

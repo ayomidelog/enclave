@@ -21,16 +21,15 @@ pub(super) fn run(
     sandbox: &str,
     workspace_selector: &str,
 ) -> Result<(), ApiError> {
-    workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector).map_err(
-        |error| {
-            ApiError::new(
-                ErrorCode::WorkspaceNotFound,
-                format!(
-                    "workspace {workspace_selector} in sandbox {sandbox} was not found: {error:#}"
-                ),
-            )
-        },
-    )?;
+    let (_, secrets) =
+        crate::workspace::stream_secrets(&config.state_dir, sandbox, workspace_selector).map_err(
+            |error| {
+                ApiError::new(
+            ErrorCode::WorkspaceNotFound,
+            format!("workspace {workspace_selector} in sandbox {sandbox} was not found: {error:#}"),
+        )
+            },
+        )?;
     let follow = request
         .query
         .get("follow")
@@ -47,7 +46,9 @@ pub(super) fn run(
     let upgrade = begin(stream, operation_id)?;
     let writer = upgrade.writer();
     let flow = upgrade.flow();
+    let mut scrubber = crate::auth::StreamingScrubber::new(&secrets);
     let mut first = true;
+    let mut complete = false;
     loop {
         if upgrade.cancelled() {
             break;
@@ -78,23 +79,27 @@ pub(super) fn run(
                 }),
             );
         }
-        if !result.content.is_empty()
-            && writer
-                .send_data(&flow, FrameType::Stdout, result.content.as_bytes())
-                .is_err()
-        {
+        let clean = scrubber.push(result.content.as_bytes());
+        if !clean.is_empty() && writer.send_data(&flow, FrameType::Stdout, &clean).is_err() {
             break;
         }
         offset = Some(result.next_offset);
         stream_id = result.stream_id;
         first = false;
         if !follow {
+            complete = true;
             break;
         }
         if result.has_more {
             continue;
         }
         upgrade.sleep(FOLLOW_POLL);
+    }
+    if complete {
+        let tail = scrubber.finish();
+        if !tail.is_empty() {
+            let _ = writer.send_data(&flow, FrameType::Stdout, &tail);
+        }
     }
     upgrade.finish(stream);
     Ok(())

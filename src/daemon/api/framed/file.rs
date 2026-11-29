@@ -35,6 +35,13 @@ pub(super) fn run(
             format!("{path} is not a regular file"),
         ));
     }
+    let (_, secrets) = crate::workspace::stream_secrets(&config.state_dir, sandbox, workspace)
+        .map_err(|error| {
+            ApiError::new(
+                ErrorCode::Internal,
+                format!("failed to resolve workspace credentials: {error:#}"),
+            )
+        })?;
     let follow = request
         .query
         .get("follow")
@@ -59,18 +66,22 @@ pub(super) fn run(
         FrameType::Meta,
         &json!({ "stream": "file", "path": path, "offset": offset, "follow": follow }),
     );
+    let mut scrubber = crate::auth::StreamingScrubber::new(&secrets);
     let mut buffer = vec![0_u8; CHUNK];
+    let mut complete = false;
     loop {
         if upgrade.cancelled() {
             break;
         }
         match file.read(&mut buffer) {
             Ok(0) if follow => upgrade.sleep(FOLLOW_POLL),
-            Ok(0) => break,
+            Ok(0) => {
+                complete = true;
+                break;
+            }
             Ok(read) => {
-                if writer
-                    .send_data(&flow, FrameType::Stdout, &buffer[..read])
-                    .is_err()
+                let clean = scrubber.push(&buffer[..read]);
+                if !clean.is_empty() && writer.send_data(&flow, FrameType::Stdout, &clean).is_err()
                 {
                     break;
                 }
@@ -80,6 +91,12 @@ pub(super) fn run(
                 send_error(&writer, format!("file read failed: {error}"));
                 break;
             }
+        }
+    }
+    if complete {
+        let tail = scrubber.finish();
+        if !tail.is_empty() {
+            let _ = writer.send_data(&flow, FrameType::Stdout, &tail);
         }
     }
     upgrade.finish(stream);

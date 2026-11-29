@@ -34,6 +34,7 @@ use super::types::{WorkspaceExecResult, WorkspaceMetadata};
 pub(crate) use args::runtime_exec_command_args;
 #[cfg(test)]
 pub(crate) use args::workspace_file_receive_args;
+pub(crate) use credentials::stream_secrets;
 pub(crate) use detached::spawn_workspace_command_detached;
 pub(crate) use pty::{attach_slave, resize as resize_pty};
 pub(crate) use streaming::{cancel_group, spawn as spawn_streaming, StreamInput, StreamingOptions};

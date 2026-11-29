@@ -23,13 +23,16 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   feature decides which credential a workspace is given, not who is allowed to
   provision one. Treat it as scoping between your own workspaces or agents, not as
   an isolation boundary between mutually untrusting host users.
-- **Scrubbing covers captured `workspace exec` output only**: the daemon replaces
-  an injected token value in the stdout and stderr it returns. It does not cover an
-  interactive `workspace enter` session, a command run with `--no-scrub`, or
-  anything a command writes somewhere else — a file, a log of its own, or a
-  network request. A workspace holds the token and can always print it; scrubbing
-  keeps it out of the paths that travel further than the workspace does, not out of
-  the workspace.
+- **Scrubbing covers captured exec output and exec/file/log streams**: the daemon
+  replaces an injected token value in buffered `workspace exec` output and in
+  streamed exec, file, and log bytes, including values split across frames. It
+  does not cover an interactive `workspace enter` session, a command run with
+  `--no-scrub`, a regular non-streaming file read, or anything a command writes
+  somewhere else — its own log, or a network request. Streams resolve the
+  credentials when they open, so a token rotated during a long-lived follow
+  stream is not redacted until the stream is reopened. A workspace holds the
+  token and can always print it; scrubbing keeps it out of the paths that travel
+  further than the workspace does, not out of the workspace.
 - **A revoked credential is gone on the next daemon-run command, not everywhere**:
   the credentials a workspace holds are rewritten from the store at the top of
   every command the daemon runs, which is what makes `auth logout` immediate. A
@@ -45,10 +48,10 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   trade-off is that the output is then printed exactly as the command wrote it.
   The SDK and client streaming APIs do forward stdin and stream output, and
   `pty: true` allocates a controlling terminal with live resize, and framed
-  file, log, and stats streams are available. Exec streams are not available for
-  workspaces with injected credentials because chunked output is not scrubbed.
-  All streams use WINDOW credit with a daemon-side initial window of 256 KiB and
-  a 4 MiB cap.
+  file, log, and stats streams are available for authenticated workspaces; exec,
+  file, and log streams scrub injected token values as frames are produced. All
+  streams use WINDOW credit with a daemon-side initial window of 256 KiB and a
+  4 MiB cap.
 - **Provider scoping is per workspace, not per command**: a workspace's
   credentials come from its own declaration and its owner's namespace, so every
   command run in it sees the same set. There is no way to run one command with a
