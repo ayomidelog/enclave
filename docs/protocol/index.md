@@ -88,7 +88,7 @@ request body (`{"argv": [...], "cwd": "/home", "pty": false, "rows": 24,
 
 Each frame is one type byte, a big-endian `u32` payload length, and the payload;
 payloads are capped at 64 KiB. `META` carries JSON `job_id`, `sandbox_id`,
-`workspace_id`, and `operation_id`. `STDOUT` and `STDERR` carry raw output as it
+`workspace_id`, `operation_id`, and `pty`. `STDOUT` and `STDERR` carry raw output as it
 is written. `EXIT` carries JSON `exit_code` and `duration_ms` and ends the
 stream. `ERROR` carries JSON `code` and `message`.
 
