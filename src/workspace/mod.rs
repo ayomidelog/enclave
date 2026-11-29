@@ -112,6 +112,9 @@ pub(crate) use certificate::{
 pub(crate) use cleanup::retained_summary;
 pub use cleanup::{CleanupMode, RetainedResource};
 pub use clone::{clone_count, clone_workspace};
+pub use snapshot::{
+    diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,
+};
 
 /// Resolve a sandbox and workspace selector to the workspace's host directory.
 pub(crate) fn resolve_workspace_path(

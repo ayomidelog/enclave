@@ -163,3 +163,60 @@ pub(super) fn run_workspace_snapshot_import(
     println!("path: {}", snapshot.path);
     Ok(())
 }
+
+pub(super) fn run_snapshot_verify(
+    ctx: &WorkspaceCommandContext<'_>,
+    args: crate::cli::WorkspaceSnapshotVerifyArgs,
+) -> Result<()> {
+    let response = send_managed(
+        ctx.socket,
+        "workspace.snapshot.verify",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+            "snapshot": args.snapshot,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let report: crate::workspace::SnapshotVerification = serde_json::from_value(response)?;
+    if report.ok {
+        println!("snapshot {} verified ({})", report.name, report.actual);
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "snapshot {} does not match its recorded digest (expected {:?}, got {})",
+            report.name,
+            report.expected,
+            report.actual
+        )
+    }
+}
+
+pub(super) fn run_snapshot_diff(
+    ctx: &WorkspaceCommandContext<'_>,
+    args: crate::cli::WorkspaceSnapshotDiffArgs,
+) -> Result<()> {
+    let response = send_managed(
+        ctx.socket,
+        "workspace.snapshot.diff",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+            "from": args.from,
+            "to": args.to,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let changes: Vec<crate::workspace::SnapshotDiffEntry> = serde_json::from_value(response)?;
+    if changes.is_empty() {
+        println!("snapshots are identical");
+    }
+    for change in changes {
+        println!("{:<8} {}", change.change, change.path);
+    }
+    Ok(())
+}

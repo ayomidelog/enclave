@@ -38,6 +38,8 @@ pub(super) enum Route {
     ProcessKill(String, String, u32),
     Jobs(String, String),
     JobCancel(String, String, String),
+    SnapshotVerify(String, String, String),
+    SnapshotDiff(String, String),
     Up,
     Down,
     Doctor,
@@ -155,6 +157,17 @@ impl Route {
                     WorkspaceAction::Snapshots,
                 ))
             }
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "snapshots", "diff"]) => {
+                Ok(Self::SnapshotDiff(decode(sandbox), decode(workspace)))
+            }
+            (
+                Method::Get,
+                ["sandboxes", sandbox, "workspaces", workspace, "snapshots", name, "verify"],
+            ) => Ok(Self::SnapshotVerify(
+                decode(sandbox),
+                decode(workspace),
+                decode(name),
+            )),
             (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "snapshots"]) => {
                 Ok(Self::WorkspaceAction(
                     decode(sandbox),
@@ -263,6 +276,7 @@ impl Route {
             Self::Workspace(_, _) => "workspace.status",
             Self::EnsureWorkspace(_, _) => "workspace.create",
             Self::DeleteWorkspace(_, _) => "workspace.destroy",
+            Self::SnapshotVerify(_, _, _) | Self::SnapshotDiff(_, _) => "workspace.snapshot",
             Self::Processes(_, _) | Self::Jobs(_, _) => "workspace.status",
             Self::ProcessSignal(_, _, _) | Self::ProcessKill(_, _, _) => "workspace.exec",
             Self::JobCancel(_, _, _) => "workspace.exec",
@@ -311,7 +325,9 @@ impl Route {
             | Self::ProcessSignal(_, _, _)
             | Self::ProcessKill(_, _, _)
             | Self::Jobs(_, _)
-            | Self::JobCancel(_, _, _) => Target::Workspace,
+            | Self::JobCancel(_, _, _)
+            | Self::SnapshotVerify(_, _, _)
+            | Self::SnapshotDiff(_, _) => Target::Workspace,
             Self::Operations | Self::Operation(_) | Self::OperationWait(_) => Target::Operation,
             _ => Target::Daemon,
         }
@@ -332,7 +348,9 @@ impl Route {
             | Self::ProcessSignal(sandbox, _, _)
             | Self::ProcessKill(sandbox, _, _)
             | Self::Jobs(sandbox, _)
-            | Self::JobCancel(sandbox, _, _) => Some(sandbox),
+            | Self::JobCancel(sandbox, _, _)
+            | Self::SnapshotVerify(sandbox, _, _)
+            | Self::SnapshotDiff(sandbox, _) => Some(sandbox),
             _ => None,
         }
     }
@@ -347,7 +365,9 @@ impl Route {
             | Self::ProcessSignal(_, workspace, _)
             | Self::ProcessKill(_, workspace, _)
             | Self::Jobs(_, workspace)
-            | Self::JobCancel(_, workspace, _) => Some(workspace),
+            | Self::JobCancel(_, workspace, _)
+            | Self::SnapshotVerify(_, workspace, _)
+            | Self::SnapshotDiff(_, workspace) => Some(workspace),
             _ => None,
         }
     }
@@ -428,6 +448,8 @@ impl Route {
             Self::ProcessKill(_, _, _) => "workspace.process.kill",
             Self::Jobs(_, _) => "workspace.jobs",
             Self::JobCancel(_, _, _) => "workspace.job.cancel",
+            Self::SnapshotVerify(_, _, _) => "workspace.snapshot.verify",
+            Self::SnapshotDiff(_, _) => "workspace.snapshot.diff",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",
                 WorkspaceAction::Stop => "workspace.stop",

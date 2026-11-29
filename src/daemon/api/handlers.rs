@@ -210,6 +210,32 @@ pub(super) fn execute(
             super::processes::kill(sandbox, workspace, *pid, env)
         }
         Route::Jobs(sandbox, workspace) => super::processes::jobs(sandbox, workspace, env),
+        Route::SnapshotVerify(sandbox, workspace, name) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.snapshot.verify",
+            json!({ "sandbox": sandbox, "workspace": workspace, "snapshot": name }),
+        ),
+        Route::SnapshotDiff(sandbox, workspace) => {
+            let from = request
+                .query
+                .get("a")
+                .map(String::as_str)
+                .unwrap_or_default();
+            let to = request
+                .query
+                .get("b")
+                .map(String::as_str)
+                .unwrap_or_default();
+            env.call(
+                Target::Workspace,
+                Some(sandbox),
+                Some(workspace),
+                "workspace.snapshot.diff",
+                json!({ "sandbox": sandbox, "workspace": workspace, "from": from, "to": to }),
+            )
+        }
         Route::JobCancel(sandbox, workspace, job) => {
             super::processes::cancel_job(sandbox, workspace, job, env)
         }

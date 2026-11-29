@@ -154,6 +154,22 @@ fn paths() -> Value {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots",
             "listSnapshots",
         ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/diff",
+            "diffSnapshots",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/{name}/verify",
+            "verifySnapshot",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/processes",
+            "listProcesses",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/jobs",
+            "listJobs",
+        ),
     ];
     for (path, operation_id) in gets {
         let parameters = path_parameters(path);
@@ -210,6 +226,7 @@ fn paths() -> Value {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots",
             "deleteSnapshot",
         ),
+        ("/v1/leases/{id}", "releaseLease"),
     ];
     for (path, operation_id) in deletes {
         let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
@@ -252,6 +269,10 @@ fn paths() -> Value {
             "resizeWorkspace",
         ),
         (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/clone",
+            "cloneWorkspace",
+        ),
+        (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/keep",
             "keepWorkspace",
         ),
@@ -275,6 +296,20 @@ fn paths() -> Value {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/{name}/restore",
             "restoreSnapshot",
         ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/processes/{pid}/signal",
+            "signalProcess",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/processes/{pid}/kill",
+            "killProcess",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/jobs/{job}/cancel",
+            "cancelJob",
+        ),
+        ("/v1/leases", "acquireLease"),
+        ("/v1/leases/{id}/renew", "renewLease"),
         ("/v1/operations/{id}/cancel", "cancelOperation"),
     ];
     for (path, operation_id) in posts {

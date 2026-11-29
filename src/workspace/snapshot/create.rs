@@ -58,8 +58,13 @@ pub fn create_workspace_snapshot(
         copy_dir_recursive(&filesystem_path, &snapshot_fs)?;
         copy_dir_recursive(&overlay_upper_path, &snapshot_home_upper)?;
 
+        let digest = crate::workspace::snapshot::hash::digest_tree(&[
+            ("fs", &snapshot_fs),
+            ("home-upper", &snapshot_home_upper),
+        ])?;
         let metadata = SnapshotMetadata {
             name: snapshot_name.clone(),
+            digest: Some(digest),
             // Millisecond precision, not seconds: two snapshots taken in the
             // same second would otherwise record the same creation time, and
             // garbage collection orders by that time. With seconds, keeping the

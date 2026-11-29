@@ -61,8 +61,9 @@ use sandbox_handlers::{
     dispatch_sandbox_stop, dispatch_sandbox_update, dispatch_sandbox_wipe,
 };
 use snapshots::{
-    dispatch_workspace_restore, dispatch_workspace_snapshot, dispatch_workspace_snapshot_export,
-    dispatch_workspace_snapshot_gc, dispatch_workspace_snapshot_import,
+    dispatch_workspace_restore, dispatch_workspace_snapshot, dispatch_workspace_snapshot_diff,
+    dispatch_workspace_snapshot_export, dispatch_workspace_snapshot_gc,
+    dispatch_workspace_snapshot_import, dispatch_workspace_snapshot_verify,
 };
 use transition::{sandbox_state_before, with_transition, workspace_state_before, ABSENT};
 use workspace_definition::{
@@ -200,6 +201,10 @@ pub(crate) fn dispatch(
         ),
         Action::WorkspaceRestore => dispatch_workspace_restore(&request.params, config),
         Action::WorkspaceSnapshotGc => dispatch_workspace_snapshot_gc(&request.params, config),
+        Action::WorkspaceSnapshotVerify => {
+            dispatch_workspace_snapshot_verify(&request.params, config)
+        }
+        Action::WorkspaceSnapshotDiff => dispatch_workspace_snapshot_diff(&request.params, config),
         Action::WorkspaceSnapshotExport => {
             dispatch_workspace_snapshot_export(&request.params, config)
         }

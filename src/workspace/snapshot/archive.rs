@@ -99,6 +99,7 @@ pub fn import_workspace_snapshot_archive(
         let final_metadata = SnapshotMetadata {
             name: target_name.to_string(),
             created_at: metadata.created_at,
+            digest: metadata.digest,
         };
         let metadata_path = destination.join("snapshot.json");
         crate::fsutil::write_file_atomic(

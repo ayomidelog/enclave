@@ -123,6 +123,21 @@ Example published asset:
 enclave rootfs fetch --suite bookworm https://github.com/ayomidelog/enclave/releases/download/rootfs-bookworm-2026-06-07/bookworm-rootfs-clean-2026-06-07.tar.gz
 ```
 
+## Snapshots
+
+```bash
+enclave snapshot create <sandbox> <workspace> [--name NAME]
+enclave snapshot list <sandbox> <workspace>
+enclave snapshot restore <sandbox> <workspace> <snapshot>
+enclave snapshot export <sandbox> <workspace> <snapshot> --output PATH
+enclave snapshot import <sandbox> <workspace> --name NAME ARCHIVE
+enclave snapshot verify <sandbox> <workspace> <snapshot>
+enclave snapshot diff <sandbox> <workspace> <a> <b>
+```
+
+A snapshot records a tree digest over `fs/` and `home-upper/`; `verify`
+recomputes it, and `diff` lists added, removed, and modified paths.
+
 ## Sandbox
 
 ```bash

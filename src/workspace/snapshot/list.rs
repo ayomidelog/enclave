@@ -51,6 +51,7 @@ pub fn list_workspace_snapshots(
                 SnapshotMetadata {
                     name: entry.file_name().to_string_lossy().to_string(),
                     created_at: "<unknown>".to_string(),
+                    digest: None,
                 }
             };
 

@@ -323,3 +323,23 @@ pub struct WorkspaceSnapshotGcArgs {
     #[arg(long, default_value_t = default_snapshot_keep())]
     pub keep: usize,
 }
+
+#[derive(clap::Args, Debug)]
+pub struct WorkspaceSnapshotVerifyArgs {
+    #[arg(value_parser = parse_entity_name)]
+    pub sandbox: String,
+    #[arg(value_parser = parse_entity_name)]
+    pub workspace: String,
+    #[arg(value_parser = parse_entity_name)]
+    pub snapshot: String,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct WorkspaceSnapshotDiffArgs {
+    #[arg(value_parser = parse_entity_name)]
+    pub sandbox: String,
+    #[arg(value_parser = parse_entity_name)]
+    pub workspace: String,
+    pub from: String,
+    pub to: String,
+}

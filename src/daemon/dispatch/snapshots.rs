@@ -77,3 +77,35 @@ pub(super) fn dispatch_workspace_snapshot_import(
     )?;
     Ok(serde_json::to_value(result)?)
 }
+
+pub(super) fn dispatch_workspace_snapshot_verify(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let snapshot = require_param_str(params, &["snapshot", "name"])?;
+    Ok(serde_json::to_value(workspace::verify_workspace_snapshot(
+        &config.state_dir,
+        sandbox,
+        workspace,
+        snapshot,
+    )?)?)
+}
+
+pub(super) fn dispatch_workspace_snapshot_diff(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let left = require_param_str(params, &["from", "a", "snapshot_a"])?;
+    let right = require_param_str(params, &["to", "b", "snapshot_b"])?;
+    Ok(serde_json::to_value(workspace::diff_workspace_snapshots(
+        &config.state_dir,
+        sandbox,
+        workspace,
+        left,
+        right,
+    )?)?)
+}

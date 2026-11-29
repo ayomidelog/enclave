@@ -45,8 +45,9 @@ use lifecycle::{
 use logs::run_workspace_logs;
 use ports::run_workspace_port_command;
 use snapshots::{
-    run_workspace_restore, run_workspace_snapshot, run_workspace_snapshot_export,
-    run_workspace_snapshot_gc, run_workspace_snapshot_import, run_workspace_snapshot_list,
+    run_snapshot_diff, run_snapshot_verify, run_workspace_restore, run_workspace_snapshot,
+    run_workspace_snapshot_export, run_workspace_snapshot_gc, run_workspace_snapshot_import,
+    run_workspace_snapshot_list,
 };
 
 struct WorkspaceCommandContext<'a> {
@@ -136,5 +137,7 @@ pub(crate) fn run_snapshot_command(socket: &Path, command: SnapshotCommands) -> 
         SnapshotCommands::Restore(args) => run_workspace_restore(&ctx, args),
         SnapshotCommands::Export(args) => run_workspace_snapshot_export(&ctx, args),
         SnapshotCommands::Import(args) => run_workspace_snapshot_import(&ctx, args),
+        SnapshotCommands::Verify(args) => run_snapshot_verify(&ctx, args),
+        SnapshotCommands::Diff(args) => run_snapshot_diff(&ctx, args),
     }
 }

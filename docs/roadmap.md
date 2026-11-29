@@ -2,6 +2,39 @@
 
 This roadmap focuses on the next practical steps for making Enclave more useful for day-to-day development without changing its core model of one shared sandbox rootfs with many isolated workspaces.
 
+## Implementation status
+
+Implemented in the current tree:
+
+- Cargo workspace with `enclave-protocol` and `enclave-client`; generated JSON
+  Schema and OpenAPI with a CI drift gate.
+- v1 HTTP/JSON API over the Unix socket: typed envelopes, closed error codes,
+  capability discovery, operations, idempotency, `ensure`, waits, events,
+  files, project `up`/`down`, leases, processes, jobs, health, preflight, and
+  audit.
+- `--json`/`--porcelain`, stable exit codes, `--non-interactive`/`--yes`,
+  `up` selectors, and `validate`.
+- Runtime install/verify/upgrade, host preflight, systemd unit, and ephemeral
+  daemons.
+- TypeScript and Python SDKs with ensure, buffered exec, files, events, and
+  typed errors; `@enclave/testing` ephemeral fixtures; composite GitHub
+  Action.
+- Snapshot-based workspace cloning and hash-chained audit logs.
+
+Still open from the target design:
+
+- Connection-bound leases (the tree has TTL leases; expiry does not run
+  `on_release`), real operation cancellation, socket-group access, drain
+  endpoints, Prometheus metrics, and per-operation log retrieval.
+- Streaming exec/PTY/file streams and the framed upgrade; current exec is
+  buffered.
+- Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
+  zero-config connection files.
+- Templates, network policy, snapshot diff/verify/auto-snapshot, clone
+  reflink/freeze semantics, and cross-version/chaos/fuzz matrices.
+- Plugins, MCP/adapters, projects as a hard boundary, mTLS remote transport, and
+  the rootless profile.
+
 ## Near term
 
 1. **Per-workspace and per-sandbox access control**
