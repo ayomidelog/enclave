@@ -911,6 +911,33 @@
         }
       }
     },
+    "/v1/metrics": {
+      "get": {
+        "operationId": "scrapeMetrics",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Prometheus text exposition"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Metrics are disabled"
+          }
+        }
+      }
+    },
     "/v1/operations": {
       "get": {
         "operationId": "listOperations",

@@ -759,6 +759,7 @@ benchmarks. See [CONTRIBUTING.md](CONTRIBUTING.md) for the conventions.
 - [Runtime Details](docs/runtime-details.md)
 - [Runtime, Preflight, and Services](docs/runtime.md)
 - [CI and Test Fixtures](docs/ci.md)
+- [Metrics](docs/metrics.md)
 - [Plugins](docs/plugins.md)
 - [Storage Layout](docs/storage.md)
 - [Command Reference](docs/commands.md)

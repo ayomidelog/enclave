@@ -74,6 +74,13 @@ stops at its next cancellation point and becomes `cancelled`, or finishes
 normally when it has already passed the last point. The original request fails
 with `OPERATION_CANCELLED`, and the record keeps its phases and error.
 
+## Metrics
+
+`GET /v1/metrics` serves Prometheus text when the daemon was started with
+`--metrics-enabled` or `metrics_enabled = true`; otherwise it returns
+`PATH_NOT_FOUND`. The fixed metric names and labels are documented in
+[Metrics](../metrics.md).
+
 ## Events and files
 
 `GET /v1/events?since=` streams server-sent events with monotonic `seq`.

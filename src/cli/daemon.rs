@@ -43,6 +43,9 @@ pub struct RunArgs {
     /// Group allowed to connect to the Unix socket.
     #[arg(long, value_parser = parse_non_empty_arg, value_name = "GROUP")]
     pub socket_group: Option<String>,
+    /// Serve opt-in Prometheus metrics on GET /v1/metrics.
+    #[arg(long)]
+    pub metrics_enabled: bool,
 }
 
 #[derive(Args, Debug)]
@@ -85,4 +88,7 @@ pub struct StartArgs {
     /// Group allowed to connect to the Unix socket.
     #[arg(long, value_parser = parse_non_empty_arg, value_name = "GROUP")]
     pub socket_group: Option<String>,
+    /// Serve opt-in Prometheus metrics on GET /v1/metrics.
+    #[arg(long)]
+    pub metrics_enabled: bool,
 }

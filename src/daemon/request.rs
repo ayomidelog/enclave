@@ -9,11 +9,13 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 
 use crate::error::ErrorCode;
+use crate::metrics;
 use crate::operation;
 use crate::policy;
 use crate::protocol::{Request, Response};
@@ -166,6 +168,7 @@ pub(super) fn handle_client(
         );
     }
     let _dispatch = crate::perf::Timer::new("daemon.dispatch");
+    let metrics_started = Instant::now();
     let response = match dispatch::dispatch(request, config, shutdown, services, Some(&stream)) {
         Ok(result) => Response::ok(result, operation_id.clone()),
         Err(err) => {
@@ -195,6 +198,17 @@ pub(super) fn handle_client(
     drop(_dispatch);
 
     if lifecycle {
+        metrics::operation_finished(
+            &request_action,
+            if response.ok {
+                "succeeded"
+            } else if response.code == Some(ErrorCode::Cancelled) {
+                "cancelled"
+            } else {
+                "failed"
+            },
+            metrics_started.elapsed(),
+        );
         if let Some(result) = response.result.as_ref() {
             if let (Some(previous), Some(current)) = (
                 result

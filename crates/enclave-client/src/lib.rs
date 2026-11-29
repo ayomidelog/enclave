@@ -75,6 +75,15 @@ impl Client {
         self.request(Method::Delete, path, None, None)
     }
 
+    pub fn get_text(&self, path: &str) -> Result<String, ClientError> {
+        let response = self.send(Method::Get, path, &[], "text/plain", None)?;
+        if !(200..300).contains(&response.status) {
+            return Err(api_error(response));
+        }
+        String::from_utf8(response.body)
+            .map_err(|error| ClientError::Protocol(format!("response is not UTF-8: {error}")))
+    }
+
     pub fn request(
         &self,
         method: Method,

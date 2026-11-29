@@ -56,6 +56,13 @@ impl AuditLog {
         })
     }
 
+    pub fn entries(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .seq
+    }
+
     pub fn append(
         &self,
         actor_uid: u32,

@@ -37,6 +37,8 @@ pub struct FileConfig {
     pub evict_idle: Option<bool>,
     /// Group allowed to connect to the daemon socket.
     pub socket_group: Option<String>,
+    /// Serve opt-in Prometheus metrics on GET /v1/metrics.
+    pub metrics_enabled: Option<bool>,
 }
 
 pub fn load_config(explicit_path: Option<&Path>) -> Result<FileConfig> {

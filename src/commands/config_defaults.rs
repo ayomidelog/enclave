@@ -154,6 +154,11 @@ fn apply_daemon_common_defaults(
         args.socket_group_mut()
             .clone_from(&file_config.socket_group);
     }
+    if arg_uses_default_opt(matches, "metrics_enabled") {
+        if let Some(enabled) = file_config.metrics_enabled {
+            *args.metrics_enabled_mut() = enabled;
+        }
+    }
 }
 
 fn apply_sweep_defaults(
@@ -249,6 +254,7 @@ trait DaemonDefaults {
     fn default_workspace_max_processes_mut(&mut self) -> &mut Option<u64>;
     fn max_running_workspaces_mut(&mut self) -> &mut Option<usize>;
     fn socket_group_mut(&mut self) -> &mut Option<String>;
+    fn metrics_enabled_mut(&mut self) -> &mut bool;
 }
 
 /// The single path the rootfs commands share.
@@ -290,6 +296,9 @@ impl DaemonDefaults for crate::cli::RunArgs {
     fn socket_group_mut(&mut self) -> &mut Option<String> {
         &mut self.socket_group
     }
+    fn metrics_enabled_mut(&mut self) -> &mut bool {
+        &mut self.metrics_enabled
+    }
 }
 
 impl DaemonDefaults for crate::cli::StartArgs {
@@ -325,6 +334,9 @@ impl DaemonDefaults for crate::cli::StartArgs {
     }
     fn socket_group_mut(&mut self) -> &mut Option<String> {
         &mut self.socket_group
+    }
+    fn metrics_enabled_mut(&mut self) -> &mut bool {
+        &mut self.metrics_enabled
     }
 }
 

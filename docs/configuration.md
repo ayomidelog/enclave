@@ -39,6 +39,9 @@ sweep_enabled = true
 evict_idle = true
 task_count_threshold = 1024
 detached_process_threshold = 32
+
+# Opt-in Prometheus endpoint on GET /v1/metrics
+metrics_enabled = false
 ```
 
 ## Options
@@ -68,6 +71,7 @@ Since Enclave requires root privileges, the defaults below are the values used w
 | `evict_idle` | `true` | Whether the sweep stops idle workspaces. When false, `doctor` still reports them. |
 | `task_count_threshold` | `1024` | Workspace task count at which `doctor` warns. Tasks include threads. |
 | `detached_process_threshold` | `32` | Number of tracked detached processes at which `doctor` warns. |
+| `metrics_enabled` | `false` | Serve the opt-in Prometheus endpoint on `GET /v1/metrics`. See [Metrics](metrics.md). |
 
 ## Logging
 
@@ -129,6 +133,7 @@ enclave daemon start --idle-stop-after-secs 900 --destroy-after-secs 86400
 enclave daemon start --max-running-workspaces 8
 enclave daemon start --default-workspace-cpu-percent 50
 enclave daemon start --default-workspace-max-processes 512
+enclave daemon start --metrics-enabled
 enclave create mybox --bootstrap-method cached_rootfs
 enclave create mybox --max-running-workspaces 4
 enclave workspace keep mybox agent1 --idle-stop-after-secs 1800

@@ -66,6 +66,13 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   operation that passed its last checkpoint finishes normally instead of being
   interrupted.
 
+## Metrics
+
+- **Metrics are opt-in and in memory**: `GET /v1/metrics` is hidden unless the
+  daemon starts with `--metrics-enabled` or `metrics_enabled = true`. Counters
+  and histograms reset on daemon restart; use the audit log and operation journal
+  for durable history. Dashboards and usage accounting are not shipped.
+
 ## Storage and lifecycle
 
 - **Idle stop and destroy are separate, and both are opt-in at the daemon level**: a running workspace is stopped only when the daemon has an idle window and the sweep is enabled; its files are then kept until a separately configured retention window expires. `keep_running` protects a workspace from idle stop and destroy-after retention deletion. An ordinary background job does not pin its workspace unless it was started with `keep_running` or the Enclavefile sets `run_keep_running`.

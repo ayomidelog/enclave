@@ -70,7 +70,8 @@ impl ExecQueue {
 
     fn enqueue(&self, job: RequestJob, capacity: usize) -> Result<(), ExecEnqueueError> {
         let mut state = self.lock();
-        discard_disconnected(&mut state);
+        let dropped = discard_disconnected(&mut state);
+        crate::metrics::queue_removed("exec", dropped);
         if state.closed {
             return Err(ExecEnqueueError::Closed);
         }
@@ -124,7 +125,8 @@ impl ExecQueue {
 
     fn finish(&self, workspace_key: Option<&str>) {
         let mut state = self.lock();
-        discard_disconnected(&mut state);
+        let dropped = discard_disconnected(&mut state);
+        crate::metrics::queue_removed("exec", dropped);
         if let Some(key) = workspace_key {
             if let Some(count) = state.in_flight.get_mut(key) {
                 *count = count.saturating_sub(1);
@@ -153,9 +155,11 @@ impl ExecQueue {
     fn close(&self) {
         let mut state = self.lock();
         state.closed = true;
+        let removed = state.ready.len() + state.pending_count;
         state.ready.clear();
         state.pending.clear();
         state.pending_count = 0;
+        crate::metrics::queue_removed("exec", removed);
         drop(state);
         self.ready.notify_all();
     }
@@ -170,13 +174,15 @@ impl ExecQueue {
 /// A queued request has not reached a worker yet, so it has no other place that
 /// notices the caller leaving. Keeping its socket would count an abandoned job
 /// against the bounded queue and could make a healthy daemon report itself full.
-fn discard_disconnected(state: &mut ExecQueueState) {
+fn discard_disconnected(state: &mut ExecQueueState) -> usize {
+    let before = state.ready.len() + state.pending_count;
     state.ready.retain(|job| !client_disconnected(&job.stream));
     for pending in state.pending.values_mut() {
         pending.retain(|stream| !client_disconnected(stream));
     }
     state.pending.retain(|_, pending| !pending.is_empty());
     state.pending_count = state.pending.values().map(VecDeque::len).sum();
+    before - (state.ready.len() + state.pending_count)
 }
 
 /// Whether a queued client has closed its request connection.
@@ -294,9 +300,11 @@ impl RequestWorkerPool {
             workspace_key,
         };
         if class == RequestClass::Exec {
+            crate::metrics::queue_enqueued("exec");
             return match self.exec_queue.enqueue(job, EXEC_QUEUE_CAPACITY) {
                 Ok(()) => Ok(()),
                 Err(ExecEnqueueError::Full(job)) => {
+                    crate::metrics::queue_dequeued("exec");
                     tracing::warn!(
                         class = ?class,
                         capacity = EXEC_QUEUE_CAPACITY,
@@ -306,6 +314,7 @@ impl RequestWorkerPool {
                     Ok(())
                 }
                 Err(ExecEnqueueError::Closed) => {
+                    crate::metrics::queue_dequeued("exec");
                     Err(anyhow::anyhow!("daemon {class:?} queue is closed"))
                 }
             };
@@ -315,9 +324,15 @@ impl RequestWorkerPool {
             RequestClass::Control => (&self.control_sender, CONTROL_QUEUE_CAPACITY),
             RequestClass::Exec => unreachable!("exec requests return through the exec queue"),
         };
+        let queue_class = match class {
+            RequestClass::Transfer => "transfer",
+            _ => "control",
+        };
+        crate::metrics::queue_enqueued(queue_class);
         match sender.try_send(job) {
             Ok(()) => Ok(()),
             Err(mpsc::TrySendError::Full(job)) => {
+                crate::metrics::queue_dequeued(queue_class);
                 tracing::warn!(
                     class = ?class,
                     capacity,
@@ -327,6 +342,7 @@ impl RequestWorkerPool {
                 Ok(())
             }
             Err(mpsc::TrySendError::Disconnected(_)) => {
+                crate::metrics::queue_dequeued(queue_class);
                 Err(anyhow::anyhow!("daemon {class:?} queue is closed"))
             }
         }
@@ -360,6 +376,7 @@ impl RequestWorkerPool {
             thread::sleep(Duration::from_millis(20));
         }
 
+        crate::metrics::queue_reset();
         let mut unfinished = 0;
         for worker in workers {
             if worker.is_finished() {
@@ -398,6 +415,7 @@ fn spawn_workers(
                 let Ok(job) = job else {
                     return;
                 };
+                crate::metrics::queue_dequeued(class);
                 let outcome =
                     run_request(|| handle_client(job.stream, &config, &shutdown, &services));
                 match outcome {
@@ -437,6 +455,7 @@ fn spawn_exec_workers(
                 let Some(job) = queue.next() else {
                     return;
                 };
+                crate::metrics::queue_dequeued("exec");
                 let workspace_key = job.workspace_key.clone();
                 let outcome =
                     run_request(|| handle_client(job.stream, &config, &shutdown, &services));

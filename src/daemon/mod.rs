@@ -79,6 +79,7 @@ pub struct DaemonConfig {
     pub evict_idle: bool,
     pub ephemeral: bool,
     pub socket_group: Option<String>,
+    pub metrics_enabled: bool,
 }
 
 pub fn run_daemon(config: DaemonConfig) -> Result<()> {

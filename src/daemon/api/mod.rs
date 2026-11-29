@@ -5,6 +5,7 @@ mod files;
 mod handlers;
 mod idempotency;
 mod leases;
+mod metrics;
 mod operations;
 mod processes;
 mod project;
@@ -15,6 +16,7 @@ use std::io::{BufReader, Cursor, Read};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use enclave_protocol::http::{HttpRequest, HttpResponse, Method};
@@ -24,6 +26,7 @@ use enclave_protocol::version::{
 use enclave_protocol::{ApiError, Envelope, ErrorCode};
 use serde_json::Value;
 
+use crate::metrics as telemetry;
 use crate::operation;
 
 use super::services::DaemonServices;
@@ -122,6 +125,17 @@ fn process(
         active.as_ref().map(|guard| guard.cancellation_token()),
     );
 
+    if matches!(route, routes::Route::Metrics) {
+        return match metrics::scrape(config, services) {
+            Ok(body) => Processed::Buffered(HttpResponse {
+                status: 200,
+                content_type: "text/plain; version=0.0.4; charset=utf-8",
+                body,
+            }),
+            Err(error) => Processed::Buffered(failure(operation_id, error)),
+        };
+    }
+
     if let routes::Route::ExecStream(sandbox, workspace) = &route {
         let stream_request = exec_stream::StreamRequest {
             config,
@@ -209,6 +223,7 @@ fn process(
         Ok((status, value))
     };
 
+    let metrics_started = Instant::now();
     let outcome = match request.header(enclave_protocol::version::IDEMPOTENCY_HEADER) {
         Some(key) if route.is_mutating() => {
             let fingerprint =
@@ -228,6 +243,13 @@ fn process(
     };
 
     publish_outcome(&route, &operation_id, &services.events, &outcome);
+    if route.is_mutating() && !matches!(&outcome, Ok((_, _, replayed)) if *replayed) {
+        telemetry::operation_finished(
+            route.operation_kind(),
+            outcome_result(&outcome),
+            metrics_started.elapsed(),
+        );
+    }
     if route.is_mutating() {
         if let Ok((_, value, replayed)) = &outcome {
             if !replayed {
@@ -366,6 +388,22 @@ fn parse_body(request: &HttpRequest) -> Result<Value, ApiError> {
             format!("request body is not valid JSON: {error}"),
         )
     })
+}
+
+fn outcome_result(outcome: &Result<(u16, Value, bool), ApiError>) -> &'static str {
+    match outcome {
+        Ok((_, value, _)) => match value
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(Value::as_str)
+        {
+            None => "succeeded",
+            Some("OPERATION_CANCELLED") => "cancelled",
+            Some(_) => "failed",
+        },
+        Err(error) if error.code == ErrorCode::OperationCancelled => "cancelled",
+        Err(_) => "failed",
+    }
 }
 
 fn failure(operation_id: String, error: ApiError) -> HttpResponse {

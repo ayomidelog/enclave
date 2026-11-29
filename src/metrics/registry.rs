@@ -1,0 +1,269 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+const BUCKETS: [f64; 8] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.5, 1.0, 5.0];
+
+#[derive(Default)]
+struct Histogram {
+    buckets: [u64; BUCKETS.len()],
+    count: u64,
+    sum: f64,
+}
+
+impl Histogram {
+    fn observe(&mut self, seconds: f64) {
+        for (index, bound) in BUCKETS.iter().enumerate() {
+            if seconds <= *bound {
+                self.buckets[index] += 1;
+            }
+        }
+        self.count += 1;
+        self.sum += seconds;
+    }
+}
+
+#[derive(Default)]
+struct OperationStats {
+    results: BTreeMap<String, u64>,
+    latency: Histogram,
+}
+
+#[derive(Default)]
+struct PluginStats {
+    outcomes: BTreeMap<String, u64>,
+    duration: Histogram,
+}
+
+pub struct Metrics {
+    operations: Mutex<BTreeMap<String, OperationStats>>,
+    plugins: Mutex<BTreeMap<String, PluginStats>>,
+    control_depth: AtomicI64,
+    transfer_depth: AtomicI64,
+    exec_depth: AtomicI64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Gauges {
+    pub active_workspaces: u64,
+    pub operations_in_flight: u64,
+    pub audit_entries: u64,
+    pub event_buffer_events: u64,
+}
+
+static METRICS: OnceLock<Metrics> = OnceLock::new();
+
+pub fn global() -> &'static Metrics {
+    METRICS.get_or_init(Metrics::default)
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Self {
+            operations: Mutex::new(BTreeMap::new()),
+            plugins: Mutex::new(BTreeMap::new()),
+            control_depth: AtomicI64::new(0),
+            transfer_depth: AtomicI64::new(0),
+            exec_depth: AtomicI64::new(0),
+        }
+    }
+}
+
+pub fn operation_finished(kind: &str, result: &str, duration: Duration) {
+    global().record_operation(kind, result, duration);
+}
+
+pub fn plugin_finished(plugin: &str, outcome: &str, duration: Duration) {
+    global().record_plugin(plugin, outcome, duration);
+}
+
+pub fn queue_enqueued(class: &'static str) {
+    global().queue(class).fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn queue_dequeued(class: &'static str) {
+    let depth = global().queue(class);
+    let mut current = depth.load(Ordering::Relaxed);
+    while current > 0 {
+        match depth.compare_exchange(current, current - 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+pub fn queue_removed(class: &'static str, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let depth = global().queue(class);
+    let mut current = depth.load(Ordering::Relaxed);
+    loop {
+        let next = current.saturating_sub(count as i64).max(0);
+        match depth.compare_exchange(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+pub fn queue_reset() {
+    global().control_depth.store(0, Ordering::Relaxed);
+    global().transfer_depth.store(0, Ordering::Relaxed);
+    global().exec_depth.store(0, Ordering::Relaxed);
+}
+
+impl Metrics {
+    fn record_operation(&self, kind: &str, result: &str, duration: Duration) {
+        let mut operations = self
+            .operations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let stats = operations.entry(kind.to_string()).or_default();
+        *stats.results.entry(result.to_string()).or_default() += 1;
+        stats.latency.observe(duration.as_secs_f64());
+    }
+
+    fn record_plugin(&self, plugin: &str, outcome: &str, duration: Duration) {
+        let mut plugins = self
+            .plugins
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let stats = plugins.entry(plugin.to_string()).or_default();
+        *stats.outcomes.entry(outcome.to_string()).or_default() += 1;
+        stats.duration.observe(duration.as_secs_f64());
+    }
+
+    fn queue(&self, class: &'static str) -> &AtomicI64 {
+        match class {
+            "control" => &self.control_depth,
+            "transfer" => &self.transfer_depth,
+            _ => &self.exec_depth,
+        }
+    }
+
+    pub fn render(&self, gauges: Gauges) -> String {
+        let mut output = String::new();
+        output.push_str("# HELP enclave_up Whether the daemon is serving metrics.\n");
+        output.push_str("# TYPE enclave_up gauge\nenclave_up 1\n");
+        output.push_str(
+            "# HELP enclave_active_workspaces Workspaces in starting or running state.\n",
+        );
+        output.push_str("# TYPE enclave_active_workspaces gauge\n");
+        output.push_str(&format!(
+            "enclave_active_workspaces {}\n",
+            gauges.active_workspaces
+        ));
+        output.push_str("# HELP enclave_operations_in_flight Mutating operations running now.\n");
+        output.push_str("# TYPE enclave_operations_in_flight gauge\n");
+        output.push_str(&format!(
+            "enclave_operations_in_flight {}\n",
+            gauges.operations_in_flight
+        ));
+        output.push_str("# HELP enclave_queue_depth Requests waiting in a worker queue.\n");
+        output.push_str("# TYPE enclave_queue_depth gauge\n");
+        for (class, depth) in [
+            ("control", &self.control_depth),
+            ("transfer", &self.transfer_depth),
+            ("exec", &self.exec_depth),
+        ] {
+            output.push_str(&format!(
+                "enclave_queue_depth{{class=\"{class}\"}} {}\n",
+                depth.load(Ordering::Relaxed)
+            ));
+        }
+        output.push_str("# HELP enclave_audit_entries Append-only audit log entries.\n");
+        output.push_str("# TYPE enclave_audit_entries gauge\n");
+        output.push_str(&format!("enclave_audit_entries {}\n", gauges.audit_entries));
+        output.push_str("# HELP enclave_event_buffer_events Events retained for replay.\n");
+        output.push_str("# TYPE enclave_event_buffer_events gauge\n");
+        output.push_str(&format!(
+            "enclave_event_buffer_events {}\n",
+            gauges.event_buffer_events
+        ));
+
+        let operations = self
+            .operations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        output
+            .push_str("# HELP enclave_operations_total Mutating operations by kind and result.\n");
+        output.push_str("# TYPE enclave_operations_total counter\n");
+        for (kind, stats) in &*operations {
+            for (result, count) in &stats.results {
+                output.push_str(&format!(
+                    "enclave_operations_total{{kind=\"{}\",result=\"{}\"}} {count}\n",
+                    escape(kind),
+                    escape(result)
+                ));
+            }
+        }
+        output.push_str("# HELP enclave_operation_duration_seconds Operation latency by kind.\n");
+        output.push_str("# TYPE enclave_operation_duration_seconds histogram\n");
+        for (kind, stats) in &*operations {
+            render_histogram(
+                &mut output,
+                "enclave_operation_duration_seconds",
+                &format!("kind=\"{}\"", escape(kind)),
+                &stats.latency,
+            );
+        }
+
+        let plugins = self
+            .plugins
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        output.push_str("# HELP enclave_plugin_calls_total Policy plugin calls by outcome.\n");
+        output.push_str("# TYPE enclave_plugin_calls_total counter\n");
+        for (plugin, stats) in &*plugins {
+            for (outcome, count) in &stats.outcomes {
+                output.push_str(&format!(
+                    "enclave_plugin_calls_total{{plugin=\"{}\",outcome=\"{}\"}} {count}\n",
+                    escape(plugin),
+                    escape(outcome)
+                ));
+            }
+        }
+        output.push_str("# HELP enclave_plugin_call_duration_seconds Plugin call latency.\n");
+        output.push_str("# TYPE enclave_plugin_call_duration_seconds summary\n");
+        for (plugin, stats) in &*plugins {
+            let label = format!("plugin=\"{}\"", escape(plugin));
+            output.push_str(&format!(
+                "enclave_plugin_call_duration_seconds_sum{{{label}}} {}\n",
+                stats.duration.sum
+            ));
+            output.push_str(&format!(
+                "enclave_plugin_call_duration_seconds_count{{{label}}} {}\n",
+                stats.duration.count
+            ));
+        }
+        output
+    }
+}
+
+fn render_histogram(output: &mut String, name: &str, labels: &str, histogram: &Histogram) {
+    for (index, bound) in BUCKETS.iter().enumerate() {
+        output.push_str(&format!(
+            "{name}_bucket{{{labels},le=\"{bound}\"}} {}\n",
+            histogram.buckets[index]
+        ));
+    }
+    output.push_str(&format!(
+        "{name}_bucket{{{labels},le=\"+Inf\"}} {}\n",
+        histogram.count
+    ));
+    output.push_str(&format!("{name}_sum{{{labels}}} {}\n", histogram.sum));
+    output.push_str(&format!("{name}_count{{{labels}}} {}\n", histogram.count));
+}
+
+fn escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+}
+
+#[cfg(test)]
+#[path = "../../tests/src/metrics/mod.rs"]
+mod tests;

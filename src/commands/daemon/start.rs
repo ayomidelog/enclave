@@ -196,6 +196,9 @@ fn daemon_policy_args(args: &StartArgs) -> Vec<String> {
     } else {
         rendered.extend(["--evict-idle".to_string(), "true".to_string()]);
     }
+    if args.metrics_enabled {
+        rendered.extend(["--metrics-enabled".to_string()]);
+    }
     rendered
 }
 

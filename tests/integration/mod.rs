@@ -17,6 +17,7 @@ mod dns_rollback;
 mod exec_stream;
 mod interrupted_launch;
 mod lifecycle;
+mod metrics;
 mod network_collision;
 mod network_policy;
 mod network_rules;

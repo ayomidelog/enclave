@@ -67,6 +67,10 @@ impl EventBroker {
         state.next_seq.saturating_sub(1)
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.lock().events.len()
+    }
+
     pub(crate) fn wait_after(&self, since: u64, timeout: Duration) -> Batch {
         let mut state = self.lock();
         if !has_newer(&state, since) {

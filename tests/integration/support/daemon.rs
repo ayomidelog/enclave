@@ -67,6 +67,10 @@ impl TestDaemon {
 
     /// Start the daemon and wait for it to answer.
     pub(crate) fn start(&mut self) {
+        self.start_with_args(&[]);
+    }
+
+    pub(crate) fn start_with_args(&mut self, extra: &[&str]) {
         let output = Command::new(&self.binary)
             .args(["--socket"])
             .arg(&self.socket)
@@ -75,6 +79,7 @@ impl TestDaemon {
             .args(["--pid-file"])
             .arg(&self.pid_file)
             .args(["--wait-secs", "20"])
+            .args(extra)
             .output()
             .expect("start the daemon");
         assert!(

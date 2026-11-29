@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -97,12 +97,31 @@ pub fn authorize_workspace_start(
                 },
             }
         });
-        let decision = run_plugin(&plugin, &request)?;
+        let started = Instant::now();
+        let decision = match run_plugin(&plugin, &request) {
+            Ok(decision) => decision,
+            Err(error) => {
+                let outcome = if crate::error::code_of(&error) == crate::error::ErrorCode::Cancelled
+                {
+                    "cancelled"
+                } else {
+                    "error"
+                };
+                crate::metrics::plugin_finished(&plugin.name, outcome, started.elapsed());
+                return Err(error);
+            }
+        };
         let allowed = decision
             .pointer("/result/decision")
             .or_else(|| decision.get("decision"))
             .and_then(serde_json::Value::as_str)
             .unwrap_or("allow");
+        let outcome = match allowed {
+            "allow" => "allow",
+            "deny" => "deny",
+            _ => "error",
+        };
+        crate::metrics::plugin_finished(&plugin.name, outcome, started.elapsed());
         if allowed == "deny" {
             let message = decision
                 .pointer("/result/message")

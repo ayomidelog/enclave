@@ -414,6 +414,23 @@ fn paths() -> Value {
         );
     }
 
+    paths.insert(
+        "/v1/metrics".to_string(),
+        json!({
+            "get": {
+                "operationId": "scrapeMetrics",
+                "responses": {
+                    "200": {
+                        "description": "Prometheus text exposition",
+                        "content": {
+                            "text/plain": { "schema": { "type": "string" } }
+                        }
+                    },
+                    "404": envelope_response("Metrics are disabled")
+                }
+            }
+        }),
+    );
     Value::Object(paths)
 }
 

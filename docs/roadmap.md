@@ -25,15 +25,16 @@ Implemented in the current tree:
   dedicated project daemons with global `--project` selection, framed
   streaming exec over `Upgrade: enclave-stream/1` with stdin, cancellation,
   PTY allocation, and live terminal resize in the Rust, TypeScript, and Python
-  clients, and cooperative lifecycle-operation cancellation with a terminal
-  `cancelled` journal state.
+  clients, cooperative lifecycle-operation cancellation with a terminal
+  `cancelled` journal state, and an opt-in Prometheus endpoint with documented
+  operation, queue, workspace, audit, event, and plugin metrics.
 
 Still open from the target design:
 
 - Connection-bound leases (the tree has TTL leases; expiry does not run
-  `on_release`), drain endpoints, Prometheus metrics, and per-operation log
-  retrieval. Socket-group access and non-root daemon-client commands are
-  available.
+  `on_release`), drain endpoints, per-operation log retrieval, and shipped
+  dashboards/usage accounting. Socket-group access and non-root daemon-client
+  commands are available.
 - Cancellation checkpoints for snapshot, clone, template, resize, update, and
   network operations. Starts can be cancelled before launch and during policy
   plugins; start/stop/destroy operations check before their first host step.

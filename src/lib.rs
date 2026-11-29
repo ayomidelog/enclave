@@ -6,6 +6,7 @@ pub mod enclavefile;
 pub mod fsutil;
 mod hostcmd;
 pub mod logging;
+pub mod metrics;
 pub mod policy;
 pub mod project;
 pub mod registry;

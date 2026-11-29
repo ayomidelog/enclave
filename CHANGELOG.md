@@ -53,6 +53,10 @@
   `enclave plugin list|validate`, `GET /v1/plugins`, and a fail-closed
   `hook.pre_workspace_start` policy hook with timeout and JSON-RPC response
   handling.
+- Opt-in Prometheus metrics on `GET /v1/metrics`, enabled with
+  `--metrics-enabled` or `metrics_enabled = true`, with documented operation
+  counts/latency, active workspaces, queue depth, audit/event buffer size, and
+  policy plugin call metrics.
 - Cooperative operation cancellation: `POST /v1/operations/{id}/cancel`,
   `enclave operation list|show|wait|cancel`, a terminal `cancelled` journal
   state, cancellation-aware policy plugins, and safe points in sandbox and
