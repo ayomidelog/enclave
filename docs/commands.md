@@ -71,6 +71,21 @@ enclave service print-unit
 See [runtime.md](runtime.md) for verification, prefix layout, and the systemd
 unit.
 
+## Operator Tools
+
+```bash
+enclave inspect [--no-redact]
+enclave trace <operation-id>
+enclave bug-report [--output PATH]
+enclave completions bash|zsh|fish|elvish|powershell
+```
+
+`inspect` dumps daemon, sandbox, workspace, doctor, and preflight state as one
+JSON document; paths are redacted unless `--no-redact` is given. `trace` joins
+an operation record with its audit entries. `bug-report` packages inspect data,
+doctor output, preflight, version, and the daemon log into a tar.gz. Completions
+are generated from the clap command tree.
+
 ## Audit
 
 ```bash

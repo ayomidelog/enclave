@@ -3,6 +3,7 @@ mod audit;
 mod auth;
 mod common;
 mod daemon;
+mod observability;
 mod runtime;
 mod service;
 mod session;
@@ -27,6 +28,9 @@ pub use common::{
     ValidateArgs, WipeArgs,
 };
 pub use daemon::{RunArgs, StartArgs};
+pub use observability::{
+    BugReportArgs, CompletionsArgs, InspectArgs, ObservabilityCommands, TraceArgs,
+};
 pub use runtime::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,
     RuntimeUpgradeArgs, RuntimeUseArgs, RuntimeVerifyArgs,
@@ -172,6 +176,10 @@ pub enum Commands {
         #[command(subcommand)]
         command: AuditCommands,
     },
+    Inspect(InspectArgs),
+    Trace(TraceArgs),
+    BugReport(BugReportArgs),
+    Completions(CompletionsArgs),
 }
 
 #[derive(Subcommand, Debug)]

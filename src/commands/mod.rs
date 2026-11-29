@@ -21,6 +21,7 @@ mod confirm;
 mod daemon;
 mod enclavefile;
 mod exit;
+mod inspect;
 mod internal;
 mod output;
 mod policy;
@@ -67,6 +68,11 @@ pub fn run() -> Result<()> {
         .skip(1)
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "runtime");
+    let first_arg_is_completions = args
+        .iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "completions");
     let first_arg_is_validate = args
         .iter()
         .skip(1)
@@ -79,7 +85,8 @@ pub fn run() -> Result<()> {
         || first_arg_is_init
         || first_arg_is_runtime
         || first_arg_is_print_unit
-        || first_arg_is_validate;
+        || first_arg_is_validate
+        || first_arg_is_completions;
     let is_help_or_version = bypass_root_check || has_help_or_version_flag;
     if !is_help_or_version {
         ensure_root_execution()?;
@@ -205,6 +212,10 @@ pub fn run() -> Result<()> {
         Commands::Runtime { command } => runtime::run_runtime_command(command),
         Commands::Service { command } => service::run_service_command(command),
         Commands::Audit { command } => audit::run_audit_command(&cli.socket, command),
+        Commands::Inspect(args) => inspect::run_inspect(&cli.socket, args.no_redact),
+        Commands::Trace(args) => inspect::run_trace(&cli.socket, &args.operation_id),
+        Commands::BugReport(args) => inspect::run_bug_report(&cli.socket, args.output),
+        Commands::Completions(args) => inspect::run_completions(args.shell),
     }
 }
 
