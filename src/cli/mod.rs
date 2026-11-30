@@ -33,7 +33,7 @@ pub use common::{
 };
 pub use daemon::{RunArgs, StartArgs};
 pub use observability::{
-    BugReportArgs, CompletionsArgs, InspectArgs, ObservabilityCommands, TraceArgs,
+    BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,
 };
 pub use operation::{OperationCommands, OperationIdArgs, OperationListArgs, OperationWaitArgs};
 pub use plugin::{PluginCommands, PluginValidateArgs};
@@ -211,6 +211,7 @@ pub enum Commands {
         #[command(subcommand)]
         command: AuditCommands,
     },
+    Logs(LogsArgs),
     Inspect(InspectArgs),
     Trace(TraceArgs),
     BugReport(BugReportArgs),

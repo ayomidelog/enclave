@@ -22,6 +22,13 @@ pub struct TraceArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct LogsArgs {
+    /// Operation whose structured log lines should be printed.
+    #[arg(long)]
+    pub operation: String,
+}
+
+#[derive(Args, Debug)]
 pub struct BugReportArgs {
     #[arg(long)]
     pub output: Option<PathBuf>,

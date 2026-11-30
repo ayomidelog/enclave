@@ -144,6 +144,15 @@ fn process(
     let _cancellation = operation::CancellationScope::enter(
         active.as_ref().map(|guard| guard.cancellation_token()),
     );
+    if route.is_mutating() {
+        tracing::info!(
+            operation_id = %operation_id,
+            action = route.operation_kind(),
+            sandbox = route.sandbox().unwrap_or(""),
+            workspace = route.workspace().unwrap_or(""),
+            "lifecycle operation started"
+        );
+    }
 
     if matches!(route, routes::Route::Metrics) {
         return match metrics::scrape(config, services) {

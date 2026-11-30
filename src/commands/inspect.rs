@@ -5,6 +5,24 @@ use serde_json::json;
 
 use super::{emit_json, is_json, send};
 
+pub(crate) fn run_operation_logs(socket: &Path, operation_id: &str) -> Result<()> {
+    let client = enclave_client::Client::new(socket.to_path_buf());
+    let value = client.get(&format!("/v1/operations/{operation_id}/logs"))?;
+    if is_json() {
+        return emit_json(value);
+    }
+    for line in value["logs"].as_array().cloned().unwrap_or_default() {
+        println!(
+            "{} {:<5} {} {}",
+            line["at"].as_str().unwrap_or("-"),
+            line["level"].as_str().unwrap_or("-"),
+            line["target"].as_str().unwrap_or("-"),
+            line["message"].as_str().unwrap_or("-")
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn run_inspect(socket: &Path, no_redact: bool) -> Result<()> {
     let info = send(socket, "daemon.health", json!({}))?;
     let sandboxes = send(socket, "sandbox.list", json!({}))?;

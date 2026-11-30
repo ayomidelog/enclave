@@ -283,6 +283,9 @@ pub(super) fn execute(
         Route::Operation(id) => {
             operations::get(&env.config.state_dir, id, &crate::project::current())
         }
+        Route::OperationLogs(id) => {
+            operations::logs(&env.config.state_dir, id, &crate::project::current())
+        }
         Route::OperationWait(id) => {
             let timeout = request.query_u64("timeout_ms").unwrap_or(30_000);
             let timeout = Duration::from_millis(timeout.clamp(1, 300_000));

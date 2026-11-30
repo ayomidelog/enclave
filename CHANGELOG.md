@@ -119,6 +119,10 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- Per-operation structured logs are captured from the daemon tracing stream,
+  returned by `GET /v1/operations/{id}/logs`, and printed by
+  `enclave logs --operation <id>`. The in-memory store is bounded by operation,
+  line count, bytes, and total size.
 - GitHub Actions now use Node 24-compatible action majors pinned by commit SHA,
   with checkout credentials left out of the git config. Dependabot keeps the
   action pins current.

@@ -258,6 +258,31 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .expect_err("non-project template scopes are not implemented")
         .to_string()
         .contains("scope"));
+    let operation = client
+        .get("/v1/operations?limit=1")
+        .expect("operations")
+        .as_array()
+        .and_then(|operations| operations.first())
+        .cloned()
+        .expect("an operation");
+    let operation_id = operation["operation_id"]
+        .as_str()
+        .expect("operation id")
+        .to_string();
+    let logs = client
+        .get(&format!("/v1/operations/{operation_id}/logs"))
+        .expect("operation logs");
+    assert!(logs["logs"]
+        .as_array()
+        .expect("log lines")
+        .iter()
+        .any(|line| line["message"] == "lifecycle operation started"));
+    let cli = daemon.cli(&["--json", "logs", "--operation", &operation_id]);
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
     let info = client.get("/v1/daemon").expect("daemon info");
     assert_eq!(info["capabilities"]["health_detailed"], false);
 

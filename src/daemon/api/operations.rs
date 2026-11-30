@@ -42,6 +42,21 @@ pub(super) fn list(
         .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()))
 }
 
+pub(super) fn logs(
+    state_dir: &Path,
+    id: &str,
+    project: &str,
+) -> Result<serde_json::Value, ApiError> {
+    let record = operation::load(state_dir, id).map_err(|_| not_found(id))?;
+    if record.project != project {
+        return Err(not_found(id));
+    }
+    Ok(serde_json::json!({
+        "operation_id": id,
+        "logs": crate::logging::operation::get(id),
+    }))
+}
+
 pub(super) fn wait(
     state_dir: &Path,
     id: &str,

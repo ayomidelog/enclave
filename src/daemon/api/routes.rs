@@ -38,6 +38,7 @@ pub(super) enum Route {
     RenewLease(String),
     Operations,
     Operation(String),
+    OperationLogs(String),
     OperationWait(String),
     CancelOperation(String),
     Events,
@@ -158,6 +159,7 @@ impl Route {
             }
             (Method::Get, ["operations"]) => Ok(Self::Operations),
             (Method::Get, ["operations", id]) => Ok(Self::Operation(decode(id))),
+            (Method::Get, ["operations", id, "logs"]) => Ok(Self::OperationLogs(decode(id))),
             (Method::Get, ["operations", id, "wait"]) => Ok(Self::OperationWait(decode(id))),
             (Method::Post, ["operations", id, "cancel"]) => Ok(Self::CancelOperation(decode(id))),
             (Method::Get, ["events"]) => Ok(Self::Events),
@@ -346,7 +348,10 @@ impl Route {
             Self::ProjectRemove(_) => "project.remove",
             Self::CreateProject => "project.create",
             Self::ProjectRole(_, _) => "project.role",
-            Self::Operations | Self::Operation(_) | Self::OperationWait(_) => "daemon.health",
+            Self::Operations
+            | Self::Operation(_)
+            | Self::OperationLogs(_)
+            | Self::OperationWait(_) => "daemon.health",
             Self::CancelOperation(_) => "daemon.doctor",
             Self::AcquireLease | Self::Lease(_) | Self::RenewLease(_) => "daemon.health",
             Self::BuildTemplate => "workspace.snapshot",
@@ -430,7 +435,10 @@ impl Route {
             | Self::WorkspaceNetworkGet(_, _)
             | Self::WorkspaceNetworkSet(_, _)
             | Self::WorkspaceRuntime(_, _) => Target::Workspace,
-            Self::Operations | Self::Operation(_) | Self::OperationWait(_) => Target::Operation,
+            Self::Operations
+            | Self::Operation(_)
+            | Self::OperationLogs(_)
+            | Self::OperationWait(_) => Target::Operation,
             _ => Target::Daemon,
         }
     }
@@ -568,6 +576,7 @@ impl Route {
             Self::Lease(_) => "lease.get",
             Self::RenewLease(_) => "lease.renew",
             Self::Operations | Self::Operation(_) => "operation.read",
+            Self::OperationLogs(_) => "operation.logs",
             Self::OperationWait(_) => "operation.wait",
             Self::CancelOperation(_) => "operation.cancel",
             Self::Events => "events.stream",

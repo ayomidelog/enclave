@@ -79,8 +79,10 @@ operation starts.
 ## Operations
 
 Every mutation returns an `operation_id`. `GET /v1/operations` lists the durable
-journal, `GET /v1/operations/{id}` reads one, and
-`GET /v1/operations/{id}/wait?timeout_ms=` long-polls until it is terminal.
+journal, `GET /v1/operations/{id}` reads one,
+`GET /v1/operations/{id}/logs` returns the structured daemon log lines captured
+for it, and `GET /v1/operations/{id}/wait?timeout_ms=` long-polls until it is
+terminal.
 `Idempotency-Key` scopes a key to `(project, caller UID, method, path, key)`;
 replay returns the original envelope and a different request under the same key
 returns `IDEMPOTENCY_CONFLICT`. Records are retained for 24 hours, and an

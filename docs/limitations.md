@@ -92,8 +92,13 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   multi-phase workspace update, it finishes normally rather than being
   interrupted.
 
-## Metrics
+## Operations and logs
 
+- **Per-operation logs are in memory and bounded**: the daemon keeps the most
+  recent log lines for up to 256 operations (512 lines and 64 KiB per operation,
+  8 MiB total). They are available through `GET /v1/operations/{id}/logs` and
+  `enclave logs --operation <id>`, and they reset when the daemon restarts. The
+  durable journal remains the source of truth for operation state and phases.
 - **Metrics are opt-in and in memory**: `GET /v1/metrics` is hidden unless the
   daemon starts with `--metrics-enabled` or `metrics_enabled = true`. Counters
   and histograms reset on daemon restart; use the audit log and operation journal
