@@ -109,6 +109,11 @@
 - Long-lived plugin supervision: resident policy plugins negotiate a protocol
   version, reuse one process across hook calls, restart with exponential backoff
   after failure, and honor `fail_open` or `fail_closed`.
+- Plugin management commands: `plugin install`, `enable`, `disable`,
+  `permissions`, and `logs`. Installation stages a local artifact, validates its
+  manifest and signature, and swaps it into the state directory atomically.
+  Enable/disable overrides survive reinstalling, and per-plugin stderr and
+  lifecycle logs are bounded and readable through the daemon.
 - FQDN and ingress network policy: exact hostnames in egress rules are resolved
   to IPv4 and refreshed on the sweep, ingress source/port allow rules install an
   `ENCLAVE_INGRESS` chain with a default drop, and `network_fqdn` discovery is

@@ -144,7 +144,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
     let manifest: PluginManifest =
         toml::from_str(text).with_context(|| format!("failed to parse {}", path.display()))?;
     validate(&manifest.plugin)?;
-    validate_command_location(&manifest.plugin.command, path)?;
+    let command = validate_command_location(&manifest.plugin.command, path)?;
     let signed = match trust {
         Some(trust) => {
             signature::verify(path, trust, &raw)?;
@@ -156,7 +156,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
         name: manifest.plugin.name,
         version: manifest.plugin.version,
         kind: manifest.plugin.kind,
-        command: manifest.plugin.command,
+        command,
         args: manifest.plugin.args,
         enabled: manifest.plugin.enabled,
         timeout_secs: manifest.plugin.timeout_secs,
@@ -169,26 +169,19 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
 }
 
 pub(super) fn validate(info: &PluginInfo) -> Result<()> {
-    if info.name.is_empty()
-        || info.name.len() > 64
-        || info.name == "."
-        || info.name == ".."
-        || !info
-            .name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-    {
-        bail!("plugin name must be 1-64 safe characters and not '.' or '..'");
-    }
+    validate_name(&info.name)?;
     if info.kind.is_empty() {
         bail!("plugin kind must not be empty");
     }
     let command = Path::new(&info.command);
-    if !command.is_absolute() {
-        bail!("plugin command must be an absolute path");
+    if command.as_os_str().is_empty() {
+        bail!("plugin command must not be empty");
     }
-    if !command.is_file() {
-        bail!("plugin command {} is not a file", command.display());
+    if command
+        .components()
+        .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+    {
+        bail!("plugin command must be normalized");
     }
     if info
         .timeout_secs
@@ -197,6 +190,21 @@ pub(super) fn validate(info: &PluginInfo) -> Result<()> {
         bail!("plugin timeout_secs must be between 1 and 300");
     }
     validate_permissions(&info.permissions)?;
+    Ok(())
+}
+
+pub(super) fn validate_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.len() > 64
+        || name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        bail!("plugin name must be 1-64 safe characters, start with a non-dot character, and not '.' or '..'");
+    }
     Ok(())
 }
 
@@ -251,23 +259,32 @@ pub(super) fn artifact_root(manifest_path: &Path) -> &Path {
     manifest_path.parent().unwrap_or_else(|| Path::new("/"))
 }
 
-fn validate_command_location(command: &str, manifest_path: &Path) -> Result<()> {
-    let command = std::fs::canonicalize(command)
-        .with_context(|| format!("failed to resolve plugin command {command}"))?;
+fn validate_command_location(command: &str, manifest_path: &Path) -> Result<String> {
+    let command = Path::new(command);
     let root = std::fs::canonicalize(artifact_root(manifest_path)).with_context(|| {
         format!(
             "failed to resolve plugin directory {}",
             artifact_root(manifest_path).display()
         )
     })?;
+    let candidate = if command.is_absolute() {
+        command.to_path_buf()
+    } else {
+        root.join(command)
+    };
+    let command = std::fs::canonicalize(&candidate)
+        .with_context(|| format!("failed to resolve plugin command {}", candidate.display()))?;
+    if !command.is_file() {
+        bail!("plugin command {} is not a file", command.display());
+    }
     if command.starts_with(&root) {
-        return Ok(());
+        return Ok(command.to_string_lossy().to_string());
     }
     if ["/usr", "/bin", "/sbin", "/lib", "/lib64"]
         .iter()
         .any(|system| command.starts_with(system))
     {
-        return Ok(());
+        return Ok(command.to_string_lossy().to_string());
     }
     bail!(
         "plugin command {} must be inside the plugin artifact or a system runtime path",

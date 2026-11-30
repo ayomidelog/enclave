@@ -35,9 +35,12 @@ name:
 1. `<state-dir>/plugins/`
 2. `/etc/enclave/plugins.d/`
 
-The command must live inside the plugin artifact or in a system runtime path
-under `/usr`, `/bin`, `/sbin`, `/lib`, or `/lib64`. `timeout_secs` accepts 1–300
-seconds.
+The command can be relative to the plugin directory or absolute inside the
+artifact; an absolute command outside the artifact must be a system runtime path
+under `/usr`, `/bin`, `/sbin`, `/lib`, or `/lib64`. Relative commands are what
+make an artifact installable in a different state directory; use a relative
+command for an artifact that `plugin install` will copy. `timeout_secs`
+accepts 1–300 seconds.
 
 ## Hook protocol
 
@@ -151,15 +154,35 @@ directory is a trust-boundary bypass.
 ## Commands
 
 ```bash
+enclave plugin install ./my-plugin
 enclave plugin list
+enclave plugin enable NAME
+enclave plugin disable NAME
+enclave plugin permissions NAME
+enclave plugin logs NAME --tail 200
 enclave plugin validate ./my-plugin
 enclave plugin digest ./my-plugin
 curl --unix-socket /run/enclave/manager.sock http://enclave/v1/plugins
 ```
 
+`plugin install` accepts a local artifact directory (or its `plugin.toml`),
+copies it to a private staging directory under `<state-dir>/plugins/.staging/`,
+validates the manifest and signature against the daemon trust store, and renames
+it into `<state-dir>/plugins/<name>/`. Reinstalling the same name swaps the
+artifact atomically and preserves its enable/disable state. Symlinks and special
+files in the source are rejected.
+
+`plugin enable` and `plugin disable` write a state-local override in
+`<state-dir>/plugin-state/<name>`; the override applies to a plugin from any
+discovery root and survives reinstalling the artifact. `plugin list` reports the
+effective state, and `plugin permissions` shows the verified manifest, limits,
+and declared paths. `plugin logs` reads the bounded per-plugin stderr/lifecycle
+log at `<state-dir>/plugin-logs/<name>.log`; old logs rotate once at 1 MiB.
+
 `plugin validate` checks the manifest and permissions but does not verify a
 signature, because it has no daemon trust store. `plugin list` returns the
-daemon-verified `signed` flag.
+daemon-verified `signed` flag. Installation, enable/disable, logs, and
+permissions require the default project and a daemon connection.
 
 ## MCP adapter
 

@@ -118,6 +118,11 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   workspace-start policy hook exists; auth/storage/sink/lifecycle hooks,
   install/enable/disable commands, and configuration schemas are not
   implemented.
+- **Plugin installation is local and directory-based**: `plugin install`
+  accepts a local artifact directory or manifest, not a remote URL, registry, or
+  archive. It rejects symlinks and special files, and the source tree is limited
+  to 8192 files and 256 MiB. Enable/disable overrides and logs are state-local;
+  logs rotate once at 1 MiB and there is no follow mode.
 - **Signed artifacts are all-or-nothing per trust store**: when a plugin key
   directory exists, every discovered plugin must carry a valid Ed25519 signature
   over its whole artifact tree. There is no revocation list, key-rotation

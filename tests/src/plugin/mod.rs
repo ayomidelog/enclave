@@ -8,6 +8,8 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 
 use super::*;
 
+mod install;
+
 fn temp_state(label: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
         "enclave-plugin-test-{label}-{}",

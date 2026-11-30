@@ -70,6 +70,11 @@ pub fn is_host_global_action(action: &str) -> bool {
             | "host.preflight"
             | "shutdown"
             | "plugin.list"
+            | "plugin.install"
+            | "plugin.enable"
+            | "plugin.disable"
+            | "plugin.logs"
+            | "plugin.permissions"
             | "sandbox.wipe"
             | "workspace.wipe"
     )

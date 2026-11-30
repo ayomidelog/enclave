@@ -129,6 +129,55 @@ pub(super) fn execute(
         },
         Route::RenewLease(id) => super::leases::renew(id, env),
         Route::Plugins => env.call(Target::Daemon, None, None, "plugin.list", json!({})),
+        Route::PluginInstall => {
+            let source = body
+                .get("source")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "plugin install requires 'source'",
+                    )
+                })?;
+            env.call(
+                Target::Daemon,
+                None,
+                None,
+                "plugin.install",
+                json!({ "source": source }),
+            )
+        }
+        Route::Plugin(name) => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "plugin.permissions",
+            json!({ "name": name }),
+        ),
+        Route::PluginEnable(name) => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "plugin.enable",
+            json!({ "name": name }),
+        ),
+        Route::PluginDisable(name) => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "plugin.disable",
+            json!({ "name": name }),
+        ),
+        Route::PluginLogs(name) => {
+            let tail = request.query_u64("tail").unwrap_or(200);
+            env.call(
+                Target::Daemon,
+                None,
+                None,
+                "plugin.logs",
+                json!({ "name": name, "tail": tail }),
+            )
+        }
         Route::Projects => super::projects::list(env),
         Route::CreateProject => super::projects::create(body, env),
         Route::Project(name) => super::projects::get(name, env),

@@ -1,14 +1,18 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
 
+mod install;
 mod landlock;
+mod logs;
 mod manifest;
 mod process;
 mod sandbox;
 mod signature;
+mod state;
 mod supervisor;
 
 pub use manifest::{
@@ -19,7 +23,10 @@ pub use signature::{artifact_digest, artifact_digest_hex};
 use manifest::load_manifest;
 use signature::TrustStore;
 
+pub use install::install;
+
 const PLUGIN_CALL_METHOD: &str = "hook.pre_workspace_start";
+pub(super) static CATALOG_LOCK: RwLock<()> = RwLock::new(());
 
 pub fn plugins_root(state_dir: &Path) -> PathBuf {
     state_dir.join("plugins")
@@ -39,14 +46,46 @@ pub fn list(state_dir: &Path) -> Result<Vec<PluginView>> {
 }
 
 fn load_plugins(state_dir: &Path) -> Result<Vec<PluginView>> {
+    let _catalog = CATALOG_LOCK
+        .read()
+        .unwrap_or_else(|error| error.into_inner());
     let trust = TrustStore::load(state_dir)?;
     let mut plugins = BTreeMap::new();
     for root in roots(state_dir) {
-        for plugin in load_root(&root, trust.as_ref())? {
+        for mut plugin in load_root(&root, trust.as_ref())? {
+            plugin.enabled = state::effective_enabled(state_dir, &plugin.name, plugin.enabled)?;
             plugins.insert(plugin.name.clone(), plugin);
         }
     }
     Ok(plugins.into_values().collect())
+}
+
+pub fn set_enabled(state_dir: &Path, name: &str, enabled: bool) -> Result<PluginView> {
+    let plugin = permissions(state_dir, name)?;
+    state::set_enabled(state_dir, name, enabled)?;
+    let _ = logs::append(
+        state_dir,
+        name,
+        if enabled { "enabled" } else { "disabled" },
+    );
+    let mut plugin = plugin;
+    plugin.enabled = enabled;
+    Ok(plugin)
+}
+
+pub fn permissions(state_dir: &Path, name: &str) -> Result<PluginView> {
+    list(state_dir)?
+        .into_iter()
+        .find(|plugin| plugin.name == name)
+        .ok_or_else(|| anyhow::anyhow!("plugin '{name}' was not found"))
+}
+
+pub fn tail_logs(state_dir: &Path, name: &str, limit: usize) -> Result<Vec<String>> {
+    logs::tail(state_dir, name, limit)
+}
+
+pub fn record_log(state_dir: &Path, name: &str, message: &str) {
+    let _ = logs::append(state_dir, name, message);
 }
 
 pub fn validate_path(path: &Path) -> Result<PluginView> {

@@ -148,6 +148,7 @@ pub(crate) fn call_oneshot(
         if crate::operation::cancellation_detected() || crate::operation::check_cancelled().is_err()
         {
             kill_group(&mut child);
+            let _ = super::logs::append(state_dir, &plugin.name, "cancelled");
             return Err(crate::operation::cancelled_error());
         }
         if let Some(status) = child.try_wait()? {
@@ -155,6 +156,13 @@ pub(crate) fn call_oneshot(
                 return Err(error.context(format!("plugin {} output is invalid", plugin.name)));
             }
             let _ = drain(&mut stderr, &mut errors, MAX_STDERR_BYTES, false);
+            if !errors.is_empty() {
+                let _ = super::logs::append(
+                    state_dir,
+                    &plugin.name,
+                    String::from_utf8_lossy(&errors).trim(),
+                );
+            }
             if !status.success() {
                 return Err(unavailable(format!(
                     "plugin {} failed ({}): {}",
@@ -168,11 +176,13 @@ pub(crate) fn call_oneshot(
         let now = Instant::now();
         if now >= deadline {
             kill_group(&mut child);
-            return Err(unavailable(format!(
+            let message = format!(
                 "plugin {} exceeded its {}s timeout",
                 plugin.name,
                 timeout.as_secs()
-            )));
+            );
+            let _ = super::logs::append(state_dir, &plugin.name, &message);
+            return Err(unavailable(message));
         }
         let wait = (deadline - now).min(POLL_INTERVAL);
         let _ = poll_readable(&[stdout.as_raw_fd(), stderr.as_raw_fd()], wait)?;
@@ -228,6 +238,7 @@ impl LongLivedProcess {
         };
         if let Some(stderr) = child.stderr.take() {
             let name = plugin.name.clone();
+            let state_dir = state_dir.to_path_buf();
             std::thread::Builder::new()
                 .name("enclave-plugin-stderr".to_string())
                 .spawn(move || {
@@ -243,11 +254,9 @@ impl LongLivedProcess {
                         if read == 0 {
                             break;
                         }
-                        tracing::warn!(
-                            plugin = %name,
-                            "plugin stderr: {}",
-                            String::from_utf8_lossy(&line).trim_end()
-                        );
+                        let text = String::from_utf8_lossy(&line).trim_end().to_string();
+                        let _ = super::logs::append(&state_dir, &name, &text);
+                        tracing::warn!(plugin = %name, "plugin stderr: {text}");
                     }
                 })
                 .context("failed to start the plugin stderr reader")?;

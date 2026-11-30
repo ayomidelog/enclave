@@ -5,8 +5,30 @@ use clap::{Args, Subcommand};
 #[derive(Subcommand, Debug)]
 pub enum PluginCommands {
     List,
+    Install(PluginInstallArgs),
+    Enable(PluginNameArgs),
+    Disable(PluginNameArgs),
+    Logs(PluginLogsArgs),
+    Permissions(PluginNameArgs),
     Validate(PluginValidateArgs),
     Digest(PluginValidateArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct PluginInstallArgs {
+    pub source: PathBuf,
+}
+
+#[derive(Args, Debug)]
+pub struct PluginNameArgs {
+    pub name: String,
+}
+
+#[derive(Args, Debug)]
+pub struct PluginLogsArgs {
+    pub name: String,
+    #[arg(long, default_value_t = 200)]
+    pub tail: usize,
 }
 
 #[derive(Args, Debug)]

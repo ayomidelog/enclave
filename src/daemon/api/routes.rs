@@ -20,6 +20,11 @@ pub(super) enum Route {
     Plugins,
     Projects,
     CreateProject,
+    PluginInstall,
+    Plugin(String),
+    PluginEnable(String),
+    PluginDisable(String),
+    PluginLogs(String),
     Project(String),
     ProjectRemove(String),
     ProjectRole(String, u32),
@@ -125,6 +130,11 @@ impl Route {
             (Method::Post, ["leases", id, "renew"]) => Ok(Self::RenewLease(decode(id))),
             (Method::Get, ["templates"]) => Ok(Self::Templates),
             (Method::Get, ["plugins"]) => Ok(Self::Plugins),
+            (Method::Post, ["plugins", "install"]) => Ok(Self::PluginInstall),
+            (Method::Get, ["plugins", name]) => Ok(Self::Plugin(decode(name))),
+            (Method::Get, ["plugins", name, "logs"]) => Ok(Self::PluginLogs(decode(name))),
+            (Method::Post, ["plugins", name, "enable"]) => Ok(Self::PluginEnable(decode(name))),
+            (Method::Post, ["plugins", name, "disable"]) => Ok(Self::PluginDisable(decode(name))),
             (Method::Get, ["projects"]) => Ok(Self::Projects),
             (Method::Post, ["projects"]) => Ok(Self::CreateProject),
             (Method::Get, ["projects", name]) => Ok(Self::Project(decode(name))),
@@ -325,7 +335,12 @@ impl Route {
             | Self::Templates
             | Self::Template(_, _)
             | Self::Plugins
-            | Self::Events => "daemon.health",
+            | Self::Plugin(_)
+            | Self::PluginLogs(_)
+            | Self::Events => "plugin.list",
+            Self::PluginInstall => "plugin.install",
+            Self::PluginEnable(_) => "plugin.enable",
+            Self::PluginDisable(_) => "plugin.disable",
             Self::Projects => "project.list",
             Self::Project(_) | Self::ProjectUsage(_) => "project.get",
             Self::ProjectRemove(_) => "project.remove",
@@ -510,6 +525,9 @@ impl Route {
                 | Self::BuildTemplate
                 | Self::InstantiateTemplate(_, _)
                 | Self::RemoveTemplate(_, _)
+                | Self::PluginInstall
+                | Self::PluginEnable(_)
+                | Self::PluginDisable(_)
                 | Self::CreateProject
                 | Self::ProjectRemove(_)
                 | Self::ProjectRole(_, _)
@@ -531,6 +549,11 @@ impl Route {
             Self::Leases => "lease.list",
             Self::Templates => "template.list",
             Self::Plugins => "plugin.list",
+            Self::PluginInstall => "plugin.install",
+            Self::Plugin(_) => "plugin.permissions",
+            Self::PluginEnable(_) => "plugin.enable",
+            Self::PluginDisable(_) => "plugin.disable",
+            Self::PluginLogs(_) => "plugin.logs",
             Self::Template(_, _) => "template.get",
             Self::Projects => "project.list",
             Self::CreateProject => "project.create",

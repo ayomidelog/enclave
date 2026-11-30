@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::cli::PluginCommands;
 
@@ -18,29 +18,74 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
                 println!("no plugins");
             }
             for plugin in plugins {
-                println!(
-                    "{} {} ({}) {} mode={} failure={} signed={} network={} read={} write={} memory={}MiB cpu={}s processes={} open_files={} [{}]",
-                    plugin.name,
-                    plugin.version,
-                    plugin.kind,
-                    if plugin.enabled {
-                        "enabled"
-                    } else {
-                        "disabled"
-                    },
-                    plugin.mode.as_str(),
-                    plugin.on_failure.as_str(),
-                    plugin.signed,
-                    plugin.permissions.network,
-                    plugin.permissions.filesystem_read.len(),
-                    plugin.permissions.filesystem_write.len(),
-                    plugin.permissions.max_memory_mb,
-                    plugin.permissions.max_cpu_seconds,
-                    plugin.permissions.max_processes,
-                    plugin.permissions.max_open_files,
-                    plugin.path
-                );
+                print_plugin(&plugin);
             }
+            Ok(())
+        }
+        PluginCommands::Install(args) => {
+            let source = args
+                .source
+                .canonicalize()
+                .with_context(|| format!("failed to resolve {}", args.source.display()))?;
+            let response = send_managed(
+                socket,
+                "plugin.install",
+                serde_json::json!({ "source": source }),
+            )?;
+            if is_json() {
+                return emit_json(response);
+            }
+            let plugin: crate::plugin::PluginView = serde_json::from_value(response)?;
+            println!(
+                "installed {} {} [{}]",
+                plugin.name, plugin.version, plugin.path
+            );
+            Ok(())
+        }
+        PluginCommands::Enable(args) => set_enabled(socket, &args.name, true),
+        PluginCommands::Disable(args) => set_enabled(socket, &args.name, false),
+        PluginCommands::Logs(args) => {
+            let response = send_managed(
+                socket,
+                "plugin.logs",
+                serde_json::json!({ "name": args.name, "tail": args.tail }),
+            )?;
+            if is_json() {
+                return emit_json(response);
+            }
+            let lines = response
+                .get("lines")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if lines.is_empty() {
+                println!("no plugin logs");
+            }
+            for line in lines {
+                if let Some(line) = line.as_str() {
+                    println!("{line}");
+                }
+            }
+            Ok(())
+        }
+        PluginCommands::Permissions(args) => {
+            let response = send_managed(
+                socket,
+                "plugin.permissions",
+                serde_json::json!({ "name": args.name }),
+            )?;
+            if is_json() {
+                return emit_json(response);
+            }
+            let plugin: crate::plugin::PluginView = serde_json::from_value(response)?;
+            print_plugin(&plugin);
+            println!("  path: {}", plugin.path);
+            println!(
+                "  network: {}  read paths: {:?}  write paths: {:?}",
+                plugin.permissions.network,
+                plugin.permissions.filesystem_read,
+                plugin.permissions.filesystem_write
+            );
             Ok(())
         }
         PluginCommands::Validate(args) => {
@@ -71,4 +116,39 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
             Ok(())
         }
     }
+}
+
+fn set_enabled(socket: &Path, name: &str, enabled: bool) -> Result<()> {
+    let action = if enabled {
+        "plugin.enable"
+    } else {
+        "plugin.disable"
+    };
+    let response = send_managed(socket, action, serde_json::json!({ "name": name }))?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!("{} {}", if enabled { "enabled" } else { "disabled" }, name);
+    Ok(())
+}
+
+fn print_plugin(plugin: &crate::plugin::PluginView) {
+    println!(
+        "{} {} ({}) {} mode={} failure={} signed={} network={} read={} write={} memory={}MiB cpu={}s processes={} open_files={} [{}]",
+        plugin.name,
+        plugin.version,
+        plugin.kind,
+        if plugin.enabled { "enabled" } else { "disabled" },
+        plugin.mode.as_str(),
+        plugin.on_failure.as_str(),
+        plugin.signed,
+        plugin.permissions.network,
+        plugin.permissions.filesystem_read.len(),
+        plugin.permissions.filesystem_write.len(),
+        plugin.permissions.max_memory_mb,
+        plugin.permissions.max_cpu_seconds,
+        plugin.permissions.max_processes,
+        plugin.permissions.max_open_files,
+        plugin.path
+    );
 }

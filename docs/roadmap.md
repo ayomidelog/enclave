@@ -30,7 +30,8 @@ Implemented in the current tree:
   `cancelled` journal state, connection-bound leases with disconnect release and
   `on_release` on expiry, exact-FQDN egress with sweep-based refresh, ingress
   source allow rules, out-of-process policy plugins with Landlock filesystem
-  permissions, Ed25519 artifact signing, long-lived supervision with backoff and
+  permissions, Ed25519 artifact signing, local plugin install/enable/disable/
+  permissions/logs management, long-lived supervision with backoff and
   per-plugin failure policy, shared-daemon project roles with
   workspace/running-workspace/request and
   memory/disk/CPU/process quotas, snapshot and project-template quotas,
@@ -56,7 +57,7 @@ Still open from the target design:
   wildcard FQDN rules, source filtering for published ports, auto-snapshot
   policies, clone reflink/freeze semantics, and cross-version/chaos/fuzz
   matrices.
-- Plugin install/enable/disable/logs commands, key revocation, per-plugin
+- Plugin key revocation, remote/archive installation, per-plugin
   UID/cgroup/seccomp isolation, the auth/storage/sink/lifecycle hook families,
   configurable weighted fair shares, remote token and SSH-tunnel modes, and the
   rootless profile.

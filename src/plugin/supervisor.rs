@@ -133,10 +133,9 @@ impl Supervisor {
                     return Err(error);
                 }
                 state.record_failure();
-                Err(crate::error::coded(
-                    ErrorCode::PluginUnavailable,
-                    format!("plugin {} failed: {error:#}", plugin.name),
-                ))
+                let message = format!("plugin {} failed: {error:#}", plugin.name);
+                let _ = super::logs::append(state_dir, &plugin.name, &message);
+                Err(crate::error::coded(ErrorCode::PluginUnavailable, message))
             }
         }
     }
