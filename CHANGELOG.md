@@ -119,6 +119,9 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- GitHub Actions now use Node 24-compatible action majors pinned by commit SHA,
+  with checkout credentials left out of the git config. Dependabot keeps the
+  action pins current.
 - `ensure` now accepts nested `limits` and `lifecycle` patches on existing
   workspaces, applies network-only changes, detects nested disk changes, and
   retries a concurrent create race instead of returning `WORKSPACE_ALREADY_EXISTS`.
