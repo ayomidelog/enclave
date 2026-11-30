@@ -280,10 +280,33 @@ fn process(
                 route.workspace(),
             );
         }
-        let envelope = match handlers::execute(&route, request, &body, &env) {
-            Ok(data) => Envelope::success(operation_id.clone(), data),
-            Err(error) => Envelope::failure(operation_id.clone(), error),
+        let (envelope, result, error_code) = match handlers::execute(&route, request, &body, &env) {
+            Ok(data) => {
+                let result = operation_result(&data);
+                (
+                    Envelope::success(operation_id.clone(), data),
+                    Some(result),
+                    None,
+                )
+            }
+            Err(error) => {
+                let code = error.code.as_str().to_string();
+                (
+                    Envelope::failure(operation_id.clone(), error),
+                    None,
+                    Some(code),
+                )
+            }
         };
+        if route.is_mutating() {
+            let _ = crate::operation::record_outcome(
+                &config.state_dir,
+                &crate::project::current(),
+                &operation_id,
+                result,
+                error_code.as_deref(),
+            );
+        }
         let status = envelope.error.as_ref().map(ApiError::status).unwrap_or(200);
         let value = serde_json::to_value(&envelope).map_err(|error| {
             ApiError::new(
@@ -576,6 +599,15 @@ fn outcome_result(outcome: &Result<(u16, Value, bool), ApiError>) -> &'static st
         },
         Err(error) if error.code == ErrorCode::OperationCancelled => "cancelled",
         Err(_) => "failed",
+    }
+}
+
+fn operation_result(data: &Value) -> Value {
+    const MAX_BYTES: usize = 64 * 1024;
+    match serde_json::to_vec(data) {
+        Ok(bytes) if bytes.len() <= MAX_BYTES => data.clone(),
+        Ok(bytes) => serde_json::json!({ "truncated": true, "bytes": bytes.len() }),
+        Err(_) => serde_json::json!({ "truncated": true }),
     }
 }
 

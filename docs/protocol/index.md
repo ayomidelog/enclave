@@ -87,7 +87,8 @@ operation starts.
 ## Operations
 
 Every mutation returns an `operation_id`. `GET /v1/operations` lists the durable
-journal, `GET /v1/operations/{id}` reads one,
+journal, `GET /v1/operations/{id}` reads one including its result or typed error
+code,
 `GET /v1/operations/{id}/logs` returns the structured daemon log lines captured
 for it, and `GET /v1/operations/{id}/wait?timeout_ms=` long-polls until it is
 terminal.

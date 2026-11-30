@@ -173,6 +173,35 @@ pub fn load(state_dir: &Path, id: &str) -> Result<OperationRecord> {
 /// unexpectedly: the last thing the daemon did, and whether it finished. The
 /// record is chosen by its update time rather than by file name, because the file
 /// name is a UUID and carries no ordering.
+/// Attach the client-visible result or error code to a journal record.
+///
+/// The dispatch layer writes the record while the work runs; the API layer knows
+/// the envelope that was actually returned. This updates the record once that is
+/// known, and does nothing when the action did not create a journal record.
+pub fn record_outcome(
+    state_dir: &Path,
+    project: &str,
+    id: &str,
+    result: Option<serde_json::Value>,
+    error_code: Option<&str>,
+) -> Result<()> {
+    let root = crate::project::operations_dir(state_dir, project);
+    let path = root.join(format!("{id}.json"));
+    let data = match fs::read(&path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to read operation journal {}", path.display()))
+        }
+    };
+    let mut record: OperationRecord = serde_json::from_slice(&data)
+        .with_context(|| format!("failed to parse operation journal {}", path.display()))?;
+    record.result = result;
+    record.error_code = error_code.map(str::to_string);
+    persist_record(&root, &record, Durability::Required)
+}
+
 /// Record that a cancellation request was accepted while the work continues.
 pub fn mark_cancelling(state_dir: &Path, id: &str) -> Result<()> {
     let mut record = load(state_dir, id)?;

@@ -119,6 +119,9 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- Operation journal records now carry the client-visible result on success and
+  the original error code on failure, capped at 64 KiB for the stored result.
+  `GET /v1/operations/{id}` returns both.
 - The daemon has a drain mode: `POST /v1/daemon/drain` and
   `enclave daemon drain` reject new mutations with `DAEMON_DRAINING` while reads
   stay available, wait for in-flight lifecycle work, and optionally request

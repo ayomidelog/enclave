@@ -196,6 +196,9 @@ fn to_api(record: OperationRecord) -> Operation {
             ms: phase.ms,
         })
         .collect();
+    let cancelled = record.status == OperationStatus::Cancelled;
+    let error_code = record.error_code.clone();
+    let result = record.result;
     Operation {
         operation_id: record.id,
         kind: record.kind,
@@ -209,13 +212,19 @@ fn to_api(record: OperationRecord) -> Operation {
         started_at: record.started_at,
         finished_at,
         phases,
-        result: None,
+        result,
         error: record.error.map(|message| {
-            if record.status == OperationStatus::Cancelled {
-                ApiError::new(ErrorCode::OperationCancelled, message)
-            } else {
-                ApiError::new(ErrorCode::Internal, message)
-            }
+            let code = error_code
+                .as_deref()
+                .and_then(|wire| {
+                    serde_json::from_value(serde_json::Value::String(wire.to_string())).ok()
+                })
+                .unwrap_or(if cancelled {
+                    ErrorCode::OperationCancelled
+                } else {
+                    ErrorCode::Internal
+                });
+            ApiError::new(code, message)
         }),
     }
 }

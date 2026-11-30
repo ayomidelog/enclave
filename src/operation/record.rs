@@ -45,6 +45,10 @@ pub struct OperationRecord {
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
+    pub error_code: Option<String>,
+    #[serde(default)]
+    pub result: Option<serde_json::Value>,
+    #[serde(default)]
     pub actor_uid: u32,
     #[serde(default = "default_project")]
     pub project: String,
@@ -64,6 +68,8 @@ impl OperationRecord {
             started_at: now.clone(),
             updated_at: now,
             error: None,
+            error_code: None,
+            result: None,
             actor_uid: current::actor().unwrap_or(0),
             project: crate::project::current(),
             phases: Vec::new(),
@@ -75,6 +81,8 @@ impl OperationRecord {
         self.phase = phase.into();
         self.updated_at = timestamp();
         self.error = None;
+        self.error_code = None;
+        self.result = None;
     }
 
     pub fn phase(&mut self, phase: impl Into<String>) {
@@ -94,6 +102,7 @@ impl OperationRecord {
         self.phase = "failed".to_string();
         self.updated_at = timestamp();
         self.error = Some(error.into());
+        self.result = None;
     }
 
     pub fn cancel(&mut self, reason: impl Into<String>) {
@@ -101,6 +110,7 @@ impl OperationRecord {
         self.phase = "cancelled".to_string();
         self.updated_at = timestamp();
         self.error = Some(reason.into());
+        self.result = None;
     }
 }
 
