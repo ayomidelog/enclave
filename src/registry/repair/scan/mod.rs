@@ -19,14 +19,22 @@ pub(super) fn scan_on_disk(
     strict: bool,
     known: &crate::registry::Registry,
 ) -> Result<DiskScan> {
-    let sandboxes_root = state_dir.join("sandboxes");
     let mut scan = DiskScan::default();
-
-    if !sandboxes_root.exists() {
-        return Ok(scan);
+    for (_, root) in crate::project::sandbox_roots(state_dir)? {
+        if root.is_dir() {
+            scan_root(&root, strict, known, &mut scan)?;
+        }
     }
+    Ok(scan)
+}
 
-    for entry in fs::read_dir(&sandboxes_root)
+fn scan_root(
+    sandboxes_root: &Path,
+    strict: bool,
+    known: &crate::registry::Registry,
+    scan: &mut DiskScan,
+) -> Result<()> {
+    for entry in fs::read_dir(sandboxes_root)
         .with_context(|| format!("failed to read {}", sandboxes_root.display()))?
     {
         let entry = entry?;
@@ -167,7 +175,7 @@ pub(super) fn scan_on_disk(
         );
     }
 
-    Ok(scan)
+    Ok(())
 }
 
 mod workspace;

@@ -57,6 +57,7 @@ pub struct AuditLog {
 
 impl AuditLog {
     pub fn open(state_dir: &Path) -> Result<Self> {
+        migrate_legacy_chains(state_dir)?;
         let mut chains = BTreeMap::new();
         if let Some(entry) = last_entry(&path_for(state_dir, crate::project::DEFAULT_PROJECT))? {
             chains.insert(
@@ -67,25 +68,15 @@ impl AuditLog {
                 },
             );
         }
-        let project_dir = state_dir.join("project-audit");
-        if let Ok(entries) = fs::read_dir(&project_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                    continue;
-                };
-                let Some(project) = name.strip_suffix(".log") else {
-                    continue;
-                };
-                if let Some(entry) = last_entry(&path)? {
-                    chains.insert(
-                        project.to_string(),
-                        ChainState {
-                            seq: entry.seq,
-                            last_hash: entry.hash,
-                        },
-                    );
-                }
+        for (project, _) in crate::project::project_dirs(state_dir)? {
+            if let Some(entry) = last_entry(&path_for(state_dir, &project))? {
+                chains.insert(
+                    project,
+                    ChainState {
+                        seq: entry.seq,
+                        last_hash: entry.hash,
+                    },
+                );
             }
         }
         Ok(Self {
@@ -116,8 +107,8 @@ impl AuditLog {
         let path = path_for(&self.state_dir, &project);
         if project != crate::project::DEFAULT_PROJECT {
             crate::project::validate_shared_project_name(&project)?;
-            let directory = self.state_dir.join("project-audit");
-            fs::create_dir_all(&directory)
+            let directory = path.parent().expect("audit file has a parent");
+            fs::create_dir_all(directory)
                 .with_context(|| format!("failed to create {}", directory.display()))?;
         }
         let mut chains = self
@@ -156,13 +147,45 @@ impl AuditLog {
 }
 
 fn path_for(state_dir: &Path, project: &str) -> PathBuf {
-    if project == crate::project::DEFAULT_PROJECT {
-        state_dir.join("audit.log")
-    } else {
-        state_dir
-            .join("project-audit")
-            .join(format!("{project}.log"))
+    crate::project::audit_file(state_dir, project)
+}
+
+fn migrate_legacy_chains(state_dir: &Path) -> Result<()> {
+    let legacy = state_dir.join("project-audit");
+    let Ok(entries) = fs::read_dir(&legacy) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let Some(project) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".log"))
+        else {
+            continue;
+        };
+        if crate::project::validate_shared_project_name(project).is_err() {
+            continue;
+        }
+        let target = path_for(state_dir, project);
+        if target.exists() {
+            continue;
+        }
+        let parent = target.parent().expect("audit file has a parent");
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create {}", parent.display()))?;
+        fs::rename(&path, &target).with_context(|| {
+            format!(
+                "failed to move legacy audit chain {} to {}",
+                path.display(),
+                target.display()
+            )
+        })?;
     }
+    Ok(())
 }
 
 pub fn list(

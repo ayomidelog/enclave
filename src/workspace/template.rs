@@ -43,7 +43,7 @@ pub fn project_root(state_dir: &Path, project: &str) -> PathBuf {
     if project == crate::project::DEFAULT_PROJECT {
         template_root(state_dir)
     } else {
-        state_dir.join("project-templates").join(project)
+        crate::project::templates_dir(state_dir, project)
     }
 }
 

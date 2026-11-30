@@ -252,16 +252,19 @@ pub fn repair_doctor_with_policy(
         crate::workspace::ensure_workspace_storage_unmounted(&workspace)?;
         reconciled_workspace_mounts += 1;
     }
-    let stale_mounts = crate::workspace::unmount_mounts_at_or_below_excluding(
-        &state_dir.join("sandboxes"),
-        &active_roots,
-    )?;
-    if !stale_mounts.foreign.is_empty() {
+    let mut stale_mounts = 0usize;
+    let mut foreign_mounts = Vec::new();
+    for (_, sandboxes_dir) in crate::project::sandbox_roots(state_dir)? {
+        let report =
+            crate::workspace::unmount_mounts_at_or_below_excluding(&sandboxes_dir, &active_roots)?;
+        stale_mounts += report.unmounted;
+        foreign_mounts.extend(report.foreign);
+    }
+    if !foreign_mounts.is_empty() {
         tracing::warn!(
-            "{} mount(s) under {} were not created by Enclave and were left in place: {}",
-            stale_mounts.foreign.len(),
-            state_dir.join("sandboxes").display(),
-            stale_mounts.foreign.join("; ")
+            "{} mount(s) under project sandbox roots were not created by Enclave and were left in place: {}",
+            foreign_mounts.len(),
+            foreign_mounts.join("; ")
         );
     }
     let ownership = cgroups::cgroup_ownership(state_dir)?;
@@ -394,8 +397,8 @@ pub fn repair_doctor_with_policy(
 
     Ok(DoctorRepairReport {
         registry,
-        unmounted_stale_mounts: stale_mounts.unmounted,
-        foreign_stale_mounts: stale_mounts.foreign,
+        unmounted_stale_mounts: stale_mounts,
+        foreign_stale_mounts: foreign_mounts,
         reconciled_workspace_mounts,
         reconciled_runtime_records,
         removed_stale_workspace_cgroups,

@@ -71,7 +71,11 @@ fn project_audit_chains_are_separate() {
     assert!(verify(&state, "alpha").expect("alpha verify").ok);
     assert!(verify(&state, "beta").expect("beta verify").ok);
 
-    let alpha_path = state.join("project-audit").join("alpha.log");
+    let alpha_path = state
+        .join("projects")
+        .join("alpha")
+        .join("audit")
+        .join("audit.log");
     let raw = fs::read_to_string(&alpha_path).expect("read alpha log");
     fs::write(&alpha_path, raw.replace("\"succeeded\"", "\"failed\"")).expect("tamper alpha");
     assert!(!verify(&state, "alpha").expect("alpha verify").ok);
@@ -80,5 +84,39 @@ fn project_audit_chains_are_separate() {
             .expect("default verify")
             .ok
     );
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn legacy_project_chains_move_under_the_project_root() {
+    let state = std::env::temp_dir().join(format!("enclave-audit-move-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&state).expect("state");
+    let log = AuditLog::open(&state).expect("open");
+    let alpha = crate::project::ProjectScope::enter(Some("alpha"));
+    log.append(1, "workspace.start", "s/w", None, "succeeded", None)
+        .expect("alpha append");
+    drop(alpha);
+
+    let project_path = state
+        .join("projects")
+        .join("alpha")
+        .join("audit")
+        .join("audit.log");
+    let legacy = state.join("project-audit");
+    fs::create_dir_all(&legacy).expect("legacy dir");
+    fs::rename(&project_path, legacy.join("alpha.log")).expect("move to legacy layout");
+
+    let log = AuditLog::open(&state).expect("reopen");
+    let alpha = crate::project::ProjectScope::enter(Some("alpha"));
+    log.append(2, "workspace.stop", "s/w", None, "succeeded", None)
+        .expect("alpha append after migration");
+    drop(alpha);
+
+    assert!(project_path.is_file());
+    assert!(!legacy.join("alpha.log").exists());
+    let entries = list(&state, None, None, "alpha").expect("alpha list");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1].seq, 2);
+    assert!(verify(&state, "alpha").expect("alpha verify").ok);
     let _ = fs::remove_dir_all(state);
 }

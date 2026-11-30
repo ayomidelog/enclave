@@ -137,7 +137,8 @@ while workspaces are running.
 
 A lifecycle operation is a durable transaction, not a sequence of calls. Each one
 runs under an operation id, records its target and current phase in a journal file
-under `<state_dir>/operations/`, and reports that id back to the caller. The id ties
+under `<state_dir>/operations/` (or `projects/<project>/operations/` for a shared
+project), and reports that id back to the caller. The id ties
 the command a user ran to the journal record, the log lines, and the phase timings
 for the same operation.
 
@@ -248,6 +249,7 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/daemon/active_operations.rs` | The lifecycle operations in flight, named for shutdown reporting |
 | `src/daemon/state_lock.rs` | Exclusive state-directory daemon ownership lock and metadata record |
 | `src/daemon/rate_limiter.rs` | Per-UID request rate limiting |
+| `src/project/` | Project scope, shared-project catalog, roles, quotas, and per-project state paths |
 | `src/registry/` | Atomic JSON state persistence, file locking, schema migration, and repair |
 | `src/operation/` | The lifecycle journal: operation ids, records, phases, and retention |
 | `src/policy/` | Policy engine (allow/deny rules, UID matching) |

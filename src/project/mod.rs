@@ -1,7 +1,12 @@
 mod context;
+mod paths;
 mod shared;
 
 pub use context::{current, ProjectScope};
+pub use paths::{
+    audit_file, operation_roots, operations_dir, project_dirs, root as project_root, sandbox_roots,
+    sandboxes_dir, templates_dir,
+};
 pub use shared::{
     is_host_global_action, sandbox_project, sandbox_project_for_id, usage as project_usage,
     validate_project_name as validate_shared_project_name, write_sandbox_project, ProjectCatalog,

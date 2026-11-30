@@ -66,6 +66,14 @@
   and CLI flags, and certificate-authentication live tests.
 - Full-duplex TLS relaying for framed exec/file/log/stats streams, server-sent
   events, and connection-bound leases.
+- Per-project audit hash chains under `projects/<project>/audit/audit.log`, with
+  project-scoped `audit list` and `audit verify`; the default chain remains
+  `audit.log`, and existing `project-audit/<project>.log` chains are moved on
+  open.
+- Per-project state roots: shared projects store sandboxes, operations,
+  templates, and audit data under `projects/<project>/`, while the default
+  project keeps the legacy top-level layout and all projects share the read-only
+  rootfs cache.
 - `enclave_project_queue_depth` metrics with `project` and `class` labels for
   waiting control, transfer, and exec work.
 - `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,

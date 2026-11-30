@@ -138,15 +138,14 @@ impl MountInfoSnapshot {
     }
 }
 
-/// The Enclave state directory that owns `path`, when `path` follows one of the
-/// layouts Enclave creates.
+/// The storage root that owns `path`, when `path` follows one of the layouts
+/// Enclave creates.
 ///
-/// Every path Enclave manages sits at or below `<state>/sandboxes`: the sandboxes
-/// directory itself, a sandbox directory, a workspace directory, and everything
-/// inside them. The nearest `sandboxes` component in the path is therefore the
-/// anchor, and its parent is the state directory that owns the path. A path with
-/// no `sandboxes` component has no provable owner, and callers then leave the
-/// mounts alone instead of guessing.
+/// Sandboxes live under `<state>/sandboxes` for the default project and
+/// `<state>/projects/<project>/sandboxes` for a shared project. The nearest
+/// `sandboxes` component is the anchor, and its parent is the root that owns the
+/// path. A path with no `sandboxes` component has no provable owner, and callers
+/// leave the mounts alone instead of guessing.
 pub(crate) fn enclave_state_root(path: &Path) -> Option<PathBuf> {
     path.ancestors()
         .find(|ancestor| ancestor.file_name().and_then(OsStr::to_str) == Some("sandboxes"))?

@@ -18,7 +18,13 @@ Enclave keeps durable state under its configured `state_dir` and uses a small nu
 ├── policy.json                  # Authorization rules
 ├── policy.lock                  # Advisory file lock
 ├── jobs/                        # Durable command job records
-└── sandboxes/
+├── projects/
+│   └── <project>/
+│       ├── audit/audit.log      # Project audit hash chain
+│       ├── operations/          # Project operation journal
+│       ├── templates/           # Project template versions
+│       └── sandboxes/           # Project sandboxes and workspaces
+└── sandboxes/                   # Default-project sandboxes
     ├── rootfs-cache/
     │   ├── <suite>/             # Suite-specific cached rootfs
     │   └── base/                # Optional generic cached rootfs
@@ -39,6 +45,18 @@ Enclave keeps durable state under its configured `state_dir` and uses a small nu
             └── snapshots/<name>/
                 └── home-upper/  # Snapshot copy of workspace overlay data
 ```
+
+The default project keeps the legacy top-level layout: its sandboxes live in
+`sandboxes/`, templates in `templates/`, operations in `operations/`, and its
+audit chain in `audit.log`. Every shared project owns a root under
+`projects/<project>/` with its own `sandboxes/`, `templates/`, and `operations/`
+directories, plus `audit/audit.log`. All projects share the rootfs cache at
+`sandboxes/rootfs-cache/`, which is only ever mounted read-only as a lower
+layer. Registry, policy, jobs, and daemon state remain host-global.
+
+Older shared-project audit chains in `project-audit/<project>.log` are moved
+under `projects/<project>/audit/audit.log` when the daemon opens the audit log.
+The chain, sequence numbers, and hashes are preserved.
 
 ## Root filesystem data
 

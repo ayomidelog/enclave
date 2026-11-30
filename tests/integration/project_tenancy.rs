@@ -168,6 +168,13 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
         Some(ErrorCode::WorkspaceAtCapacity),
         "{templates}"
     );
+    assert!(state
+        .join("projects")
+        .join("alpha")
+        .join("templates")
+        .join("alpha-template")
+        .join("1")
+        .is_dir());
     let alpha_templates = alpha.get("/v1/templates").expect("alpha templates");
     assert_eq!(
         alpha_templates.as_array().map(Vec::len),
@@ -212,6 +219,16 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
         "{default_boxes}"
     );
 
+    let alpha_id = sandbox_id(&alpha_boxes, "alpha-box");
+    let default_id = sandbox_id(&default_boxes, "default-box");
+    assert!(state
+        .join("projects")
+        .join("alpha")
+        .join("sandboxes")
+        .join(&alpha_id)
+        .is_dir());
+    assert!(state.join("sandboxes").join(&default_id).is_dir());
+
     let cross = alpha
         .get("/v1/sandboxes/default-box")
         .expect_err("cross-project sandbox access must fail");
@@ -251,6 +268,17 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
         .expect("verify default audit chain");
     assert_eq!(default_verify["ok"], true, "{default_verify}");
 
+    assert!(state
+        .join("projects")
+        .join("alpha")
+        .join("operations")
+        .is_dir());
+    assert!(state
+        .join("projects")
+        .join("alpha")
+        .join("audit")
+        .join("audit.log")
+        .is_file());
     let alpha_ops = alpha.get("/v1/operations").expect("alpha operations");
     let alpha_ops = alpha_ops.as_array().cloned().unwrap_or_default();
     assert!(!alpha_ops.is_empty(), "alpha operations were not recorded");
@@ -533,4 +561,12 @@ fn failure_code(output: &Output) -> Option<String> {
         .and_then(|error| error.get("code"))
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+fn sandbox_id(list: &Value, name: &str) -> String {
+    list.as_array()
+        .and_then(|items| items.iter().find(|item| item["name"] == name))
+        .and_then(|item| item["id"].as_str())
+        .unwrap_or_else(|| panic!("sandbox {name} not found in {list}"))
+        .to_string()
 }

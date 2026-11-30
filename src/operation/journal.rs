@@ -31,7 +31,7 @@ impl Journal {
         target: impl Into<String>,
         id: Option<&str>,
     ) -> Result<Self> {
-        let root = state_dir.join("operations");
+        let root = crate::project::operations_dir(state_dir, &crate::project::current());
         fs::create_dir_all(&root)
             .with_context(|| format!("failed to create operation journal {}", root.display()))?;
         // One durable write, not two: the record and its starting phase are the

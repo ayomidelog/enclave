@@ -38,7 +38,11 @@ pub(crate) fn run_create(socket: &Path, args: CreateArgs) -> Result<()> {
         .get("state_dir")
         .and_then(Value::as_str)
         .map(PathBuf::from)
-        .map(|state_dir| state_dir.join("sandboxes"));
+        .map(|state_dir| {
+            let project = std::env::var("ENCLAVE_PROJECT")
+                .unwrap_or_else(|_| crate::project::DEFAULT_PROJECT.to_string());
+            crate::project::sandboxes_dir(&state_dir, &project)
+        });
     let mut monitor = BootstrapConsoleMonitor::new(sandboxes_dir)?;
     monitor.disabled = is_json();
 

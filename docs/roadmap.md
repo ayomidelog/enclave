@@ -34,9 +34,10 @@ Implemented in the current tree:
   memory/disk/CPU/process quotas, snapshot and project-template quotas,
   equal-share fair queuing across project worker queues, live credential
   rotation for open exec/file/log streams, mutual TLS 1.3 with certificate-to-UID
-  project authentication, and project-filtered sandboxes, workspaces, templates,
-  operations, events, leases, and audit reads, and an opt-in Prometheus endpoint with documented operation,
-  queue, workspace, audit, event, and plugin metrics.
+  project authentication, per-project state roots for sandboxes, operations,
+  templates, and audit chains, project-filtered sandboxes, workspaces, templates,
+  operations, events, leases, and audit reads, and an opt-in Prometheus endpoint
+  with documented operation, queue, workspace, audit, event, and plugin metrics.
 
 Still open from the target design:
 
@@ -54,8 +55,8 @@ Still open from the target design:
   policies, clone reflink/freeze semantics, and cross-version/chaos/fuzz
   matrices.
 - Plugin supervision and the auth/storage/sink/lifecycle hook families,
-  configurable weighted fair shares, per-project state directories, remote token
-  and SSH-tunnel modes, and the rootless profile.
+  configurable weighted fair shares, remote token and SSH-tunnel modes, and the
+  rootless profile.
 
 ## Near term
 

@@ -16,8 +16,9 @@ cleanup verified: runtime exited, cgroup removed, mounts released, loop device d
 ```
 
 The operation id ties the command to its journal record under
-`<state-dir>/operations/`, to its log lines, and to its phase timings, so a
-single run can be traced end to end. The transition is the daemon's own answer to
+`<state-dir>/operations/` (or `<state-dir>/projects/<project>/operations/` for a
+shared project), to its log lines, and to its phase timings, so a single run can
+be traced end to end. The transition is the daemon's own answer to
 "what did this change": a stop that found the workspace already stopped prints no
 transition line, because it changed nothing.
 
@@ -129,8 +130,8 @@ in any sandbox in the same project and seeds it from the stored snapshot.
 Host-mounted project directories and published ports are not inherited. The
 default project stores templates under `<state-dir>/templates/<name>/<version>/`;
 shared projects store them under
-`<state-dir>/project-templates/<project>/<name>/<version>/`, and commands resolve
-the template in the selected project.
+`<state-dir>/projects/<project>/templates/<name>/<version>/`, and commands
+resolve the template in the selected project.
 
 ## Workspace Network Policy
 
@@ -184,7 +185,10 @@ enclave project destroy alpha
 ```
 
 Projects can also share one daemon and socket. This is the multi-tenant mode:
-the daemon keeps one registry and filters every project-scoped read.
+the daemon keeps one registry and filters every project-scoped read. Each shared
+project stores sandboxes, operations, templates, and its audit chain under
+`<state-dir>/projects/<name>/`; the default project keeps the top-level layout
+and all projects share the rootfs cache.
 
 ```bash
 enclave project shared create alpha --max-workspaces 4 --max-running-workspaces 2 \
@@ -274,10 +278,10 @@ enclave audit verify
 ```
 
 The audit log is a SHA-256 hash chain under `<state-dir>/audit.log` for the
-default project and `<state-dir>/project-audit/<project>.log` for each shared
-project. Every mutating lifecycle operation appends an entry with its operation
-id, actor, target, result, and error code. `audit list` and `audit verify`
-operate on the selected project's chain.
+default project and `<state-dir>/projects/<project>/audit/audit.log` for each
+shared project. Every mutating lifecycle operation appends an entry with its
+operation id, actor, target, result, and error code. `audit list` and
+`audit verify` operate on the selected project's chain.
 
 ## Enclavefile Lifecycle
 
@@ -438,9 +442,10 @@ $ enclave workspace start mybox missing
 error: workspace 'missing' not found in sandbox 'mybox-1a2b3c4d5e6f' (operation 7c6b...)
 ```
 
-The same id names the lifecycle journal record under `<state_dir>/operations/`,
-the `lifecycle operation started` and `request failed` log lines, and the phase
-timings emitted with `--verbose` or `ENCLAVE_PERF=1`. `enclave daemon status`
+The same id names the lifecycle journal record under `<state_dir>/operations/`
+(or the selected project's `operations/` directory), the `lifecycle operation
+started` and `request failed` log lines, and the phase timings emitted with
+`--verbose` or `ENCLAVE_PERF=1`. `enclave daemon status`
 prints the operation running now and the last one that ran.
 
 Read-only requests such as `workspace status` are not journaled and print no id.

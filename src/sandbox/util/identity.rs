@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::registry::Registry;
 
 pub(crate) fn sandboxes_dir(state_dir: &Path) -> PathBuf {
-    state_dir.join("sandboxes")
+    crate::project::sandboxes_dir(state_dir, &crate::project::current())
 }
 
 pub(crate) fn validate_name(name: &str) -> Result<()> {
