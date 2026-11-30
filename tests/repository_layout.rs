@@ -117,7 +117,8 @@ fn release_workflow_runs_verification_before_release() {
         "the release must run the same verification a branch runs"
     );
     assert!(workflow.contains("cargo build --release --locked"));
-    assert!(workflow.contains("softprops/action-gh-release@v2"));
+    assert!(workflow.contains("softprops/action-gh-release@"));
+    assert!(workflow.contains("# v3."));
 
     // The commands themselves live in the script, so that the release workflow and
     // the pull-request workflow cannot drift apart. Checking the workflow alone
