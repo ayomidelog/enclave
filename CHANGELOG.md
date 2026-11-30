@@ -64,6 +64,8 @@
 - Optional mutual TLS 1.3 for the control API over TCP, with a client CA,
   certificate-common-name to UID mapping, project-role enforcement, Rust client
   and CLI flags, and certificate-authentication live tests.
+- Full-duplex TLS relaying for framed exec/file/log/stats streams, server-sent
+  events, and connection-bound leases.
 - `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,
   file read/write/list, and typed error data.
 - A first out-of-process plugin extension point: `plugin.toml` discovery,

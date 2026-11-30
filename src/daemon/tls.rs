@@ -1,18 +1,19 @@
 //! Mutually authenticated TLS for the control API.
 //!
 //! The listener terminates TLS 1.3, verifies a client certificate against a
-//! configured CA, maps its common name to a UID, and hands the decrypted request
-//! to the existing Unix-socket request path. The project roles and policy engine
-//! then apply to that UID exactly as they do for a local caller.
+//! configured CA, maps its common name to a UID, and bridges the decrypted
+//! connection to the existing Unix-socket request path. Project roles and the
+//! policy engine then apply to that UID exactly as they do for a local caller.
 //!
-//! This transport carries one request per connection. Frame streams and server
-//! sent events are Unix-socket only for now; they are rejected with a clear
-//! capability error rather than left half-forwarded.
+//! After the certificate handshake the relay is byte-transparent in both
+//! directions, so ordinary requests, frame streams, events, and
+//! connection-bound leases behave as they do on the Unix socket.
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,7 +29,8 @@ use super::workers::RequestWorkerPool;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_HEADER_BYTES: usize = 64 * 1024;
-const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
+const RELAY_BUFFER_LIMIT: usize = 256 * 1024;
+const RELAY_POLL_MS: i32 = 1_000;
 
 #[derive(Debug, Clone)]
 pub struct TlsConfig {
@@ -108,8 +110,17 @@ impl TlsListener {
         })?;
         tls.sock.set_read_timeout(Some(REQUEST_TIMEOUT))?;
         tls.sock.set_write_timeout(Some(REQUEST_TIMEOUT))?;
-        let (worker_side, bridge_side) =
+        let Some(head) = read_head(&mut tls)? else {
+            return Ok(());
+        };
+        let (worker_side, mut bridge_side) =
             UnixStream::pair().context("failed to create TLS bridge")?;
+        bridge_side
+            .write_all(&head)
+            .context("failed to stage the TLS request head")?;
+        bridge_side
+            .flush()
+            .context("failed to flush the TLS request head")?;
         workers.submit_with_peer_uid(worker_side, uid)?;
         std::thread::Builder::new()
             .name("enclave-tls-relay".to_string())
@@ -128,46 +139,191 @@ impl TlsListener {
 }
 
 fn relay(mut tls: StreamOwned<ServerConnection, TcpStream>, mut unix: UnixStream) -> Result<()> {
-    let request = match read_request(&mut tls) {
-        Ok(Some(request)) => request,
-        Ok(None) => return Ok(()),
-        Err(RelayError::Unsupported(message)) => {
-            write_unsupported(&mut tls, &message)?;
-            return Ok(());
+    tls.sock
+        .set_nonblocking(true)
+        .context("failed to make the TLS socket nonblocking")?;
+    unix.set_nonblocking(true)
+        .context("failed to make the TLS bridge nonblocking")?;
+
+    let mut to_unix = Vec::new();
+    let mut to_tls = Vec::new();
+    let mut tls_eof = false;
+    let mut unix_eof = false;
+    let mut unix_write_closed = false;
+    let mut read_buffer = vec![0_u8; 64 * 1024];
+
+    loop {
+        drain_plaintext(&mut tls.conn, &mut to_unix)?;
+        write_socket(&mut unix, &mut to_unix)?;
+        write_plaintext(&mut tls.conn, &mut to_tls)?;
+        flush_tls(&mut tls.conn, &mut tls.sock)?;
+
+        if tls_eof && to_unix.is_empty() && !unix_write_closed {
+            let _ = unix.shutdown(std::net::Shutdown::Write);
+            unix_write_closed = true;
         }
-        Err(RelayError::Failed(error)) => return Err(error),
-    };
-    unix.write_all(&request)
-        .context("failed to write the decrypted request")?;
-    unix.flush()
-        .context("failed to flush the decrypted request")?;
-    io::copy(&mut unix, &mut tls).context("failed to return the daemon response")?;
-    tls.flush().context("failed to flush the TLS response")?;
-    tls.conn.send_close_notify();
-    let StreamOwned { conn, sock } = &mut tls;
-    let _ = conn.write_tls(sock);
-    let _ = sock.shutdown(std::net::Shutdown::Write);
+        if unix_eof && to_tls.is_empty() {
+            tls.conn.send_close_notify();
+            tls.sock.set_nonblocking(false).ok();
+            while tls.conn.wants_write() {
+                if tls.conn.write_tls(&mut tls.sock)? == 0 {
+                    break;
+                }
+            }
+            let _ = tls.sock.shutdown(std::net::Shutdown::Write);
+            break;
+        }
+        if tls_eof && unix_eof && to_unix.is_empty() {
+            break;
+        }
+
+        let mut tcp_events = 0;
+        if !tls_eof && to_unix.len() < RELAY_BUFFER_LIMIT {
+            tcp_events |= libc::POLLIN;
+        }
+        if tls.conn.wants_write() {
+            tcp_events |= libc::POLLOUT;
+        }
+        let mut unix_events = 0;
+        if !unix_eof && to_tls.len() < RELAY_BUFFER_LIMIT {
+            unix_events |= libc::POLLIN;
+        }
+        if !to_unix.is_empty() {
+            unix_events |= libc::POLLOUT;
+        }
+        if tcp_events == 0 && unix_events == 0 {
+            break;
+        }
+        let mut descriptors = [
+            libc::pollfd {
+                fd: tls.sock.as_raw_fd(),
+                events: tcp_events,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: unix.as_raw_fd(),
+                events: unix_events,
+                revents: 0,
+            },
+        ];
+        let result = unsafe { libc::poll(descriptors.as_mut_ptr(), 2, RELAY_POLL_MS) };
+        if result < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error).context("TLS relay poll failed");
+        }
+        if result == 0 {
+            continue;
+        }
+        if descriptors[1].revents & libc::POLLIN != 0 {
+            match unix.read(&mut read_buffer) {
+                Ok(0) => unix_eof = true,
+                Ok(read) => to_tls.extend_from_slice(&read_buffer[..read]),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error).context("failed to read the TLS bridge"),
+            }
+        } else if descriptors[1].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            unix_eof = true;
+        }
+        if descriptors[1].revents & libc::POLLOUT != 0 {
+            write_socket(&mut unix, &mut to_unix)?;
+        }
+
+        if !tls_eof && descriptors[0].revents & libc::POLLIN != 0 {
+            match tls.conn.read_tls(&mut tls.sock) {
+                Ok(0) => tls_eof = true,
+                Ok(_) => {
+                    if let Err(error) = tls.conn.process_new_packets() {
+                        return Err(error).context("TLS relay could not process records");
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error).context("failed to read TLS records"),
+            }
+        } else if descriptors[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            tls_eof = true;
+        }
+        if descriptors[0].revents & libc::POLLOUT != 0 || tls.conn.wants_write() {
+            flush_tls(&mut tls.conn, &mut tls.sock)?;
+        }
+    }
+    let _ = unix.shutdown(std::net::Shutdown::Both);
     Ok(())
 }
 
-enum RelayError {
-    Unsupported(String),
-    Failed(anyhow::Error),
-}
-
-impl From<io::Error> for RelayError {
-    fn from(error: io::Error) -> Self {
-        Self::Failed(error.into())
+fn drain_plaintext(conn: &mut ServerConnection, output: &mut Vec<u8>) -> Result<()> {
+    if output.len() >= RELAY_BUFFER_LIMIT {
+        return Ok(());
     }
-}
-
-impl From<anyhow::Error> for RelayError {
-    fn from(error: anyhow::Error) -> Self {
-        Self::Failed(error)
+    let mut buffer = [0_u8; 16 * 1024];
+    loop {
+        match conn.reader().read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                output.extend_from_slice(&buffer[..read]);
+                if output.len() >= RELAY_BUFFER_LIMIT {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error) => return Err(error).context("failed to read TLS plaintext"),
+        }
     }
+    Ok(())
 }
 
-fn read_request(reader: &mut impl Read) -> Result<Option<Vec<u8>>, RelayError> {
+fn write_plaintext(conn: &mut ServerConnection, input: &mut Vec<u8>) -> Result<()> {
+    let mut written = 0;
+    while written < input.len() {
+        match conn.writer().write(&input[written..]) {
+            Ok(0) => break,
+            Ok(count) => written += count,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error) => return Err(error).context("failed to buffer TLS plaintext"),
+        }
+    }
+    input.drain(..written);
+    Ok(())
+}
+
+fn flush_tls(conn: &mut ServerConnection, socket: &mut TcpStream) -> Result<()> {
+    while conn.wants_write() {
+        match conn.write_tls(socket) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error) => return Err(error).context("failed to write TLS records"),
+        }
+    }
+    Ok(())
+}
+
+fn write_socket(socket: &mut UnixStream, input: &mut Vec<u8>) -> Result<()> {
+    let mut written = 0;
+    while written < input.len() {
+        match socket.write(&input[written..]) {
+            Ok(0) => break,
+            Ok(count) => written += count,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                input.clear();
+                break;
+            }
+            Err(error) => return Err(error).context("failed to write the TLS bridge"),
+        }
+    }
+    input.drain(..written);
+    Ok(())
+}
+
+fn read_head(reader: &mut impl Read) -> Result<Option<Vec<u8>>> {
     let Some(first) = read_line(reader, MAX_HEADER_BYTES)? else {
         return Ok(None);
     };
@@ -175,93 +331,21 @@ fn read_request(reader: &mut impl Read) -> Result<Option<Vec<u8>>, RelayError> {
         return Ok(Some(first));
     }
     if !looks_like_http(&first) {
-        return Err(RelayError::Unsupported(
-            "the TLS transport accepts HTTP or legacy JSON requests".to_string(),
-        ));
+        bail!("the TLS transport accepts HTTP or legacy JSON requests");
     }
-    let mut request = first.clone();
-    let mut headers = Vec::new();
-    let mut header_bytes = first.len();
+    let mut head = first;
     loop {
         let Some(line) = read_line(reader, MAX_HEADER_BYTES)? else {
-            return Err(anyhow::anyhow!("request ended inside the HTTP headers").into());
+            bail!("request ended inside the HTTP headers");
         };
-        header_bytes += line.len();
-        if header_bytes > MAX_HEADER_BYTES {
-            return Err(anyhow::anyhow!("request headers are too large").into());
+        head.extend_from_slice(&line);
+        if head.len() > MAX_HEADER_BYTES {
+            bail!("request headers are too large");
         }
-        request.extend_from_slice(&line);
         if line == b"\r\n" || line == b"\n" {
-            break;
-        }
-        headers.push(line);
-    }
-
-    let text = String::from_utf8_lossy(&first);
-    let mut words = text.split_whitespace();
-    let method = words.next().unwrap_or_default();
-    let target = words.next().unwrap_or_default();
-    let path = target.split('?').next().unwrap_or(target);
-    if headers.iter().any(|line| {
-        let text = String::from_utf8_lossy(line);
-        text.split_once(':')
-            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("upgrade"))
-    }) {
-        return Err(RelayError::Unsupported(
-            "frame upgrades are not available over the TLS transport".to_string(),
-        ));
-    }
-    if path == "/v1/events" || path.ends_with("/stream") || path.contains("/stream?") {
-        return Err(RelayError::Unsupported(
-            "streaming responses are not available over the TLS transport".to_string(),
-        ));
-    }
-    if headers.iter().any(|line| {
-        let text = String::from_utf8_lossy(line);
-        text.split_once(':')
-            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding"))
-    }) {
-        return Err(RelayError::Unsupported(
-            "chunked request bodies are not available over the TLS transport".to_string(),
-        ));
-    }
-
-    let content_length = headers
-        .iter()
-        .filter_map(|line| {
-            let text = String::from_utf8_lossy(line);
-            let (name, value) = text.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())
-                .flatten()
-        })
-        .next()
-        .unwrap_or(0);
-    if content_length > MAX_BODY_BYTES {
-        return Err(RelayError::Unsupported(
-            "request body exceeds the TLS transport limit".to_string(),
-        ));
-    }
-    let start = request.len();
-    request.resize(start + content_length, 0);
-    reader.read_exact(&mut request[start..])?;
-    if method == "POST" && path == "/v1/leases" {
-        let bound = serde_json::from_slice::<serde_json::Value>(&request[start..])
-            .ok()
-            .is_some_and(|body| {
-                body.get("bind").and_then(serde_json::Value::as_bool) == Some(true)
-                    || body
-                        .get("connection_bound")
-                        .and_then(serde_json::Value::as_bool)
-                        == Some(true)
-            });
-        if bound {
-            return Err(RelayError::Unsupported(
-                "connection-bound leases are not available over the TLS transport".to_string(),
-            ));
+            return Ok(Some(head));
         }
     }
-    Ok(Some(request))
 }
 
 fn read_line(reader: &mut impl Read, max: usize) -> io::Result<Option<Vec<u8>>> {
@@ -293,37 +377,6 @@ fn looks_like_http(line: &[u8]) -> bool {
         || line.starts_with(b"PUT ")
         || line.starts_with(b"DELETE ")
         || line.starts_with(b"HEAD ")
-}
-
-fn write_unsupported(
-    tls: &mut StreamOwned<ServerConnection, TcpStream>,
-    message: &str,
-) -> Result<()> {
-    let body = serde_json::json!({
-        "schema_version": 1,
-        "ok": false,
-        "operation_id": uuid::Uuid::new_v4().to_string(),
-        "error": {
-            "code": "UNSUPPORTED_CAPABILITY",
-            "message": message,
-            "retryable": false
-        }
-    })
-    .to_string();
-    let response = format!(
-        "HTTP/1.1 501 Not Implemented\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    );
-    tls.write_all(response.as_bytes())
-        .context("failed to write the TLS capability error")?;
-    tls.flush()
-        .context("failed to flush the TLS capability error")?;
-    tls.conn.send_close_notify();
-    let StreamOwned { conn, sock } = &mut *tls;
-    let _ = conn.write_tls(sock);
-    let _ = sock.shutdown(std::net::Shutdown::Write);
-    Ok(())
 }
 
 fn read_certs(path: &PathBuf) -> Result<Vec<CertificateDer<'static>>> {

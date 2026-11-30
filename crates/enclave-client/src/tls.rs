@@ -60,6 +60,22 @@ impl Read for ClientStream {
     }
 }
 
+impl ClientStream {
+    pub(crate) fn shutdown(mut self) {
+        match &mut self {
+            Self::Unix(stream) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            Self::Tls(stream) => {
+                stream.conn.send_close_notify();
+                let StreamOwned { conn, sock } = &mut **stream;
+                let _ = conn.write_tls(sock);
+                let _ = sock.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
+}
+
 impl Write for ClientStream {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         match self {

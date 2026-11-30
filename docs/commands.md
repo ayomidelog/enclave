@@ -89,10 +89,10 @@ The equivalent environment variables are `ENCLAVE_TLS_ADDRESS`,
 `ENCLAVE_TLS_SERVER_NAME`. `--tls-server-name` defaults to the host part of the
 address.
 
-The TLS transport currently carries one request per connection and does not
-forward frame upgrades, server-sent events, connection-bound leases, or
-interactive `workspace enter` sessions. Use the Unix socket or an SSH tunnel for
-those.
+After the certificate handshake the TLS relay is byte-transparent, so frame
+streams, server-sent events, and connection-bound leases work over TLS as they
+do on the Unix socket. Interactive `workspace enter` sessions, remote token mode,
+and SSH tunnel mode still use the Unix socket.
 
 ## Runtime, Preflight, and Service
 

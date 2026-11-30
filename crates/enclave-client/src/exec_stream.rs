@@ -5,7 +5,6 @@
 //! frames while the command is still running.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 
 use enclave_protocol::envelope::Envelope;
 use enclave_protocol::exec_stream::{ExecStreamControl, ExecStreamResize, UPGRADE_PROTOCOL};
@@ -17,6 +16,7 @@ use serde_json::Value;
 
 use crate::error::ClientError;
 use crate::flow;
+use crate::tls::ClientStream;
 use crate::Client;
 
 #[derive(Debug, Clone)]
@@ -112,11 +112,7 @@ impl Client {
                 source,
             })?;
 
-        let reader = BufReader::new(stream.try_clone().map_err(|source| ClientError::Io {
-            context: "failed to clone exec stream",
-            source,
-        })?);
-        let mut reader = reader;
+        let mut reader = BufReader::new(stream);
         let status = read_status(&mut reader)?;
         if status != 101 {
             return Err(read_upgrade_error(&mut reader, status));
@@ -125,46 +121,37 @@ impl Client {
             .into_iter()
             .find_map(|(name, value)| (name == "enclave-job-id").then_some(value))
             .unwrap_or_default();
-        let mut writer = stream;
-        let _ = flow::send_initial_window(&mut writer);
-        Ok(ExecStream {
-            reader,
-            writer,
-            job_id,
-        })
+        let _ = flow::send_initial_window(reader.get_mut());
+        Ok(ExecStream { reader, job_id })
     }
 
-    pub(crate) fn connect_stream(&self) -> Result<UnixStream, ClientError> {
-        if self.config.tls.is_some() {
-            return Err(ClientError::Protocol(
-                "frame streams are not available over the TLS transport; use the Unix socket"
-                    .to_string(),
-            ));
+    pub(crate) fn connect_stream(&self) -> Result<ClientStream, ClientError> {
+        if let Some(tls) = &self.config.tls {
+            return crate::tls::connect(tls, self.config.read_timeout, self.config.write_timeout);
         }
         if !self.config.socket_path.exists() {
             return Err(ClientError::SocketMissing(self.config.socket_path.clone()));
         }
         crate::legacy::verify_socket(&self.config.socket_path)
             .map_err(|error| ClientError::Protocol(format!("{error:#}")))?;
-        let stream = UnixStream::connect(&self.config.socket_path).map_err(|source| {
-            ClientError::ConnectionFailed {
+        let stream = std::os::unix::net::UnixStream::connect(&self.config.socket_path).map_err(
+            |source| ClientError::ConnectionFailed {
                 socket_path: self.config.socket_path.clone(),
                 source,
-            }
-        })?;
+            },
+        )?;
         stream
             .set_write_timeout(Some(self.config.write_timeout))
             .map_err(|source| ClientError::Io {
                 context: "failed to set socket write timeout",
                 source,
             })?;
-        Ok(stream)
+        Ok(ClientStream::Unix(stream))
     }
 }
 
 pub struct ExecStream {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    reader: BufReader<ClientStream>,
     job_id: String,
 }
 
@@ -179,7 +166,7 @@ impl ExecStream {
             .map_err(|error| ClientError::Protocol(error.to_string()))?;
         if let Some(frame) = &frame {
             if let Some(bytes) = flow::granted(frame) {
-                let _ = flow::send_window(&mut self.writer, bytes);
+                let _ = flow::send_window(self.reader.get_mut(), bytes);
             }
         }
         Ok(frame)
@@ -226,7 +213,7 @@ impl ExecStream {
 
     fn write_frame(&mut self, frame: Frame) -> Result<(), ClientError> {
         frame
-            .encode(&mut self.writer)
+            .encode(self.reader.get_mut())
             .map_err(|source| ClientError::Io {
                 context: "failed to write exec frame",
                 source,

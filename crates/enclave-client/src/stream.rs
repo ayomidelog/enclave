@@ -1,7 +1,6 @@
 //! One-way framed streams for files, logs, and stats.
 
 use std::io::{BufReader, Write};
-use std::os::unix::net::UnixStream;
 
 use enclave_protocol::exec_stream::UPGRADE_PROTOCOL;
 use enclave_protocol::frame::{Frame, FrameType};
@@ -11,11 +10,11 @@ use enclave_protocol::version::{CLIENT_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION
 use crate::error::ClientError;
 use crate::exec_stream::{encode, read_headers, read_status, read_upgrade_error};
 use crate::flow;
+use crate::tls::ClientStream;
 use crate::Client;
 
 pub struct FrameStream {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    reader: BufReader<ClientStream>,
     operation_id: String,
 }
 
@@ -29,7 +28,7 @@ impl FrameStream {
             .map_err(|error| ClientError::Protocol(error.to_string()))?;
         if let Some(frame) = &frame {
             if let Some(bytes) = flow::granted(frame) {
-                let _ = flow::send_window(&mut self.writer, bytes);
+                let _ = flow::send_window(self.reader.get_mut(), bytes);
             }
         }
         Ok(frame)
@@ -37,7 +36,7 @@ impl FrameStream {
 
     pub fn cancel(&mut self) -> Result<(), ClientError> {
         Frame::new(FrameType::Control, br#"{"cancel":true}"#.to_vec())
-            .encode(&mut self.writer)
+            .encode(self.reader.get_mut())
             .map_err(|source| ClientError::Io {
                 context: "failed to cancel the framed stream",
                 source,
@@ -46,7 +45,7 @@ impl FrameStream {
 
     pub fn ping(&mut self, payload: &[u8]) -> Result<(), ClientError> {
         Frame::new(FrameType::Ping, payload.to_vec())
-            .encode(&mut self.writer)
+            .encode(self.reader.get_mut())
             .map_err(|source| ClientError::Io {
                 context: "failed to ping the framed stream",
                 source,
@@ -119,10 +118,7 @@ impl Client {
             context: "failed to flush stream request",
             source,
         })?;
-        let mut reader = BufReader::new(stream.try_clone().map_err(|source| ClientError::Io {
-            context: "failed to clone stream",
-            source,
-        })?);
+        let mut reader = BufReader::new(stream);
         let status = read_status(&mut reader)?;
         if status != 101 {
             return Err(read_upgrade_error(&mut reader, status));
@@ -131,11 +127,9 @@ impl Client {
             .into_iter()
             .find_map(|(name, value)| (name == "enclave-operation-id").then_some(value))
             .unwrap_or_default();
-        let mut writer = stream;
-        let _ = flow::send_initial_window(&mut writer);
+        let _ = flow::send_initial_window(reader.get_mut());
         Ok(FrameStream {
             reader,
-            writer,
             operation_id,
         })
     }

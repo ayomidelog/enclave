@@ -253,11 +253,11 @@ policy as for a local Unix-socket caller. There is no token or password fallback
 and no certificate revocation list yet; rotate the client CA or principal map to
 retire a certificate.
 
-The TLS transport is a control-plane path. It accepts one HTTP or legacy JSON
-request per connection and rejects frame upgrades, event streams, and
-connection-bound leases with `UNSUPPORTED_CAPABILITY`. Handshakes are accepted
-serially with a bounded handshake timeout; a stalled TLS client can delay the
-next TLS connection until that timeout.
+The TLS relay is byte-transparent after the handshake, so frame streams, event
+streams, and connection-bound leases are available over TLS. Handshakes are
+accepted serially with a bounded handshake timeout; a stalled TLS client can
+delay the next TLS connection until that timeout. Interactive `workspace enter`
+sessions remain Unix-socket only.
 
 ## Socket group access
 

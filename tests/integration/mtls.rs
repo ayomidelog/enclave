@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use enclave_client::{Client, TlsOptions};
+use enclave_protocol::frame::FrameType;
 use enclave_protocol::ErrorCode;
 use serde_json::json;
 
-use super::support::{enclave_binary, root_only, state_dir, TestDaemon};
+use super::support::{enclave_binary, prepare_cached_rootfs, root_only, state_dir, TestDaemon};
 
 const ALICE_UID: u32 = 61_001;
 const BOB_UID: u32 = 61_002;
@@ -24,6 +25,7 @@ fn client_certificates_map_to_project_roles_over_tls() {
     let socket_dir = state_dir("enclave-int-mtls-socket");
     let cert_dir = state_dir("enclave-int-mtls-certs");
     let certs = Certificates::generate(&cert_dir);
+    prepare_cached_rootfs(&state, "bookworm");
     let port = free_port();
     let bind = format!("127.0.0.1:{port}");
 
@@ -81,6 +83,66 @@ fn client_certificates_map_to_project_roles_over_tls() {
         "{forbidden}"
     );
 
+    admin
+        .with_project("alpha")
+        .put(
+            "/v1/sandboxes/tls-box",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure alpha sandbox");
+    admin
+        .with_project("alpha")
+        .put(
+            "/v1/sandboxes/tls-box/workspaces/app",
+            Some(&json!({ "start": true })),
+        )
+        .expect("ensure alpha workspace");
+
+    let mut exec = alice
+        .exec_stream(
+            "tls-box",
+            "app",
+            &[
+                "/bin/sh".to_string(),
+                "-c".to_string(),
+                "printf tls-stream-ok".to_string(),
+            ],
+            "/home",
+        )
+        .expect("open TLS exec stream");
+    let exec_output = read_exec(&mut exec);
+    assert!(
+        String::from_utf8_lossy(&exec_output).contains("tls-stream-ok"),
+        "TLS exec stream returned {:?}",
+        exec_output
+    );
+
+    alice
+        .write_file("tls-box", "app", "/home/tls.txt", b"tls-file-ok", true)
+        .expect("write file over TLS");
+    let mut file = alice
+        .stream_file("tls-box", "app", "/home/tls.txt", false, 0)
+        .expect("open TLS file stream");
+    let file_output = read_frames(&mut file);
+    assert!(
+        String::from_utf8_lossy(&file_output).contains("tls-file-ok"),
+        "TLS file stream returned {:?}",
+        file_output
+    );
+
+    let lease = alice
+        .acquire_bound_lease(
+            &json!({ "sandbox": "tls-box", "workspace": "app" }),
+            "tls-lease",
+            60_000,
+            &json!({ "workspaces": "keep" }),
+        )
+        .expect("acquire a TLS bound lease");
+    lease.release().expect("release the TLS bound lease");
+
     let bob = Client::new(&socket)
         .with_project("alpha")
         .with_tls(certs.tls(&bind, "bob"));
@@ -119,6 +181,10 @@ fn client_certificates_map_to_project_roles_over_tls() {
         String::from_utf8_lossy(&output.stdout)
     );
 
+    admin
+        .with_project("alpha")
+        .delete("/v1/sandboxes/tls-box")
+        .expect("destroy alpha sandbox");
     admin.delete("/v1/projects/alpha").ok();
     drop(daemon);
     let _ = fs::remove_dir_all(socket_dir);
@@ -288,4 +354,36 @@ fn run_openssl(args: &[&str]) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+fn read_exec(stream: &mut enclave_client::ExecStream) -> Vec<u8> {
+    let mut output = Vec::new();
+    loop {
+        let Some(frame) = stream.read_frame().expect("exec frame") else {
+            break;
+        };
+        match frame.frame_type {
+            FrameType::Stdout | FrameType::Stderr => output.extend_from_slice(&frame.payload),
+            FrameType::Exit => break,
+            FrameType::Error => panic!("exec error: {}", String::from_utf8_lossy(&frame.payload)),
+            _ => {}
+        }
+    }
+    output
+}
+
+fn read_frames(stream: &mut enclave_client::FrameStream) -> Vec<u8> {
+    let mut output = Vec::new();
+    loop {
+        let Some(frame) = stream.read_frame().expect("stream frame") else {
+            break;
+        };
+        match frame.frame_type {
+            FrameType::Stdout | FrameType::Stderr => output.extend_from_slice(&frame.payload),
+            FrameType::Exit => break,
+            FrameType::Error => panic!("stream error: {}", String::from_utf8_lossy(&frame.payload)),
+            _ => {}
+        }
+    }
+    output
 }

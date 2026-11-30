@@ -1,7 +1,6 @@
 //! A lease whose lifetime is the connection that acquired it.
 
 use std::io::{BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 
 use enclave_protocol::envelope::Envelope;
 use enclave_protocol::http::Method;
@@ -10,12 +9,13 @@ use serde_json::Value;
 
 use crate::error::ClientError;
 use crate::exec_stream::{encode, read_headers, read_status};
+use crate::tls::ClientStream;
 use crate::Client;
 
 pub struct BoundLease {
     lease_id: String,
     client: Client,
-    _socket: UnixStream,
+    _socket: ClientStream,
 }
 
 impl BoundLease {
@@ -25,10 +25,11 @@ impl BoundLease {
 
     /// Release explicitly, applying `on_release`, then close the binding.
     pub fn release(self) -> Result<Value, ClientError> {
+        let socket = self._socket;
         let result = self
             .client
             .delete(&format!("/v1/leases/{}", encode(&self.lease_id)));
-        let _ = self._socket.shutdown(std::net::Shutdown::Both);
+        socket.shutdown();
         result
     }
 }
@@ -69,10 +70,7 @@ impl Client {
                 context: "failed to acquire a connection-bound lease",
                 source,
             })?;
-        let mut reader = BufReader::new(socket.try_clone().map_err(|source| ClientError::Io {
-            context: "failed to clone the lease connection",
-            source,
-        })?);
+        let mut reader = BufReader::new(socket);
         let status = read_status(&mut reader)?;
         let headers = read_headers(&mut reader)?;
         let length = headers
@@ -110,6 +108,7 @@ impl Client {
             .and_then(Value::as_str)
             .ok_or_else(|| ClientError::Protocol("lease response has no lease_id".into()))?
             .to_string();
+        let socket = reader.into_inner();
         Ok(BoundLease {
             lease_id,
             client: self.clone(),
