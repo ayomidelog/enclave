@@ -215,6 +215,12 @@ fn workspace_lifecycle_create_start_stop_destroy() {
         exec_started.elapsed().as_secs_f64() / 3.0
     );
     let runtime_pid = started.runtime_pid.expect("runtime pid should be set");
+    let mountinfo = std::fs::read_to_string(format!("/proc/{runtime_pid}/mountinfo"))
+        .expect("read the workspace mount namespace");
+    assert!(
+        mountinfo.lines().all(|line| !line.contains(" shared:")),
+        "the workspace mount tree must be private before it mounts anything"
+    );
     let route_table = Command::new("nsenter")
         .arg("--net")
         .arg("--target")

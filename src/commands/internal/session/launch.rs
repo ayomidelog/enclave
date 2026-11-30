@@ -61,6 +61,8 @@ pub(crate) fn unshare_workspace_namespaces(enable_userns: bool) -> Result<()> {
         return Err(std::io::Error::last_os_error())
             .context("failed to unshare workspace namespaces");
     }
+    make_mounts_private()
+        .context("failed to make the mount tree private immediately after unshare")?;
     Ok(())
 }
 

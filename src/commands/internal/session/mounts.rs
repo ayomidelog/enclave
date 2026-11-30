@@ -2,6 +2,25 @@ use super::*;
 
 use crate::hostcmd::HostCommand;
 
+/// Stop this namespace's mount tree from propagating changes to the host.
+pub(crate) fn make_mounts_private() -> Result<()> {
+    let target = CString::new("/").expect("literal contains no nul");
+    let rc = unsafe {
+        libc::mount(
+            std::ptr::null(),
+            target.as_ptr(),
+            std::ptr::null(),
+            libc::MS_REC | libc::MS_PRIVATE,
+            std::ptr::null(),
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error())
+            .context("failed to make the workspace mount tree private");
+    }
+    Ok(())
+}
+
 pub(crate) fn mount_workspace_source(
     old_root: &Path,
     workspace_fs: &Path,

@@ -40,5 +40,7 @@ pub(super) use tmp::{tmp_directory_is_usable, verify_workspace_tmp_mount};
 pub(super) use tmp::{DirectoryIdentity, WORKSPACE_TMP_DATA};
 
 // Shared between the session modules above.
-pub(crate) use mounts::{is_mountpoint, mount_post_pivot_filesystems, mount_workspace_source};
+pub(crate) use mounts::{
+    is_mountpoint, make_mounts_private, mount_post_pivot_filesystems, mount_workspace_source,
+};
 pub(crate) use tmp::mount_workspace_tmp_if_needed;

@@ -26,7 +26,6 @@ pub(crate) fn run_workspace_session_init(args: WorkspaceSessionInitArgs) -> Resu
     // These steps run between the namespace unshare and the bootstrap helper, so
     // they are inside the readiness wait the daemon is blocked on.
     apply_workspace_limits(&args);
-    make_mounts_private()?;
     set_workspace_hostname(&args.workspace_hostname);
     let refs = crate::perf::Timer::new("session.init.namespace_refs");
     write_namespace_references(&args.mount_ref, &args.pid_ref)?;
@@ -109,28 +108,6 @@ fn set_limit(resource: libc::__rlimit_resource_t, value: Option<u64>, also_hard:
         let error = std::io::Error::last_os_error();
         tracing::warn!("failed to set {what} to {value}: {error}");
     }
-}
-
-/// Stop this namespace's mount tree from propagating changes to the host.
-///
-/// This has to happen before anything else mounts, and it is the step that keeps
-/// a workspace from altering the host mount tree.
-fn make_mounts_private() -> Result<()> {
-    let target = CString::new("/").expect("literal contains no nul");
-    let rc = unsafe {
-        libc::mount(
-            std::ptr::null(),
-            target.as_ptr(),
-            std::ptr::null(),
-            libc::MS_REC | libc::MS_PRIVATE,
-            std::ptr::null(),
-        )
-    };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error())
-            .context("failed to make the workspace mount tree private");
-    }
-    Ok(())
 }
 
 /// Give the workspace its own hostname.

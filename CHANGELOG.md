@@ -147,6 +147,8 @@
 
 ### Fixed
 
+- Workspace mount namespaces are made private immediately after unshare, before
+  any workspace mount exists, so a session mount cannot propagate to the host.
 - TLS relays half-close and linger briefly after a stream finishes, so a client
   can send its final flow-control frames without a broken-pipe error.
 
