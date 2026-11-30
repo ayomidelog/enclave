@@ -4,6 +4,7 @@
 //! them keeps the worker and dispatch signatures stable as services are added,
 //! and makes it explicit which state a request handler is allowed to touch.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -27,5 +28,6 @@ pub(crate) struct DaemonServices {
     pub(crate) audit: Arc<crate::audit::AuditLog>,
     pub(crate) fqdn_cache: Arc<crate::network::fqdn::FqdnCache>,
     pub(crate) projects: Arc<crate::project::ProjectCatalog>,
+    pub(crate) draining: Arc<AtomicBool>,
     pub(crate) started_at: Instant,
 }

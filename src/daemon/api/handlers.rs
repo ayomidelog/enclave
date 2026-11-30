@@ -97,6 +97,7 @@ pub(super) fn execute(
 ) -> Result<Value, ApiError> {
     match route {
         Route::DaemonInfo => daemon_info(env),
+        Route::Drain => drain(env, body),
         Route::Metrics => Err(error::unsupported("metrics are served by the scrape path")),
         Route::ExecStream(_, _) => Err(error::unsupported(
             "the exec stream must be handled by the upgrade path",
@@ -106,20 +107,26 @@ pub(super) fn execute(
         ),
         Route::Health => {
             let health = env.call(Target::Daemon, None, None, "daemon.health", json!({}))?;
-            Ok(json!({ "state": "ready", "detail": health }))
+            Ok(json!({ "state": daemon_state(env), "detail": health }))
         }
         Route::WaitReady => {
+            if draining(env) {
+                return Err(draining_error());
+            }
             env.call(Target::Daemon, None, None, "ping", json!({}))?;
             Ok(json!({ "ready": true }))
         }
         Route::HealthLive => Ok(json!({ "status": "pass" })),
         Route::HealthReady => {
+            if draining(env) {
+                return Err(draining_error());
+            }
             env.call(Target::Daemon, None, None, "ping", json!({}))?;
             Ok(json!({ "status": "pass" }))
         }
         Route::DetailedHealth => {
             let health = env.call(Target::Daemon, None, None, "daemon.health", json!({}))?;
-            Ok(json!({ "state": "ready", "checks": health }))
+            Ok(json!({ "state": daemon_state(env), "checks": health }))
         }
         Route::Leases => super::leases::list(env),
         Route::AcquireLease => super::leases::acquire(body, env),
@@ -760,6 +767,57 @@ fn exec_result(
         "effective_cwd": cwd,
         "job_id": result.get("job_id").cloned(),
     }))
+}
+
+fn drain(env: &Env<'_>, body: &Value) -> Result<Value, ApiError> {
+    let timeout_ms = body
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(30_000)
+        .clamp(1, 300_000);
+    let cancel = body.get("cancel").and_then(Value::as_bool).unwrap_or(false);
+    env.services
+        .draining
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    if cancel {
+        for operation in env.services.active_operations.in_flight() {
+            env.services.active_operations.request_cancel(&operation.id);
+        }
+    }
+    let remaining = env
+        .services
+        .active_operations
+        .wait_for_drain(Duration::from_millis(timeout_ms));
+    Ok(json!({
+        "draining": true,
+        "timeout_ms": timeout_ms,
+        "remaining": remaining
+            .iter()
+            .map(|operation| operation.describe())
+            .collect::<Vec<_>>(),
+    }))
+}
+
+fn draining(env: &Env<'_>) -> bool {
+    env.services
+        .draining
+        .load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn daemon_state(env: &Env<'_>) -> &'static str {
+    if draining(env) {
+        "draining"
+    } else {
+        "ready"
+    }
+}
+
+fn draining_error() -> ApiError {
+    ApiError::new(
+        ErrorCode::DaemonDraining,
+        "daemon is draining; retry after it restarts",
+    )
+    .with_retry_after_ms(1000)
 }
 
 fn wait_workspace(

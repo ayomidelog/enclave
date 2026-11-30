@@ -29,6 +29,8 @@ pub enum ErrorCode {
     RateLimited,
     /// The daemon queue that would run the request is full.
     QueueFull,
+    /// The daemon is draining and refuses new mutations.
+    DaemonDraining,
     /// The caller is not permitted to run this action.
     PolicyDenied,
     /// The caller is not a member of the project, or the resource belongs to
@@ -58,6 +60,7 @@ impl ErrorCode {
             Self::Conflict => "conflict",
             Self::RateLimited => "rate_limited",
             Self::QueueFull => "queue_full",
+            Self::DaemonDraining => "daemon_draining",
             Self::PolicyDenied => "policy_denied",
             Self::ProjectForbidden => "project_forbidden",
             Self::Unsupported => "unsupported",

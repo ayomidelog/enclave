@@ -1,0 +1,39 @@
+//! Daemon drain semantics.
+
+use enclave_client::Client;
+use enclave_protocol::ErrorCode;
+use serde_json::json;
+
+use super::support::{root_only, state_dir, TestDaemon};
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn a_drained_daemon_refuses_mutations_but_serves_reads() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-drain");
+    let socket_dir = state_dir("enclave-int-drain-socket");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start();
+    let client = Client::new(socket_dir.join("manager.sock"));
+
+    let drained = client
+        .post("/v1/daemon/drain", Some(&json!({ "timeout_ms": 1000 })))
+        .expect("drain");
+    assert_eq!(drained["draining"], true);
+
+    let blocked = client
+        .post("/v1/sandboxes/blocked/start", Some(&json!({})))
+        .expect_err("a draining daemon must reject mutations");
+    assert_eq!(blocked.code(), Some(ErrorCode::DaemonDraining));
+    assert!(client.get("/v1/sandboxes").expect("reads").is_array());
+    assert_eq!(
+        client.get("/v1/daemon/health").expect("health")["state"],
+        "draining"
+    );
+
+    daemon.cli_ok(&["daemon", "stop"]);
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}

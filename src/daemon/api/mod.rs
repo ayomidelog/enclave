@@ -127,6 +127,12 @@ fn process(
         Err(response) => return Processed::Buffered(response),
     };
     operation::set_actor(Some(peer_uid));
+    if route.is_mutating()
+        && services.draining.load(std::sync::atomic::Ordering::SeqCst)
+        && !matches!(&route, routes::Route::CancelOperation(_))
+    {
+        return Processed::Buffered(failure(operation_id, draining_error()));
+    }
 
     let target_label = match (route.sandbox(), route.workspace()) {
         (Some(sandbox), Some(workspace)) => format!("{sandbox}/{workspace}"),
@@ -571,6 +577,14 @@ fn outcome_result(outcome: &Result<(u16, Value, bool), ApiError>) -> &'static st
         Err(error) if error.code == ErrorCode::OperationCancelled => "cancelled",
         Err(_) => "failed",
     }
+}
+
+fn draining_error() -> ApiError {
+    ApiError::new(
+        ErrorCode::DaemonDraining,
+        "daemon is draining; retry after it restarts",
+    )
+    .with_retry_after_ms(1000)
 }
 
 fn failure(operation_id: String, error: ApiError) -> HttpResponse {

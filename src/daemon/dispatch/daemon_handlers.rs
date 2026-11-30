@@ -23,8 +23,10 @@ pub(super) fn dispatch_daemon_health(
     } else {
         crate::operation::latest_for(&config.state_dir, &project)?
     };
+    let draining = services.draining.load(std::sync::atomic::Ordering::SeqCst);
     let mut health = json!({
-        "status": "ok",
+        "status": if draining { "draining" } else { "ok" },
+        "draining": draining,
         "pid": std::process::id(),
         "active_operations": active,
         "last_operation": last,

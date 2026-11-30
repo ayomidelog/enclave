@@ -84,6 +84,24 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
             }
             Ok(())
         }
+        DaemonCommands::Drain(args) => {
+            let client = enclave_client::Client::new(socket.to_path_buf());
+            let response = client.post(
+                "/v1/daemon/drain",
+                Some(&json!({
+                    "timeout_ms": args.timeout_ms.clamp(1, 300_000),
+                    "cancel": args.cancel,
+                })),
+            )?;
+            if crate::commands::is_json() {
+                return crate::commands::emit_json(response);
+            }
+            println!(
+                "daemon draining; {} operation(s) still running",
+                response["remaining"].as_array().map(Vec::len).unwrap_or(0)
+            );
+            Ok(())
+        }
         DaemonCommands::Status => {
             let health = send(socket, "daemon.health", json!({}))
                 .with_context(|| format!("daemon is not running on {}", socket.display()))?;

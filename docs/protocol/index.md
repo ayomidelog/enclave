@@ -52,6 +52,14 @@ The closed error set is defined in `crates/enclave-protocol/src/error.rs`. Each
 code has a stable HTTP status, retryability default, CLI exit code, and
 category. Unknown future codes are terminal and non-retryable for v1 clients.
 
+## Daemon lifecycle
+
+`POST /v1/daemon/drain` sets the daemon to `draining`. Reads and health checks
+continue, new mutations return `DAEMON_DRAINING` with a retry hint, and
+`timeout_ms` bounds the wait for in-flight lifecycle operations. `cancel: true`
+requests cancellation before waiting. Drain is one-way until the daemon
+restarts; `GET /v1/daemon/health` reports `state: "draining"`.
+
 ## Lifecycle and ensure
 
 `PUT /v1/sandboxes/{name}` and

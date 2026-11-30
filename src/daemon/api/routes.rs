@@ -6,6 +6,7 @@ use super::error::Target;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Route {
     DaemonInfo,
+    Drain,
     Health,
     WaitReady,
     Preflight,
@@ -116,6 +117,7 @@ impl Route {
         match (method, parts) {
             (Method::Get, ["daemon"]) => Ok(Self::DaemonInfo),
             (Method::Get, ["daemon", "health"]) => Ok(Self::Health),
+            (Method::Post, ["daemon", "drain"]) => Ok(Self::Drain),
             (Method::Get, ["daemon", "wait-ready"]) => Ok(Self::WaitReady),
             (Method::Get, ["host", "preflight"]) => Ok(Self::Preflight),
             (Method::Get, ["health", "live"]) => Ok(Self::HealthLive),
@@ -323,8 +325,8 @@ impl Route {
 
     pub(super) fn policy_action(&self) -> &'static str {
         match self {
-            Self::DaemonInfo
-            | Self::Health
+            Self::DaemonInfo | Self::Drain => "daemon.drain",
+            Self::Health
             | Self::DetailedHealth
             | Self::Metrics
             | Self::HealthLive
@@ -545,6 +547,7 @@ impl Route {
     pub(super) fn operation_kind(&self) -> &'static str {
         match self {
             Self::DaemonInfo => "daemon.info",
+            Self::Drain => "daemon.drain",
             Self::Health => "daemon.health",
             Self::WaitReady => "daemon.wait_ready",
             Self::Preflight => "host.preflight",

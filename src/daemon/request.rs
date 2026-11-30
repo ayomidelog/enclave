@@ -180,6 +180,20 @@ pub(super) fn handle_client(
         }
     }
 
+    if services.draining.load(std::sync::atomic::Ordering::SeqCst)
+        && dispatch::action_is_lifecycle(&request.action)
+        && request.action != "shutdown"
+        && !request.action.contains("cancel")
+    {
+        let response = Response::err_code(
+            ErrorCode::DaemonDraining,
+            "daemon is draining; retry after it restarts",
+            operation_id,
+        );
+        write_response(&mut stream, &response)?;
+        return Ok(());
+    }
+
     // A lifecycle operation is registered so shutdown can name what it
     // interrupted, and so a report of "nothing was running" is evidence rather
     // than silence. Read-only requests are not registered: they are short, and

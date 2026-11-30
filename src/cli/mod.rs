@@ -31,7 +31,7 @@ pub use common::{
     CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, TlsServerArgs,
     UpArgs, ValidateArgs, WipeArgs,
 };
-pub use daemon::{RunArgs, StartArgs};
+pub use daemon::{DrainArgs, RunArgs, StartArgs};
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,
 };
@@ -242,6 +242,7 @@ pub enum DaemonCommands {
     Start(StartArgs),
     Stop,
     Status,
+    Drain(DrainArgs),
 }
 
 #[derive(Subcommand, Debug)]

@@ -17,6 +17,7 @@ mod destroy_contract;
 mod detached_commands;
 mod disk_lifecycle;
 mod dns_rollback;
+mod drain;
 mod ensure;
 mod exec_stream;
 mod framed_streams;

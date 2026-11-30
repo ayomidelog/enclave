@@ -73,6 +73,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         projects: Arc::new(
             crate::project::ProjectCatalog::load(&state_dir).expect("project catalog"),
         ),
+        draining: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
     };
     (state_dir, config, services)

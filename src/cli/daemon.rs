@@ -6,6 +6,16 @@ use super::common::parse_non_empty_arg;
 use super::{default_pid_file_arg, default_state_dir_arg};
 
 #[derive(Args, Debug)]
+pub struct DrainArgs {
+    /// How long to wait for in-flight lifecycle operations.
+    #[arg(long, default_value_t = 30_000, value_name = "MS")]
+    pub timeout_ms: u64,
+    /// Request cancellation of in-flight operations before waiting.
+    #[arg(long)]
+    pub cancel: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct RunArgs {
     #[arg(long, value_name = "PATH", default_value_os_t = default_state_dir_arg())]
     pub state_dir: PathBuf,

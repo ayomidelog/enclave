@@ -92,6 +92,14 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   multi-phase workspace update, it finishes normally rather than being
   interrupted.
 
+## Draining
+
+- **Drain is one-way until restart**: `POST /v1/daemon/drain` and
+  `enclave daemon drain` stop accepting new mutations, but there is no un-drain
+  endpoint. In-flight lifecycle operations are allowed to finish until
+  `timeout_ms`, or are asked to cancel first with `cancel: true`; reads and
+  health checks continue throughout.
+
 ## Operations and logs
 
 - **Per-operation logs are in memory and bounded**: the daemon keeps the most

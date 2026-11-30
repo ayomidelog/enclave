@@ -30,6 +30,7 @@ enclave daemon run    [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary
 enclave daemon start  [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--wait-secs N] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--metrics-enabled]
 enclave daemon status
 enclave daemon stop
+enclave daemon drain [--timeout-ms N] [--cancel]
 enclave ping
 enclave health
 enclave doctor [--repair]
@@ -41,6 +42,7 @@ enclave doctor [--repair]
 | `daemon start` | Start the daemon in the background and wait for it to be ready. It accepts the same lifecycle policy flags as `daemon run`. |
 | `daemon status` | Check if the daemon is running, and report the lifecycle operation running now and the last one that ran. |
 | `daemon stop` | Stop the daemon. |
+| `daemon drain` | Enter drain mode: reads stay available, new mutations return `DAEMON_DRAINING`, and in-flight lifecycle work is allowed to finish or is cancelled with `--cancel` before the timeout. |
 | `daemon start --metrics-enabled` | Also serve the opt-in Prometheus endpoint on `GET /v1/metrics`; see [Metrics](metrics.md). |
 | `ping` | Send a ping to the daemon and print the response. |
 | `health` | Print daemon health information (state dir, uptime, etc.). |
