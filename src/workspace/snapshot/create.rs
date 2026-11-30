@@ -6,6 +6,7 @@ pub fn create_workspace_snapshot(
     workspace_selector: &str,
     snapshot_name: Option<&str>,
 ) -> Result<WorkspaceSnapshotInfo> {
+    crate::operation::check_cancelled()?;
     let workspace = with_registry(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
         let sandbox = registry

@@ -49,6 +49,7 @@ pub fn resize_workspace_with_security(
     apparmor_profile: Option<&str>,
     selinux_label: Option<&str>,
 ) -> Result<WorkspaceResizeResult> {
+    crate::operation::check_cancelled()?;
     // The registry lock is held only while the registry is read or written.
     // Stopping the runtime, resizing the image, and relaunching it take seconds
     // on a large workspace, and holding the lock across them would stall every

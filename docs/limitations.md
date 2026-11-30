@@ -74,10 +74,14 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 - **Cancellation is cooperative and checkpoint-based**: `operation cancel` marks
   a running operation and the work stops at its next defined checkpoint. Starts
   check before launch and while a policy plugin runs; start, stop, and destroy
-  operations check before their first host-side step. Snapshot, clone, template,
-  resize, update, and network operations do not have checkpoints yet, and an
-  operation that passed its last checkpoint finishes normally instead of being
-  interrupted.
+  operations check before their first host-side step. Snapshot create/restore,
+  clone, template build/instantiate/remove, workspace and sandbox update/resize,
+  network policy changes, and snapshot import check before their first mutation,
+  and snapshot/clone/template/restore copies check between entries.
+  Partial snapshot, clone, and template output is cleaned up or staged so a
+  cancelled copy does not become visible. Once an operation passes its final
+  checkpoint, including a multi-phase workspace update, it finishes normally
+  rather than being interrupted.
 
 ## Metrics
 

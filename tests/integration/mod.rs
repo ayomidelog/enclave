@@ -1,6 +1,7 @@
 mod api;
 mod auth_flow;
 mod auth_streams;
+mod cancellation_checkpoints;
 mod cgroup_cleanup;
 mod cgroup_failure;
 mod cgroup_limits;

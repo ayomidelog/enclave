@@ -225,3 +225,26 @@ fn a_named_sandbox_resolves_to_the_same_lease_as_its_id() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn start_many_takes_the_scope_of_its_items() {
+    let dir = state_dir("start-many");
+
+    let one = json!({"workspaces": [{"sandbox": "box"}, {"sandbox": "box"}]});
+    assert_eq!(
+        scope_for(&dir, Action::WorkspaceStartMany, &one).unwrap(),
+        Some(LeaseScope::Sandbox("box".to_string()))
+    );
+
+    let many = json!({"workspaces": [{"sandbox": "one"}, {"sandbox": "two"}]});
+    assert_eq!(
+        scope_for(&dir, Action::WorkspaceStartMany, &many).unwrap(),
+        Some(LeaseScope::Global)
+    );
+
+    assert_eq!(
+        scope_for(&dir, Action::WorkspaceStartMany, &json!({})).unwrap(),
+        None
+    );
+    let _ = fs::remove_dir_all(dir);
+}

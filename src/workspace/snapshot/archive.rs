@@ -15,6 +15,7 @@ pub fn export_workspace_snapshot_archive(
     snapshot_name: &str,
     output: &Path,
 ) -> Result<WorkspaceSnapshotArchiveInfo> {
+    crate::operation::check_cancelled()?;
     let workspace = with_registry(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
         let sandbox = registry
@@ -83,37 +84,63 @@ pub fn import_workspace_snapshot_archive(
         validate_snapshot_name(target_name)?;
 
         let destination = snapshots_dir.join(target_name);
-        if destination.exists() {
-            if !replace {
-                bail!(
-                    "snapshot '{}' already exists for workspace '{}'; pass --replace to overwrite it",
-                    target_name,
-                    workspace.name
-                );
-            }
-            fs::remove_dir_all(&destination)
-                .with_context(|| format!("failed to remove {}", destination.display()))?;
+        if destination.exists() && !replace {
+            bail!(
+                "snapshot '{}' already exists for workspace '{}'; pass --replace to overwrite it",
+                target_name,
+                workspace.name
+            );
         }
-        copy_dir_recursive(&extracted_root, &destination)?;
+        let staging = snapshots_dir.join(format!(
+            ".import-{}-{}",
+            target_name,
+            &uuid::Uuid::new_v4().to_string()[..8]
+        ));
+        let backup = snapshots_dir.join(format!(
+            ".backup-{}-{}",
+            target_name,
+            &uuid::Uuid::new_v4().to_string()[..8]
+        ));
+        let install = (|| {
+            copy_dir_recursive(&extracted_root, &staging)?;
+            crate::operation::check_cancelled()?;
+            let final_metadata = SnapshotMetadata {
+                name: target_name.to_string(),
+                created_at: metadata.created_at.clone(),
+                digest: metadata.digest.clone(),
+            };
+            let metadata_path = staging.join("snapshot.json");
+            crate::fsutil::write_file_atomic(
+                &metadata_path,
+                serde_json::to_string_pretty(&final_metadata)?.as_bytes(),
+                0o600,
+            )
+            .with_context(|| format!("failed to write {}", metadata_path.display()))?;
 
-        let final_metadata = SnapshotMetadata {
-            name: target_name.to_string(),
-            created_at: metadata.created_at,
-            digest: metadata.digest,
-        };
-        let metadata_path = destination.join("snapshot.json");
-        crate::fsutil::write_file_atomic(
-            &metadata_path,
-            serde_json::to_string_pretty(&final_metadata)?.as_bytes(),
-            0o600,
-        )
-        .with_context(|| format!("failed to write {}", metadata_path.display()))?;
-
-        Ok::<WorkspaceSnapshotInfo, anyhow::Error>(WorkspaceSnapshotInfo {
-            name: final_metadata.name,
-            created_at: final_metadata.created_at,
-            path: destination.to_string_lossy().to_string(),
-        })
+            if destination.exists() {
+                fs::rename(&destination, &backup)
+                    .with_context(|| format!("failed to move {} aside", destination.display()))?;
+            }
+            if let Err(error) = fs::rename(&staging, &destination) {
+                if backup.exists() {
+                    let _ = fs::rename(&backup, &destination);
+                }
+                return Err(error).with_context(|| {
+                    format!("failed to install snapshot {}", destination.display())
+                });
+            }
+            let _ = fs::remove_dir_all(&backup);
+            Ok::<WorkspaceSnapshotInfo, anyhow::Error>(WorkspaceSnapshotInfo {
+                name: final_metadata.name,
+                created_at: final_metadata.created_at,
+                path: destination.to_string_lossy().to_string(),
+            })
+        })();
+        let _ = fs::remove_dir_all(&staging);
+        if install.is_err() && backup.exists() && !destination.exists() {
+            let _ = fs::rename(&backup, &destination);
+        }
+        install
     })();
 
     let _ = fs::remove_dir_all(&temp_dir);

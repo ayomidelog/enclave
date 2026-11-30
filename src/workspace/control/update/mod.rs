@@ -22,6 +22,7 @@ pub fn update_workspace_definition(
     workspace_selector: &str,
     update: WorkspaceDefinitionUpdate,
 ) -> Result<WorkspaceMetadata> {
+    crate::operation::check_cancelled()?;
     let WorkspaceDefinitionUpdate {
         auth_providers,
         owner,

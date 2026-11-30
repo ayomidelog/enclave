@@ -47,9 +47,9 @@ Still open from the target design:
   long-range usage history. Per-project live usage is available through
   `GET /v1/projects/{name}/usage`. Socket-group access and non-root
   daemon-client commands are available.
-- Cancellation checkpoints for snapshot, clone, template, resize, update, and
-  network operations. Starts can be cancelled before launch and during policy
-  plugins; start/stop/destroy operations check before their first host step.
+- Cancellation during a long snapshot archive export; it checks before the
+  archive is created, but a partly written external archive cannot be rolled
+  back safely.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
   zero-config connection files.
 - Advanced template inheritance/semver/TOML builds, a per-workspace DNS proxy,

@@ -5,6 +5,7 @@ pub fn update_sandbox_limits(
     selector: &str,
     limits: &SandboxLimitsUpdate,
 ) -> Result<SandboxMetadata> {
+    crate::operation::check_cancelled()?;
     with_registry_mut(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, selector)?;
         let entry = registry

@@ -48,6 +48,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_set(
     params: &Value,
     config: &DaemonConfig,
 ) -> Result<Value> {
+    crate::operation::check_cancelled()?;
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
     let policy = if let Some(preset) = params.get("network_preset").and_then(Value::as_str) {

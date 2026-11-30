@@ -65,7 +65,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_update(
         port_publisher,
     )?;
     if let Some(policy) = network_policy {
-        workspace::set_workspace_network_policy(
+        workspace::set_workspace_network_policy_committed(
             &config.state_dir,
             sandbox,
             workspace_selector,

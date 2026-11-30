@@ -97,12 +97,14 @@ pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
 
     let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
     while let Some((current_src, current_dst)) = stack.pop() {
+        crate::operation::check_cancelled()?;
         fs::create_dir_all(&current_dst)
             .with_context(|| format!("failed to create {}", current_dst.display()))?;
 
         for entry in fs::read_dir(&current_src)
             .with_context(|| format!("failed to read {}", current_src.display()))?
         {
+            crate::operation::check_cancelled()?;
             let entry = entry?;
             let src_path = entry.path();
             let dst_path = current_dst.join(entry.file_name());

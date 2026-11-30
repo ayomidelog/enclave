@@ -10,6 +10,16 @@ pub fn set_workspace_network_policy(
     workspace_selector: &str,
     policy: &WorkspaceNetworkPolicy,
 ) -> Result<()> {
+    crate::operation::check_cancelled()?;
+    set_workspace_network_policy_committed(state_dir, sandbox_selector, workspace_selector, policy)
+}
+
+pub(crate) fn set_workspace_network_policy_committed(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    policy: &WorkspaceNetworkPolicy,
+) -> Result<()> {
     policy.validate()?;
     let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
     let workspace_path = Path::new(&metadata.workspace_path);

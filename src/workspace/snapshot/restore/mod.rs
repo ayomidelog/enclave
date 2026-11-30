@@ -28,6 +28,7 @@ pub fn restore_workspace_snapshot(
     workspace_selector: &str,
     snapshot_name: &str,
 ) -> Result<WorkspaceMetadata> {
+    crate::operation::check_cancelled()?;
     with_registry_mut(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
         let sandbox = registry

@@ -116,6 +116,7 @@ pub(crate) use cleanup::retained_summary;
 pub use cleanup::{CleanupMode, RetainedResource};
 pub use clone::{clone_count, clone_workspace};
 pub use network_policy::set_workspace_network_policy;
+pub(crate) use network_policy::set_workspace_network_policy_committed;
 pub use snapshot::{
     diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,
 };
@@ -229,3 +230,7 @@ pub(crate) use storage::{
     verify_workspace_source, with_workspace_storage_mounted, workspace_disk_image_path,
     workspace_tmp_path, workspace_uses_disk_image, WORKSPACE_TMP_DIR,
 };
+
+#[cfg(test)]
+#[path = "../../tests/src/workspace/cancellation.rs"]
+mod cancellation_tests;

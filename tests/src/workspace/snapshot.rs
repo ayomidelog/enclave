@@ -181,3 +181,26 @@ fn reset_path_creates_fresh_dir() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn copy_dir_recursive_stops_at_a_cancellation_checkpoint() {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    let dir = std::env::temp_dir().join(format!("enclave-snap-cancel-{}", uuid::Uuid::new_v4()));
+    let src = dir.join("src");
+    let dst = dir.join("dst");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("file.txt"), "hello").unwrap();
+
+    let token = Arc::new(AtomicBool::new(true));
+    let _scope = crate::operation::CancellationScope::enter(Some(token));
+    let error = copy_dir_recursive(&src, &dst).expect_err("copy must stop");
+    assert_eq!(
+        crate::error::code_of(&error),
+        crate::error::ErrorCode::Cancelled,
+        "{error:#}"
+    );
+    assert!(!dst.join("file.txt").exists());
+    let _ = fs::remove_dir_all(&dir);
+}

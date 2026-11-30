@@ -163,10 +163,12 @@ enclave operation cancel OPERATION_ID
 `cancel` asks a running lifecycle operation to stop at its next cancellation
 point and returns the current record; use `wait` to observe the terminal
 `cancelled` state. Cancellation is cooperative: a start can be cancelled before
-launch or while a policy plugin is running, and start/stop/destroy operations
-check before their first host-side step. Once an operation has passed its last
-checkpoint, the cancel request is too late and the operation finishes normally.
-The journal remains the durable record of the outcome.
+launch or while a policy plugin is running; start/stop/destroy check before
+their first host-side step; snapshot, clone, template, resize, update, and
+network operations check before their first mutation and during snapshot-style
+copies. Once an operation has passed its last checkpoint, the cancel request is
+too late and the operation finishes normally. The journal remains the durable
+record of the outcome.
 
 ## Projects
 

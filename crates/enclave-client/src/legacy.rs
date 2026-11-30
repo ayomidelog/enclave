@@ -21,6 +21,7 @@ pub struct LegacyConfig {
     pub write_timeout: std::time::Duration,
     pub max_response_bytes: usize,
     pub project: Option<String>,
+    pub operation_id: Option<String>,
     pub tls: Option<crate::TlsOptions>,
 }
 
@@ -31,12 +32,18 @@ impl LegacyConfig {
             write_timeout,
             max_response_bytes: 512 * 1024,
             project: std::env::var("ENCLAVE_PROJECT").ok(),
+            operation_id: None,
             tls: crate::TlsOptions::from_env(),
         }
     }
 
     pub fn max_response_bytes(mut self, bytes: usize) -> Self {
         self.max_response_bytes = bytes;
+        self
+    }
+
+    pub fn with_operation_id(mut self, operation_id: impl Into<String>) -> Self {
+        self.operation_id = Some(operation_id.into());
         self
     }
 
@@ -77,6 +84,7 @@ pub fn send_request_response(
         "action": action,
         "params": params,
         "project": config.project,
+        "operation_id": config.operation_id,
     });
     write_line(&mut stream, &serde_json::to_vec(&request)?)?;
     let line = read_line(stream, config.max_response_bytes)?;

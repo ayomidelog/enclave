@@ -17,6 +17,7 @@ pub fn clone_workspace(
     new_name: &str,
     from_snapshot: Option<&str>,
 ) -> Result<WorkspaceMetadata> {
+    crate::operation::check_cancelled()?;
     let source = workspace_metadata(state_dir, sandbox_selector, source_selector)?;
     if new_name.is_empty() {
         bail!("clone target name must not be empty");
@@ -47,6 +48,7 @@ pub fn clone_workspace(
         None
     };
 
+    crate::operation::check_cancelled()?;
     let network_policy =
         crate::network::policy::WorkspaceNetworkPolicy::read(Path::new(&source.workspace_path))?;
     let created = create_workspace_with_options(
@@ -88,7 +90,9 @@ pub fn clone_workspace(
         })
         .ok_or_else(|| anyhow::anyhow!("snapshot '{}' was not found", snapshot_name))?;
     let target_snapshot = super::snapshot::snapshot_path(&target, &snapshot_name);
-    if let Err(error) = super::snapshot::copy_dir_recursive(&snapshot_source, &target_snapshot) {
+    if let Err(error) = crate::operation::check_cancelled()
+        .and_then(|_| super::snapshot::copy_dir_recursive(&snapshot_source, &target_snapshot))
+    {
         let _ = destroy_workspace(state_dir, &target.sandbox_id, &target.id);
         if let Some(snapshot) = snapshot.as_ref() {
             let _ = std::fs::remove_dir_all(&snapshot.path);
@@ -124,7 +128,10 @@ pub fn clone_count(
     }
     names
         .iter()
-        .map(|name| clone_workspace(state_dir, sandbox_selector, source_selector, name, None))
+        .map(|name| {
+            crate::operation::check_cancelled()?;
+            clone_workspace(state_dir, sandbox_selector, source_selector, name, None)
+        })
         .collect()
 }
 

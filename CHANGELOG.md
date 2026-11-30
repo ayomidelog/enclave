@@ -88,8 +88,15 @@
   policy plugin call metrics.
 - Cooperative operation cancellation: `POST /v1/operations/{id}/cancel`,
   `enclave operation list|show|wait|cancel`, a terminal `cancelled` journal
-  state, cancellation-aware policy plugins, and safe points in sandbox and
-  workspace start, stop, and destroy paths.
+  state, cancellation-aware policy plugins, safe points in sandbox and workspace
+  start, stop, and destroy paths, and checkpoints before snapshot, clone,
+  template, resize, update, and network mutations. Snapshot-style copies check
+  between entries and stage or roll back partial output.
+- `workspace.start_many` now takes a sandbox lease derived from its workspace
+  items, so a bulk start serializes against workspace operations in the same
+  sandbox and against host-wide work when its items span sandboxes.
+- The legacy client accepts an explicit operation id, and snapshot import
+  installs from a staging directory with a backup of any replaced snapshot.
 - Policy plugin permissions: `[plugin.permissions]` declares network access and
   `RLIMIT_AS`/`RLIMIT_CPU`/`RLIMIT_NPROC`/`RLIMIT_NOFILE` limits, defaults to no
   network, is shown in `plugin list`/`GET /v1/plugins`, and fails closed for

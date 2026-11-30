@@ -58,6 +58,7 @@ pub fn build(
     name: &str,
     version: &str,
 ) -> Result<TemplateManifest> {
+    crate::operation::check_cancelled()?;
     validate_component(name, "template name")?;
     validate_component(version, "template version")?;
     let workspace = workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
@@ -79,12 +80,13 @@ pub fn build(
         &workspace.id,
         Some(&snapshot_name),
     )?;
+    let staging = destination.with_extension("staging");
     let result = (|| {
         std::fs::create_dir_all(destination.parent().expect("template parent"))
             .with_context(|| format!("failed to create {}", destination.display()))?;
-        let staging = destination.with_extension("staging");
         let _ = std::fs::remove_dir_all(&staging);
         super::snapshot::copy_dir_recursive(Path::new(&snapshot.path), &staging)?;
+        crate::operation::check_cancelled()?;
         std::fs::rename(&staging, &destination)
             .with_context(|| format!("failed to install {}", destination.display()))?;
         let manifest = TemplateManifest {
@@ -114,6 +116,10 @@ pub fn build(
         Ok(manifest)
     })();
     let _ = std::fs::remove_dir_all(&snapshot.path);
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+        let _ = std::fs::remove_dir_all(&destination);
+    }
     result
 }
 
@@ -173,6 +179,7 @@ pub fn instantiate(
     version: &str,
     new_name: &str,
 ) -> Result<WorkspaceMetadata> {
+    crate::operation::check_cancelled()?;
     let manifest = get(state_dir, template_name, version)?;
     let template_dir = current_root(state_dir).join(template_name).join(version);
     let target = create_workspace_with_options(
@@ -200,6 +207,7 @@ pub fn instantiate(
     );
     let target_snapshot = super::snapshot::snapshot_path(&target, &seed_name);
     let result = (|| {
+        crate::operation::check_cancelled()?;
         super::snapshot::copy_dir_recursive(&template_dir, &target_snapshot)?;
         restore_workspace_snapshot(state_dir, &target.sandbox_id, &target.id, &seed_name)
     })();
@@ -212,6 +220,7 @@ pub fn instantiate(
 }
 
 pub fn remove(state_dir: &Path, name: &str, version: &str) -> Result<()> {
+    crate::operation::check_cancelled()?;
     validate_component(name, "template name")?;
     validate_component(version, "template version")?;
     let root = current_root(state_dir);
