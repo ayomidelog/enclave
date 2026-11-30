@@ -31,6 +31,7 @@ mod pause_commit;
 mod pid_identity;
 mod plugin_permissions;
 mod plugin_policy;
+mod plugin_supervisor;
 mod process_tree;
 mod project;
 mod project_fairness;

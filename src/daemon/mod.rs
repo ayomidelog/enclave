@@ -255,6 +255,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             // Drain and clean up before returning the error, so a failed accept
             // loop does not leave a stale socket that looks like a live daemon.
             finish_shutdown(&services, None);
+            crate::plugin::shutdown();
             if let Err(cleanup) = socket::cleanup_files(&config.socket_path, &config.pid_file) {
                 tracing::warn!("daemon cleanup failed: {cleanup:#}");
             }
@@ -266,6 +267,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     if let Some(sweeper) = sweeper {
         let _ = sweeper.join();
     }
+    crate::plugin::shutdown();
 
     drop(services);
     crate::network::cleanup_host_networking();

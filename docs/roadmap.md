@@ -29,8 +29,10 @@ Implemented in the current tree:
   clients, cooperative lifecycle-operation cancellation with a terminal
   `cancelled` journal state, connection-bound leases with disconnect release and
   `on_release` on expiry, exact-FQDN egress with sweep-based refresh, ingress
-  source allow rules, declared plugin permissions with process/resource limits,
-  shared-daemon project roles with workspace/running-workspace/request and
+  source allow rules, out-of-process policy plugins with Landlock filesystem
+  permissions, Ed25519 artifact signing, long-lived supervision with backoff and
+  per-plugin failure policy, shared-daemon project roles with
+  workspace/running-workspace/request and
   memory/disk/CPU/process quotas, snapshot and project-template quotas,
   equal-share fair queuing across project worker queues, live credential
   rotation for open exec/file/log streams, mutual TLS 1.3 with certificate-to-UID
@@ -54,7 +56,8 @@ Still open from the target design:
   wildcard FQDN rules, source filtering for published ports, auto-snapshot
   policies, clone reflink/freeze semantics, and cross-version/chaos/fuzz
   matrices.
-- Plugin supervision and the auth/storage/sink/lifecycle hook families,
+- Plugin install/enable/disable/logs commands, key revocation, per-plugin
+  UID/cgroup/seccomp isolation, the auth/storage/sink/lifecycle hook families,
   configurable weighted fair shares, remote token and SSH-tunnel modes, and the
   rootless profile.
 

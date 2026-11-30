@@ -59,6 +59,7 @@ pub fn emit_failure(error: &Error) {
                 crate::error::ErrorCode::Timeout => ErrorCode::OperationTimeout,
                 crate::error::ErrorCode::Cancelled => ErrorCode::OperationCancelled,
                 crate::error::ErrorCode::CleanupIncomplete => ErrorCode::CleanupIncomplete,
+                crate::error::ErrorCode::PluginUnavailable => ErrorCode::PluginUnavailable,
                 crate::error::ErrorCode::Internal => ErrorCode::Internal,
             };
             (code, format!("{error:#}"), code.retryable())

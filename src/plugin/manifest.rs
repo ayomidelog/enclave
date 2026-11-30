@@ -1,0 +1,276 @@
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::signature::{self, TrustStore};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginManifest {
+    pub plugin: PluginInfo,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PluginPermissions {
+    #[serde(default)]
+    pub network: bool,
+    #[serde(default)]
+    pub filesystem_read: Vec<PathBuf>,
+    #[serde(default)]
+    pub filesystem_write: Vec<PathBuf>,
+    #[serde(default = "default_memory_mb")]
+    pub max_memory_mb: u64,
+    #[serde(default = "default_cpu_seconds")]
+    pub max_cpu_seconds: u64,
+    #[serde(default = "default_processes")]
+    pub max_processes: u64,
+    #[serde(default = "default_open_files")]
+    pub max_open_files: u64,
+}
+
+impl Default for PluginPermissions {
+    fn default() -> Self {
+        Self {
+            network: false,
+            filesystem_read: Vec::new(),
+            filesystem_write: Vec::new(),
+            max_memory_mb: default_memory_mb(),
+            max_cpu_seconds: default_cpu_seconds(),
+            max_processes: default_processes(),
+            max_open_files: default_open_files(),
+        }
+    }
+}
+
+fn default_memory_mb() -> u64 {
+    128
+}
+fn default_cpu_seconds() -> u64 {
+    30
+}
+fn default_processes() -> u64 {
+    32
+}
+fn default_open_files() -> u64 {
+    64
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginMode {
+    #[default]
+    Oneshot,
+    LongLived,
+}
+
+impl PluginMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Oneshot => "oneshot",
+            Self::LongLived => "long_lived",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginFailurePolicy {
+    #[default]
+    FailClosed,
+    FailOpen,
+}
+
+impl PluginFailurePolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FailClosed => "fail_closed",
+            Self::FailOpen => "fail_open",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginInfo {
+    pub name: String,
+    #[serde(default = "default_version")]
+    pub version: String,
+    pub kind: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub mode: PluginMode,
+    #[serde(default)]
+    pub on_failure: PluginFailurePolicy,
+    #[serde(default)]
+    pub permissions: PluginPermissions,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginView {
+    pub name: String,
+    pub version: String,
+    pub kind: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub enabled: bool,
+    pub timeout_secs: Option<u64>,
+    pub mode: PluginMode,
+    pub on_failure: PluginFailurePolicy,
+    pub signed: bool,
+    pub permissions: PluginPermissions,
+    pub path: String,
+}
+
+fn default_version() -> String {
+    "0.0.0".to_string()
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<PluginView> {
+    let raw = std::fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let text = std::str::from_utf8(&raw)
+        .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
+    let manifest: PluginManifest =
+        toml::from_str(text).with_context(|| format!("failed to parse {}", path.display()))?;
+    validate(&manifest.plugin)?;
+    validate_command_location(&manifest.plugin.command, path)?;
+    let signed = match trust {
+        Some(trust) => {
+            signature::verify(path, trust, &raw)?;
+            true
+        }
+        None => false,
+    };
+    Ok(PluginView {
+        name: manifest.plugin.name,
+        version: manifest.plugin.version,
+        kind: manifest.plugin.kind,
+        command: manifest.plugin.command,
+        args: manifest.plugin.args,
+        enabled: manifest.plugin.enabled,
+        timeout_secs: manifest.plugin.timeout_secs,
+        mode: manifest.plugin.mode,
+        on_failure: manifest.plugin.on_failure,
+        signed,
+        permissions: manifest.plugin.permissions,
+        path: path.to_string_lossy().to_string(),
+    })
+}
+
+pub(super) fn validate(info: &PluginInfo) -> Result<()> {
+    if info.name.is_empty()
+        || info.name.len() > 64
+        || info.name == "."
+        || info.name == ".."
+        || !info
+            .name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        bail!("plugin name must be 1-64 safe characters and not '.' or '..'");
+    }
+    if info.kind.is_empty() {
+        bail!("plugin kind must not be empty");
+    }
+    let command = Path::new(&info.command);
+    if !command.is_absolute() {
+        bail!("plugin command must be an absolute path");
+    }
+    if !command.is_file() {
+        bail!("plugin command {} is not a file", command.display());
+    }
+    if info
+        .timeout_secs
+        .is_some_and(|seconds| !(1..=300).contains(&seconds))
+    {
+        bail!("plugin timeout_secs must be between 1 and 300");
+    }
+    validate_permissions(&info.permissions)?;
+    Ok(())
+}
+
+fn validate_permissions(permissions: &PluginPermissions) -> Result<()> {
+    if !(16..=1024).contains(&permissions.max_memory_mb) {
+        bail!("plugin permissions.max_memory_mb must be between 16 and 1024");
+    }
+    if !(1..=300).contains(&permissions.max_cpu_seconds) {
+        bail!("plugin permissions.max_cpu_seconds must be between 1 and 300");
+    }
+    if !(1..=256).contains(&permissions.max_processes) {
+        bail!("plugin permissions.max_processes must be between 1 and 256");
+    }
+    if !(16..=4096).contains(&permissions.max_open_files) {
+        bail!("plugin permissions.max_open_files must be between 16 and 4096");
+    }
+    validate_filesystem_paths("filesystem_read", &permissions.filesystem_read)?;
+    validate_filesystem_paths("filesystem_write", &permissions.filesystem_write)?;
+    Ok(())
+}
+
+fn validate_filesystem_paths(label: &str, paths: &[PathBuf]) -> Result<()> {
+    if paths.len() > 32 {
+        bail!("plugin permissions.{label} accepts at most 32 paths");
+    }
+    let mut seen = BTreeSet::new();
+    for path in paths {
+        if !path.is_absolute() || path == Path::new("/") {
+            bail!("plugin permissions.{label} paths must be absolute and not '/'");
+        }
+        if path.to_str().is_none()
+            || path
+                .components()
+                .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+        {
+            bail!(
+                "plugin permissions.{label} path {} must be normalized and UTF-8",
+                path.display()
+            );
+        }
+        if !seen.insert(path.clone()) {
+            bail!(
+                "plugin permissions.{label} lists {} more than once",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn artifact_root(manifest_path: &Path) -> &Path {
+    manifest_path.parent().unwrap_or_else(|| Path::new("/"))
+}
+
+fn validate_command_location(command: &str, manifest_path: &Path) -> Result<()> {
+    let command = std::fs::canonicalize(command)
+        .with_context(|| format!("failed to resolve plugin command {command}"))?;
+    let root = std::fs::canonicalize(artifact_root(manifest_path)).with_context(|| {
+        format!(
+            "failed to resolve plugin directory {}",
+            artifact_root(manifest_path).display()
+        )
+    })?;
+    if command.starts_with(&root) {
+        return Ok(());
+    }
+    if ["/usr", "/bin", "/sbin", "/lib", "/lib64"]
+        .iter()
+        .any(|system| command.starts_with(system))
+    {
+        return Ok(());
+    }
+    bail!(
+        "plugin command {} must be inside the plugin artifact or a system runtime path",
+        command.display()
+    )
+}

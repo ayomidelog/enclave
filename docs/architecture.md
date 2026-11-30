@@ -250,6 +250,7 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/daemon/state_lock.rs` | Exclusive state-directory daemon ownership lock and metadata record |
 | `src/daemon/rate_limiter.rs` | Per-UID request rate limiting |
 | `src/project/` | Project scope, shared-project catalog, roles, quotas, and per-project state paths |
+| `src/plugin/` | Manifest discovery, JSON-RPC hooks, Landlock filesystem sandbox, artifact signatures, and long-lived supervision |
 | `src/registry/` | Atomic JSON state persistence, file locking, schema migration, and repair |
 | `src/operation/` | The lifecycle journal: operation ids, records, phases, and retention |
 | `src/policy/` | Policy engine (allow/deny rules, UID matching) |

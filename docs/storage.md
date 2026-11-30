@@ -18,6 +18,9 @@ Enclave keeps durable state under its configured `state_dir` and uses a small nu
 ├── policy.json                  # Authorization rules
 ├── policy.lock                  # Advisory file lock
 ├── jobs/                        # Durable command job records
+├── plugins/                     # State-local plugin artifacts
+├── plugin-data/                 # Per-plugin writable data directories
+├── plugin-keys/                 # Trusted Ed25519 plugin public keys
 ├── projects/
 │   └── <project>/
 │       ├── audit/audit.log      # Project audit hash chain
@@ -52,7 +55,10 @@ audit chain in `audit.log`. Every shared project owns a root under
 `projects/<project>/` with its own `sandboxes/`, `templates/`, and `operations/`
 directories, plus `audit/audit.log`. All projects share the rootfs cache at
 `sandboxes/rootfs-cache/`, which is only ever mounted read-only as a lower
-layer. Registry, policy, jobs, and daemon state remain host-global.
+layer. Registry, policy, jobs, plugins, and daemon state remain host-global. Plugin
+artifacts live in `plugins/`, each plugin's writable data directory is
+`plugin-data/<name>/`, and `plugin-keys/*.pub` is the state-local trust store;
+system-wide plugins and keys can live under `/etc/enclave/`.
 
 Older shared-project audit chains in `project-audit/<project>.log` are moved
 under `projects/<project>/audit/audit.log` when the daemon opens the audit log.

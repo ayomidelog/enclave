@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 pub enum PluginCommands {
     List,
     Validate(PluginValidateArgs),
+    Digest(PluginValidateArgs),
 }
 
 #[derive(Args, Debug)]

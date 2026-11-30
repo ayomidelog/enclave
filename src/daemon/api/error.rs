@@ -76,6 +76,7 @@ fn error_code(error: &Error, context: &Context<'_>) -> ErrorCode {
         crate::error::ErrorCode::Timeout => context.target.timeout(),
         crate::error::ErrorCode::Cancelled => ErrorCode::OperationCancelled,
         crate::error::ErrorCode::CleanupIncomplete => ErrorCode::CleanupIncomplete,
+        crate::error::ErrorCode::PluginUnavailable => ErrorCode::PluginUnavailable,
         crate::error::ErrorCode::Internal => ErrorCode::Internal,
     }
 }

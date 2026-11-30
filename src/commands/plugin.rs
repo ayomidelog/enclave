@@ -19,7 +19,7 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
             }
             for plugin in plugins {
                 println!(
-                    "{} {} ({}) {} network={} memory={}MiB cpu={}s processes={} open_files={} [{}]",
+                    "{} {} ({}) {} mode={} failure={} signed={} network={} read={} write={} memory={}MiB cpu={}s processes={} open_files={} [{}]",
                     plugin.name,
                     plugin.version,
                     plugin.kind,
@@ -28,7 +28,12 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
                     } else {
                         "disabled"
                     },
+                    plugin.mode.as_str(),
+                    plugin.on_failure.as_str(),
+                    plugin.signed,
                     plugin.permissions.network,
+                    plugin.permissions.filesystem_read.len(),
+                    plugin.permissions.filesystem_write.len(),
                     plugin.permissions.max_memory_mb,
                     plugin.permissions.max_cpu_seconds,
                     plugin.permissions.max_processes,
@@ -44,6 +49,25 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
                 return emit_json(serde_json::to_value(plugin)?);
             }
             println!("{} is valid", plugin.name);
+            Ok(())
+        }
+        PluginCommands::Digest(args) => {
+            let root = if args.path.is_dir() {
+                args.path
+            } else {
+                args.path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| Path::new(".").to_path_buf())
+            };
+            let digest = crate::plugin::artifact_digest_hex(&root)?;
+            if is_json() {
+                return emit_json(serde_json::json!({
+                    "path": root,
+                    "sha256": digest,
+                }));
+            }
+            println!("{digest}");
             Ok(())
         }
     }

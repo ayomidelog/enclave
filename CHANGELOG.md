@@ -94,6 +94,14 @@
   `RLIMIT_AS`/`RLIMIT_CPU`/`RLIMIT_NPROC`/`RLIMIT_NOFILE` limits, defaults to no
   network, is shown in `plugin list`/`GET /v1/plugins`, and fails closed for
   unknown fields or out-of-range limits.
+- Plugin filesystem permissions: Landlock confines plugin artifacts and declared
+  read/write paths, while each plugin gets a writable private data directory.
+- Signed plugin artifacts: Ed25519 signatures over a tree digest are required
+  whenever a plugin trust-key directory exists, with `enclave plugin digest` for
+  signing.
+- Long-lived plugin supervision: resident policy plugins negotiate a protocol
+  version, reuse one process across hook calls, restart with exponential backoff
+  after failure, and honor `fail_open` or `fail_closed`.
 - FQDN and ingress network policy: exact hostnames in egress rules are resolved
   to IPv4 and refreshed on the sweep, ingress source/port allow rules install an
   `ENCLAVE_INGRESS` chain with a default drop, and `network_fqdn` discovery is

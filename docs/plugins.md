@@ -1,13 +1,19 @@
 # Plugins
 
-The first plugin extension point is an out-of-process policy hook at workspace
-start. A plugin is a directory with a `plugin.toml` manifest and an executable:
+A plugin is an out-of-process executable described by `plugin.toml`. The
+current extension point is a policy hook before workspace start. Plugins can run
+once per hook or stay resident, may request filesystem reads and writes, and can
+be signed and restricted to trusted artifacts.
+
+## Manifest
 
 ```toml
 [plugin]
 name = "deny-list"
 version = "0.1.0"
 kind = "policy"
+mode = "oneshot"          # oneshot or long_lived
+on_failure = "fail_closed" # fail_closed or fail_open
 command = "/etc/enclave/plugins.d/deny-list/check.sh"
 args = []
 timeout_secs = 5
@@ -15,91 +21,149 @@ enabled = true
 
 [plugin.permissions]
 network = false
+filesystem_read = ["/etc/enclave/policy-data"]
+filesystem_write = []
 max_memory_mb = 128
 max_cpu_seconds = 30
 max_processes = 32
 max_open_files = 64
 ```
 
-Directories searched, in order of override by plugin name:
+Directories searched, with `/etc` overriding a state-local plugin of the same
+name:
 
 1. `<state-dir>/plugins/`
 2. `/etc/enclave/plugins.d/`
-3. `~/.config/enclave/plugins.d/`
 
-The hook receives one JSON-RPC request on stdin:
+The command must live inside the plugin artifact or in a system runtime path
+under `/usr`, `/bin`, `/sbin`, `/lib`, or `/lib64`. `timeout_secs` accepts 1–300
+seconds.
 
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "hook.pre_workspace_start",
-  "params": {
-    "operation_id": "op_01J9...",
-    "project": "default",
-    "sandbox": { "id": "demo-1234", "name": "demo" },
-    "workspace": {
-      "id": "app-5678",
-      "name": "app",
-      "limits": { "memory_bytes": 1073741824, "max_processes": 256 }
-    }
-  }
-}
-```
+## Hook protocol
 
-It answers with one line:
+A one-shot plugin receives one JSON-RPC request on stdin and writes one JSON
+response:
 
 ```json
-{"result": {"decision": "allow"}}
+{"jsonrpc":"2.0","id":1,"method":"hook.pre_workspace_start",
+ "params":{"operation_id":"op_01J9...","project":"default",
+           "sandbox":{"id":"demo-1234","name":"demo"},
+           "workspace":{"id":"app-5678","name":"app","limits":{}}}}
 ```
-
-or
 
 ```json
-{"result": {"decision": "deny", "message": "internet access is not permitted"}}
+{"result":{"decision":"allow"}}
 ```
 
-The hook is fail-closed: a missing executable, timeout, non-zero exit, malformed
-response, or unknown decision denies the start. The `message` is included in the
-`POLICY_DENIED` error. `allow` does not receive a patch yet.
+A denial returns `{"result":{"decision":"deny","message":"reason"}}` and becomes
+`POLICY_DENIED`. An unknown decision, timeout, crash, malformed JSON, or
+unavailable executable is a plugin failure. `fail_closed` turns that into
+`PLUGIN_UNAVAILABLE`; `fail_open` logs the failure and continues. Cancellation
+always stops the hook.
 
-## Permissions and limits
+A `long_lived` plugin keeps one process for repeated calls. After spawn the
+daemon sends:
 
-`[plugin.permissions]` is optional; omitted fields use the defaults above. The
-daemon enforces them in the plugin process before `exec`:
+```json
+{"jsonrpc":"2.0","id":1,"method":"plugin.hello","params":{"protocol":1}}
+```
+
+The plugin must answer `{"id":1,"result":{"protocol":1}}` and then answer every
+hook request on its stdin. Stdout carries JSON-RPC lines only; stderr is logged.
+Every call has the manifest timeout. If the process exits or times out, the call
+fails per `on_failure`, the process is killed, and the next attempt waits with
+exponential backoff from 200 ms to 5 s. A successful call resets the backoff.
+All calls to one plugin are serialized.
+
+## Permissions
+
+`network = false` runs the plugin in an empty network namespace. A long-lived
+plugin has no cumulative CPU rlimit because it is not a single hook call; its
+per-call timeout is the bound.
+
+Filesystem access is enforced with Landlock ABI 3 or newer (Linux 6.2+).
+Each plugin can read and execute:
+
+- its own artifact directory and system runtime paths under `/usr`, `/bin`,
+  `/sbin`, `/lib`, and `/lib64`;
+- a small set of runtime files such as `/etc/ld.so.cache`, `/etc/passwd`, and
+  `/dev/null`.
+
+It can read and write its private data directory at
+`<state-dir>/plugin-data/<name>/`. `filesystem_read` adds read and execute paths;
+`filesystem_write` adds read, write, create, and remove paths. Paths must be
+absolute, normalized, not `/`, and must exist when the plugin starts. Symlinks
+inside the artifact are rejected so the signed tree and the loaded tree are the
+same. The plugin still runs with the daemon's UID, so this constrains file
+access, not every host capability.
+
+Other limits are applied before `exec`:
 
 | Field | Default | Range | Enforcement |
 |-------|---------|-------|-------------|
-| `network` | `false` | bool | `false` creates an empty network namespace with no route to the host or internet. `true` inherits the daemon network. |
 | `max_memory_mb` | `128` | 16–1024 | `RLIMIT_AS` |
-| `max_cpu_seconds` | `30` | 1–300 | `RLIMIT_CPU` |
+| `max_cpu_seconds` | `30` | 1–300 | `RLIMIT_CPU` for one-shot plugins |
 | `max_processes` | `32` | 1–256 | `RLIMIT_NPROC` |
 | `max_open_files` | `64` | 16–4096 | `RLIMIT_NOFILE` |
 
-Unknown permission fields and values outside the ranges make the manifest
-invalid. Plugin discovery fails, and workspace starts fail closed before the
-plugin is executed. The existing `timeout_secs` remains the wall-clock bound;
-the plugin runs in its own process group and is terminated on timeout or
-operation cancellation.
+`RLIMIT_NPROC` counts processes for the real UID, so a low value can block
+helpers on a busy host. The daemon process group is killed on timeout,
+cancellation, shutdown, or daemon death.
 
-`plugin list` prints the declared network and limits; `GET /v1/plugins` returns
-them in the `permissions` object.
+## Signed artifacts
 
-Inspect and validate plugins:
+Put trusted Ed25519 public keys in `<state-dir>/plugin-keys/` or
+`/etc/enclave/plugin-keys.d/`. If either directory exists, every discovered
+plugin must have a valid `plugin.sig`; a missing or invalid signature fails
+plugin discovery and workspace starts as `PLUGIN_UNAVAILABLE`. An existing but
+empty key directory therefore rejects all signed-plugin loads.
+
+A key file is either the raw 32-byte public key in base64 or an Ed25519
+SubjectPublicKeyInfo PEM:
+
+```bash
+openssl genpkey -algorithm ED25519 -out plugin-key.pem
+openssl pkey -in plugin-key.pem -pubout -out plugin-keys/deny-list.pub
+```
+
+The signature is the base64 Ed25519 signature over the SHA-256 artifact digest.
+The digest covers every regular file in the plugin directory, including paths,
+modes, and contents, and excludes `plugin.sig`. Print it with:
+
+```bash
+enclave plugin digest /etc/enclave/plugins.d/deny-list
+```
+
+Then sign and store the signature:
+
+```bash
+enclave plugin digest /etc/enclave/plugins.d/deny-list | xxd -r -p > digest.bin
+openssl pkeyutl -sign -inkey plugin-key.pem -rawin -in digest.bin -out plugin.sig.bin
+base64 -w0 plugin.sig.bin > /etc/enclave/plugins.d/deny-list/plugin.sig
+```
+
+Multiple keys are tried in turn. Replacing a key file changes the trust set on
+the next discovery; there is no revocation list or key-rotation history. Keep
+plugin directories and key directories root-owned and not writable by the plugin
+or its users: discovery verifies the artifact before execution, so a writable
+directory is a trust-boundary bypass.
+
+## Commands
 
 ```bash
 enclave plugin list
 enclave plugin validate ./my-plugin
+enclave plugin digest ./my-plugin
 curl --unix-socket /run/enclave/manager.sock http://enclave/v1/plugins
 ```
 
-There is no `plugin install` command yet; place the manifest and executable in a
-plugin directory. Declared filesystem permissions, signing, long-lived daemon
-plugins, and the auth/storage/sink/lifecycle hook families are future work.
+`plugin validate` checks the manifest and permissions but does not verify a
+signature, because it has no daemon trust store. `plugin list` returns the
+daemon-verified `signed` flag.
 
 ## MCP adapter
 
-`packages/mcp` exposes Enclave workspaces as MCP tools over stdio. It uses the
-TypeScript SDK and supports `workspace_create`, `workspace_destroy`, `exec`,
-`read_file`, `write_file`, and `list_files`. Configure an MCP client with the
-`enclave-mcp` command and `ENCLAVE_SOCKET`.
+`packages/mcp` exposes workspaces as MCP tools over stdio:
+`workspace_create`, `workspace_destroy`, `exec`, `read_file`, `write_file`, and
+`list_files`. See `packages/mcp/README.md` for the client configuration. It is
+an SDK-level adapter, not a daemon plugin.

@@ -41,6 +41,8 @@ pub enum ErrorCode {
     Cancelled,
     /// The operation ran but could not release every resource it owns.
     CleanupIncomplete,
+    /// A plugin failed, timed out, or is restarting.
+    PluginUnavailable,
     /// Anything the raising code did not classify.
     Internal,
 }
@@ -59,6 +61,7 @@ impl ErrorCode {
             Self::Timeout => "timeout",
             Self::Cancelled => "cancelled",
             Self::CleanupIncomplete => "cleanup_incomplete",
+            Self::PluginUnavailable => "plugin_unavailable",
             Self::Internal => "internal",
         }
     }

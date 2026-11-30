@@ -20,7 +20,7 @@ fn cancelling_a_running_operation_stops_its_work_and_closes_the_journal() {
     let state = state_dir("enclave-int-operation-cancel");
     let socket_dir = state_dir("enclave-int-operation-cancel-socket");
     prepare_cached_rootfs(&state, "bookworm");
-    let pid_file = state.join("slow-plugin.pid");
+    let pid_file = state.join("plugin-data/slow-start/slow-plugin.pid");
     install_slow_plugin(&state, &pid_file);
 
     let mut daemon = TestDaemon::new(&state, &socket_dir);

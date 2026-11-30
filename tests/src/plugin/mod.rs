@@ -1,0 +1,296 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use base64::Engine;
+use ring::signature::{Ed25519KeyPair, KeyPair};
+
+use super::*;
+
+fn temp_state(label: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "enclave-plugin-test-{label}-{}",
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&path).expect("state");
+    path
+}
+
+fn write_script(path: &Path, body: &str) {
+    fs::write(path, body).expect("plugin script");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+fn write_manifest(path: &Path, body: &str) {
+    fs::write(path, body).expect("plugin manifest");
+}
+
+#[test]
+fn signed_artifacts_are_required_when_a_trust_key_exists() {
+    let state = temp_state("signature");
+    let plugin_dir = state.join("plugins/signed");
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    let script = plugin_dir.join("check.sh");
+    write_script(
+        &script,
+        "#!/bin/sh\nread line\nprintf '%s\\n' '{\"result\":{\"decision\":\"allow\"}}'\n",
+    );
+    write_manifest(
+        &plugin_dir.join("plugin.toml"),
+        &format!(
+            "[plugin]\nname = \"signed-policy\"\nkind = \"policy\"\ncommand = \"{}\"\ntimeout_secs = 5\n",
+            script.display()
+        ),
+    );
+
+    let keypair = Ed25519KeyPair::from_seed_unchecked(&[7_u8; 32]).expect("keypair");
+    let signature = keypair.sign(&artifact_digest(&plugin_dir).expect("digest"));
+    fs::write(
+        plugin_dir.join("plugin.sig"),
+        base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+    )
+    .expect("signature");
+    let keys = state.join("plugin-keys");
+    fs::create_dir_all(&keys).expect("key dir");
+    fs::write(
+        keys.join("test.pub"),
+        base64::engine::general_purpose::STANDARD.encode(keypair.public_key().as_ref()),
+    )
+    .expect("public key");
+
+    let plugins = list(&state).expect("signed plugin lists");
+    let plugin = plugins
+        .iter()
+        .find(|plugin| plugin.name == "signed-policy")
+        .expect("signed plugin is discovered");
+    assert!(plugin.signed);
+
+    fs::write(&script, "#!/bin/sh\nread line\nexit 0\n").expect("tamper");
+    let error = list(&state).expect_err("tampering must invalidate the signature");
+    assert!(
+        format!("{error:#}").contains("does not match a trusted key"),
+        "{error:#}"
+    );
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn filesystem_permissions_reject_root_and_relative_paths() {
+    let state = temp_state("permissions");
+    let plugin_dir = state.join("plugins/bad-paths");
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    let script = plugin_dir.join("check.sh");
+    write_script(&script, "#!/bin/sh\nread line\nexit 0\n");
+    let manifest = plugin_dir.join("plugin.toml");
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"bad-paths\"\nkind = \"policy\"\ncommand = \"{}\"\n\n[plugin.permissions]\nfilesystem_read = [\"/\"]\n",
+            script.display()
+        ),
+    );
+    let error = validate_path(&manifest).expect_err("root filesystem grant must fail");
+    assert!(
+        format!("{error:#}").contains("must be absolute and not '/'"),
+        "{error:#}"
+    );
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"bad-paths\"\nkind = \"policy\"\ncommand = \"{}\"\n\n[plugin.permissions]\nfilesystem_write = [\"relative\"]\n",
+            script.display()
+        ),
+    );
+    assert!(validate_path(&manifest).is_err());
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn dot_names_and_root_path_aliases_are_rejected() {
+    let state = temp_state("aliases");
+    let plugin_dir = state.join("plugins/dot");
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    let script = plugin_dir.join("check.sh");
+    write_script(&script, "#!/bin/sh\nread line\nexit 0\n");
+    let manifest = plugin_dir.join("plugin.toml");
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"..\"\nkind = \"policy\"\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    let error = validate_path(&manifest).expect_err("dot name must be rejected");
+    assert!(
+        format!("{error:#}").contains("not '.' or '..'"),
+        "{error:#}"
+    );
+
+    let alias = state.join("root-alias");
+    std::os::unix::fs::symlink("/", &alias).expect("root symlink");
+    let data = state.join("plugin-data/alias");
+    fs::create_dir_all(&data).expect("data dir");
+    let permissions = PluginPermissions {
+        filesystem_read: vec![alias],
+        ..PluginPermissions::default()
+    };
+    let error = match landlock::FilesystemSandbox::prepare(&plugin_dir, &data, &permissions) {
+        Ok(_) => panic!("a path resolving to / must be rejected"),
+        Err(error) => error,
+    };
+    assert!(
+        format!("{error:#}").contains("resolves to '/'"),
+        "{error:#}"
+    );
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn a_long_lived_plugin_is_reused_restarted_and_sandboxed() {
+    let state = temp_state("long-lived");
+    let plugin_dir = state.join("plugins/supervisor");
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    let granted = state.join("granted");
+    fs::create_dir_all(&granted).expect("granted dir");
+    fs::write(granted.join("token"), "granted").expect("granted token");
+    fs::write(state.join("secret"), "secret").expect("denied secret");
+    let data_dir = process::plugin_data_dir(&state, "supervisor");
+
+    let script = plugin_dir.join("supervisor.py");
+    write_script(
+        &script,
+        r#"import json
+import os
+import sys
+
+data, denied, granted = sys.argv[1:4]
+with open(os.path.join(data, "starts"), "a", encoding="utf-8") as starts:
+    starts.write(f"{os.getpid()}\n")
+
+def readable(path):
+    try:
+        with open(path, "rb") as source:
+            source.read(1)
+        return True
+    except OSError:
+        return False
+
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    request = json.loads(line)
+    if request.get("method") == "plugin.hello":
+        result = {"protocol": 1}
+    elif readable(denied):
+        result = {"decision": "deny", "message": "denied path was readable"}
+    elif not readable(os.path.join(granted, "token")):
+        result = {"decision": "deny", "message": "granted path was blocked"}
+    else:
+        result = {"decision": "allow", "pid": os.getpid()}
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+"#,
+    );
+    write_manifest(
+        &plugin_dir.join("plugin.toml"),
+        &format!(
+            "[plugin]\nname = \"supervisor\"\nkind = \"policy\"\nmode = \"long_lived\"\ncommand = \"/usr/bin/python3\"\nargs = [\"-B\", \"{}\", \"{}\", \"{}\", \"{}\"]\ntimeout_secs = 2\n\n[plugin.permissions]\nnetwork = true\nmax_processes = 256\nmax_memory_mb = 512\nfilesystem_read = [\"{}\"]\n",
+            script.display(),
+            data_dir.display(),
+            state.join("secret").display(),
+            granted.display(),
+            granted.display()
+        ),
+    );
+
+    let plugin = validate_path(&plugin_dir).expect("valid long-lived plugin");
+    let supervisor = supervisor::Supervisor::default();
+    let request = serde_json::json!({
+        "method": "hook.pre_workspace_start",
+        "params": { "workspace": { "name": "one" } },
+    });
+    let first = supervisor
+        .call(&state, &plugin, &request)
+        .expect("first call");
+    let second = supervisor
+        .call(&state, &plugin, &request)
+        .expect("second call");
+    assert_eq!(
+        first.pointer("/result/decision"),
+        Some(&serde_json::json!("allow")),
+        "{first}"
+    );
+    assert_eq!(
+        second.pointer("/result/decision"),
+        Some(&serde_json::json!("allow")),
+        "{second}"
+    );
+    let first_pid = first
+        .pointer("/result/pid")
+        .and_then(|value| value.as_u64())
+        .expect("pid");
+    let second_pid = second
+        .pointer("/result/pid")
+        .and_then(|value| value.as_u64())
+        .expect("pid");
+    assert_eq!(first_pid, second_pid, "the plugin process must be reused");
+    let starts = fs::read_to_string(data_dir.join("starts")).expect("starts");
+    assert_eq!(starts.lines().count(), 1, "{starts}");
+
+    unsafe {
+        libc::kill(first_pid as i32, libc::SIGKILL);
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    let unavailable = supervisor
+        .call(&state, &plugin, &request)
+        .expect_err("a killed plugin must fail closed");
+    assert_eq!(
+        crate::error::code_of(&unavailable),
+        crate::error::ErrorCode::PluginUnavailable
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let restarted = supervisor.call(&state, &plugin, &request).expect("restart");
+    assert_eq!(
+        restarted.pointer("/result/decision"),
+        Some(&serde_json::json!("allow"))
+    );
+    let restarted_pid = restarted
+        .pointer("/result/pid")
+        .and_then(|value| value.as_u64())
+        .expect("pid");
+    assert_ne!(first_pid, restarted_pid);
+    let starts = fs::read_to_string(data_dir.join("starts")).expect("starts");
+    assert_eq!(starts.lines().count(), 2, "{starts}");
+
+    supervisor.shutdown();
+    assert!(!Path::new(&format!("/proc/{restarted_pid}")).exists());
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn a_long_lived_plugin_that_never_answers_times_out() {
+    let state = temp_state("timeout");
+    let plugin_dir = state.join("plugins/timeout");
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    write_manifest(
+        &plugin_dir.join("plugin.toml"),
+        "[plugin]\nname = \"timeout\"\nkind = \"policy\"\nmode = \"long_lived\"\ncommand = \"/bin/sleep\"\nargs = [\"60\"]\ntimeout_secs = 1\n\n[plugin.permissions]\nnetwork = true\nmax_processes = 256\n",
+    );
+    let plugin = validate_path(&plugin_dir).expect("valid plugin");
+    let supervisor = supervisor::Supervisor::default();
+    let started = std::time::Instant::now();
+    let error = supervisor
+        .call(
+            &state,
+            &plugin,
+            &serde_json::json!({"method": "hook.pre_workspace_start", "params": {}}),
+        )
+        .expect_err("a silent plugin must time out");
+    assert_eq!(
+        crate::error::code_of(&error),
+        crate::error::ErrorCode::PluginUnavailable
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    supervisor.shutdown();
+    let _ = fs::remove_dir_all(state);
+}

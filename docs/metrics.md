@@ -26,7 +26,7 @@ requests: the caller needs socket access and a policy grant for `daemon.health`.
 | `enclave_event_buffer_events` | gauge | | Events retained for SSE replay. |
 | `enclave_operations_total` | counter | `kind`, `result="succeeded"\|"failed"\|"cancelled"` | Completed mutating control operations. |
 | `enclave_operation_duration_seconds` | histogram | `kind`, `le` | Operation latency in seconds. |
-| `enclave_plugin_calls_total` | counter | `plugin`, `outcome="allow"\|"deny"\|"error"\|"cancelled"` | Policy plugin calls. |
+| `enclave_plugin_calls_total` | counter | `plugin`, `outcome="allow"\|"deny"\|"error"\|"open"\|"cancelled"` | Policy plugin calls. |
 | `enclave_plugin_call_duration_seconds` | summary (`_sum`, `_count`) | `plugin` | Policy plugin call latency. |
 
 Operation labels use the control action, such as `workspace.start`,

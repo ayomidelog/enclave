@@ -32,4 +32,5 @@ enclave-protocol = { path = "crates/enclave-protocol" }
 enclave-client = { path = "crates/enclave-client" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-pemfile = "2"
+ring = "0.17"
 x509-parser = { version = "0.16", default-features = false }

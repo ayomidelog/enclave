@@ -346,6 +346,7 @@ dependencies = [
  "flate2",
  "libc",
  "nix",
+ "ring",
  "rustls",
  "rustls-pemfile",
  "serde",

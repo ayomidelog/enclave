@@ -248,12 +248,16 @@ dedicated projects is `$ENCLAVE_PROJECT_HOME`,
 ```bash
 enclave plugin list
 enclave plugin validate <path>
+enclave plugin digest <path>
 ```
 
 Plugins are out-of-process executables described by `plugin.toml`. The current
-extension point is a policy hook before workspace start. See
-[plugins.md](plugins.md) for the manifest, request/response format, discovery
-directories, and fail-closed behavior.
+extension point is a policy hook before workspace start. Plugins can be
+one-shot or long-lived, are restricted by declared network, filesystem, memory,
+process, and file limits, and must be signed when a plugin trust store exists.
+`plugin digest` prints the artifact digest used for signing. See
+[plugins.md](plugins.md) for the manifest, protocol, permissions, signing, and
+supervision behavior.
 
 ## Operator Tools
 
