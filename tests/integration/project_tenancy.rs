@@ -225,6 +225,32 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
         "{reverse}"
     );
 
+    let alpha_audit = alpha.get("/v1/audit").expect("alpha audit");
+    let alpha_entries = alpha_audit.as_array().cloned().unwrap_or_default();
+    assert!(!alpha_entries.is_empty(), "alpha audit was empty");
+    assert!(
+        alpha_entries
+            .iter()
+            .all(|entry| entry["project"] == "alpha"),
+        "{alpha_audit:?}"
+    );
+    let default_audit = admin.get("/v1/audit").expect("default audit");
+    let default_entries = default_audit.as_array().cloned().unwrap_or_default();
+    assert!(
+        default_entries
+            .iter()
+            .all(|entry| entry["project"] == "default"),
+        "{default_audit:?}"
+    );
+    let alpha_verify = alpha
+        .get("/v1/audit/verify")
+        .expect("verify alpha audit chain");
+    assert_eq!(alpha_verify["ok"], true, "{alpha_verify}");
+    let default_verify = admin
+        .get("/v1/audit/verify")
+        .expect("verify default audit chain");
+    assert_eq!(default_verify["ok"], true, "{default_verify}");
+
     let alpha_ops = alpha.get("/v1/operations").expect("alpha operations");
     let alpha_ops = alpha_ops.as_array().cloned().unwrap_or_default();
     assert!(!alpha_ops.is_empty(), "alpha operations were not recorded");

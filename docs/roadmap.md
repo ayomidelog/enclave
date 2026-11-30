@@ -55,8 +55,8 @@ Still open from the target design:
   matrices.
 - Plugin supervision and the auth/storage/sink/lifecycle hook families,
   configurable weighted fair shares and per-project queue-depth metrics,
-  per-project state directories and audit chains, remote token and SSH-tunnel
-  modes, and the rootless profile.
+  per-project state directories, remote token and SSH-tunnel modes, and the
+  rootless profile.
 
 ## Near term
 

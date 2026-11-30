@@ -110,5 +110,6 @@ pub(super) fn dispatch_audit_list(params: &Value, config: &DaemonConfig) -> Resu
 pub(super) fn dispatch_audit_verify(config: &DaemonConfig) -> Result<Value> {
     Ok(serde_json::to_value(crate::audit::verify(
         &config.state_dir,
+        &crate::project::current(),
     )?)?)
 }

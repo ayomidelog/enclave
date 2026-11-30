@@ -70,7 +70,6 @@ pub fn is_host_global_action(action: &str) -> bool {
             | "host.preflight"
             | "shutdown"
             | "plugin.list"
-            | "audit.verify"
             | "sandbox.wipe"
             | "workspace.wipe"
     )
@@ -81,6 +80,7 @@ const VIEWER_ACTIONS: &[&str] = &[
     "daemon.health",
     "daemon.info",
     "audit.list",
+    "audit.verify",
     "events.stream",
     "project.list",
     "project.get",

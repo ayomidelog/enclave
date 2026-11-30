@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -35,34 +36,71 @@ pub struct AuditVerify {
     pub error: Option<String>,
 }
 
-struct State {
+struct ChainState {
     seq: u64,
     last_hash: String,
 }
 
+impl Default for ChainState {
+    fn default() -> Self {
+        Self {
+            seq: 0,
+            last_hash: "0".repeat(64),
+        }
+    }
+}
+
 pub struct AuditLog {
-    path: PathBuf,
-    state: Mutex<State>,
+    state_dir: PathBuf,
+    chains: Mutex<BTreeMap<String, ChainState>>,
 }
 
 impl AuditLog {
     pub fn open(state_dir: &Path) -> Result<Self> {
-        let path = state_dir.join("audit.log");
-        let (seq, last_hash) = match last_entry(&path)? {
-            Some(entry) => (entry.seq, entry.hash),
-            None => (0, "0".repeat(64)),
-        };
+        let mut chains = BTreeMap::new();
+        if let Some(entry) = last_entry(&path_for(state_dir, crate::project::DEFAULT_PROJECT))? {
+            chains.insert(
+                crate::project::DEFAULT_PROJECT.to_string(),
+                ChainState {
+                    seq: entry.seq,
+                    last_hash: entry.hash,
+                },
+            );
+        }
+        let project_dir = state_dir.join("project-audit");
+        if let Ok(entries) = fs::read_dir(&project_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                let Some(project) = name.strip_suffix(".log") else {
+                    continue;
+                };
+                if let Some(entry) = last_entry(&path)? {
+                    chains.insert(
+                        project.to_string(),
+                        ChainState {
+                            seq: entry.seq,
+                            last_hash: entry.hash,
+                        },
+                    );
+                }
+            }
+        }
         Ok(Self {
-            path,
-            state: Mutex::new(State { seq, last_hash }),
+            state_dir: state_dir.to_path_buf(),
+            chains: Mutex::new(chains),
         })
     }
 
     pub fn entries(&self) -> u64 {
-        self.state
+        self.chains
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .seq
+            .values()
+            .map(|state| state.seq)
+            .sum()
     }
 
     pub fn append(
@@ -74,13 +112,25 @@ impl AuditLog {
         result: &str,
         error_code: Option<&str>,
     ) -> Result<()> {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let project = crate::project::current();
+        let path = path_for(&self.state_dir, &project);
+        if project != crate::project::DEFAULT_PROJECT {
+            crate::project::validate_shared_project_name(&project)?;
+            let directory = self.state_dir.join("project-audit");
+            fs::create_dir_all(&directory)
+                .with_context(|| format!("failed to create {}", directory.display()))?;
+        }
+        let mut chains = self
+            .chains
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let state = chains.entry(project.clone()).or_default();
         let seq = state.seq + 1;
         let mut entry = AuditEntry {
             seq,
             ts: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
             actor_uid,
-            project: crate::project::current(),
+            project,
             action: action.to_string(),
             target: target.to_string(),
             operation_id: operation_id.map(str::to_string),
@@ -94,8 +144,8 @@ impl AuditLog {
             .create(true)
             .append(true)
             .mode(0o600)
-            .open(&self.path)
-            .with_context(|| format!("failed to open audit log {}", self.path.display()))?;
+            .open(&path)
+            .with_context(|| format!("failed to open audit log {}", path.display()))?;
         serde_json::to_writer(&mut file, &entry)?;
         file.write_all(b"\n")?;
         file.sync_data()?;
@@ -105,13 +155,23 @@ impl AuditLog {
     }
 }
 
+fn path_for(state_dir: &Path, project: &str) -> PathBuf {
+    if project == crate::project::DEFAULT_PROJECT {
+        state_dir.join("audit.log")
+    } else {
+        state_dir
+            .join("project-audit")
+            .join(format!("{project}.log"))
+    }
+}
+
 pub fn list(
     state_dir: &Path,
     since: Option<u64>,
     action: Option<&str>,
     project: &str,
 ) -> Result<Vec<AuditEntry>> {
-    let path = state_dir.join("audit.log");
+    let path = path_for(state_dir, project);
     let entries = match fs::File::open(&path) {
         Ok(file) => read_entries(BufReader::new(file))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -125,8 +185,8 @@ pub fn list(
         .collect())
 }
 
-pub fn verify(state_dir: &Path) -> Result<AuditVerify> {
-    let path = state_dir.join("audit.log");
+pub fn verify(state_dir: &Path, project: &str) -> Result<AuditVerify> {
+    let path = path_for(state_dir, project);
     let entries = match fs::File::open(&path) {
         Ok(file) => read_entries(BufReader::new(file))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

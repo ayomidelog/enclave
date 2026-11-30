@@ -115,13 +115,13 @@ fn roles_separate_reads_from_mutations_and_project_administration() {
     assert!(ProjectRole::Viewer.allows("sandbox.list"));
     assert!(ProjectRole::Viewer.allows("workspace.logs"));
     assert!(ProjectRole::Viewer.allows("audit.list"));
-    assert!(!ProjectRole::Viewer.allows("audit.verify"));
+    assert!(ProjectRole::Viewer.allows("audit.verify"));
     assert!(!ProjectRole::Viewer.allows("workspace.exec"));
     assert!(ProjectRole::Operator.allows("workspace.exec"));
     assert!(ProjectRole::Operator.allows("project.get"));
     assert!(!ProjectRole::Operator.allows("project.role"));
     assert!(!ProjectRole::Operator.allows("policy.allow"));
-    assert!(!ProjectRole::Operator.allows("audit.verify"));
+    assert!(ProjectRole::Operator.allows("audit.verify"));
     assert!(ProjectRole::Admin.allows("project.role"));
     assert!(ProjectRole::Admin.allows("workspace.exec"));
 }

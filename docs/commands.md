@@ -212,13 +212,13 @@ UID with `enclave project shared set-role default UID ROLE`.
 
 | Role | Allows |
 |---|---|
-| `viewer` | Project, sandbox, workspace, template, operation, lease, audit, event, log, and stats reads. |
+| `viewer` | Project, sandbox, workspace, template, operation, lease, audit list/verify, event, log, and stats reads. |
 | `operator` | Viewer reads plus lifecycle, exec, file, network, snapshot, template, and lease mutations in the project. |
 | `admin` | Operator actions plus project role and quota management. |
 
 Host-wide actions (policy, auth, registry repair, daemon repair, shutdown,
-sandboxes with `wipe`, plugins, the metrics endpoint, and audit verification)
-stay in the default project.
+sandboxes with `wipe`, plugins, and the metrics endpoint) stay in the default
+project.
 
 Workspace counts, running-workspace counts, request rates, and declared resource
 limits are enforced per project. `max_memory_mb`, `max_disk_mb`,
@@ -273,9 +273,11 @@ enclave audit list [--since SEQ] [--action ACTION]
 enclave audit verify
 ```
 
-The audit log is a SHA-256 hash chain under `<state-dir>/audit.log`; every
-mutating lifecycle operation appends an entry with its operation id, actor,
-target, result, and error code.
+The audit log is a SHA-256 hash chain under `<state-dir>/audit.log` for the
+default project and `<state-dir>/project-audit/<project>.log` for each shared
+project. Every mutating lifecycle operation appends an entry with its operation
+id, actor, target, result, and error code. `audit list` and `audit verify`
+operate on the selected project's chain.
 
 ## Enclavefile Lifecycle
 

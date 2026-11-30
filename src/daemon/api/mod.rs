@@ -400,9 +400,7 @@ fn authorize(
             .with_retry_after_ms(1_000),
         ));
     }
-    if project != crate::project::DEFAULT_PROJECT
-        && matches!(route, routes::Route::Metrics | routes::Route::AuditVerify)
-    {
+    if project != crate::project::DEFAULT_PROJECT && matches!(route, routes::Route::Metrics) {
         return Err(failure(
             operation_id.to_string(),
             ApiError::new(

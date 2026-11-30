@@ -16,13 +16,69 @@ fn the_hash_chain_detects_tampering() {
         Some("INTERNAL"),
     )
     .expect("append");
-    assert!(verify(&state).expect("verify").ok);
+    assert!(
+        verify(&state, crate::project::DEFAULT_PROJECT)
+            .expect("verify")
+            .ok
+    );
 
     let path = state.join("audit.log");
     let mut raw = fs::read_to_string(&path).expect("read");
     raw = raw.replace("\"succeeded\"", "\"failed\"");
     fs::write(&path, raw).expect("write");
-    let result = verify(&state).expect("verify");
+    let result = verify(&state, crate::project::DEFAULT_PROJECT).expect("verify");
     assert!(!result.ok);
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn project_audit_chains_are_separate() {
+    let state =
+        std::env::temp_dir().join(format!("enclave-audit-project-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&state).expect("state");
+    let log = AuditLog::open(&state).expect("open");
+
+    log.append(0, "sandbox.list", "-", None, "succeeded", None)
+        .expect("default append");
+    let alpha_scope = crate::project::ProjectScope::enter(Some("alpha"));
+    log.append(1, "workspace.start", "s/w", None, "succeeded", None)
+        .expect("alpha append");
+    drop(alpha_scope);
+    let beta_scope = crate::project::ProjectScope::enter(Some("beta"));
+    log.append(2, "workspace.stop", "s/w", None, "succeeded", None)
+        .expect("beta append");
+    drop(beta_scope);
+
+    assert_eq!(
+        list(&state, None, None, crate::project::DEFAULT_PROJECT)
+            .expect("default list")
+            .len(),
+        1
+    );
+    assert_eq!(
+        list(&state, None, None, "alpha").expect("alpha list").len(),
+        1
+    );
+    assert_eq!(
+        list(&state, None, None, "beta").expect("beta list").len(),
+        1
+    );
+    assert!(
+        verify(&state, crate::project::DEFAULT_PROJECT)
+            .expect("default verify")
+            .ok
+    );
+    assert!(verify(&state, "alpha").expect("alpha verify").ok);
+    assert!(verify(&state, "beta").expect("beta verify").ok);
+
+    let alpha_path = state.join("project-audit").join("alpha.log");
+    let raw = fs::read_to_string(&alpha_path).expect("read alpha log");
+    fs::write(&alpha_path, raw.replace("\"succeeded\"", "\"failed\"")).expect("tamper alpha");
+    assert!(!verify(&state, "alpha").expect("alpha verify").ok);
+    assert!(
+        verify(&state, crate::project::DEFAULT_PROJECT)
+            .expect("default verify")
+            .ok
+    );
     let _ = fs::remove_dir_all(state);
 }
