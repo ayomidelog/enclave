@@ -38,6 +38,10 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .as_str()
         .expect("sandbox id")
         .to_string();
+    let sandbox_wait = client
+        .get("/v1/sandboxes/api-test/wait?condition=running&timeout_ms=1000")
+        .expect("wait for sandbox");
+    assert_eq!(sandbox_wait["satisfied"], true);
 
     let workspace = client
         .put(
@@ -356,6 +360,10 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     client
         .delete(&format!("/v1/sandboxes/{sandbox_id}"))
         .expect("destroy sandbox");
+    let sandbox_absent = client
+        .get("/v1/sandboxes/api-test/wait?condition=absent&timeout_ms=1000")
+        .expect("wait for absent sandbox");
+    assert_eq!(sandbox_absent["satisfied"], true);
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
 }

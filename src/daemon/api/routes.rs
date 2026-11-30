@@ -45,6 +45,7 @@ pub(super) enum Route {
     Events,
     Sandboxes,
     Sandbox(String),
+    SandboxWait(String),
     EnsureSandbox(String),
     DeleteSandbox(String),
     SandboxAction(String, SandboxAction),
@@ -167,6 +168,7 @@ impl Route {
             (Method::Get, ["events"]) => Ok(Self::Events),
             (Method::Get, ["sandboxes"]) => Ok(Self::Sandboxes),
             (Method::Get, ["sandboxes", sandbox]) => Ok(Self::Sandbox(decode(sandbox))),
+            (Method::Get, ["sandboxes", sandbox, "wait"]) => Ok(Self::SandboxWait(decode(sandbox))),
             (Method::Put, ["sandboxes", sandbox]) => Ok(Self::EnsureSandbox(decode(sandbox))),
             (Method::Delete, ["sandboxes", sandbox]) => Ok(Self::DeleteSandbox(decode(sandbox))),
             (Method::Post, ["sandboxes", sandbox, action]) => Ok(Self::SandboxAction(
@@ -360,7 +362,7 @@ impl Route {
             Self::InstantiateTemplate(_, _) => "workspace.create",
             Self::RemoveTemplate(_, _) => "workspace.snapshot",
             Self::Sandboxes => "sandbox.list",
-            Self::Sandbox(_) => "sandbox.status",
+            Self::Sandbox(_) | Self::SandboxWait(_) => "sandbox.status",
             Self::EnsureSandbox(_) => "sandbox.create",
             Self::DeleteSandbox(_) => "sandbox.destroy",
             Self::SandboxAction(_, action) => match action {
@@ -419,6 +421,7 @@ impl Route {
         match self {
             Self::Sandboxes
             | Self::Sandbox(_)
+            | Self::SandboxWait(_)
             | Self::EnsureSandbox(_)
             | Self::DeleteSandbox(_)
             | Self::SandboxAction(_, _) => Target::Sandbox,
@@ -448,6 +451,7 @@ impl Route {
     pub(super) fn sandbox(&self) -> Option<&str> {
         match self {
             Self::Sandbox(sandbox)
+            | Self::SandboxWait(sandbox)
             | Self::EnsureSandbox(sandbox)
             | Self::DeleteSandbox(sandbox)
             | Self::SandboxAction(sandbox, _)
@@ -585,6 +589,7 @@ impl Route {
             Self::Events => "events.stream",
             Self::Sandboxes => "sandbox.list",
             Self::Sandbox(_) => "sandbox.get",
+            Self::SandboxWait(_) => "sandbox.wait",
             Self::EnsureSandbox(_) => "sandbox.ensure",
             Self::DeleteSandbox(_) => "sandbox.delete",
             Self::SandboxAction(_, action) => match action {

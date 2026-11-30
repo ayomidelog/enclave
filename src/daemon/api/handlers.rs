@@ -313,6 +313,7 @@ pub(super) fn execute(
             "the event stream is not available in this build",
         )),
         Route::Sandboxes => env.call(Target::Sandbox, None, None, "sandbox.list", json!({})),
+        Route::SandboxWait(sandbox) => wait_sandbox(sandbox, request, env),
         Route::Sandbox(sandbox) => env.call(
             Target::Sandbox,
             Some(sandbox),
@@ -818,6 +819,53 @@ fn draining_error() -> ApiError {
         "daemon is draining; retry after it restarts",
     )
     .with_retry_after_ms(1000)
+}
+
+fn wait_sandbox(sandbox: &str, request: &HttpRequest, env: &Env<'_>) -> Result<Value, ApiError> {
+    let condition = request
+        .query
+        .get("condition")
+        .map(String::as_str)
+        .unwrap_or("running");
+    let timeout_ms = request.query_u64("timeout_ms").unwrap_or(30_000);
+    let timeout = Duration::from_millis(timeout_ms.clamp(1, 300_000));
+    let started = Instant::now();
+    loop {
+        let status = match env.call(
+            Target::Sandbox,
+            Some(sandbox),
+            None,
+            "sandbox.status",
+            json!({ "sandbox": sandbox }),
+        ) {
+            Ok(status) => status,
+            Err(error) if condition == "absent" && error.code == ErrorCode::SandboxNotFound => {
+                return Ok(json!({
+                    "condition": condition,
+                    "satisfied": true,
+                    "sandbox": null,
+                }));
+            }
+            Err(error) => return Err(error),
+        };
+        if condition_matches(&status, condition) {
+            return Ok(json!({ "condition": condition, "satisfied": true, "sandbox": status }));
+        }
+        if started.elapsed() >= timeout {
+            return Err(ApiError::new(
+                ErrorCode::OperationTimeout,
+                format!(
+                    "sandbox {sandbox} did not reach condition {condition} within {} ms",
+                    timeout.as_millis()
+                ),
+            )
+            .with_details(json!({
+                "sandbox": sandbox,
+                "condition": condition,
+            })));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn wait_workspace(
