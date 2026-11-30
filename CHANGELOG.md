@@ -119,6 +119,11 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- `ensure` now accepts nested `limits` and `lifecycle` patches on existing
+  workspaces, applies network-only changes, detects nested disk changes, and
+  retries a concurrent create race instead of returning `WORKSPACE_ALREADY_EXISTS`.
+  `wait: true` waits for the requested state, and concurrent ensures converge on
+  one creation.
 - Small control-plane contract fixes: workspace waits now satisfy an `absent`
   condition, audit listing filters by actor, non-project template scopes fail
   explicitly, queue saturation returns `QUEUE_FULL`, and the advertised mTLS,

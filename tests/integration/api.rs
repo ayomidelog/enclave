@@ -50,13 +50,35 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     assert_eq!(workspace["changes"][0]["applied"], "create");
     assert_eq!(workspace["workspace"]["status"], "running");
 
+    let limits = client
+        .put(
+            "/v1/sandboxes/api-test/workspaces/app",
+            Some(&json!({ "limits": { "memory_mb": 192 } })),
+        )
+        .expect("ensure nested limits");
+    assert_eq!(limits["changed"], true);
+    assert_eq!(
+        limits["workspace"]["limits"]["memory_bytes"],
+        192 * 1024 * 1024
+    );
+    let restored = client
+        .put(
+            "/v1/sandboxes/api-test/workspaces/app",
+            Some(&json!({ "limits": { "memory_mb": 256 } })),
+        )
+        .expect("restore nested limits");
+    assert_eq!(
+        restored["workspace"]["limits"]["memory_bytes"],
+        256 * 1024 * 1024
+    );
+
     let network = client
         .put(
-            "/v1/sandboxes/api-test/workspaces/app/network",
+            "/v1/sandboxes/api-test/workspaces/app",
             Some(&json!({ "network": { "default": "deny" } })),
         )
-        .expect("set network policy");
-    assert_eq!(network["default"], "deny");
+        .expect("ensure network policy");
+    assert_eq!(network["changed"], true);
     assert_eq!(
         client
             .get("/v1/sandboxes/api-test/workspaces/app/network")

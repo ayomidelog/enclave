@@ -57,9 +57,12 @@ category. Unknown future codes are terminal and non-retryable for v1 clients.
 `PUT /v1/sandboxes/{name}` and
 `PUT /v1/sandboxes/{name}/workspaces/{workspace}` converge to a desired state.
 An absent field is left alone, a present field is converged, and an explicit
-`null` removes a limit. The response reports `changed` and the applied changes.
-A disk change to a running workspace returns `RESTART_REQUIRED` unless
-`allow_restart` is true.
+`null` removes a limit. Nested `limits` and `lifecycle` objects are accepted and
+flattened, and a network-only change updates the live policy. The response
+reports `changed` and the applied changes. Concurrent calls for the same missing
+workspace converge on one creation. A disk change to a running workspace returns
+`RESTART_REQUIRED` unless `allow_restart` is true. `wait: true` waits for the
+requested running or stopped state.
 
 ## Projects
 
