@@ -6,6 +6,10 @@ mod frame_stream;
 mod framed;
 mod handlers;
 mod idempotency;
+
+pub(super) fn prune_idempotency(state_dir: &Path) -> Result<usize, std::io::Error> {
+    idempotency::prune_expired(state_dir)
+}
 mod leases;
 mod metrics;
 mod operations;
@@ -17,6 +21,7 @@ mod stream;
 
 use std::io::{BufReader, Cursor, Read};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
@@ -276,15 +281,22 @@ fn process(
     let metrics_started = Instant::now();
     let outcome = match request.header(enclave_protocol::version::IDEMPOTENCY_HEADER) {
         Some(key) if route.is_mutating() => {
-            let fingerprint =
-                idempotency::fingerprint(request.method.as_str(), &request.path, &request.body);
-            idempotency::execute(
-                &config.state_dir,
-                peer_uid,
+            let fingerprint = idempotency::fingerprint(
+                &project,
                 request.method.as_str(),
                 &request.path,
-                key,
-                &fingerprint,
+                &request.body,
+            );
+            idempotency::execute(
+                &config.state_dir,
+                &idempotency::Request {
+                    uid: peer_uid,
+                    project: &project,
+                    method: request.method.as_str(),
+                    path: &request.path,
+                    key,
+                    fingerprint: &fingerprint,
+                },
                 build,
             )
             .map(|outcome| (outcome.status, outcome.body, outcome.replayed))

@@ -148,6 +148,13 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     // without bound. This runs after the close above, so every record left is
     // terminal and the newest are the operations a reader is most likely to ask
     // about.
+    match api::prune_idempotency(&config.state_dir) {
+        Ok(0) => {}
+        Ok(removed) => {
+            tracing::info!("removed {removed} expired idempotency record(s) at startup");
+        }
+        Err(error) => tracing::warn!("failed to prune idempotency records: {error}"),
+    }
     match crate::operation::prune_terminal_records(&config.state_dir) {
         Ok(0) => {}
         Ok(removed) => tracing::info!(

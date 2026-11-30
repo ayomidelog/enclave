@@ -78,9 +78,10 @@ operation starts.
 Every mutation returns an `operation_id`. `GET /v1/operations` lists the durable
 journal, `GET /v1/operations/{id}` reads one, and
 `GET /v1/operations/{id}/wait?timeout_ms=` long-polls until it is terminal.
-`Idempotency-Key` scopes a key to the caller, method, and path; replay returns
-the original envelope and a different request under the same key returns
-`IDEMPOTENCY_CONFLICT`.
+`Idempotency-Key` scopes a key to `(project, caller UID, method, path, key)`;
+replay returns the original envelope and a different request under the same key
+returns `IDEMPOTENCY_CONFLICT`. Records are retained for 24 hours, and an
+expired key is treated as unused.
 
 `POST /v1/operations/{id}/cancel` requests cooperative cancellation. It returns
 the current record and marks the journal phase `cancelling`; the operation then

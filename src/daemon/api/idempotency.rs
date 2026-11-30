@@ -1,5 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use enclave_protocol::{ApiError, ErrorCode};
 use serde::{Deserialize, Serialize};
@@ -8,11 +10,19 @@ use sha2::{Digest, Sha256};
 
 use crate::fsutil;
 
+const RETENTION_SECS: u64 = 24 * 60 * 60;
+const PRUNE_INTERVAL_SECS: u64 = 60 * 60;
+static LAST_PRUNE: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Record {
     fingerprint: String,
     method: String,
     path: String,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    created_at: u64,
     status: u16,
     body: Value,
 }
@@ -23,21 +33,33 @@ pub(super) struct Outcome {
     pub replayed: bool,
 }
 
+pub(super) struct Request<'a> {
+    pub uid: u32,
+    pub project: &'a str,
+    pub method: &'a str,
+    pub path: &'a str,
+    pub key: &'a str,
+    pub fingerprint: &'a str,
+}
+
 pub(super) fn execute<F>(
     state_dir: &Path,
-    uid: u32,
-    method: &str,
-    path: &str,
-    key: &str,
-    fingerprint: &str,
+    request: &Request<'_>,
     run: F,
 ) -> Result<Outcome, ApiError>
 where
     F: FnOnce() -> Result<(u16, Value), ApiError>,
 {
+    let uid = request.uid;
+    let project = request.project;
+    let method = request.method;
+    let path = request.path;
+    let key = request.key;
+    let fingerprint = request.fingerprint;
     validate_key(key)?;
+    maybe_prune(state_dir);
     let request_path = path.to_string();
-    let file = record_path(state_dir, uid, method, path, key);
+    let file = record_path(state_dir, uid, project, method, path, key);
     let lock = file.with_extension("lock");
     fsutil::with_file_lock(&lock, || {
         if file.exists() {
@@ -53,7 +75,11 @@ where
                     format!("failed to parse idempotency record: {error}"),
                 )
             })?;
-            if record.fingerprint != fingerprint {
+            if record.created_at == 0
+                || now_secs().saturating_sub(record.created_at) > RETENTION_SECS
+            {
+                let _ = fs::remove_file(&file);
+            } else if record.fingerprint != fingerprint {
                 return Err(anyhow::Error::new(
                     ApiError::new(
                         ErrorCode::IdempotencyConflict,
@@ -62,14 +88,16 @@ where
                     .with_details(serde_json::json!({
                         "method": record.method,
                         "path": record.path,
+                        "project": record.project,
                     })),
                 ));
+            } else {
+                return Ok(Outcome {
+                    status: record.status,
+                    body: record.body,
+                    replayed: true,
+                });
             }
-            return Ok(Outcome {
-                status: record.status,
-                body: record.body,
-                replayed: true,
-            });
         }
 
         let (status, body) = run()?;
@@ -77,6 +105,8 @@ where
             fingerprint: fingerprint.to_string(),
             method: method.to_string(),
             path: request_path,
+            project: project.to_string(),
+            created_at: now_secs(),
             status,
             body: body.clone(),
         };
@@ -108,8 +138,10 @@ where
     })
 }
 
-pub(super) fn fingerprint(method: &str, path: &str, body: &[u8]) -> String {
+pub(super) fn fingerprint(project: &str, method: &str, path: &str, body: &[u8]) -> String {
     let mut digest = Sha256::new();
+    digest.update(project.as_bytes());
+    digest.update(b"\0");
     digest.update(method.as_bytes());
     digest.update(b"\0");
     digest.update(path.as_bytes());
@@ -137,9 +169,18 @@ fn validate_key(key: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn record_path(state_dir: &Path, uid: u32, method: &str, path: &str, key: &str) -> PathBuf {
+fn record_path(
+    state_dir: &Path,
+    uid: u32,
+    project: &str,
+    method: &str,
+    path: &str,
+    key: &str,
+) -> PathBuf {
     let mut digest = Sha256::new();
     digest.update(uid.to_be_bytes());
+    digest.update(b"\0");
+    digest.update(project.as_bytes());
     digest.update(b"\0");
     digest.update(method.as_bytes());
     digest.update(b"\0");
@@ -150,3 +191,63 @@ fn record_path(state_dir: &Path, uid: u32, method: &str, path: &str, key: &str) 
         .join("idempotency")
         .join(format!("{:x}.json", digest.finalize()))
 }
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn maybe_prune(state_dir: &Path) {
+    let now = now_secs();
+    let last = LAST_PRUNE.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < PRUNE_INTERVAL_SECS {
+        return;
+    }
+    if LAST_PRUNE
+        .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+    {
+        let _ = prune_expired(state_dir);
+    }
+}
+
+pub(super) fn prune_expired(state_dir: &Path) -> Result<usize, std::io::Error> {
+    let root = state_dir.join("idempotency");
+    let entries = match fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let now = now_secs();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let expired = if path.extension().and_then(|value| value.to_str()) == Some("json") {
+            fs::read(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<Record>(&raw).ok())
+                .is_none_or(|record| {
+                    record.created_at == 0 || now.saturating_sub(record.created_at) > RETENTION_SECS
+                })
+        } else if path.extension().and_then(|value| value.to_str()) == Some("lock") {
+            entry
+                .metadata()
+                .ok()
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+                .is_some_and(|modified| now.saturating_sub(modified.as_secs()) > RETENTION_SECS)
+        } else {
+            false
+        };
+        if expired && fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+#[cfg(test)]
+#[path = "../../../tests/src/daemon/api/idempotency.rs"]
+mod tests;

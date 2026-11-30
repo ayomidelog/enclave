@@ -119,6 +119,9 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- Idempotency records are scoped to the project as well as the caller, method,
+  and path. Expired records are treated as unused and pruned after 24 hours
+  instead of accumulating forever.
 - Snapshot archive export can be cancelled while `tar` runs. The archive is
   written to a same-directory temporary file, checked for cancellation, and
   renamed into place only after it completes, so a cancelled or failed export
