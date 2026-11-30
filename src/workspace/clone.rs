@@ -6,8 +6,9 @@ use crate::registry::with_registry;
 
 use super::control::resolve_workspace_id;
 use super::{
-    create_workspace_snapshot, create_workspace_with_options, destroy_workspace, list_workspaces,
-    restore_workspace_snapshot, workspace_metadata, WorkspaceCreateOptions, WorkspaceMetadata,
+    create_workspace_snapshot_unmirrored, create_workspace_with_options, destroy_workspace,
+    list_workspaces, restore_workspace_snapshot, workspace_metadata, WorkspaceCreateOptions,
+    WorkspaceMetadata,
 };
 
 pub fn clone_workspace(
@@ -28,6 +29,9 @@ pub fn clone_workspace(
     {
         bail!("workspace '{}' already exists", new_name);
     }
+    if let Some(name) = from_snapshot {
+        crate::plugin::storage::ensure_snapshot_local(state_dir, &source, name)?;
+    }
 
     let generated_snapshot = from_snapshot.is_none();
     let snapshot_name = from_snapshot.map(str::to_string).unwrap_or_else(|| {
@@ -38,7 +42,7 @@ pub fn clone_workspace(
         )
     });
     let snapshot = if generated_snapshot {
-        Some(create_workspace_snapshot(
+        Some(create_workspace_snapshot_unmirrored(
             state_dir,
             &source.sandbox_id,
             &source.id,

@@ -14,6 +14,7 @@ mod process;
 mod sandbox;
 mod signature;
 mod state;
+pub(crate) mod storage;
 mod supervisor;
 
 pub use manifest::{

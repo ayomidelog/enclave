@@ -125,6 +125,16 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   workspace-start policy hook exists; auth/storage/sink/lifecycle hooks,
   install/enable/disable commands, and configuration schemas are not
   implemented.
+- **Storage plugins are a cache-backed backend**: snapshot and template list
+  operations still read the local state directory. A missing snapshot/template
+  is fetched from the first enabled storage plugin that declares the store, but
+  metadata indexes, snapshot diff/export paths, and template list output remain
+  local. The remote copy is deleted before the local copy; a plugin failure fails
+  the operation rather than claiming the object is stored. Only one storage
+  plugin is selected per store. If the plugin is disabled or removed, local GC
+  and template removal have no backend to delete the remote copy, and workspace
+  or project destruction does not currently enumerate remote snapshot/template
+  keys; disable or uninstall a storage plugin only after draining its objects.
 - **Plugin installation is local and directory-based**: `plugin install`
   accepts a local artifact directory or manifest, not a remote URL, registry, or
   archive. It rejects symlinks and special files, and the source tree is limited

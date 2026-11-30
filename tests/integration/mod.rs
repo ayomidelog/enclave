@@ -34,6 +34,7 @@ mod plugin_auth;
 mod plugin_commands;
 mod plugin_permissions;
 mod plugin_policy;
+mod plugin_storage;
 mod plugin_supervisor;
 mod process_tree;
 mod project;

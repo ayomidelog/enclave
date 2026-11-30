@@ -34,6 +34,9 @@ pub fn list_workspace_snapshots(
             .with_context(|| format!("failed to read {}", snapshots_root.display()))?
         {
             let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             let path = entry.path();
             let file_type = entry
                 .file_type()
@@ -99,6 +102,8 @@ pub fn gc_workspace_snapshots(
     workspace_selector: &str,
     keep: usize,
 ) -> Result<Vec<WorkspaceSnapshotInfo>> {
+    let workspace =
+        crate::workspace::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
     let all = list_workspace_snapshots(state_dir, sandbox_selector, workspace_selector)?;
     if all.len() <= keep {
         return Ok(Vec::new());
@@ -114,13 +119,21 @@ pub fn gc_workspace_snapshots(
         .chunks(chunk_size)
         .map(|chunk| chunk.to_vec())
         .collect::<Vec<_>>();
+    let state_dir = state_dir.to_path_buf();
     let results = thread::scope(|scope| {
         let handles = chunks
             .into_iter()
             .map(|chunk| {
+                let state_dir = state_dir.clone();
+                let workspace = workspace.clone();
                 scope.spawn(move || {
                     let mut removed = Vec::with_capacity(chunk.len());
                     for snapshot in chunk {
+                        crate::plugin::storage::delete_snapshot(
+                            &state_dir,
+                            &workspace,
+                            &snapshot.name,
+                        )?;
                         let path = PathBuf::from(&snapshot.path);
                         if let Err(error) = fs::remove_dir_all(&path) {
                             if error.kind() != std::io::ErrorKind::NotFound {

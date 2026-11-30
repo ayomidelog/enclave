@@ -276,6 +276,7 @@ impl LongLivedProcess {
                 "kind": plugin.kind,
                 "plugin": plugin.name,
                 "providers": plugin.providers,
+                "stores": plugin.stores,
             }),
             Duration::from_secs(plugin.timeout_secs.unwrap_or(10)),
         )?;

@@ -5,8 +5,8 @@ use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    create_workspace_snapshot, create_workspace_with_options, restore_workspace_snapshot,
-    workspace_metadata, WorkspaceCreateOptions, WorkspaceLimits, WorkspaceMetadata,
+    create_workspace_with_options, restore_workspace_snapshot, workspace_metadata,
+    WorkspaceCreateOptions, WorkspaceLimits, WorkspaceMetadata,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,13 +74,16 @@ pub fn build(
         name,
         &uuid::Uuid::new_v4().to_string()[..8]
     );
-    let snapshot = create_workspace_snapshot(
+    let snapshot = super::create_workspace_snapshot_unmirrored(
         state_dir,
         &workspace.sandbox_id,
         &workspace.id,
         Some(&snapshot_name),
     )?;
-    let staging = destination.with_extension("staging");
+    let staging = destination.with_file_name(format!(
+        ".{name}-{version}-{}.staging",
+        &uuid::Uuid::new_v4().to_string()[..8]
+    ));
     let result = (|| {
         std::fs::create_dir_all(destination.parent().expect("template parent"))
             .with_context(|| format!("failed to create {}", destination.display()))?;
@@ -113,10 +116,12 @@ pub fn build(
             &serde_json::to_vec_pretty(&manifest)?,
             0o600,
         )?;
+        crate::plugin::storage::put_template(state_dir, &project, name, version, &destination)?;
         Ok(manifest)
     })();
     let _ = std::fs::remove_dir_all(&snapshot.path);
     if result.is_err() {
+        let _ = crate::plugin::storage::delete_template(state_dir, &project, name, version);
         let _ = std::fs::remove_dir_all(&staging);
         let _ = std::fs::remove_dir_all(&destination);
     }
@@ -180,6 +185,12 @@ pub fn instantiate(
     new_name: &str,
 ) -> Result<WorkspaceMetadata> {
     crate::operation::check_cancelled()?;
+    crate::plugin::storage::ensure_template_local(
+        state_dir,
+        &crate::project::current(),
+        template_name,
+        version,
+    )?;
     let manifest = get(state_dir, template_name, version)?;
     let template_dir = current_root(state_dir).join(template_name).join(version);
     let target = create_workspace_with_options(
@@ -226,8 +237,18 @@ pub fn remove(state_dir: &Path, name: &str, version: &str) -> Result<()> {
     let root = current_root(state_dir);
     let path = root.join(name).join(version);
     if !path.is_dir() {
+        if crate::plugin::storage::has_store(state_dir, "templates")? {
+            crate::plugin::storage::delete_template(
+                state_dir,
+                &crate::project::current(),
+                name,
+                version,
+            )?;
+            return Ok(());
+        }
         bail!("template {name}@{version} was not found");
     }
+    crate::plugin::storage::delete_template(state_dir, &crate::project::current(), name, version)?;
     std::fs::remove_dir_all(&path)
         .with_context(|| format!("failed to remove {}", path.display()))?;
     if root

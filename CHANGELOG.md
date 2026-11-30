@@ -119,6 +119,11 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- Storage-backend plugins: resident plugins declare snapshot/template stores and
+  receive `storage.put`, `storage.get`, and `storage.delete` calls against paths
+  confined to their data directory. Snapshot/template creation rolls back when a
+  remote put fails, missing local objects are fetched before restore or
+  instantiation, and remote copies are deleted before local garbage collection.
 - FQDN and ingress network policy: exact hostnames in egress rules are resolved
   to IPv4 and refreshed on the sweep, ingress source/port allow rules install an
   `ENCLAVE_INGRESS` chain with a default drop, and `network_fqdn` discovery is

@@ -81,8 +81,9 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
             print_plugin(&plugin);
             println!("  path: {}", plugin.path);
             println!(
-                "  providers: {:?}  secrets: {:?}  network: {}  read paths: {:?}  write paths: {:?}",
+                "  providers: {:?}  stores: {:?}  secrets: {:?}  network: {}  read paths: {:?}  write paths: {:?}",
                 plugin.providers,
+                plugin.stores,
                 plugin.permissions.secrets_read,
                 plugin.permissions.network,
                 plugin.permissions.filesystem_read,
@@ -136,7 +137,7 @@ fn set_enabled(socket: &Path, name: &str, enabled: bool) -> Result<()> {
 
 fn print_plugin(plugin: &crate::plugin::PluginView) {
     println!(
-        "{} {} ({}) {} mode={} failure={} signed={} providers={:?} secrets={:?} network={} read={} write={} memory={}MiB cpu={}s processes={} open_files={} [{}]",
+        "{} {} ({}) {} mode={} failure={} signed={} providers={:?} stores={:?} secrets={:?} network={} read={} write={} memory={}MiB cpu={}s processes={} open_files={} [{}]",
         plugin.name,
         plugin.version,
         plugin.kind,
@@ -145,6 +146,7 @@ fn print_plugin(plugin: &crate::plugin::PluginView) {
         plugin.on_failure.as_str(),
         plugin.signed,
         plugin.providers,
+        plugin.stores,
         plugin.permissions.secrets_read,
         plugin.permissions.network,
         plugin.permissions.filesystem_read.len(),

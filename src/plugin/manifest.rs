@@ -108,6 +108,8 @@ pub struct PluginInfo {
     #[serde(default)]
     pub providers: Vec<String>,
     #[serde(default)]
+    pub stores: Vec<String>,
+    #[serde(default)]
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub mode: PluginMode,
@@ -127,6 +129,7 @@ pub struct PluginView {
     pub args: Vec<String>,
     pub enabled: bool,
     pub providers: Vec<String>,
+    pub stores: Vec<String>,
     pub timeout_secs: Option<u64>,
     pub mode: PluginMode,
     pub on_failure: PluginFailurePolicy,
@@ -166,6 +169,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
         args: manifest.plugin.args,
         enabled: manifest.plugin.enabled,
         providers: manifest.plugin.providers,
+        stores: manifest.plugin.stores,
         timeout_secs: manifest.plugin.timeout_secs,
         mode: manifest.plugin.mode,
         on_failure: manifest.plugin.on_failure,
@@ -197,6 +201,7 @@ pub(super) fn validate(info: &PluginInfo) -> Result<()> {
         bail!("plugin timeout_secs must be between 1 and 300");
     }
     validate_providers(info)?;
+    validate_storage(info)?;
     validate_permissions(&info.permissions)?;
     Ok(())
 }
@@ -212,6 +217,27 @@ pub(super) fn validate_name(name: &str) -> Result<()> {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
     {
         bail!("plugin name must be 1-64 safe characters, start with a non-dot character, and not '.' or '..'");
+    }
+    Ok(())
+}
+
+fn validate_storage(info: &PluginInfo) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for store in &info.stores {
+        if !matches!(store.as_str(), "snapshots" | "templates") {
+            bail!("plugin stores contains unsupported store '{store}'");
+        }
+        if !seen.insert(store.clone()) {
+            bail!("plugin stores lists '{store}' more than once");
+        }
+    }
+    if info.kind == "storage" {
+        if info.mode != PluginMode::LongLived {
+            bail!("storage plugins require mode = \"long_lived\"");
+        }
+        if info.stores.is_empty() {
+            bail!("storage plugins must declare at least one store");
+        }
     }
     Ok(())
 }

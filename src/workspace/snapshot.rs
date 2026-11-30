@@ -43,9 +43,22 @@ mod restore;
 
 pub use archive::{export_workspace_snapshot_archive, import_workspace_snapshot_archive};
 pub use create::create_workspace_snapshot;
+pub(crate) use create::create_workspace_snapshot_unmirrored;
 pub use hash::{SnapshotDiffEntry, SnapshotVerification};
 pub use list::{count_project_snapshots, gc_workspace_snapshots, list_workspace_snapshots};
 pub use restore::restore_workspace_snapshot;
+
+pub(crate) fn verify_snapshot_directory(directory: &Path) -> Result<bool> {
+    let metadata = read_snapshot_metadata(directory)?;
+    let actual = hash::digest_tree(&[
+        ("fs", &directory.join("fs")),
+        ("home-upper", &directory.join("home-upper")),
+    ])?;
+    Ok(metadata
+        .digest
+        .as_deref()
+        .is_none_or(|expected| expected == actual))
+}
 
 pub fn verify_workspace_snapshot(
     state_dir: &Path,
@@ -100,26 +113,27 @@ fn snapshot_context(
     workspace_selector: &str,
     snapshot_name: &str,
 ) -> Result<(PathBuf, SnapshotMetadata)> {
-    let workspace = with_registry(state_dir, |registry| {
+    validate_snapshot_name(snapshot_name)?;
+    with_registry(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
         let sandbox = registry
             .sandboxes
             .get(&sandbox_id)
             .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_selector))?;
         let workspace_id = resolve_workspace_id(sandbox, workspace_selector)?;
-        sandbox
+        let workspace = sandbox
             .workspaces
             .get(&workspace_id)
             .cloned()
-            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_selector))
-    })?;
-    validate_snapshot_name(snapshot_name)?;
-    let snapshot = snapshot_directory(&workspace, snapshot_name)?;
-    if !snapshot.is_dir() {
-        bail!("snapshot '{}' not found", snapshot_name);
-    }
-    let metadata = read_snapshot_metadata(&snapshot)?;
-    Ok((snapshot, metadata))
+            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_selector))?;
+        crate::plugin::storage::ensure_snapshot_local(state_dir, &workspace, snapshot_name)?;
+        let snapshot = snapshot_directory(&workspace, snapshot_name)?;
+        if !snapshot.is_dir() {
+            bail!("snapshot '{}' not found", snapshot_name);
+        }
+        let metadata = read_snapshot_metadata(&snapshot)?;
+        Ok((snapshot, metadata))
+    })
 }
 
 // Shared between the snapshot modules above.

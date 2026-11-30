@@ -29,6 +29,7 @@ pub fn restore_workspace_snapshot(
     snapshot_name: &str,
 ) -> Result<WorkspaceMetadata> {
     crate::operation::check_cancelled()?;
+    validate_snapshot_name(snapshot_name)?;
     with_registry_mut(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
         let sandbox = registry
@@ -41,7 +42,7 @@ pub fn restore_workspace_snapshot(
             .get(&workspace_id)
             .cloned()
             .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
-        validate_snapshot_name(snapshot_name)?;
+        crate::plugin::storage::ensure_snapshot_local(state_dir, &workspace, snapshot_name)?;
 
         if workspace.status.may_have_runtime() {
             if let Some(pid) = workspace.runtime_pid {

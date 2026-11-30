@@ -120,6 +120,7 @@ pub(crate) use network_policy::set_workspace_network_policy_committed;
 pub use snapshot::{
     diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,
 };
+pub(crate) use template::project_root as template_project_root;
 pub use template::{
     build as build_template, count as count_templates, get as get_template,
     instantiate as instantiate_template, list as list_templates, remove as remove_template,
@@ -197,7 +198,10 @@ pub(crate) use runtime_limits::{
     existing_workspace_cgroup_path, sync_sandbox_runtime_limits, sync_workspace_runtime_limits,
     workspace_cgroup_path,
 };
-pub(crate) use snapshot::temporary_workspace;
+pub(crate) use snapshot::{
+    copy_dir_recursive, create_workspace_snapshot_unmirrored, temporary_workspace,
+    validate_snapshot_name, verify_snapshot_directory,
+};
 pub use snapshot::{
     count_project_snapshots, create_workspace_snapshot, export_workspace_snapshot_archive,
     gc_workspace_snapshots, import_workspace_snapshot_archive, list_workspace_snapshots,

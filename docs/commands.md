@@ -258,15 +258,16 @@ enclave plugin validate <path>
 enclave plugin digest <path>
 ```
 
-Plugins are out-of-process executables described by `plugin.toml`. The current
-extension point is a policy hook before workspace start. Plugins can be
-one-shot or long-lived, are restricted by declared network, filesystem, memory,
-process, and file limits, and must be signed when a plugin trust store exists.
-`plugin install` stages and verifies a local artifact atomically; enable/disable
-overrides persist in the state directory, and `plugin logs` reads the bounded
-per-plugin log. `plugin digest` prints the artifact digest used for signing. See
-[plugins.md](plugins.md) for the manifest, protocol, permissions, signing, and
-supervision behavior.
+Plugins are out-of-process executables described by `plugin.toml`. Extension
+points are a policy hook before workspace start, auth-provider token sourcing,
+and snapshot/template storage backends. Plugins can be one-shot or long-lived,
+are restricted by declared network, filesystem, memory, process, and file limits,
+and must be signed when a plugin trust store exists. `plugin install` stages and
+verifies a local artifact atomically; enable/disable overrides persist in the
+state directory, and `plugin logs` reads the bounded per-plugin log. `plugin
+digest` prints the artifact digest used for signing. See
+[plugins.md](plugins.md) for the manifest, protocol, permissions, signing, auth,
+storage, and supervision behavior.
 
 ## Operator Tools
 

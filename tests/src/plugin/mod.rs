@@ -9,6 +9,7 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 use super::*;
 
 mod auth;
+mod storage;
 
 mod install;
 

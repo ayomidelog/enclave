@@ -154,6 +154,52 @@ at most once per second and retain rotated values in their scrubber. A plugin
 failure is logged and falls back to anything stored for that provider; it does
 not add a new credential to the workspace.
 
+## Storage backend plugins
+
+A `storage` plugin is a resident snapshot/template backend:
+
+```toml
+[plugin]
+name = "store-remote"
+kind = "storage"
+mode = "long_lived"
+stores = ["snapshots", "templates"]
+command = "./store-remote"
+timeout_secs = 30
+
+[plugin.permissions]
+network = true
+```
+
+The handshake includes the declared stores. The daemon calls:
+
+- `storage.put` with `{store,key,path}` after a snapshot or template has been
+  built in a staging directory under the plugin data directory. `path` exists
+  and contains the complete tree; replace the stored object atomically.
+- `storage.get` with the same shape when a local object is missing. `path` does
+  not exist and the plugin must create it with the stored tree.
+- `storage.delete` with `{store,key}` before a snapshot is garbage-collected or a
+  template is removed. Treat a missing key as success.
+
+Paths are always under `<state-dir>/plugin-data/<plugin>/storage/`. The daemon
+canonicalizes the path before and after the call and rejects symlinks or special
+files returned by the plugin, so it never accepts an arbitrary host path. Keys
+are `sandbox/workspace/snapshot` for snapshots and
+`project/template/version` for templates.
+
+The local snapshot/template tree remains a cache: list operations read it, and a
+missing object is fetched before restore, clone, instantiate, verify, diff, or
+export. Fetched data is installed through a same-filesystem staging directory and
+an atomic rename; snapshots are digest-verified before they are accepted.
+Creating a snapshot/template or importing a snapshot fails and restores the local
+tree if the remote put fails. Template removal and snapshot GC delete the remote
+copy first, so a failed delete leaves the local copy intact. Internal snapshots
+created for a template build or clone are not mirrored.
+
+Only the first enabled storage plugin that declares the requested store is used.
+A plugin failure fails the operation rather than silently treating the object as
+stored.
+
 ## Signed artifacts
 
 Put trusted Ed25519 public keys in `<state-dir>/plugin-keys/` or

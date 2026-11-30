@@ -6,6 +6,37 @@ pub fn create_workspace_snapshot(
     workspace_selector: &str,
     snapshot_name: Option<&str>,
 ) -> Result<WorkspaceSnapshotInfo> {
+    create_workspace_snapshot_inner(
+        state_dir,
+        sandbox_selector,
+        workspace_selector,
+        snapshot_name,
+        true,
+    )
+}
+
+pub(crate) fn create_workspace_snapshot_unmirrored(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    snapshot_name: Option<&str>,
+) -> Result<WorkspaceSnapshotInfo> {
+    create_workspace_snapshot_inner(
+        state_dir,
+        sandbox_selector,
+        workspace_selector,
+        snapshot_name,
+        false,
+    )
+}
+
+fn create_workspace_snapshot_inner(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    snapshot_name: Option<&str>,
+    mirror: bool,
+) -> Result<WorkspaceSnapshotInfo> {
     crate::operation::check_cancelled()?;
     let workspace = with_registry(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
@@ -80,6 +111,14 @@ pub fn create_workspace_snapshot(
             0o600,
         )
         .with_context(|| format!("failed to write {}", metadata_path.display()))?;
+        if mirror {
+            crate::plugin::storage::put_snapshot(
+                state_dir,
+                &workspace,
+                &snapshot_name,
+                &snapshot_dir,
+            )?;
+        }
 
         Ok::<WorkspaceSnapshotInfo, anyhow::Error>(WorkspaceSnapshotInfo {
             name: metadata.name,
@@ -88,6 +127,9 @@ pub fn create_workspace_snapshot(
         })
     });
     if let Err(err) = snapshot_result {
+        if mirror {
+            let _ = crate::plugin::storage::delete_snapshot(state_dir, &workspace, &snapshot_name);
+        }
         if snapshot_dir.exists() {
             fs::remove_dir_all(&snapshot_dir).with_context(|| {
                 format!(

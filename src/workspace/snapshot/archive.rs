@@ -16,22 +16,24 @@ pub fn export_workspace_snapshot_archive(
     output: &Path,
 ) -> Result<WorkspaceSnapshotArchiveInfo> {
     crate::operation::check_cancelled()?;
-    let workspace = with_registry(state_dir, |registry| {
+    validate_snapshot_name(snapshot_name)?;
+    let snapshot_dir = with_registry(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
         let sandbox = registry
             .sandboxes
             .get(&sandbox_id)
             .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_selector))?;
         let workspace_id = resolve_workspace_id(sandbox, workspace_selector)?;
-        sandbox
+        let workspace = sandbox
             .workspaces
             .get(&workspace_id)
             .cloned()
-            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_selector))
+            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_selector))?;
+        crate::plugin::storage::ensure_snapshot_local(state_dir, &workspace, snapshot_name)?;
+        let snapshot_dir = snapshot_directory(&workspace, snapshot_name)?;
+        ensure_snapshot_layout(&snapshot_dir, snapshot_name)?;
+        Ok(snapshot_dir)
     })?;
-    validate_snapshot_name(snapshot_name)?;
-    let snapshot_dir = snapshot_directory(&workspace, snapshot_name)?;
-    ensure_snapshot_layout(&snapshot_dir, snapshot_name)?;
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
@@ -128,6 +130,18 @@ pub fn import_workspace_snapshot_archive(
                 return Err(error).with_context(|| {
                     format!("failed to install snapshot {}", destination.display())
                 });
+            }
+            if let Err(error) = crate::plugin::storage::put_snapshot(
+                state_dir,
+                &workspace,
+                target_name,
+                &destination,
+            ) {
+                let _ = fs::remove_dir_all(&destination);
+                if backup.exists() {
+                    let _ = fs::rename(&backup, &destination);
+                }
+                return Err(error);
             }
             let _ = fs::remove_dir_all(&backup);
             Ok::<WorkspaceSnapshotInfo, anyhow::Error>(WorkspaceSnapshotInfo {
