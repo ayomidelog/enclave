@@ -17,7 +17,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -31,6 +31,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const RELAY_BUFFER_LIMIT: usize = 256 * 1024;
 const RELAY_POLL_MS: i32 = 1_000;
+const RELAY_CLOSE_LINGER: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone)]
 pub struct TlsConfig {
@@ -150,11 +151,17 @@ fn relay(mut tls: StreamOwned<ServerConnection, TcpStream>, mut unix: UnixStream
     let mut tls_eof = false;
     let mut unix_eof = false;
     let mut unix_write_closed = false;
+    let mut tls_close_sent = false;
+    let mut close_deadline = None;
     let mut read_buffer = vec![0_u8; 64 * 1024];
 
     loop {
         drain_plaintext(&mut tls.conn, &mut to_unix)?;
-        write_socket(&mut unix, &mut to_unix)?;
+        if tls_close_sent {
+            to_unix.clear();
+        } else {
+            write_socket(&mut unix, &mut to_unix)?;
+        }
         write_plaintext(&mut tls.conn, &mut to_tls)?;
         flush_tls(&mut tls.conn, &mut tls.sock)?;
 
@@ -162,7 +169,7 @@ fn relay(mut tls: StreamOwned<ServerConnection, TcpStream>, mut unix: UnixStream
             let _ = unix.shutdown(std::net::Shutdown::Write);
             unix_write_closed = true;
         }
-        if unix_eof && to_tls.is_empty() {
+        if unix_eof && to_tls.is_empty() && !tls_close_sent && !tls_eof {
             tls.conn.send_close_notify();
             tls.sock.set_nonblocking(false).ok();
             while tls.conn.wants_write() {
@@ -171,9 +178,14 @@ fn relay(mut tls: StreamOwned<ServerConnection, TcpStream>, mut unix: UnixStream
                 }
             }
             let _ = tls.sock.shutdown(std::net::Shutdown::Write);
-            break;
+            tls.sock.set_nonblocking(true).ok();
+            tls_close_sent = true;
+            close_deadline = Some(Instant::now() + RELAY_CLOSE_LINGER);
         }
         if tls_eof && unix_eof && to_unix.is_empty() {
+            break;
+        }
+        if close_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             break;
         }
 

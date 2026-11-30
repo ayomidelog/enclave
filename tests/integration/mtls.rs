@@ -123,15 +123,19 @@ fn client_certificates_map_to_project_roles_over_tls() {
     alice
         .write_file("tls-box", "app", "/home/tls.txt", b"tls-file-ok", true)
         .expect("write file over TLS");
-    let mut file = alice
-        .stream_file("tls-box", "app", "/home/tls.txt", false, 0)
-        .expect("open TLS file stream");
-    let file_output = read_frames(&mut file);
-    assert!(
-        String::from_utf8_lossy(&file_output).contains("tls-file-ok"),
-        "TLS file stream returned {:?}",
-        file_output
-    );
+    // Short one-way streams finish before the client's last credit frame, so
+    // repeat them to catch a relay that closes instead of half-closing.
+    for _ in 0..20 {
+        let mut file = alice
+            .stream_file("tls-box", "app", "/home/tls.txt", false, 0)
+            .expect("open TLS file stream");
+        let file_output = read_frames(&mut file);
+        assert!(
+            String::from_utf8_lossy(&file_output).contains("tls-file-ok"),
+            "TLS file stream returned {:?}",
+            file_output
+        );
+    }
 
     let lease = alice
         .acquire_bound_lease(

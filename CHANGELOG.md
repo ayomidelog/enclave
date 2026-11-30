@@ -66,9 +66,6 @@
   and CLI flags, and certificate-authentication live tests.
 - Full-duplex TLS relaying for framed exec/file/log/stats streams, server-sent
   events, and connection-bound leases.
-- Per-project audit hash chains under `project-audit/<project>.log`, with
-  project-scoped `audit list` and `audit verify`; the default chain remains
-  `audit.log`.
 - `enclave_project_queue_depth` metrics with `project` and `class` labels for
   waiting control, transfer, and exec work.
 - `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,
@@ -139,6 +136,11 @@
   the CLI crate. The file layout is a Cargo workspace.
 - Lifecycle journal records carry the caller UID and measured phase durations.
 - A declined confirmation is a failure (exit 8) instead of successful output.
+
+### Fixed
+
+- TLS relays half-close and linger briefly after a stream finishes, so a client
+  can send its final flow-control frames without a broken-pipe error.
 
 ## 2.4.2 - 2026-10-24
 
