@@ -50,17 +50,21 @@ fn project_audit_chains_are_separate() {
     drop(beta_scope);
 
     assert_eq!(
-        list(&state, None, None, crate::project::DEFAULT_PROJECT)
+        list(&state, None, None, None, crate::project::DEFAULT_PROJECT)
             .expect("default list")
             .len(),
         1
     );
     assert_eq!(
-        list(&state, None, None, "alpha").expect("alpha list").len(),
+        list(&state, None, None, None, "alpha")
+            .expect("alpha list")
+            .len(),
         1
     );
     assert_eq!(
-        list(&state, None, None, "beta").expect("beta list").len(),
+        list(&state, None, None, None, "beta")
+            .expect("beta list")
+            .len(),
         1
     );
     assert!(
@@ -114,9 +118,32 @@ fn legacy_project_chains_move_under_the_project_root() {
 
     assert!(project_path.is_file());
     assert!(!legacy.join("alpha.log").exists());
-    let entries = list(&state, None, None, "alpha").expect("alpha list");
+    let entries = list(&state, None, None, None, "alpha").expect("alpha list");
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[1].seq, 2);
     assert!(verify(&state, "alpha").expect("alpha verify").ok);
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn audit_lists_can_filter_by_actor() {
+    let state = std::env::temp_dir().join(format!("enclave-audit-actor-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&state).expect("state");
+    let log = AuditLog::open(&state).expect("open");
+    log.append(11, "workspace.start", "s/w", None, "succeeded", None)
+        .expect("first");
+    log.append(22, "workspace.stop", "s/w", None, "succeeded", None)
+        .expect("second");
+
+    let entries = list(
+        &state,
+        None,
+        None,
+        Some(11),
+        crate::project::DEFAULT_PROJECT,
+    )
+    .expect("filtered list");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].actor_uid, 11);
     let _ = fs::remove_dir_all(state);
 }

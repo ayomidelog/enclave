@@ -119,6 +119,11 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- Small control-plane contract fixes: workspace waits now satisfy an `absent`
+  condition, audit listing filters by actor, non-project template scopes fail
+  explicitly, queue saturation returns `QUEUE_FULL`, and the advertised mTLS,
+  network-policy, and detailed-health capabilities reflect what the host and
+  daemon actually provide.
 - Idempotency records are scoped to the project as well as the caller, method,
   and path. Expired records are treated as unused and pruned after 24 hours
   instead of accumulating forever.

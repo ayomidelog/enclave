@@ -187,7 +187,19 @@ pub(super) fn execute(
             _ => super::projects::set_role(name, *uid, body, env),
         },
         Route::ProjectUsage(name) => super::projects::usage(name, env),
-        Route::Templates => env.call(Target::Daemon, None, None, "template.list", json!({})),
+        Route::Templates => {
+            let scope = request
+                .query
+                .get("scope")
+                .map(String::as_str)
+                .unwrap_or("project");
+            if scope != "project" {
+                return Err(error::unsupported(&format!(
+                    "template scope '{scope}' is not implemented; only the project scope is available"
+                )));
+            }
+            env.call(Target::Daemon, None, None, "template.list", json!({}))
+        }
         Route::Template(name, version) => env.call(
             Target::Daemon,
             None,
@@ -226,10 +238,22 @@ pub(super) fn execute(
         ),
         Route::Audit => {
             let since = request.query_u64("since");
+            let actor = request
+                .query_u64("actor")
+                .map(|value| {
+                    u32::try_from(value).map_err(|_| {
+                        ApiError::new(
+                            ErrorCode::InvalidArgument,
+                            "audit actor must be a 32-bit uid",
+                        )
+                    })
+                })
+                .transpose()?;
             let entries = crate::audit::list(
                 &env.config.state_dir,
                 since,
                 request.query.get("action").map(String::as_str),
+                actor,
                 &crate::project::current(),
             )
             .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
@@ -417,8 +441,10 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.leases = true;
     capabilities.process_api = true;
     capabilities.templates = true;
-    capabilities.network_policy = true;
-    capabilities.network_fqdn = true;
+    capabilities.network_policy = crate::doctor::iptables_available();
+    capabilities.network_fqdn = capabilities.network_policy;
+    capabilities.remote_mtls = env.config.tls.is_some();
+    capabilities.health_detailed = false;
     capabilities.audit_chain = true;
     capabilities.clone = true;
     capabilities.clone_reflink = false;
@@ -741,13 +767,23 @@ fn wait_workspace(
     let timeout = Duration::from_millis(timeout_ms.clamp(1, 300_000));
     let started = Instant::now();
     loop {
-        let status = env.call(
+        let status = match env.call(
             Target::Workspace,
             Some(sandbox),
             Some(workspace),
             "workspace.status",
             json!({ "sandbox": sandbox, "workspace": workspace }),
-        )?;
+        ) {
+            Ok(status) => status,
+            Err(error) if condition == "absent" && error.code == ErrorCode::WorkspaceNotFound => {
+                return Ok(json!({
+                    "condition": condition,
+                    "satisfied": true,
+                    "workspace": null,
+                }));
+            }
+            Err(error) => return Err(error),
+        };
         if condition_matches(&status, condition) {
             return Ok(json!({ "condition": condition, "satisfied": true, "workspace": status }));
         }
@@ -778,7 +814,6 @@ fn condition_matches(status: &Value, condition: &str) -> bool {
     match condition {
         "running" => state == "running",
         "stopped" => state == "stopped",
-        "absent" => false,
         _ => state == condition,
     }
 }

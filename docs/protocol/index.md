@@ -208,8 +208,8 @@ workspace from it, and `DELETE /v1/templates/{name}/{version}` removes it.
 ## Audit
 
 Every mutating operation appends to a SHA-256 hash-chained audit log.
-`GET /v1/audit?since=&action=` lists entries and `GET /v1/audit/verify` verifies
-the chain. `enclave audit list|verify` exposes the same surface.
+`GET /v1/audit?since=&action=&actor=` lists entries and
+`GET /v1/audit/verify` verifies the chain. `enclave audit list|verify` exposes the same surface.
 
 ## Versioning
 

@@ -222,9 +222,22 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     client
         .delete("/v1/sandboxes/api-test/workspaces/from-template")
         .expect("destroy template workspace");
+    let absent = client
+        .get(
+            "/v1/sandboxes/api-test/workspaces/from-template/wait?condition=absent&timeout_ms=1000",
+        )
+        .expect("wait for absent workspace");
+    assert_eq!(absent["satisfied"], true);
     client
         .delete("/v1/templates/api-template/1")
         .expect("remove template");
+    assert!(client
+        .get("/v1/templates?scope=user")
+        .expect_err("non-project template scopes are not implemented")
+        .to_string()
+        .contains("scope"));
+    let info = client.get("/v1/daemon").expect("daemon info");
+    assert_eq!(info["capabilities"]["health_detailed"], false);
 
     let lease = client
         .post(

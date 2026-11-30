@@ -192,6 +192,7 @@ pub fn list(
     state_dir: &Path,
     since: Option<u64>,
     action: Option<&str>,
+    actor: Option<u32>,
     project: &str,
 ) -> Result<Vec<AuditEntry>> {
     let path = path_for(state_dir, project);
@@ -205,6 +206,7 @@ pub fn list(
         .filter(|entry| entry.project == project)
         .filter(|entry| since.is_none_or(|since| entry.seq > since))
         .filter(|entry| action.is_none_or(|action| entry.action == action))
+        .filter(|entry| actor.is_none_or(|actor| entry.actor_uid == actor))
         .collect())
 }
 

@@ -99,10 +99,18 @@ pub(super) fn dispatch_shutdown(shutdown: &Arc<AtomicBool>) -> Result<Value> {
 pub(super) fn dispatch_audit_list(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let since = params.get("since").and_then(Value::as_u64);
     let action = params.get("action").and_then(Value::as_str);
+    let actor = params
+        .get("actor")
+        .and_then(Value::as_u64)
+        .map(|value| {
+            u32::try_from(value).map_err(|_| anyhow::anyhow!("audit actor must be a 32-bit uid"))
+        })
+        .transpose()?;
     Ok(serde_json::to_value(crate::audit::list(
         &config.state_dir,
         since,
         action,
+        actor,
         &crate::project::current(),
     )?)?)
 }

@@ -433,7 +433,7 @@ pub(super) fn reject_busy(
         error: Some(format!(
             "daemon {class:?} queue is full ({capacity} pending); retry the request"
         )),
-        code: Some(crate::error::ErrorCode::RateLimited),
+        code: Some(crate::error::ErrorCode::QueueFull),
         operation_id: uuid::Uuid::new_v4().to_string(),
     };
     if let Ok(payload) = serde_json::to_vec(&response) {

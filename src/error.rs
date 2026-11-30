@@ -27,6 +27,8 @@ pub enum ErrorCode {
     Conflict,
     /// The caller exceeded its request budget.
     RateLimited,
+    /// The daemon queue that would run the request is full.
+    QueueFull,
     /// The caller is not permitted to run this action.
     PolicyDenied,
     /// The caller is not a member of the project, or the resource belongs to
@@ -55,6 +57,7 @@ impl ErrorCode {
             Self::NotFound => "not_found",
             Self::Conflict => "conflict",
             Self::RateLimited => "rate_limited",
+            Self::QueueFull => "queue_full",
             Self::PolicyDenied => "policy_denied",
             Self::ProjectForbidden => "project_forbidden",
             Self::Unsupported => "unsupported",

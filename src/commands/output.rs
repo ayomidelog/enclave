@@ -53,6 +53,7 @@ pub fn emit_failure(error: &Error) {
                 crate::error::ErrorCode::NotFound => ErrorCode::PathNotFound,
                 crate::error::ErrorCode::Conflict => ErrorCode::RestartRequired,
                 crate::error::ErrorCode::RateLimited => ErrorCode::RateLimited,
+                crate::error::ErrorCode::QueueFull => ErrorCode::QueueFull,
                 crate::error::ErrorCode::PolicyDenied => ErrorCode::PolicyDenied,
                 crate::error::ErrorCode::ProjectForbidden => ErrorCode::ProjectForbidden,
                 crate::error::ErrorCode::Unsupported => ErrorCode::UnsupportedCapability,
