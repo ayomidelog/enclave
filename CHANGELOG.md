@@ -119,6 +119,10 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- Snapshot archive export can be cancelled while `tar` runs. The archive is
+  written to a same-directory temporary file, checked for cancellation, and
+  renamed into place only after it completes, so a cancelled or failed export
+  leaves no partial output at the destination.
 - Storage-backend plugins: resident plugins declare snapshot/template stores and
   receive `storage.put`, `storage.get`, and `storage.delete` calls against paths
   confined to their data directory. Snapshot/template creation rolls back when a

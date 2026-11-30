@@ -36,7 +36,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use capture::{wait_until_deadline, OUTPUT_GRACE};
+use capture::{wait_until_deadline, wait_until_deadline_cancellable, WaitOutcome, OUTPUT_GRACE};
 
 pub(crate) use error::{HostCommandError, HostCommandFailure, HostOutput};
 pub(crate) use lookup::{command_on_path, configured_timeout, is_timeout};

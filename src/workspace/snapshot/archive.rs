@@ -172,19 +172,34 @@ pub(crate) fn export_snapshot_archive(
             snapshot_dir.display()
         )
     })?;
+    let temporary = output.with_file_name(format!(
+        ".{}.{}.tmp",
+        output
+            .file_name()
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_default(),
+        &uuid::Uuid::new_v4().to_string()[..8]
+    ));
     let mut command = HostCommand::new("tar").arg("-C").arg(parent);
     if output_uses_gzip(output) {
         command = command.arg("-czf");
     } else {
         command = command.arg("-cf");
     }
-    command
-        .arg(output)
+    let result = command
+        .arg(&temporary)
         .arg(snapshot_name)
         .timeout(ARCHIVE_TIMEOUT)
-        .run_checked()
-        .with_context(|| format!("failed to run tar for {}", snapshot_dir.display()))?;
-    Ok(())
+        .run_checked_cancellable()
+        .with_context(|| format!("failed to run tar for {}", snapshot_dir.display()));
+    match result {
+        Ok(_) => fs::rename(&temporary, output)
+            .with_context(|| format!("failed to install snapshot archive {}", output.display())),
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            Err(error)
+        }
+    }
 }
 
 pub(crate) fn extract_archive(archive: &Path, target_dir: &Path) -> Result<()> {

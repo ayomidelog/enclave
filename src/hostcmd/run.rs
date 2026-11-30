@@ -12,17 +12,21 @@ impl HostCommand {
     /// The child is placed in its own process group so a timeout stops the whole
     /// tree rather than only the process that was started.
     pub(crate) fn run(self) -> Result<HostOutput> {
+        self.run_inner(false)
+    }
+
+    fn run_inner(self, cancellable: bool) -> Result<HostOutput> {
         // Every host command is a fork and an exec, and on a loaded host that is
         // where a lifecycle operation's time goes. Timing the whole call is what
         // makes that attributable, and it is gated on the perf switch so a normal
         // daemon pays nothing for it.
         let timing = crate::perf::enabled().then(|| crate::perf::Timer::new("hostcmd.run"));
-        let result = self.run_timed();
+        let result = self.run_timed(cancellable);
         drop(timing);
         result
     }
 
-    fn run_timed(mut self) -> Result<HostOutput> {
+    fn run_timed(mut self, cancellable: bool) -> Result<HostOutput> {
         let program = self.program.to_string_lossy().into_owned();
         let args = self
             .args
@@ -104,8 +108,22 @@ impl HostCommand {
             None
         };
 
-        let finished = wait_until_deadline(&mut child, self.timeout)
-            .with_context(|| format!("failed to wait for host command {}", self.describe()))?;
+        let outcome = if cancellable {
+            wait_until_deadline_cancellable(&mut child, self.timeout, &mut || {
+                crate::operation::cancellation_requested()
+            })
+        } else {
+            wait_until_deadline(&mut child, self.timeout).map(|finished| {
+                if finished {
+                    WaitOutcome::Exited
+                } else {
+                    WaitOutcome::TimedOut
+                }
+            })
+        }
+        .with_context(|| format!("failed to wait for host command {}", self.describe()))?;
+        let cancelled = matches!(outcome, WaitOutcome::Cancelled);
+        let finished = matches!(outcome, WaitOutcome::Exited);
 
         if !finished {
             // Stop the group, then the process itself in case the group change
@@ -132,8 +150,11 @@ impl HostCommand {
         };
 
         let failed = !status.success() || !finished;
-        crate::perf::record_host_command(!finished, failed);
+        crate::perf::record_host_command(!finished || cancelled, failed);
 
+        if cancelled {
+            return Err(crate::operation::cancelled_error());
+        }
         if !finished {
             return Err(HostCommandError {
                 program,
@@ -155,6 +176,14 @@ impl HostCommand {
 
     /// Run the command and fail unless it exited successfully.
     pub(crate) fn run_checked(self) -> Result<HostOutput> {
+        self.run_checked_inner(false)
+    }
+
+    pub(crate) fn run_checked_cancellable(self) -> Result<HostOutput> {
+        self.run_checked_inner(true)
+    }
+
+    fn run_checked_inner(self, cancellable: bool) -> Result<HostOutput> {
         let program = self.program.to_string_lossy().into_owned();
         let args = self
             .args
@@ -162,7 +191,7 @@ impl HostCommand {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
         let timeout = self.timeout;
-        let output = self.run()?;
+        let output = self.run_inner(cancellable)?;
         if output.status.success() {
             return Ok(output);
         }

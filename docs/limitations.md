@@ -84,11 +84,13 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   operations check before their first host-side step. Snapshot create/restore,
   clone, template build/instantiate/remove, workspace and sandbox update/resize,
   network policy changes, and snapshot import check before their first mutation,
-  and snapshot/clone/template/restore copies check between entries.
-  Partial snapshot, clone, and template output is cleaned up or staged so a
-  cancelled copy does not become visible. Once an operation passes its final
-  checkpoint, including a multi-phase workspace update, it finishes normally
-  rather than being interrupted.
+  and snapshot/clone/template/restore copies check between entries. Snapshot
+  archive export checks while tar runs, removes its temporary archive, and only
+  moves the finished file into place on success. Partial snapshot, clone, and
+  template output is cleaned up or staged so a cancelled copy does not become
+  visible. Once an operation passes its final checkpoint, including a
+  multi-phase workspace update, it finishes normally rather than being
+  interrupted.
 
 ## Metrics
 
