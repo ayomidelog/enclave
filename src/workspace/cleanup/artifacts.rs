@@ -26,6 +26,15 @@ pub(crate) fn cleanup_workspace_artifacts(
     let workspace_path = workspace_dir_for_cleanup(sandbox, workspace)?;
     let mut retained: Vec<RetainedResource> = Vec::new();
 
+    if workspace.status == crate::workspace::WorkspaceStatus::Paused {
+        let cgroup = crate::workspace::workspace_cgroup_path(&workspace.sandbox_id, &workspace.id);
+        if let Err(error) = crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, false) {
+            retained.push(RetainedResource {
+                resource: "cgroup".to_string(),
+                detail: format!("failed to thaw paused workspace: {error:#}"),
+            });
+        }
+    }
     if let Some(pid) = workspace.runtime_pid {
         match session::stop_session(pid, workspace.runtime_starttime_ticks) {
             Ok(()) => {}

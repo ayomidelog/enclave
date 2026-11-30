@@ -96,9 +96,15 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 
 - **Pause requires cgroup v2**: `workspace pause` freezes the workspace cgroup to
   stop every process without losing its state. A runtime without a freezable
-  cgroup reports an error instead of pretending to pause. Published ports are
-  withdrawn while paused and restored on resume. Stopping or destroying a paused
-  workspace thaws it first.
+  cgroup reports an error instead of pretending to pause. The daemon waits for the
+  kernel to report the freeze and re-applies network policy when the workspace
+  resumes. Published ports are withdrawn while paused and restored on resume.
+  Paused workspaces still count against running-workspace capacity and resource
+  usage. Stopping, destroying, or sandbox-wide stops thaw them first. Pause and
+  resume are not crash-atomic: the cgroup action and the registry write are
+  separate, so a daemon crash between them can leave a frozen runtime recorded as
+  running, or a thawed runtime recorded as paused. Startup reconciliation treats
+  paused records as owning a runtime, and stop/destroy repair the state.
 
 ## Draining
 

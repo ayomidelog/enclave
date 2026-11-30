@@ -384,7 +384,11 @@ pub fn usage(state_dir: &Path, catalog: &ProjectCatalog, project: &str) -> Resul
             total += sandbox.workspaces.len();
             for workspace in sandbox.workspaces.values() {
                 disk = disk.saturating_add(workspace.limits.disk_bytes.unwrap_or(0));
-                if workspace.status != crate::workspace::WorkspaceStatus::Running {
+                if !matches!(
+                    workspace.status,
+                    crate::workspace::WorkspaceStatus::Running
+                        | crate::workspace::WorkspaceStatus::Paused
+                ) {
                     continue;
                 }
                 running += 1;

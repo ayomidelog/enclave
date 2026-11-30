@@ -122,6 +122,13 @@
 - `POST /v1/daemon/stop` is now served by the v1 API, and the generated
   OpenAPI document includes the drain, stop, operation-log, sandbox-wait,
   named-snapshot-delete, file, and listing routes with their real paths.
+- Pause/resume hardening: pause/resume are audited mutations, paused workspaces
+  remain represented during startup reconciliation and in stats, capacity, and
+  quota accounting, stop/destroy/sandbox-wide stop thaw them first, resume
+  requires a running sandbox and an active runtime, and deferred network policy
+  is re-applied before the workspace is reported running. The daemon waits for
+  the kernel freeze state and returns truthful error codes for invalid pause
+  transitions.
 - Workspaces can be paused and resumed. Pause freezes the workspace cgroup and
   withdraws its ports; resume thaws the runtime and restores them. The API, CLI,
   status output, stats, and lease `on_release: pause` all use the new state.

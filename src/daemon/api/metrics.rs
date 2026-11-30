@@ -25,7 +25,7 @@ pub(super) fn scrape(
             .filter(|workspace| {
                 matches!(
                     workspace.status,
-                    WorkspaceStatus::Starting | WorkspaceStatus::Running
+                    WorkspaceStatus::Starting | WorkspaceStatus::Running | WorkspaceStatus::Paused
                 )
             })
             .count() as u64)

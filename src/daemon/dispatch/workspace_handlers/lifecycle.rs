@@ -88,6 +88,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
             let metadata =
                 workspace::pause_workspace(&config.state_dir, sandbox, workspace_selector)?;
             port_publisher.clear_workspace_ports(&metadata.sandbox_id, &metadata.id);
+            if port_publisher.has_active_workspace_ports(&metadata.sandbox_id, &metadata.id) {
+                bail!(
+                    "workspace '{}' is paused but its published ports are still active",
+                    metadata.name
+                );
+            }
             Ok(with_transition(
                 serde_json::to_value(metadata)?,
                 previous_state,

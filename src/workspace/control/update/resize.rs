@@ -145,7 +145,10 @@ fn resize_workspace_image(
     apparmor_profile: Option<&str>,
     selinux_label: Option<&str>,
 ) -> Result<(Option<u64>, bool)> {
-    let was_running = plan.workspace.status.is_running();
+    let was_running = matches!(
+        plan.workspace.status,
+        WorkspaceStatus::Running | WorkspaceStatus::Paused
+    );
 
     // Stop the runtime before the image is touched and record the stop, so the
     // registry never claims a running runtime whose image is being resized.

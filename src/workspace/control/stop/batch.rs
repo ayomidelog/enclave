@@ -28,6 +28,19 @@ pub(crate) fn stop_running_workspaces_in_sandbox(
             .collect::<Vec<_>>())
     })?;
 
+    for workspace in &targets {
+        if workspace.status == WorkspaceStatus::Paused {
+            let cgroup =
+                crate::workspace::workspace_cgroup_path(&workspace.sandbox_id, &workspace.id);
+            if !crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, false)? {
+                bail!(
+                    "workspace '{}' is paused but has no cgroup to thaw",
+                    workspace.id
+                );
+            }
+        }
+    }
+
     let stop_targets = targets
         .iter()
         .filter_map(|workspace| {

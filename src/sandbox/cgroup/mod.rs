@@ -20,7 +20,8 @@ pub use layout::{
     remove_cgroup_path, remove_workspace_cgroup, runtime_cgroup_path, sandbox_cgroup_name,
 };
 pub use process::{
-    add_process_to_cgroup, cgroup_contains_pid, kill_cgroup_members, set_cgroup_frozen,
+    add_process_to_cgroup, cgroup_contains_pid, cgroup_is_frozen, kill_cgroup_members,
+    set_cgroup_frozen, wait_cgroup_frozen,
 };
 pub use stats::{read_cgroup_stats, CgroupStats};
 

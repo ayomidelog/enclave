@@ -149,7 +149,7 @@ pub(crate) fn reconcile_workspace_runtime_state(
         return Ok(true);
     }
 
-    if !workspace.status.is_running() {
+    if !workspace.status.is_running() && workspace.status != WorkspaceStatus::Paused {
         // A stopped workspace keeps no runtime identity. A recorded PID or an
         // assigned IP is a leftover from a stop that did not finish, and either
         // one means the host may still hold the workspace's cgroup, interface,

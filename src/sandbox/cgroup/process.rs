@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
@@ -44,6 +45,40 @@ pub fn set_cgroup_frozen(cgroup_path: &Path, frozen: bool) -> Result<bool> {
     write_cgroup_value(&freeze_path, if frozen { "1" } else { "0" })
         .with_context(|| format!("failed to set cgroup.freeze for {}", cgroup_path.display()))?;
     Ok(true)
+}
+
+/// Read the kernel's frozen flag for a cgroup.
+pub fn cgroup_is_frozen(cgroup_path: &Path) -> Result<Option<bool>> {
+    let events = match fs::read_to_string(cgroup_path.join("cgroup.events")) {
+        Ok(events) => events,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!(
+                    "failed to read {}",
+                    cgroup_path.join("cgroup.events").display()
+                )
+            })
+        }
+    };
+    Ok(events.lines().find_map(|line| {
+        line.strip_prefix("frozen ")
+            .map(|value| value.trim() == "1")
+    }))
+}
+
+/// Wait briefly for the kernel to report the requested freeze state.
+pub fn wait_cgroup_frozen(cgroup_path: &Path, frozen: bool) -> Result<bool> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if cgroup_is_frozen(cgroup_path)? == Some(frozen) {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Confirm that a runtime PID is still a member of the managed cgroup before

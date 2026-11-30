@@ -299,6 +299,20 @@ fn update_existing(
             "to": "running",
             "applied": "live"
         }));
+    } else if start && state == "paused" {
+        env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.resume",
+            json!({ "sandbox": sandbox, "workspace": workspace }),
+        )?;
+        changes.push(json!({
+            "field": "state",
+            "from": "paused",
+            "to": "running",
+            "applied": "live"
+        }));
     }
     let after = status(env, sandbox, workspace)?;
     Ok(json!({

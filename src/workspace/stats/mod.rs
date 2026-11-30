@@ -64,7 +64,9 @@ pub fn list_running_workspace_stats(state_dir: &Path) -> Result<Vec<WorkspaceSta
                 continue;
             }
             for workspace in sandbox.workspaces.values() {
-                if workspace.status.is_running() {
+                if workspace.status.is_running()
+                    || workspace.status == crate::workspace::WorkspaceStatus::Paused
+                {
                     workspaces.push((workspace.clone(), sandbox.metadata.limits.clone()));
                 }
             }

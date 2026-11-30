@@ -132,7 +132,7 @@ fn ensure_start_capacity(
         workspace.id != workspace_id
             && matches!(
                 workspace.status,
-                WorkspaceStatus::Starting | WorkspaceStatus::Running
+                WorkspaceStatus::Starting | WorkspaceStatus::Running | WorkspaceStatus::Paused
             )
     };
     let running_in_sandbox = sandbox.workspaces.values().filter(occupies_slot).count();

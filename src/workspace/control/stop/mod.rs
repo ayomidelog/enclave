@@ -52,16 +52,6 @@ pub fn stop_workspace_with_certificate(
             Ok((sandbox_id, workspace_id, current, sandbox.metadata.clone()))
         })?;
 
-    if current.status == WorkspaceStatus::Paused {
-        let cgroup = crate::workspace::workspace_cgroup_path(&sandbox_id, &workspace_id);
-        if !crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, false)? {
-            tracing::warn!(
-                "workspace '{}' is paused but has no cgroup to thaw",
-                workspace_id
-            );
-        }
-    }
-
     // Take the inventory before the runtime is signalled: it is the list of what
     // this workspace owned, and the certificate re-checks it afterwards so a stop
     // proves the resources are gone rather than only that the calls returned.
@@ -128,6 +118,14 @@ pub fn stop_workspace_with_certificate(
         let _ = journal.fail(format!("{error:#}"));
         rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
         return Err(error);
+    }
+    if current.status == WorkspaceStatus::Paused {
+        let cgroup = crate::workspace::workspace_cgroup_path(&sandbox_id, &workspace_id);
+        if let Err(error) = crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, false) {
+            let _ = journal.fail(format!("{error:#}"));
+            rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
+            return Err(error);
+        }
     }
     let stop_runtime = crate::perf::Timer::new("workspace.stop.runtime");
     // A workspace left `Starting` by an interrupted launch has no pid in its

@@ -14,6 +14,14 @@ pub fn set_workspace_network_policy(
     set_workspace_network_policy_committed(state_dir, sandbox_selector, workspace_selector, policy)
 }
 
+pub(crate) fn reapply_workspace_network_policy(workspace: &super::WorkspaceMetadata) -> Result<()> {
+    let policy = WorkspaceNetworkPolicy::read(Path::new(&workspace.workspace_path))?;
+    if let Some(pid) = workspace.runtime_pid {
+        policy.apply_replacing(pid)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn set_workspace_network_policy_committed(
     state_dir: &Path,
     sandbox_selector: &str,
