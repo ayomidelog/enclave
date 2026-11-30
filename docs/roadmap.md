@@ -54,9 +54,8 @@ Still open from the target design:
   policies, clone reflink/freeze semantics, and cross-version/chaos/fuzz
   matrices.
 - Plugin supervision and the auth/storage/sink/lifecycle hook families,
-  configurable weighted fair shares and per-project queue-depth metrics,
-  per-project state directories, remote token and SSH-tunnel modes, and the
-  rootless profile.
+  configurable weighted fair shares, per-project state directories, remote token
+  and SSH-tunnel modes, and the rootless profile.
 
 ## Near term
 

@@ -40,3 +40,19 @@ fn escapes_label_values() {
     let rendered = metrics.render(Gauges::default());
     assert!(rendered.contains("kind=\"a\\\"b\\nc\""));
 }
+
+#[test]
+fn renders_per_project_queue_depth_with_escaped_labels() {
+    let metrics = Metrics::default();
+    metrics.change_project_depth("alpha", "exec", 3);
+    metrics.change_project_depth("a\"b", "control", 1);
+    let rendered = metrics.render(Gauges::default());
+    assert!(
+        rendered.contains("enclave_project_queue_depth{project=\"alpha\",class=\"exec\"} 3"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("enclave_project_queue_depth{project=\"a\\\"b\",class=\"control\"} 1"),
+        "{rendered}"
+    );
+}

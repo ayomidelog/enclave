@@ -70,8 +70,9 @@ impl FairQueue {
     }
 
     pub(super) fn enqueue(&self, job: RequestJob) -> Result<(), QueueError> {
+        let project = job.project.clone();
         let mut state = self.lock();
-        let dropped = discard_disconnected(&mut state);
+        let dropped = discard_disconnected(&mut state, self.class);
         crate::metrics::queue_removed(self.class, dropped);
         if dropped > 0 {
             promote_all(&mut state, self.per_project, self.per_workspace);
@@ -115,6 +116,7 @@ impl FairQueue {
         }
         state.queued += 1;
         drop(state);
+        crate::metrics::project_queue_enqueued(&project, self.class);
         self.ready.notify_all();
         Ok(())
     }
@@ -127,6 +129,7 @@ impl FairQueue {
             }
             if let Some(job) = pop_ready(&mut state) {
                 state.queued = state.queued.saturating_sub(1);
+                crate::metrics::project_queue_dequeued(&job.project, self.class);
                 return Some(job);
             }
             state = self
@@ -138,7 +141,7 @@ impl FairQueue {
 
     pub(super) fn finish(&self, project: &str, workspace_key: Option<&str>) {
         let mut state = self.lock();
-        let dropped = discard_disconnected(&mut state);
+        let dropped = discard_disconnected(&mut state, self.class);
         crate::metrics::queue_removed(self.class, dropped);
         decrement(&mut state.in_flight_projects, project);
         if let Some(key) = workspace_key {
@@ -159,6 +162,9 @@ impl FairQueue {
         let mut state = self.lock();
         state.closed = true;
         let removed = state.queued;
+        for (project, count) in project_counts(&state) {
+            crate::metrics::project_queue_removed(&project, self.class, count);
+        }
         state.projects.clear();
         state.order.clear();
         state.project_pending.clear();
@@ -206,8 +212,9 @@ fn pop_ready(state: &mut QueueState) -> Option<RequestJob> {
 }
 
 /// Drop queued requests whose clients have gone away.
-fn discard_disconnected(state: &mut QueueState) -> usize {
+fn discard_disconnected(state: &mut QueueState, class: &'static str) -> usize {
     let before = state.queued;
+    let before_projects = project_counts(state);
     for queue in state.projects.values_mut() {
         let mut kept = VecDeque::new();
         while let Some(job) = queue.pop_front() {
@@ -244,7 +251,32 @@ fn discard_disconnected(state: &mut QueueState) -> usize {
         + state.pending.values().map(VecDeque::len).sum::<usize>();
     let queued = state.projects.values().map(VecDeque::len).sum::<usize>() + state.pending_count;
     state.queued = queued;
+    let after_projects = project_counts(state);
+    for (project, before) in before_projects {
+        let after = after_projects.get(&project).copied().unwrap_or(0);
+        crate::metrics::project_queue_removed(&project, class, before.saturating_sub(after));
+    }
     before - queued
+}
+
+fn project_counts(state: &QueueState) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for queue in state.projects.values() {
+        for job in queue {
+            *counts.entry(job.project.clone()).or_insert(0) += 1;
+        }
+    }
+    for queue in state.project_pending.values() {
+        for job in queue {
+            *counts.entry(job.project.clone()).or_insert(0) += 1;
+        }
+    }
+    for queue in state.pending.values() {
+        for job in queue {
+            *counts.entry(job.project.clone()).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 fn reserve(state: &mut QueueState, job: &RequestJob) {

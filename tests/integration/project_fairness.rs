@@ -19,7 +19,7 @@ fn a_busy_project_does_not_starve_another_projects_exec() {
     let socket_dir = state_dir("enclave-int-project-fairness-socket");
     prepare_cached_rootfs(&state, "bookworm");
     let mut daemon = TestDaemon::new(&state, &socket_dir);
-    daemon.start_with_env(&[("ENCLAVE_EXEC_WORKERS", "4")], &[]);
+    daemon.start_with_env(&[("ENCLAVE_EXEC_WORKERS", "4")], &["--metrics-enabled"]);
     let socket = socket_dir.join("manager.sock");
 
     let admin = Client::new(&socket).with_project("default");
@@ -55,6 +55,21 @@ fn a_busy_project_does_not_starve_another_projects_exec() {
         })
         .collect();
     std::thread::sleep(Duration::from_secs(1));
+
+    let metrics = admin
+        .get_text("/v1/metrics")
+        .expect("scrape project queues");
+    let alpha_depth = metrics
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("enclave_project_queue_depth{project=\"alpha\",class=\"exec\"} ")
+                .and_then(|value| value.parse::<u64>().ok())
+        })
+        .unwrap_or(0);
+    assert!(
+        alpha_depth > 0,
+        "alpha exec backlog was not reported: {metrics}"
+    );
 
     let started = Instant::now();
     let beta = send_request(

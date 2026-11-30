@@ -42,6 +42,7 @@ pub struct Metrics {
     control_depth: AtomicI64,
     transfer_depth: AtomicI64,
     exec_depth: AtomicI64,
+    project_depths: Mutex<BTreeMap<(String, &'static str), u64>>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -66,6 +67,7 @@ impl Default for Metrics {
             control_depth: AtomicI64::new(0),
             transfer_depth: AtomicI64::new(0),
             exec_depth: AtomicI64::new(0),
+            project_depths: Mutex::new(BTreeMap::new()),
         }
     }
 }
@@ -112,6 +114,25 @@ pub fn queue_reset() {
     global().control_depth.store(0, Ordering::Relaxed);
     global().transfer_depth.store(0, Ordering::Relaxed);
     global().exec_depth.store(0, Ordering::Relaxed);
+    global()
+        .project_depths
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
+}
+
+pub(crate) fn project_queue_enqueued(project: &str, class: &'static str) {
+    global().change_project_depth(project, class, 1);
+}
+
+pub(crate) fn project_queue_dequeued(project: &str, class: &'static str) {
+    global().change_project_depth(project, class, -1);
+}
+
+pub(crate) fn project_queue_removed(project: &str, class: &'static str, count: usize) {
+    if count > 0 {
+        global().change_project_depth(project, class, -(count as i64));
+    }
 }
 
 impl Metrics {
@@ -133,6 +154,21 @@ impl Metrics {
         let stats = plugins.entry(plugin.to_string()).or_default();
         *stats.outcomes.entry(outcome.to_string()).or_default() += 1;
         stats.duration.observe(duration.as_secs_f64());
+    }
+
+    fn change_project_depth(&self, project: &str, class: &'static str, delta: i64) {
+        let mut depths = self
+            .project_depths
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let key = (project.to_string(), class);
+        let current = depths.get(&key).copied().unwrap_or(0) as i64;
+        let next = (current + delta).max(0) as u64;
+        if next == 0 {
+            depths.remove(&key);
+        } else {
+            depths.insert(key, next);
+        }
     }
 
     fn queue(&self, class: &'static str) -> &AtomicI64 {
@@ -173,6 +209,23 @@ impl Metrics {
                 depth.load(Ordering::Relaxed)
             ));
         }
+        let project_depths = self
+            .project_depths
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !project_depths.is_empty() {
+            output.push_str(
+                "# HELP enclave_project_queue_depth Requests waiting for one project and worker class.\n",
+            );
+            output.push_str("# TYPE enclave_project_queue_depth gauge\n");
+            for ((project, class), depth) in &*project_depths {
+                output.push_str(&format!(
+                    "enclave_project_queue_depth{{project=\"{}\",class=\"{class}\"}} {depth}\n",
+                    escape(project)
+                ));
+            }
+        }
+        drop(project_depths);
         output.push_str("# HELP enclave_audit_entries Append-only audit log entries.\n");
         output.push_str("# TYPE enclave_audit_entries gauge\n");
         output.push_str(&format!("enclave_audit_entries {}\n", gauges.audit_entries));

@@ -69,6 +69,8 @@
 - Per-project audit hash chains under `project-audit/<project>.log`, with
   project-scoped `audit list` and `audit verify`; the default chain remains
   `audit.log`.
+- `enclave_project_queue_depth` metrics with `project` and `class` labels for
+  waiting control, transfer, and exec work.
 - `@enclave/mcp`, an MCP stdio server exposing workspace create/destroy, exec,
   file read/write/list, and typed error data.
 - A first out-of-process plugin extension point: `plugin.toml` discovery,

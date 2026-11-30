@@ -21,6 +21,7 @@ requests: the caller needs socket access and a policy grant for `daemon.health`.
 | `enclave_active_workspaces` | gauge | | Workspaces in `starting` or `running` state. |
 | `enclave_operations_in_flight` | gauge | | Mutating control operations running now. |
 | `enclave_queue_depth` | gauge | `class="control"\|"transfer"\|"exec"` | Requests waiting in each worker queue. |
+| `enclave_project_queue_depth` | gauge | `project`, `class="control"\|"transfer"\|"exec"` | Requests waiting for one project in one worker class. |
 | `enclave_audit_entries` | gauge | | Entries appended to the audit log. |
 | `enclave_event_buffer_events` | gauge | | Events retained for SSE replay. |
 | `enclave_operations_total` | counter | `kind`, `result="succeeded"\|"failed"\|"cancelled"` | Completed mutating control operations. |
