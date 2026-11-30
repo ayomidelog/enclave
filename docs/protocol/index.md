@@ -66,6 +66,8 @@ restarts; `GET /v1/daemon/health` reports `state: "draining"`.
 `PUT /v1/sandboxes/{name}/workspaces/{workspace}` converge to a desired state.
 `GET /v1/sandboxes/{name}/wait?condition=&timeout_ms=` and the matching
 workspace wait long-poll until a state is reached, including `absent`.
+`POST .../workspaces/{workspace}/pause` freezes the workspace runtime and
+withdraws its published ports; `POST .../resume` thaws it and restores them.
 An absent field is left alone, a present field is converged, and an explicit
 `null` removes a limit. Nested `limits` and `lifecycle` objects are accepted and
 flattened, and a network-only change updates the live policy. The response

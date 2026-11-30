@@ -41,8 +41,9 @@ use super::{
 use exec::{resolve_workspace_target_from_optional, run_workspace_cancel, run_workspace_exec};
 use lifecycle::{
     run_workspace_clone, run_workspace_create, run_workspace_destroy, run_workspace_list,
-    run_workspace_remove, run_workspace_resize, run_workspace_start, run_workspace_stats,
-    run_workspace_status, run_workspace_stop, run_workspace_wipe,
+    run_workspace_pause, run_workspace_remove, run_workspace_resize, run_workspace_resume,
+    run_workspace_start, run_workspace_stats, run_workspace_status, run_workspace_stop,
+    run_workspace_wipe,
 };
 use logs::run_workspace_logs;
 use network::run_workspace_network_command;
@@ -72,6 +73,8 @@ pub(crate) fn run_workspace_command(socket: &Path, command: WorkspaceCommands) -
         WorkspaceCommands::Wipe(args) => run_workspace_wipe(&ctx, args),
         WorkspaceCommands::Start(args) => run_workspace_start(&ctx, args),
         WorkspaceCommands::Stop(args) => run_workspace_stop(&ctx, args),
+        WorkspaceCommands::Pause(args) => run_workspace_pause(&ctx, args),
+        WorkspaceCommands::Resume(args) => run_workspace_resume(&ctx, args),
         WorkspaceCommands::Destroy(args) => run_workspace_destroy(&ctx, args),
         WorkspaceCommands::Status(args) => run_workspace_status(&ctx, args),
         WorkspaceCommands::Stats(args) => run_workspace_stats(&ctx, args),

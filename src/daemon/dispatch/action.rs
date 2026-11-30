@@ -38,6 +38,8 @@ pub(super) enum Action {
     WorkspaceStart,
     WorkspaceStartMany,
     WorkspaceStop,
+    WorkspacePause,
+    WorkspaceResume,
     WorkspaceDestroy,
     WorkspaceWipe,
     WorkspaceStatus,
@@ -119,6 +121,8 @@ impl Action {
                 | Self::WorkspaceClone
                 | Self::WorkspaceStart
                 | Self::WorkspaceStop
+                | Self::WorkspacePause
+                | Self::WorkspaceResume
                 | Self::WorkspaceDestroy
                 | Self::WorkspaceRemove
                 | Self::WorkspaceUpdate
@@ -182,6 +186,8 @@ impl Action {
             "workspace.start" => Self::WorkspaceStart,
             "workspace.start_many" => Self::WorkspaceStartMany,
             "workspace.stop" => Self::WorkspaceStop,
+            "workspace.pause" => Self::WorkspacePause,
+            "workspace.resume" => Self::WorkspaceResume,
             "workspace.destroy" => Self::WorkspaceDestroy,
             "workspace.wipe" => Self::WorkspaceWipe,
             "workspace.status" => Self::WorkspaceStatus,

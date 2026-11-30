@@ -52,6 +52,16 @@ pub fn stop_workspace_with_certificate(
             Ok((sandbox_id, workspace_id, current, sandbox.metadata.clone()))
         })?;
 
+    if current.status == WorkspaceStatus::Paused {
+        let cgroup = crate::workspace::workspace_cgroup_path(&sandbox_id, &workspace_id);
+        if !crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, false)? {
+            tracing::warn!(
+                "workspace '{}' is paused but has no cgroup to thaw",
+                workspace_id
+            );
+        }
+    }
+
     // Take the inventory before the runtime is signalled: it is the list of what
     // this workspace owned, and the certificate re-checks it afterwards so a stop
     // proves the resources are gone rather than only that the calls returned.
@@ -277,5 +287,13 @@ fn rollback_workspace_stopping(
             "failed to put workspace '{}' back to its pre-stop status after a stop could not begin: {error:#}",
             workspace_id
         );
+    } else if previous_status == &WorkspaceStatus::Paused {
+        let cgroup = crate::workspace::workspace_cgroup_path(sandbox_id, workspace_id);
+        if let Err(error) = crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, true) {
+            tracing::warn!(
+                "failed to re-freeze workspace '{}' after rolling back its stop: {error:#}",
+                workspace_id
+            );
+        }
     }
 }

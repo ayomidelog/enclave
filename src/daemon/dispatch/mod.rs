@@ -163,6 +163,12 @@ pub(crate) fn dispatch(
         Action::WorkspaceStop => {
             dispatch_workspace_target(&request.params, config, "stop", port_publisher, services)
         }
+        Action::WorkspacePause => {
+            dispatch_workspace_target(&request.params, config, "pause", port_publisher, services)
+        }
+        Action::WorkspaceResume => {
+            dispatch_workspace_target(&request.params, config, "resume", port_publisher, services)
+        }
         Action::WorkspaceDestroy => {
             dispatch_workspace_target(&request.params, config, "destroy", port_publisher, services)
         }

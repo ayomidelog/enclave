@@ -201,6 +201,6 @@ mod transition;
 
 pub(super) use query::{run_workspace_list, run_workspace_remove, run_workspace_wipe};
 pub(super) use transition::{
-    run_workspace_destroy, run_workspace_start, run_workspace_stats, run_workspace_status,
-    run_workspace_stop,
+    run_workspace_destroy, run_workspace_pause, run_workspace_resume, run_workspace_start,
+    run_workspace_stats, run_workspace_status, run_workspace_stop,
 };

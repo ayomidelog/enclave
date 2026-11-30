@@ -476,6 +476,8 @@ enclave workspace resize  <sandbox> <workspace> [--disk-mb N] [--memory-mb N | -
 enclave workspace cp      <sandbox> <workspace> <src> <dst> [--progress] [--gzip]
 enclave workspace start   <sandbox> <workspace>
 enclave workspace stop    <sandbox> <workspace>
+enclave workspace pause   <sandbox> <workspace>
+enclave workspace resume  <sandbox> <workspace>
 enclave workspace destroy <sandbox> <workspace>
 enclave workspace list    [--sandbox-id <sandbox>]
 enclave workspace status  <sandbox> <workspace>

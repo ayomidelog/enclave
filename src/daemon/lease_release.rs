@@ -81,17 +81,12 @@ pub(crate) fn release(
             operation_id: Some(operation::new_id()),
             project: Some(lease.project.clone()),
         },
-        ("pause", _, Some(_)) => {
-            return json!({
-                "lease_id": lease.lease_id,
-                "released": true,
-                "action": action,
-                "error": {
-                    "code": "UNSUPPORTED_CAPABILITY",
-                    "message": "workspace pause is not available; stop the workspace instead",
-                },
-            })
-        }
+        ("pause", Some(sandbox), Some(workspace)) => Request {
+            action: "workspace.pause".to_string(),
+            params: json!({ "sandbox": sandbox, "workspace": workspace }),
+            operation_id: Some(operation::new_id()),
+            project: Some(lease.project.clone()),
+        },
         _ => {
             return json!({
                 "lease_id": lease.lease_id,

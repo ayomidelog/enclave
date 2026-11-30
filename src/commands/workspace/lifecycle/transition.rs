@@ -77,6 +77,48 @@ pub(in crate::commands::workspace) fn run_workspace_stop(
     Ok(())
 }
 
+pub(in crate::commands::workspace) fn run_workspace_pause(
+    ctx: &WorkspaceCommandContext<'_>,
+    args: WorkspaceTargetArgs,
+) -> Result<()> {
+    let response = send_managed(
+        ctx.socket,
+        "workspace.pause",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!("paused workspace");
+    print_state_transition(&response);
+    print_operation_id();
+    Ok(())
+}
+
+pub(in crate::commands::workspace) fn run_workspace_resume(
+    ctx: &WorkspaceCommandContext<'_>,
+    args: WorkspaceTargetArgs,
+) -> Result<()> {
+    let response = send_managed(
+        ctx.socket,
+        "workspace.resume",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!("resumed workspace");
+    print_state_transition(&response);
+    print_operation_id();
+    Ok(())
+}
+
 pub(in crate::commands::workspace) fn run_workspace_destroy(
     ctx: &WorkspaceCommandContext<'_>,
     args: WorkspaceDestroyArgs,

@@ -52,3 +52,4 @@ mod tmp_isolation;
 mod veth_collision;
 mod workspace_cp;
 mod workspace_host_mount;
+mod workspace_pause;

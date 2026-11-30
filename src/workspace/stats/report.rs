@@ -78,6 +78,7 @@ pub(super) fn build_workspace_stats(
         .as_ref()
         .and_then(|stats| parse_limit_value(stats.pids_max.as_deref()))
         .or(workspace.limits.max_processes);
+    let paused = workspace.status == WorkspaceStatus::Paused;
 
     Ok(WorkspaceStatsReport {
         id: workspace.id,
@@ -86,7 +87,9 @@ pub(super) fn build_workspace_stats(
         // The status reported here is what the numbers were read from, not what
         // the registry says: a workspace whose runtime is gone reports stopped
         // even if the registry has not caught up.
-        status: if pid.is_some() {
+        status: if paused && pid.is_some() {
+            WorkspaceStatus::Paused
+        } else if pid.is_some() {
             WorkspaceStatus::Running
         } else {
             WorkspaceStatus::Stopped

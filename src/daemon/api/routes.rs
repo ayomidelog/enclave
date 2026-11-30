@@ -87,6 +87,8 @@ pub(super) enum SandboxAction {
 pub(super) enum WorkspaceAction {
     Start,
     Stop,
+    Pause,
+    Resume,
     Resize,
     Update,
     Clone,
@@ -391,6 +393,8 @@ impl Route {
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",
                 WorkspaceAction::Stop => "workspace.stop",
+                WorkspaceAction::Pause => "workspace.pause",
+                WorkspaceAction::Resume => "workspace.resume",
                 WorkspaceAction::Resize => "workspace.resize",
                 WorkspaceAction::Update => "workspace.update",
                 WorkspaceAction::Clone => "workspace.create",
@@ -621,6 +625,8 @@ impl Route {
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",
                 WorkspaceAction::Stop => "workspace.stop",
+                WorkspaceAction::Pause => "workspace.pause",
+                WorkspaceAction::Resume => "workspace.resume",
                 WorkspaceAction::Resize => "workspace.resize",
                 WorkspaceAction::Update => "workspace.update",
                 WorkspaceAction::Clone => "workspace.clone",
@@ -679,6 +685,8 @@ fn workspace_action(raw: &str) -> Result<WorkspaceAction, ApiError> {
     match raw {
         "start" => Ok(WorkspaceAction::Start),
         "stop" => Ok(WorkspaceAction::Stop),
+        "pause" => Ok(WorkspaceAction::Pause),
+        "resume" => Ok(WorkspaceAction::Resume),
         "resize" => Ok(WorkspaceAction::Resize),
         "clone" => Ok(WorkspaceAction::Clone),
         "update" => Ok(WorkspaceAction::Update),

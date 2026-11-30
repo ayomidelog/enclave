@@ -267,6 +267,8 @@ pub enum WorkspaceCommands {
     Wipe(WorkspaceWipeArgs),
     Start(WorkspaceTargetArgs),
     Stop(WorkspaceTargetArgs),
+    Pause(WorkspaceTargetArgs),
+    Resume(WorkspaceTargetArgs),
     Destroy(WorkspaceDestroyArgs),
     Status(WorkspaceTargetArgs),
     Stats(WorkspaceTargetOrLocalArgs),

@@ -117,11 +117,14 @@ pub fn exec_workspace_command_with_options(
     })?;
 
     if !workspace.status.is_running() {
-        bail!(
-            "workspace '{}' is {}; start workspace first",
-            workspace.id,
-            workspace.status.as_str()
-        );
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::Conflict,
+            format!(
+                "workspace '{}' is {}; start workspace first",
+                workspace.id,
+                workspace.status.as_str()
+            ),
+        ));
     }
 
     let effective_cwd = sanitize_workspace_cwd(cwd);
@@ -293,11 +296,14 @@ fn spawn_workspace_command_with_group(
         bail!("workspace command helper requires a command");
     }
     if !workspace.status.is_running() {
-        bail!(
-            "workspace '{}' is {}; start workspace first",
-            workspace.id,
-            workspace.status.as_str()
-        );
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::Conflict,
+            format!(
+                "workspace '{}' is {}; start workspace first",
+                workspace.id,
+                workspace.status.as_str()
+            ),
+        ));
     }
     let runtime_pid = workspace.runtime_pid.ok_or_else(|| {
         anyhow!(

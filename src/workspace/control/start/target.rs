@@ -25,7 +25,7 @@ fn reject_obvious_capacity_conflict(
         workspace.id != workspace_id
             && matches!(
                 workspace.status,
-                WorkspaceStatus::Starting | WorkspaceStatus::Running
+                WorkspaceStatus::Starting | WorkspaceStatus::Running | WorkspaceStatus::Paused
             )
     };
     if sandbox
@@ -98,6 +98,12 @@ pub(super) fn resolve_start_target(
                 "workspace '{}' is {:?}; wait for the current operation to finish",
                 workspace_id,
                 workspace_snapshot.status
+            );
+        }
+        if workspace_snapshot.status == WorkspaceStatus::Paused {
+            bail!(
+                "workspace '{}' is paused; resume it first",
+                workspace_snapshot.name
             );
         }
         if workspace_snapshot.status != WorkspaceStatus::Running {

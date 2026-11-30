@@ -119,6 +119,9 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- Workspaces can be paused and resumed. Pause freezes the workspace cgroup and
+  withdraws its ports; resume thaws the runtime and restores them. The API, CLI,
+  status output, stats, and lease `on_release: pause` all use the new state.
 - `GET /v1/sandboxes/{name}/wait` long-polls for sandbox running, paused,
   stopped, or absent states.
 - Operation journal records now carry the client-visible result on success and

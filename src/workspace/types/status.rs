@@ -11,6 +11,8 @@ pub enum WorkspaceStatus {
     /// A runtime launch is in progress and the workspace is not usable yet.
     Starting,
     Running,
+    /// The runtime is frozen and keeps its process state until resumed.
+    Paused,
     /// Teardown is in progress. The runtime may still exist until the
     /// transition to `Stopped` commits.
     Stopping,
@@ -27,7 +29,10 @@ impl WorkspaceStatus {
 
     /// The workspace may own a live runtime right now.
     pub fn may_have_runtime(&self) -> bool {
-        matches!(self, Self::Starting | Self::Running | Self::Stopping)
+        matches!(
+            self,
+            Self::Starting | Self::Running | Self::Paused | Self::Stopping
+        )
     }
 
     /// The workspace is expected to be usable by commands.
@@ -40,6 +45,7 @@ impl WorkspaceStatus {
         match self {
             Self::Starting => "starting",
             Self::Running => "running",
+            Self::Paused => "paused",
             Self::Stopping => "stopping",
             Self::Stopped => "stopped",
         }

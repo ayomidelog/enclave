@@ -28,6 +28,7 @@ use crate::workspace::types::{
 };
 
 mod destroy;
+mod pause;
 mod query;
 mod start;
 mod state;
@@ -38,6 +39,7 @@ pub use destroy::{
     destroy_all_workspaces, destroy_workspace, destroy_workspace_with_mode, remove_workspace,
     BatchDestroyReport, WorkspaceDestroyReport,
 };
+pub use pause::{pause_workspace, resume_workspace};
 pub use query::{
     list_workspace_items, list_workspaces, workspace_metadata, workspace_runtime_is_active,
     workspace_status,

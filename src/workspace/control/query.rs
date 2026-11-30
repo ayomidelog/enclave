@@ -112,7 +112,11 @@ pub fn workspace_status(
             name: workspace.name.clone(),
             created_at: workspace.created_at.clone(),
             allocated_path: workspace.workspace_path.clone(),
-            status: if workspace.status == WorkspaceStatus::Running && !runtime_is_active {
+            status: if matches!(
+                workspace.status,
+                WorkspaceStatus::Running | WorkspaceStatus::Paused
+            ) && !runtime_is_active
+            {
                 WorkspaceStatus::Stopped
             } else {
                 workspace.status.clone()
@@ -186,12 +190,14 @@ pub(crate) fn collect_all_used_ip_octets(
 }
 
 pub fn workspace_runtime_is_active(workspace: &WorkspaceMetadata) -> bool {
-    workspace.status == WorkspaceStatus::Running
-        && workspace
-            .runtime_pid
-            .zip(workspace.runtime_starttime_ticks)
-            .is_some_and(|(pid, starttime)| {
-                session::process_matches(pid, Some(starttime))
-                    && session::namespace_refs_match_runtime(workspace, pid)
-            })
+    matches!(
+        workspace.status,
+        WorkspaceStatus::Running | WorkspaceStatus::Paused
+    ) && workspace
+        .runtime_pid
+        .zip(workspace.runtime_starttime_ticks)
+        .is_some_and(|(pid, starttime)| {
+            session::process_matches(pid, Some(starttime))
+                && session::namespace_refs_match_runtime(workspace, pid)
+        })
 }

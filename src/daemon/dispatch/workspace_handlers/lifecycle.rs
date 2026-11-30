@@ -82,6 +82,37 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                 WorkspaceStatus::Stopped.as_str(),
             ))
         }
+        "pause" => {
+            let previous_state =
+                workspace_state_before(&config.state_dir, sandbox, workspace_selector);
+            let metadata =
+                workspace::pause_workspace(&config.state_dir, sandbox, workspace_selector)?;
+            port_publisher.clear_workspace_ports(&metadata.sandbox_id, &metadata.id);
+            Ok(with_transition(
+                serde_json::to_value(metadata)?,
+                previous_state,
+                WorkspaceStatus::Paused.as_str(),
+            ))
+        }
+        "resume" => {
+            let previous_state =
+                workspace_state_before(&config.state_dir, sandbox, workspace_selector);
+            let metadata =
+                workspace::resume_workspace(&config.state_dir, sandbox, workspace_selector)?;
+            let metadata =
+                ensure_workspace_ports_started(&config.state_dir, &metadata, port_publisher)?;
+            workspace::touch_activity(
+                &config.state_dir,
+                &metadata.sandbox_id,
+                &metadata.id,
+                workspace::ActivityKind::Request,
+            )?;
+            Ok(with_transition(
+                serde_json::to_value(metadata)?,
+                previous_state,
+                WorkspaceStatus::Running.as_str(),
+            ))
+        }
         "destroy" => {
             let metadata_before =
                 workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;

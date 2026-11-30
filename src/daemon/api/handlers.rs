@@ -526,6 +526,20 @@ fn workspace_action(
             "workspace.stop",
             params(body),
         ),
+        WorkspaceAction::Pause => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.pause",
+            json!({ "sandbox": sandbox, "workspace": workspace }),
+        ),
+        WorkspaceAction::Resume => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.resume",
+            json!({ "sandbox": sandbox, "workspace": workspace }),
+        ),
         WorkspaceAction::Resize => env.call(
             Target::Workspace,
             Some(sandbox),

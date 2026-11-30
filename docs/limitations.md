@@ -92,6 +92,14 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   multi-phase workspace update, it finishes normally rather than being
   interrupted.
 
+## Workspace pause
+
+- **Pause requires cgroup v2**: `workspace pause` freezes the workspace cgroup to
+  stop every process without losing its state. A runtime without a freezable
+  cgroup reports an error instead of pretending to pause. Published ports are
+  withdrawn while paused and restored on resume. Stopping or destroying a paused
+  workspace thaws it first.
+
 ## Draining
 
 - **Drain is one-way until restart**: `POST /v1/daemon/drain` and
