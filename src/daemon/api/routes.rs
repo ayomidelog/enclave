@@ -81,7 +81,7 @@ pub(super) enum SandboxAction {
     Update,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum WorkspaceAction {
     Start,
     Stop,
@@ -100,7 +100,7 @@ pub(super) enum WorkspaceAction {
     Snapshots,
     SnapshotCreate,
     SnapshotRestore,
-    SnapshotDelete,
+    SnapshotDelete(String),
     Keep,
     Files,
     Ls,
@@ -260,11 +260,11 @@ impl Route {
             )),
             (
                 Method::Delete,
-                ["sandboxes", sandbox, "workspaces", workspace, "snapshots", _name],
+                ["sandboxes", sandbox, "workspaces", workspace, "snapshots", name],
             ) => Ok(Self::WorkspaceAction(
                 decode(sandbox),
                 decode(workspace),
-                WorkspaceAction::SnapshotDelete,
+                WorkspaceAction::SnapshotDelete(decode(name)),
             )),
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "runtime"]) => {
                 Ok(Self::WorkspaceRuntime(decode(sandbox), decode(workspace)))
@@ -401,7 +401,7 @@ impl Route {
                 WorkspaceAction::Logs => "workspace.logs",
                 WorkspaceAction::Snapshots
                 | WorkspaceAction::SnapshotCreate
-                | WorkspaceAction::SnapshotDelete => "workspace.snapshot",
+                | WorkspaceAction::SnapshotDelete(_) => "workspace.snapshot",
                 WorkspaceAction::SnapshotRestore => "workspace.restore",
                 WorkspaceAction::Keep => "workspace.update",
                 WorkspaceAction::Files => "workspace.cp",
@@ -519,7 +519,7 @@ impl Route {
                         | WorkspaceAction::PortUnpublish
                         | WorkspaceAction::SnapshotCreate
                         | WorkspaceAction::SnapshotRestore
-                        | WorkspaceAction::SnapshotDelete
+                        | WorkspaceAction::SnapshotDelete(_)
                         | WorkspaceAction::Keep
                 )
                 | Self::Up
@@ -630,7 +630,7 @@ impl Route {
                     "workspace.snapshot"
                 }
                 WorkspaceAction::SnapshotRestore => "workspace.restore",
-                WorkspaceAction::SnapshotDelete => "workspace.snapshot",
+                WorkspaceAction::SnapshotDelete(_) => "workspace.snapshot.delete",
                 WorkspaceAction::Keep => "workspace.keep",
                 WorkspaceAction::Files => "files.read",
                 WorkspaceAction::Ls => "files.list",

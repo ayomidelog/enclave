@@ -70,6 +70,26 @@ pub(super) fn run_workspace_restore(
     Ok(())
 }
 
+pub(super) fn run_workspace_snapshot_delete(
+    ctx: &WorkspaceCommandContext<'_>,
+    args: WorkspaceSnapshotDeleteArgs,
+) -> Result<()> {
+    let response = send_managed(
+        ctx.socket,
+        "workspace.snapshot.delete",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+            "snapshot": args.snapshot,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!("snapshot deleted: {}", args.snapshot);
+    Ok(())
+}
+
 pub(super) fn run_workspace_snapshot_gc(
     ctx: &WorkspaceCommandContext<'_>,
     args: WorkspaceSnapshotGcArgs,

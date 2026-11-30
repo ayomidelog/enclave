@@ -148,6 +148,19 @@ for line in sys.stdin:
 
     client
         .post(
+            "/v1/sandboxes/storage/workspaces/app/snapshots",
+            Some(&json!({ "name": "delete-me" })),
+        )
+        .expect("snapshot for deletion");
+    assert!(remote_has(&state, "snapshots", "delete-me"));
+    client
+        .delete("/v1/sandboxes/storage/workspaces/app/snapshots/delete-me")
+        .expect("delete snapshot");
+    assert!(!local_snapshot_exists(&state, "delete-me"));
+    assert!(!remote_has(&state, "snapshots", "delete-me"));
+
+    client
+        .post(
             "/v1/templates",
             Some(&json!({
                 "sandbox": "storage",

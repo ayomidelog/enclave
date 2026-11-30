@@ -349,6 +349,7 @@ enclave snapshot export <sandbox> <workspace> <snapshot> --output PATH
 enclave snapshot import <sandbox> <workspace> --name NAME ARCHIVE
 enclave snapshot verify <sandbox> <workspace> <snapshot>
 enclave snapshot diff <sandbox> <workspace> <a> <b>
+enclave snapshot delete <sandbox> <workspace> <snapshot>
 ```
 
 A snapshot records a tree digest over `fs/` and `home-upper/`; `verify`
@@ -773,6 +774,7 @@ enclave snapshot list    <sandbox> <workspace>
 enclave snapshot restore <sandbox> <workspace> <snapshot-name>
 enclave snapshot export  <sandbox> <workspace> <snapshot-name> --output ARCHIVE
 enclave snapshot import  <sandbox> <workspace> [--name snapshot-name] [--replace] ARCHIVE
+enclave snapshot delete  <sandbox> <workspace> <snapshot-name>
 
 # Legacy workspace aliases and maintenance
 enclave workspace snapshot      <sandbox> <workspace> [--name snapshot-name]
@@ -788,6 +790,7 @@ enclave workspace snapshot-gc   <sandbox> <workspace> [--keep N]
 | `snapshot restore` | Restore a workspace to a previous snapshot. |
 | `snapshot export` | Package an existing workspace snapshot as a portable tar or tar.gz archive. |
 | `snapshot import` | Import a portable snapshot archive into a workspace snapshot slot. |
+| `snapshot delete` | Remove one named snapshot after deleting its storage-backend copy. |
 | `workspace snapshot-gc` | Delete old snapshots, keeping the most recent N (default: 5). |
 
 ## Policy

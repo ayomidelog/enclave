@@ -63,9 +63,9 @@ pub use workspace::{
     WorkspaceKeepArgs, WorkspaceListArgs, WorkspaceLogsArgs, WorkspaceNetworkCommands,
     WorkspaceNetworkSetArgs, WorkspacePortPublishArgs, WorkspacePortUnpublishArgs,
     WorkspaceRemoveArgs, WorkspaceResizeArgs, WorkspaceRestoreArgs, WorkspaceSnapshotArgs,
-    WorkspaceSnapshotDiffArgs, WorkspaceSnapshotExportArgs, WorkspaceSnapshotGcArgs,
-    WorkspaceSnapshotImportArgs, WorkspaceSnapshotVerifyArgs, WorkspaceTargetArgs,
-    WorkspaceTargetOrLocalArgs, WorkspaceWipeArgs,
+    WorkspaceSnapshotDeleteArgs, WorkspaceSnapshotDiffArgs, WorkspaceSnapshotExportArgs,
+    WorkspaceSnapshotGcArgs, WorkspaceSnapshotImportArgs, WorkspaceSnapshotVerifyArgs,
+    WorkspaceTargetArgs, WorkspaceTargetOrLocalArgs, WorkspaceWipeArgs,
 };
 
 #[derive(Parser, Debug)]
@@ -309,6 +309,7 @@ pub enum SnapshotCommands {
     Import(WorkspaceSnapshotImportArgs),
     Verify(WorkspaceSnapshotVerifyArgs),
     Diff(WorkspaceSnapshotDiffArgs),
+    Delete(WorkspaceSnapshotDeleteArgs),
 }
 
 #[derive(Subcommand, Debug)]

@@ -119,6 +119,10 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- Named snapshot deletion is available through `DELETE
+  /v1/sandboxes/{s}/workspaces/{w}/snapshots/{name}` and `enclave snapshot
+  delete`. The storage-backend copy is deleted before the local snapshot, and a
+  failed backend delete leaves the local snapshot in place.
 - Operation records and active-operation views now report the caller's UID
   instead of a placeholder.
 - Per-operation structured logs are captured from the daemon tracing stream,

@@ -318,6 +318,16 @@ pub struct WorkspaceSnapshotImportArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct WorkspaceSnapshotDeleteArgs {
+    #[arg(value_parser = parse_entity_name)]
+    pub sandbox: String,
+    #[arg(value_parser = parse_entity_name)]
+    pub workspace: String,
+    #[arg(value_parser = parse_entity_name)]
+    pub snapshot: String,
+}
+
+#[derive(Args, Debug)]
 pub struct WorkspaceSnapshotGcArgs {
     #[arg(value_parser = parse_entity_name)]
     pub sandbox: String,

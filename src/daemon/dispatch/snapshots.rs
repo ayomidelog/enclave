@@ -37,6 +37,17 @@ pub(super) fn dispatch_workspace_snapshot_gc(
     Ok(serde_json::to_value(removed)?)
 }
 
+pub(super) fn dispatch_workspace_snapshot_delete(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace_selector = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let snapshot = require_param_str(params, &["snapshot"])?;
+    workspace::delete_workspace_snapshot(&config.state_dir, sandbox, workspace_selector, snapshot)?;
+    Ok(json!({ "deleted": snapshot }))
+}
+
 pub(super) fn dispatch_workspace_snapshot_export(
     params: &Value,
     config: &DaemonConfig,

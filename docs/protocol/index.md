@@ -199,8 +199,9 @@ the policy inside the workspace network namespace, including live updates.
 ## Snapshots and clone
 
 `GET .../snapshots` lists snapshots, `POST .../snapshots` creates one,
-`GET .../snapshots/{name}/verify` recomputes its tree digest, and
-`GET .../snapshots/diff?a=&b=` lists changed paths. `POST .../clone` copies a
+`DELETE .../snapshots/{name}` removes one, `GET .../snapshots/{name}/verify`
+recomputes its tree digest, and `GET .../snapshots/diff?a=&b=` lists changed
+paths. `POST .../clone` copies a
 workspace from a fresh or named snapshot; host-mounted project directories and
 published ports are not inherited.
 

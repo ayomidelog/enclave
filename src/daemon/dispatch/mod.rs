@@ -63,9 +63,10 @@ use sandbox_handlers::{
     dispatch_sandbox_stop, dispatch_sandbox_update, dispatch_sandbox_wipe,
 };
 use snapshots::{
-    dispatch_workspace_restore, dispatch_workspace_snapshot, dispatch_workspace_snapshot_diff,
-    dispatch_workspace_snapshot_export, dispatch_workspace_snapshot_gc,
-    dispatch_workspace_snapshot_import, dispatch_workspace_snapshot_verify,
+    dispatch_workspace_restore, dispatch_workspace_snapshot, dispatch_workspace_snapshot_delete,
+    dispatch_workspace_snapshot_diff, dispatch_workspace_snapshot_export,
+    dispatch_workspace_snapshot_gc, dispatch_workspace_snapshot_import,
+    dispatch_workspace_snapshot_verify,
 };
 use template_handlers::{
     dispatch_template_build, dispatch_template_get, dispatch_template_instantiate,
@@ -225,6 +226,9 @@ pub(crate) fn dispatch(
         ),
         Action::WorkspaceRestore => dispatch_workspace_restore(&request.params, config),
         Action::WorkspaceSnapshotGc => dispatch_workspace_snapshot_gc(&request.params, config),
+        Action::WorkspaceSnapshotDelete => {
+            dispatch_workspace_snapshot_delete(&request.params, config)
+        }
         Action::WorkspaceSnapshotVerify => {
             dispatch_workspace_snapshot_verify(&request.params, config)
         }

@@ -347,7 +347,7 @@ pub(super) fn execute(
             with_identity(body, "sandbox", sandbox, &[("workspace", workspace)]),
         ),
         Route::WorkspaceAction(sandbox, workspace, action) => {
-            workspace_action(sandbox, workspace, *action, request, body, env)
+            workspace_action(sandbox, workspace, action.clone(), request, body, env)
         }
         Route::Processes(sandbox, workspace) => super::processes::list(sandbox, workspace, env),
         Route::ProcessSignal(sandbox, workspace, pid) => {
@@ -703,9 +703,17 @@ fn workspace_action(
             "workspace.restore",
             params(body),
         ),
-        WorkspaceAction::SnapshotDelete => Err(error::unsupported(
-            "deleting one named snapshot is not available; use snapshot GC",
-        )),
+        WorkspaceAction::SnapshotDelete(snapshot) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.snapshot.delete",
+            json!({
+                "sandbox": sandbox,
+                "workspace": workspace,
+                "snapshot": snapshot,
+            }),
+        ),
         WorkspaceAction::Files => super::files::write_file(request, sandbox, workspace, env),
         WorkspaceAction::Ls => super::files::list(request, sandbox, workspace, env),
     }

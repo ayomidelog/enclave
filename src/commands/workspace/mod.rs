@@ -24,8 +24,9 @@ use crate::cli::{
     WorkspaceExecArgs, WorkspaceJobArgs, WorkspaceKeepArgs, WorkspaceListArgs, WorkspaceLogsArgs,
     WorkspacePortCommands, WorkspacePortPublishArgs, WorkspacePortUnpublishArgs,
     WorkspaceRemoveArgs, WorkspaceResizeArgs, WorkspaceRestoreArgs, WorkspaceSnapshotArgs,
-    WorkspaceSnapshotExportArgs, WorkspaceSnapshotGcArgs, WorkspaceSnapshotImportArgs,
-    WorkspaceTargetArgs, WorkspaceTargetOrLocalArgs, WorkspaceWipeArgs,
+    WorkspaceSnapshotDeleteArgs, WorkspaceSnapshotExportArgs, WorkspaceSnapshotGcArgs,
+    WorkspaceSnapshotImportArgs, WorkspaceTargetArgs, WorkspaceTargetOrLocalArgs,
+    WorkspaceWipeArgs,
 };
 use crate::workspace::{
     PublishedPortStatus, WorkspaceListItem, WorkspaceLogsResult, WorkspaceMetadata,
@@ -48,8 +49,8 @@ use network::run_workspace_network_command;
 use ports::run_workspace_port_command;
 use snapshots::{
     run_snapshot_diff, run_snapshot_verify, run_workspace_restore, run_workspace_snapshot,
-    run_workspace_snapshot_export, run_workspace_snapshot_gc, run_workspace_snapshot_import,
-    run_workspace_snapshot_list,
+    run_workspace_snapshot_delete, run_workspace_snapshot_export, run_workspace_snapshot_gc,
+    run_workspace_snapshot_import, run_workspace_snapshot_list,
 };
 
 struct WorkspaceCommandContext<'a> {
@@ -142,5 +143,6 @@ pub(crate) fn run_snapshot_command(socket: &Path, command: SnapshotCommands) -> 
         SnapshotCommands::Import(args) => run_workspace_snapshot_import(&ctx, args),
         SnapshotCommands::Verify(args) => run_snapshot_verify(&ctx, args),
         SnapshotCommands::Diff(args) => run_snapshot_diff(&ctx, args),
+        SnapshotCommands::Delete(args) => run_workspace_snapshot_delete(&ctx, args),
     }
 }
