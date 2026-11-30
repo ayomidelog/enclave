@@ -325,3 +325,23 @@ fn the_privileged_suite_runner_is_committed_and_executable() {
         );
     }
 }
+
+#[test]
+fn openapi_matches_the_implemented_control_routes() {
+    let schema = fs::read_to_string(repo_root().join("schemas/v1/openapi.json"))
+        .expect("read OpenAPI schema");
+    for path in [
+        "/v1/daemon/stop",
+        "/v1/operations/{id}/logs",
+        "/v1/sandboxes/{sandbox}/wait",
+        "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/{name}",
+        "/v1/sandboxes/{sandbox}/workspaces/{workspace}/files",
+        "/v1/sandboxes/{sandbox}/workspaces/{workspace}/ls",
+    ] {
+        assert!(schema.contains(path), "OpenAPI is missing {path}");
+    }
+    assert!(
+        !schema.contains("/workspaces/{workspace}/v1/files"),
+        "OpenAPI still advertises the malformed file path"
+    );
+}

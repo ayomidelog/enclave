@@ -33,7 +33,13 @@ fn a_drained_daemon_refuses_mutations_but_serves_reads() {
         "draining"
     );
 
-    daemon.cli_ok(&["daemon", "stop"]);
+    client
+        .post("/v1/daemon/stop", None)
+        .expect("stop daemon through v1");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while socket_dir.join("manager.sock").exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
 }

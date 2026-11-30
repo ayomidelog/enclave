@@ -119,6 +119,9 @@
   supply cached rotating tokens through `auth.token`. Tokens are injected and
   scrubbed through the existing credential path, with fallback to stored tokens
   on plugin failure.
+- `POST /v1/daemon/stop` is now served by the v1 API, and the generated
+  OpenAPI document includes the drain, stop, operation-log, sandbox-wait,
+  named-snapshot-delete, file, and listing routes with their real paths.
 - Workspaces can be paused and resumed. Pause freezes the workspace cgroup and
   withdraws its ports; resume thaws the runtime and restores them. The API, CLI,
   status output, stats, and lease `on_release: pause` all use the new state.

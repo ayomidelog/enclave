@@ -54,7 +54,7 @@ category. Unknown future codes are terminal and non-retryable for v1 clients.
 
 ## Daemon lifecycle
 
-`POST /v1/daemon/drain` sets the daemon to `draining`. Reads and health checks
+`POST /v1/daemon/stop` requests shutdown. `POST /v1/daemon/drain` sets the daemon to `draining`. Reads and health checks
 continue, new mutations return `DAEMON_DRAINING` with a retry hint, and
 `timeout_ms` bounds the wait for in-flight lifecycle operations. `cancel: true`
 requests cancellation before waiting. Drain is one-way until the daemon

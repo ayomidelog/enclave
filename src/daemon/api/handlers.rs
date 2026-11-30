@@ -98,6 +98,7 @@ pub(super) fn execute(
     match route {
         Route::DaemonInfo => daemon_info(env),
         Route::Drain => drain(env, body),
+        Route::DaemonStop => daemon_stop(env),
         Route::Metrics => Err(error::unsupported("metrics are served by the scrape path")),
         Route::ExecStream(_, _) => Err(error::unsupported(
             "the exec stream must be handled by the upgrade path",
@@ -782,6 +783,14 @@ fn exec_result(
         "effective_cwd": cwd,
         "job_id": result.get("job_id").cloned(),
     }))
+}
+
+fn daemon_stop(env: &Env<'_>) -> Result<Value, ApiError> {
+    env.shutdown
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::daemon::shutdown::SIGNAL_SHUTDOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::daemon::shutdown::wake_shutdown_wait();
+    Ok(json!({ "status": "shutting_down" }))
 }
 
 fn drain(env: &Env<'_>, body: &Value) -> Result<Value, ApiError> {
