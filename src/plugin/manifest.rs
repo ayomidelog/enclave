@@ -20,6 +20,8 @@ pub struct PluginPermissions {
     pub filesystem_read: Vec<PathBuf>,
     #[serde(default)]
     pub filesystem_write: Vec<PathBuf>,
+    #[serde(default)]
+    pub secrets_read: Vec<String>,
     #[serde(default = "default_memory_mb")]
     pub max_memory_mb: u64,
     #[serde(default = "default_cpu_seconds")]
@@ -36,6 +38,7 @@ impl Default for PluginPermissions {
             network: false,
             filesystem_read: Vec::new(),
             filesystem_write: Vec::new(),
+            secrets_read: Vec::new(),
             max_memory_mb: default_memory_mb(),
             max_cpu_seconds: default_cpu_seconds(),
             max_processes: default_processes(),
@@ -103,6 +106,8 @@ pub struct PluginInfo {
     #[serde(default = "default_enabled")]
     pub enabled: bool,
     #[serde(default)]
+    pub providers: Vec<String>,
+    #[serde(default)]
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub mode: PluginMode,
@@ -121,6 +126,7 @@ pub struct PluginView {
     #[serde(default)]
     pub args: Vec<String>,
     pub enabled: bool,
+    pub providers: Vec<String>,
     pub timeout_secs: Option<u64>,
     pub mode: PluginMode,
     pub on_failure: PluginFailurePolicy,
@@ -159,6 +165,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
         command,
         args: manifest.plugin.args,
         enabled: manifest.plugin.enabled,
+        providers: manifest.plugin.providers,
         timeout_secs: manifest.plugin.timeout_secs,
         mode: manifest.plugin.mode,
         on_failure: manifest.plugin.on_failure,
@@ -189,6 +196,7 @@ pub(super) fn validate(info: &PluginInfo) -> Result<()> {
     {
         bail!("plugin timeout_secs must be between 1 and 300");
     }
+    validate_providers(info)?;
     validate_permissions(&info.permissions)?;
     Ok(())
 }
@@ -223,6 +231,43 @@ fn validate_permissions(permissions: &PluginPermissions) -> Result<()> {
     }
     validate_filesystem_paths("filesystem_read", &permissions.filesystem_read)?;
     validate_filesystem_paths("filesystem_write", &permissions.filesystem_write)?;
+    let mut seen = BTreeSet::new();
+    for provider in &permissions.secrets_read {
+        if crate::auth::provider_env_var(provider).is_none() {
+            bail!("plugin permissions.secrets_read contains unsupported provider '{provider}'");
+        }
+        if !seen.insert(provider.clone()) {
+            bail!("plugin permissions.secrets_read lists '{provider}' more than once");
+        }
+    }
+    Ok(())
+}
+
+fn validate_providers(info: &PluginInfo) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for provider in &info.providers {
+        if crate::auth::provider_env_var(provider).is_none() {
+            bail!("plugin providers contains unsupported provider '{provider}'");
+        }
+        if !seen.insert(provider.clone()) {
+            bail!("plugin providers lists '{provider}' more than once");
+        }
+    }
+    if info.kind == "auth" {
+        if info.mode != PluginMode::LongLived {
+            bail!("auth plugins require mode = \"long_lived\"");
+        }
+        if info.providers.is_empty() {
+            bail!("auth plugins must declare at least one provider");
+        }
+        for provider in &info.providers {
+            if !info.permissions.secrets_read.contains(provider) {
+                bail!(
+                    "auth plugin provider '{provider}' requires permissions.secrets_read to include it"
+                );
+            }
+        }
+    }
     Ok(())
 }
 

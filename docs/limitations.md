@@ -63,6 +63,13 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   credentials come from its own declaration and its owner's namespace, so every
   command run in it sees the same set. There is no way to run one command with a
   different set from the next.
+- **Auth-provider plugins source built-in providers only**: an auth plugin must
+  declare one or more of `enclave`, `github`, or `npm` and grant
+  `permissions.secrets_read` for each. It cannot add a new provider name or
+  environment variable. Tokens are cached for the plugin's
+  `expires_in_secs` (default 60, maximum 3600); a plugin failure or denied
+  permission falls back to the stored token, and plugin processes still run with
+  the daemon UID and Landlock rather than a per-plugin UID/cgroup/seccomp.
 - **A token is replaced, not rotated**: storing a token again overwrites the file,
   and a workspace picks it up on its next command. There is no expiry and no
   overlap window where an old and a new value are both valid. Open streams retain

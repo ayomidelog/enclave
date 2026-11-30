@@ -30,6 +30,7 @@ mod network_rules;
 mod operation_cancel;
 mod pause_commit;
 mod pid_identity;
+mod plugin_auth;
 mod plugin_commands;
 mod plugin_permissions;
 mod plugin_policy;

@@ -31,8 +31,9 @@ Implemented in the current tree:
   `on_release` on expiry, exact-FQDN egress with sweep-based refresh, ingress
   source allow rules, out-of-process policy plugins with Landlock filesystem
   permissions, Ed25519 artifact signing, local plugin install/enable/disable/
-  permissions/logs management, long-lived supervision with backoff and
-  per-plugin failure policy, shared-daemon project roles with
+  permissions/logs management, auth-provider plugins with permission-gated
+  rotating credentials, long-lived supervision with backoff and per-plugin
+  failure policy, shared-daemon project roles with
   workspace/running-workspace/request and
   memory/disk/CPU/process quotas, snapshot and project-template quotas,
   equal-share fair queuing across project worker queues, live credential
@@ -58,7 +59,7 @@ Still open from the target design:
   policies, clone reflink/freeze semantics, and cross-version/chaos/fuzz
   matrices.
 - Plugin key revocation, remote/archive installation, per-plugin
-  UID/cgroup/seccomp isolation, the auth/storage/sink/lifecycle hook families,
+  UID/cgroup/seccomp isolation, the storage/sink/lifecycle hook families,
   configurable weighted fair shares, remote token and SSH-tunnel modes, and the
   rootless profile.
 

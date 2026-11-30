@@ -120,6 +120,7 @@ fn resolve_providers(
     report: Report,
 ) -> Vec<WorkspaceAuthToken> {
     let scope = TokenScope::for_owner(owner);
+    let plugin_tokens = crate::plugin::auth::tokens(state_dir, owner, auth_providers);
     let mut tokens = Vec::new();
     for provider in auth_providers {
         let Some(env_var) = providers::provider_env_var(provider) else {
@@ -131,6 +132,15 @@ fn resolve_providers(
             }
             continue;
         };
+
+        if let Some(token) = plugin_tokens.get(provider) {
+            tokens.push(WorkspaceAuthToken {
+                name: provider.clone(),
+                env_var: env_var.to_string(),
+                token: token.clone(),
+            });
+            continue;
+        }
 
         match storage::load_token(state_dir, &scope, provider) {
             Ok(Some(token)) => tokens.push(WorkspaceAuthToken {

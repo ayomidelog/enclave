@@ -732,6 +732,11 @@ the log is safe to read and safe to ship somewhere else.
 
 For GitHub-authenticated workspaces (`auth = ["github"]`), both `gh` and HTTPS Git operations such as `git clone https://github.com/...` and `git push` work without manual login.
 
+An installed auth-provider plugin can source these credentials instead of the
+auth store. A plugin token takes precedence for its declared provider; a plugin
+failure or missing permission falls back to the stored token. See
+[plugins.md](plugins.md) for the handshake and `secrets_read` permission.
+
 ### Resource Limits
 
 When creating a sandbox, you can set aggregate sandbox resource limits:

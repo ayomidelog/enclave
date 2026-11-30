@@ -85,6 +85,7 @@ pub fn install(state_dir: &Path, source: &Path) -> Result<PluginView> {
             }
         };
         view.enabled = super::state::effective_enabled(state_dir, &view.name, view.enabled)?;
+        super::auth::clear_cache();
         let _ = crate::plugin::logs::append(state_dir, &view.name, "installed");
         let _ = fs::remove_dir_all(&backup);
         Ok(view)

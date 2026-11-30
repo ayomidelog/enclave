@@ -113,6 +113,47 @@ Other limits are applied before `exec`:
 helpers on a busy host. The daemon process group is killed on timeout,
 cancellation, shutdown, or daemon death.
 
+## Auth provider plugins
+
+An `auth` plugin supplies credentials for one or more built-in providers. It
+must stay resident and negotiate the versioned handshake:
+
+```toml
+[plugin]
+name = "vault-github"
+kind = "auth"
+mode = "long_lived"
+providers = ["github"]
+command = "./vault-github"
+timeout_secs = 5
+
+[plugin.permissions]
+secrets_read = ["github"]
+network = true
+```
+
+The daemon sends `plugin.hello` with `{"protocol":1,"kind":"auth","providers":
+["github"]}` and requires `{"result":{"protocol":1}}`. Credential retrieval uses
+`auth.token` with `{"provider":"github","owner":null}`; the response is
+`{"result":{"token":"...","expires_in_secs":60}}`. `expires_in_secs` defaults to
+60 and is capped at 3600. Tokens are cached per plugin, provider, and owner; an
+expired entry is fetched again and the new value is injected atomically on the
+next command or stream refresh.
+
+The daemon checks both `providers` and `permissions.secrets_read` before any
+call. A provider missing from either list is skipped, logged, and falls back to
+the stored auth token. Provider names are currently the built-in `enclave`,
+`github`, and `npm`; a plugin sources an existing provider rather than adding a
+new environment variable. An auth plugin must declare at least one provider and
+must grant `secrets_read` for each one.
+
+Auth plugin tokens follow the same path as stored provider tokens: they are
+written into the workspace's provider directory, exported by the wrapper, and
+scrubbed from buffered exec output and exec/file/log streams. Streams re-resolve
+at most once per second and retain rotated values in their scrubber. A plugin
+failure is logged and falls back to anything stored for that provider; it does
+not add a new credential to the workspace.
+
 ## Signed artifacts
 
 Put trusted Ed25519 public keys in `<state-dir>/plugin-keys/` or

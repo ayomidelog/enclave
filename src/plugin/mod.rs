@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 
+pub(crate) mod auth;
 mod install;
 mod landlock;
 mod logs;
@@ -63,6 +64,7 @@ fn load_plugins(state_dir: &Path) -> Result<Vec<PluginView>> {
 pub fn set_enabled(state_dir: &Path, name: &str, enabled: bool) -> Result<PluginView> {
     let plugin = permissions(state_dir, name)?;
     state::set_enabled(state_dir, name, enabled)?;
+    auth::clear_cache();
     let _ = logs::append(
         state_dir,
         name,

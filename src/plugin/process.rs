@@ -271,7 +271,12 @@ impl LongLivedProcess {
         };
         let hello = process.request(
             "plugin.hello",
-            &serde_json::json!({ "protocol": PLUGIN_PROTOCOL_VERSION }),
+            &serde_json::json!({
+                "protocol": PLUGIN_PROTOCOL_VERSION,
+                "kind": plugin.kind,
+                "plugin": plugin.name,
+                "providers": plugin.providers,
+            }),
             Duration::from_secs(plugin.timeout_secs.unwrap_or(10)),
         )?;
         let protocol = hello

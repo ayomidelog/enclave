@@ -114,6 +114,11 @@
   manifest and signature, and swaps it into the state directory atomically.
   Enable/disable overrides survive reinstalling, and per-plugin stderr and
   lifecycle logs are bounded and readable through the daemon.
+- Auth-provider plugins: resident plugins declare built-in providers and
+  `secrets_read` permission, negotiate the versioned JSON-RPC handshake, and
+  supply cached rotating tokens through `auth.token`. Tokens are injected and
+  scrubbed through the existing credential path, with fallback to stored tokens
+  on plugin failure.
 - FQDN and ingress network policy: exact hostnames in egress rules are resolved
   to IPv4 and refreshed on the sweep, ingress source/port allow rules install an
   `ENCLAVE_INGRESS` chain with a default drop, and `network_fqdn` discovery is

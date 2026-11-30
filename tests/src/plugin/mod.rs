@@ -8,6 +8,8 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 
 use super::*;
 
+mod auth;
+
 mod install;
 
 fn temp_state(label: &str) -> PathBuf {
