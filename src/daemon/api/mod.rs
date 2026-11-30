@@ -139,6 +139,7 @@ fn process(
             route.operation_kind(),
             &target_label,
             &crate::project::current(),
+            peer_uid,
         )
     });
     let _cancellation = operation::CancellationScope::enter(

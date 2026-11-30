@@ -136,7 +136,7 @@ fn active_to_api(operation: &crate::daemon::active_operations::ActiveOperation) 
         project: operation.project.clone(),
         target: target_value(&operation.target),
         actor: OperationActor {
-            uid: 0,
+            uid: operation.actor_uid,
             client: None,
         },
         started_at: operation.started_at.clone(),
@@ -203,7 +203,7 @@ fn to_api(record: OperationRecord) -> Operation {
         project: record.project,
         target,
         actor: OperationActor {
-            uid: 0,
+            uid: record.actor_uid,
             client: None,
         },
         started_at: record.started_at,

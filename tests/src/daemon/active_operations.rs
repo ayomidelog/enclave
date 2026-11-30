@@ -9,13 +9,14 @@ fn a_running_operation_is_reported_until_its_guard_drops() {
     let active = Arc::new(ActiveOperations::default());
     assert!(active.in_flight().is_empty());
 
-    let guard = active.begin("op-1", "workspace.start", "sb/ws", "default");
+    let guard = active.begin("op-1", "workspace.start", "sb/ws", "default", 1000);
     let in_flight = active.in_flight();
     assert_eq!(in_flight.len(), 1);
     assert_eq!(in_flight[0].id, "op-1");
     assert_eq!(in_flight[0].action, "workspace.start");
     assert_eq!(in_flight[0].target, "sb/ws");
     assert_eq!(in_flight[0].project, "default");
+    assert_eq!(in_flight[0].actor_uid, 1000);
 
     drop(guard);
     assert!(active.in_flight().is_empty());
@@ -36,7 +37,7 @@ fn draining_an_idle_registry_returns_at_once() {
 #[test]
 fn draining_reports_the_operations_that_outlive_the_grace_period() {
     let active = Arc::new(ActiveOperations::default());
-    let guard = active.begin("op-slow", "workspace.stop", "sb/ws", "default");
+    let guard = active.begin("op-slow", "workspace.stop", "sb/ws", "default", 1000);
 
     let started = std::time::Instant::now();
     let remaining = active.wait_for_drain(Duration::from_millis(50));
@@ -54,7 +55,7 @@ fn draining_reports_the_operations_that_outlive_the_grace_period() {
 #[test]
 fn draining_returns_as_soon_as_the_last_operation_finishes() {
     let active = Arc::new(ActiveOperations::default());
-    let guard = active.begin("op-quick", "workspace.start", "sb/ws", "default");
+    let guard = active.begin("op-quick", "workspace.start", "sb/ws", "default", 1000);
 
     let finisher = thread::spawn(move || {
         thread::sleep(Duration::from_millis(40));
@@ -76,7 +77,7 @@ fn draining_returns_as_soon_as_the_last_operation_finishes() {
 #[test]
 fn a_described_operation_carries_the_fields_a_report_needs() {
     let active = Arc::new(ActiveOperations::default());
-    let guard = active.begin("op-2", "sandbox.destroy", "sb", "default");
+    let guard = active.begin("op-2", "sandbox.destroy", "sb", "default", 1000);
     let described = active.in_flight()[0].describe();
     assert_eq!(described["operation_id"], "op-2");
     assert_eq!(described["action"], "sandbox.destroy");

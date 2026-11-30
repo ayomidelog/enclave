@@ -17,6 +17,7 @@ pub(crate) struct ActiveOperation {
     pub(crate) action: String,
     pub(crate) target: String,
     pub(crate) project: String,
+    pub(crate) actor_uid: u32,
     started: Instant,
     pub(crate) started_at: String,
     cancel: Arc<AtomicBool>,
@@ -34,6 +35,7 @@ impl ActiveOperation {
             "action": self.action,
             "target": self.target,
             "project": self.project,
+            "actor_uid": self.actor_uid,
             "elapsed_secs": self.elapsed().as_secs(),
         })
     }
@@ -53,6 +55,7 @@ impl ActiveOperations {
         action: &str,
         target: &str,
         project: &str,
+        actor_uid: u32,
     ) -> ActiveOperationGuard {
         let cancel = Arc::new(AtomicBool::new(false));
         let operation = ActiveOperation {
@@ -60,6 +63,7 @@ impl ActiveOperations {
             action: action.to_string(),
             target: target.to_string(),
             project: project.to_string(),
+            actor_uid,
             started: Instant::now(),
             started_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             cancel: Arc::clone(&cancel),
