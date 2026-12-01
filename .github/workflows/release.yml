@@ -75,6 +75,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,6 +96,29 @@ jobs:
           tar -czf enclave-linux-x86_64.tar.gz enclave-linux-x86_64
           sha256sum enclave-linux-x86_64.tar.gz >enclave-linux-x86_64.tar.gz.sha256
 
+      # Syft reads the lockfile rather than the build directory, so the SBOM
+      # describes the dependency set without walking target/.
+      - name: Prepare the SBOM input
+        run: |
+          set -euo pipefail
+          mkdir sbom-input
+          cp Cargo.toml Cargo.lock sbom-input/
+
+      - name: Generate the SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: sbom-input
+          format: cyclonedx-json
+          output-file: enclave-linux-x86_64.sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: false
+
+      - name: Checksum the SBOM
+        run: |
+          set -euo pipefail
+          sha256sum enclave-linux-x86_64.sbom.cdx.json >enclave-linux-x86_64.sbom.cdx.json.sha256
+
       # The archive is what a user downloads, so it is unpacked, checked against the
       # checksum published beside it, and executed here rather than assumed to work
       # because the binary inside the build directory did.
@@ -104,6 +129,19 @@ jobs:
           work=$(mktemp -d)
           tar -xzf enclave-linux-x86_64.tar.gz -C "$work"
           "$work/enclave-linux-x86_64" --version
+
+      - name: Attest the archive and SBOM
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            enclave-linux-x86_64.tar.gz
+            enclave-linux-x86_64.sbom.cdx.json
+
+      - name: Attest the SBOM contents
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: enclave-linux-x86_64.tar.gz
+          sbom-path: enclave-linux-x86_64.sbom.cdx.json
 
       - name: Attach the lifecycle report
         run: cp docs/lifecycle-report.md lifecycle-report.md
@@ -116,6 +154,7 @@ jobs:
             echo '```'
             ./enclave-linux-x86_64 --version
             cat enclave-linux-x86_64.tar.gz.sha256
+            cat enclave-linux-x86_64.sbom.cdx.json.sha256
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
 
@@ -126,6 +165,8 @@ jobs:
           files: |
             enclave-linux-x86_64.tar.gz
             enclave-linux-x86_64.tar.gz.sha256
+            enclave-linux-x86_64.sbom.cdx.json
+            enclave-linux-x86_64.sbom.cdx.json.sha256
             lifecycle-report.md
           generate_release_notes: true
 
@@ -137,4 +178,13 @@ jobs:
         with:
           name: lifecycle-report
           path: lifecycle-report.md
+          retention-days: 90
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: |
+            enclave-linux-x86_64.sbom.cdx.json
+            enclave-linux-x86_64.sbom.cdx.json.sha256
           retention-days: 90

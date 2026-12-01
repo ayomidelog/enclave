@@ -4,6 +4,8 @@
 
 ### Added
 
+- Releases publish a CycloneDX SBOM and GitHub provenance and SBOM
+  attestations alongside the archive.
 - Template definitions parse from TOML with limits, lifecycle, env, network,
   setup, seed, and `extends` fields, and template versions resolve from semver
   ranges such as `^1`.

@@ -33,6 +33,13 @@ the control-plane model is in [threat-model.md](threat-model.md). Third-party
 workflow actions are pinned by commit, and checkout credentials are not
 persisted.
 
+Release tags additionally produce a CycloneDX SBOM from the locked dependency
+graph, checksum it, and attach it to the GitHub release. The archive and SBOM
+receive a GitHub build-provenance attestation, and the archive receives an SBOM
+attestation; `gh attestation verify` checks those statements without a key to
+distribute. Detached runtime signatures remain optional and are only enforced
+when an administrator installs a pinned key.
+
 ## Node fixtures
 
 `@enclave/testing` creates a temporary state directory and socket, starts an

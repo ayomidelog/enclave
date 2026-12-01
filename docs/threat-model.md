@@ -96,11 +96,11 @@ a separate UID, cgroup, or seccomp profile; that residual risk is documented in
   `cargo-audit` runs against the RustSec database with the same explicitly
   documented advisory exceptions as `deny.toml`.
 - Plugin artifacts can be signed and verified. Runtime artifacts enforce their
-  published SHA-256; detached runtime signatures and SBOM publication remain
-  open.
-- Release binaries are built from a locked dependency graph. Reproducible builds,
-  provenance attestations, and signed release artifacts remain release-engineering
-  work.
+  published SHA-256 and can verify a detached Ed25519 signature when a pinned key
+  is installed.
+- Release tags publish a CycloneDX SBOM and GitHub build-provenance and SBOM
+  attestations. Reproducible builds and signed release artifacts remain
+  release-engineering work.
 
 ## Remote access
 
