@@ -222,6 +222,7 @@ pub fn resolve_template_version(state_dir: &Path, name: &str, selector: &str) ->
 }
 
 pub fn get(state_dir: &Path, name: &str, version: &str) -> Result<TemplateManifest> {
+    ensure_exact_remote_version(state_dir, name, version);
     let version = resolve_template_version(state_dir, name, version)?;
     let path = current_root(state_dir)
         .join(name)
@@ -232,6 +233,23 @@ pub fn get(state_dir: &Path, name: &str, version: &str) -> Result<TemplateManife
     Ok(serde_json::from_slice(&raw)?)
 }
 
+fn ensure_exact_remote_version(state_dir: &Path, name: &str, selector: &str) {
+    if selector
+        .contains(|character: char| matches!(character, '^' | '~' | '>' | '<' | '=' | '*' | ','))
+    {
+        return;
+    }
+    if current_root(state_dir).join(name).join(selector).is_dir() {
+        return;
+    }
+    let _ = crate::plugin::storage::ensure_template_local(
+        state_dir,
+        &crate::project::current(),
+        name,
+        selector,
+    );
+}
+
 pub fn instantiate(
     state_dir: &Path,
     sandbox_selector: &str,
@@ -240,6 +258,7 @@ pub fn instantiate(
     new_name: &str,
 ) -> Result<WorkspaceMetadata> {
     crate::operation::check_cancelled()?;
+    ensure_exact_remote_version(state_dir, template_name, version);
     let version = resolve_template_version(state_dir, template_name, version)?;
     crate::plugin::storage::ensure_template_local(
         state_dir,
