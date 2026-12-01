@@ -1,3 +1,4 @@
+mod audit;
 mod ensure;
 mod error;
 mod exec_stream;
@@ -161,6 +162,13 @@ fn process(
             workspace = route.workspace().unwrap_or(""),
             "lifecycle operation started"
         );
+    }
+
+    if matches!(route, routes::Route::AuditExport) {
+        return match audit::export(stream, request, config) {
+            Ok(()) => Processed::Streamed,
+            Err(error) => Processed::Buffered(failure(operation_id, error)),
+        };
     }
 
     if matches!(route, routes::Route::Metrics) {

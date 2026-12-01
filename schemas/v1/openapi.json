@@ -503,6 +503,24 @@
         }
       }
     },
+    "/v1/audit/export": {
+      "get": {
+        "operationId": "exportAudit",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
     "/v1/audit/verify": {
       "get": {
         "operationId": "verifyAudit",

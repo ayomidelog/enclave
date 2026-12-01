@@ -17,6 +17,7 @@ pub(super) enum Route {
     Metrics,
     Stats,
     Audit,
+    AuditExport,
     AuditVerify,
     Templates,
     Template(String, String),
@@ -137,6 +138,7 @@ impl Route {
             (Method::Get, ["metrics"]) => Ok(Self::Metrics),
             (Method::Get, ["stats"]) => Ok(Self::Stats),
             (Method::Get, ["audit"]) => Ok(Self::Audit),
+            (Method::Get, ["audit", "export"]) => Ok(Self::AuditExport),
             (Method::Get, ["audit", "verify"]) => Ok(Self::AuditVerify),
             (Method::Get, ["leases"]) => Ok(Self::Leases),
             (Method::Post, ["leases"]) => Ok(Self::AcquireLease),
@@ -361,6 +363,7 @@ impl Route {
             | Self::WaitReady
             | Self::Preflight
             | Self::Audit
+            | Self::AuditExport
             | Self::AuditVerify
             | Self::Leases
             | Self::Templates
@@ -603,6 +606,7 @@ impl Route {
             Self::Metrics => "metrics.scrape",
             Self::Stats => "stats.list",
             Self::Audit => "audit.list",
+            Self::AuditExport => "audit.export",
             Self::AuditVerify => "audit.verify",
             Self::Leases => "lease.list",
             Self::Templates => "template.list",

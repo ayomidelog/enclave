@@ -121,6 +121,7 @@ fn paths() -> Value {
         ("/v1/health/live", "healthLive"),
         ("/v1/health/ready", "healthReady"),
         ("/v1/audit", "listAudit"),
+        ("/v1/audit/export", "exportAudit"),
         ("/v1/audit/verify", "verifyAudit"),
         ("/v1/leases", "listLeases"),
         ("/v1/leases/{id}", "getLease"),

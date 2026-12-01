@@ -101,6 +101,9 @@ pub(super) fn execute(
         Route::DaemonStop => daemon_stop(env),
         Route::Stats => super::stats::list(env),
         Route::Metrics => Err(error::unsupported("metrics are served by the scrape path")),
+        Route::AuditExport => Err(error::unsupported(
+            "audit export is served by the raw response path",
+        )),
         Route::ExecStream(_, _) => Err(error::unsupported(
             "the exec stream must be handled by the upgrade path",
         )),

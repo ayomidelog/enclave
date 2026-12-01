@@ -602,6 +602,12 @@ fn control_api_ensures_executes_and_replays_idempotently() {
 
     let audit = client.get("/v1/audit/verify").expect("audit verify");
     assert_eq!(audit["ok"], true);
+    let export = client
+        .get_text("/v1/audit/export")
+        .expect("audit export endpoint");
+    assert!(export
+        .lines()
+        .all(|line| { serde_json::from_str::<serde_json::Value>(line).is_ok() }));
     let export_path = state.join("audit-export.jsonl");
     daemon
         .cli(&[

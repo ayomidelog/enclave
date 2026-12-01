@@ -21,8 +21,9 @@
 - `GET /v1/sandboxes/{sandbox}/stats` exposes the aggregate for one sandbox.
 - `GET /v1/stats` exposes an aggregate snapshot of visible running workspaces,
   including CPU, memory, process/task counts, network, and block I/O.
-- Authorization denials are appended to the audit chain, and `enclave audit
-  export` writes the selected entries as JSONL.
+- Authorization denials are appended to the audit chain, and both
+  `GET /v1/audit/export` and `enclave audit export` write the selected entries as
+  JSONL.
 - Process management now supports single-process reads, detached and tree
   filters, and workspace-wide kill-all with a grace window. Process records
   expose their kernel state and millisecond age.
