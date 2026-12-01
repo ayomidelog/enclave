@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Result;
+use enclave_protocol::EventType;
 
 use crate::workspace::activity_service;
 use crate::workspace::WorkspaceStatus;
@@ -274,7 +275,26 @@ pub(crate) fn sweep_at(
                 services
                     .port_publisher
                     .clear_workspace_ports(&metadata.sandbox_id, &metadata.id);
+                services.events.publish_in(
+                    &project,
+                    EventType::WorkspaceIdleStop,
+                    Some(metadata.sandbox_id.clone()),
+                    Some(metadata.id.clone()),
+                    None,
+                    serde_json::json!({ "reason": "idle" }),
+                );
                 if !certificate.is_complete() {
+                    services.events.publish_in(
+                        &project,
+                        EventType::CleanupIncomplete,
+                        Some(metadata.sandbox_id.clone()),
+                        Some(metadata.id.clone()),
+                        None,
+                        serde_json::json!({
+                            "phase": "idle_stop",
+                            "error": certificate.failure_summary(),
+                        }),
+                    );
                     tracing::warn!(
                         workspace = %metadata.id,
                         "idle stop left resources behind: {}",
@@ -347,16 +367,39 @@ pub(crate) fn sweep_at(
             sandbox = %current.sandbox_id,
             "destroying workspace after its retention window"
         );
-        if let Err(error) = crate::workspace::destroy_workspace_with_mode(
+        match crate::workspace::destroy_workspace_with_mode(
             &config.state_dir,
             &current.sandbox_id,
             &current.id,
             crate::workspace::CleanupMode::Normal,
         ) {
-            tracing::warn!(
+            Ok(report) => {
+                services.events.publish_in(
+                    &project,
+                    EventType::WorkspaceRetentionDestroy,
+                    Some(current.sandbox_id.clone()),
+                    Some(current.id.clone()),
+                    None,
+                    serde_json::json!({ "reason": "retention" }),
+                );
+                if !report.certificate.is_complete() {
+                    services.events.publish_in(
+                        &project,
+                        EventType::CleanupIncomplete,
+                        Some(current.sandbox_id.clone()),
+                        Some(current.id.clone()),
+                        None,
+                        serde_json::json!({
+                            "phase": "retention_destroy",
+                            "error": report.certificate.failure_summary(),
+                        }),
+                    );
+                }
+            }
+            Err(error) => tracing::warn!(
                 workspace = %current.id,
                 "destroy-after failed: {error:#}"
-            );
+            ),
         }
     }
     Ok(())

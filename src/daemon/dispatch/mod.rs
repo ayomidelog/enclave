@@ -210,10 +210,10 @@ pub(crate) fn dispatch(
             dispatch_workspace_cp(&request.params, config, services, client_stream)
         }
         Action::WorkspacePortPublish => {
-            dispatch_workspace_port_publish(&request.params, config, port_publisher)
+            dispatch_workspace_port_publish(&request.params, config, port_publisher, services)
         }
         Action::WorkspacePortUnpublish => {
-            dispatch_workspace_port_unpublish(&request.params, config, port_publisher)
+            dispatch_workspace_port_unpublish(&request.params, config, port_publisher, services)
         }
         Action::WorkspacePortList => {
             dispatch_workspace_port_list(&request.params, config, port_publisher)

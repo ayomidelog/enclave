@@ -4,6 +4,7 @@ pub(super) fn dispatch_workspace_port_publish(
     params: &Value,
     config: &DaemonConfig,
     port_publisher: &Arc<PortPublisher>,
+    services: &crate::daemon::services::DaemonServices,
 ) -> Result<Value> {
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace_selector = require_param_str(params, &["workspace", "workspace_id", "name"])?;
@@ -13,7 +14,7 @@ pub(super) fn dispatch_workspace_port_publish(
     let current = workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
     let mut desired = current.published_ports.clone();
     if !desired.contains(&spec) {
-        desired.push(spec);
+        desired.push(spec.clone());
     }
     crate::workspace::validate_published_ports(&desired)?;
 
@@ -36,6 +37,18 @@ pub(super) fn dispatch_workspace_port_publish(
         &updated.id,
         workspace::ActivityKind::Request,
     )?;
+    services.events.publish(
+        enclave_protocol::EventType::PortPublished,
+        Some(updated.sandbox_id.clone()),
+        Some(updated.id.clone()),
+        None,
+        serde_json::json!({
+            "host_ip": spec.host_ip,
+            "host_port": spec.host_port,
+            "workspace_port": spec.workspace_port,
+            "protocol": spec.protocol,
+        }),
+    );
     Ok(serde_json::to_value(workspace_port_statuses(
         &updated,
         port_publisher,
@@ -46,6 +59,7 @@ pub(super) fn dispatch_workspace_port_unpublish(
     params: &Value,
     config: &DaemonConfig,
     port_publisher: &Arc<PortPublisher>,
+    services: &crate::daemon::services::DaemonServices,
 ) -> Result<Value> {
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace_selector = require_param_str(params, &["workspace", "workspace_id", "name"])?;
@@ -87,6 +101,16 @@ pub(super) fn dispatch_workspace_port_unpublish(
         &updated.id,
         workspace::ActivityKind::Request,
     )?;
+    services.events.publish(
+        enclave_protocol::EventType::PortClosed,
+        Some(updated.sandbox_id.clone()),
+        Some(updated.id.clone()),
+        None,
+        serde_json::json!({
+            "host_ip": binding.host_ip,
+            "host_port": binding.host_port,
+        }),
+    );
     Ok(serde_json::to_value(workspace_port_statuses(
         &updated,
         port_publisher,

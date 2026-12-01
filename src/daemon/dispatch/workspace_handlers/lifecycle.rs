@@ -70,6 +70,16 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                 !port_publisher.has_active_workspace_ports(&metadata.sandbox_id, &metadata.id);
             let certificate = certificate.with_ports_released(released);
             if !certificate.is_complete() {
+                services.events.publish(
+                    enclave_protocol::EventType::CleanupIncomplete,
+                    Some(metadata.sandbox_id.clone()),
+                    Some(metadata.id.clone()),
+                    None,
+                    json!({
+                        "phase": "workspace.stop",
+                        "error": certificate.failure_summary(),
+                    }),
+                );
                 bail!(
                     "workspace '{}' stop left resources behind: {}",
                     metadata.id,
@@ -142,6 +152,16 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
             // misreporting what happened. It is reported instead: the certificate
             // names it and the CLI points the operator at doctor repair.
             if !certificate.is_complete() {
+                services.events.publish(
+                    enclave_protocol::EventType::CleanupIncomplete,
+                    Some(metadata_before.sandbox_id.clone()),
+                    Some(metadata_before.id.clone()),
+                    None,
+                    json!({
+                        "phase": "workspace.destroy",
+                        "error": certificate.failure_summary(),
+                    }),
+                );
                 tracing::warn!(
                     "workspace '{}' destroy left resources behind: {}",
                     report.workspace_id,

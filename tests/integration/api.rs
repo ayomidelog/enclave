@@ -216,6 +216,23 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         "event stream did not deliver the finish event: {stream_text}"
     );
 
+    client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/ports",
+            Some(&json!({ "spec": "127.0.0.1:39876:3000/tcp" })),
+        )
+        .expect("publish port");
+    read_event(&mut events, &mut stream_text, "port_published");
+    client
+        .request(
+            Method::Delete,
+            "/v1/sandboxes/api-test/workspaces/app/ports",
+            Some(&json!({ "binding": "127.0.0.1:39876" })),
+            None,
+        )
+        .expect("unpublish port");
+    read_event(&mut events, &mut stream_text, "port_closed");
+
     let status = client
         .get("/v1/sandboxes/api-test/workspaces/app/status")
         .expect("status");
@@ -400,4 +417,19 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     assert_eq!(sandbox_absent["satisfied"], true);
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+fn read_event(stream: &mut UnixStream, text: &mut String, event: &str) {
+    let mut buffer = [0_u8; 4096];
+    while !text.contains(event) {
+        let read = stream.read(&mut buffer).expect("read event stream");
+        if read == 0 {
+            break;
+        }
+        text.push_str(&String::from_utf8_lossy(&buffer[..read]));
+    }
+    assert!(
+        text.contains(event),
+        "event {event} was not delivered: {text}"
+    );
 }

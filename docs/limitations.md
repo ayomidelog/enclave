@@ -117,6 +117,13 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   `timeout_ms`, or are asked to cancel first with `cancel: true`; reads and
   health checks continue throughout.
 
+## Events
+
+- **Some defined event types are not emitted yet**: idle-stop,
+  retention-destroy, port publish/close, cleanup-incomplete, operation, and
+  state-change events are published. Operation-phase, resource-limit-hit, and
+  network-denied events remain reserved.
+
 ## Health
 
 - **Health checks are local and heuristic**: `/v1/health` reports the daemon
