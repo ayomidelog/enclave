@@ -50,10 +50,13 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 - **CLI `workspace exec` buffers, and does not forward standard input**: it runs
   the command through the daemon so the output can be scrubbed, which means
   output arrives when the command finishes rather than as it is written, and only
-  the first 16 MiB of it is captured. Use `--no-scrub` for a command that reads
-  standard input, streams, needs a terminal, or writes more than that; the
-  trade-off is that the output is then printed exactly as the command wrote it.
-  The SDK and client streaming APIs do forward stdin and stream output, and
+  the first 16 MiB of it is captured. The CLI does not forward standard input in
+  this mode; the HTTP and SDK buffered exec calls accept inline stdin, and the
+  framed stream accepts STDIN frames. Use `--no-scrub` for a CLI command that
+  reads standard input, streams, needs a terminal, or writes more than the
+  capture limit; the trade-off is that the output is then printed exactly as the
+  command wrote it. The SDK and client streaming APIs do forward stdin and stream
+  output, and
   `pty: true` allocates a controlling terminal with live resize, and framed
   file, log, and stats streams are available for authenticated workspaces; exec,
   file, and log streams scrub injected token values as frames are produced. All

@@ -590,13 +590,6 @@ fn workspace_action(
             } else if let Some(command) = body.get("command").and_then(Value::as_str) {
                 params["command"] = json!(["/bin/sh", "-lc", command]);
             }
-            if let Some(stdin) = body.get("stdin") {
-                if !stdin.is_null() && !stdin.get("inline_base64").is_some_and(Value::is_null) {
-                    return Err(error::unsupported(
-                        "stdin delivery is not available in this build",
-                    ));
-                }
-            }
             if body
                 .get("secrets")
                 .and_then(Value::as_array)

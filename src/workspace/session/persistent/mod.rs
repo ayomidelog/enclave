@@ -93,6 +93,7 @@ struct HelperCommand<'a> {
     cwd: &'a str,
     command: &'a [String],
     client_stream: Option<&'a UnixStream>,
+    stdin: Option<&'a [u8]>,
 }
 
 pub(crate) fn execute_persistent_command(
@@ -100,6 +101,7 @@ pub(crate) fn execute_persistent_command(
     cwd: &str,
     command: &[String],
     client_stream: Option<&UnixStream>,
+    stdin: Option<&[u8]>,
 ) -> Result<PersistentCommandOutput> {
     let runtime_pid = workspace
         .runtime_pid
@@ -136,6 +138,7 @@ pub(crate) fn execute_persistent_command(
             cwd,
             command,
             client_stream,
+            stdin,
         },
     )
 }
@@ -295,14 +298,7 @@ fn run_on_helper(
     mut helper: PersistentHelper,
     request: HelperCommand<'_>,
 ) -> Result<PersistentCommandOutput> {
-    let HelperCommand {
-        workspace,
-        runtime_pid,
-        runtime_starttime_ticks,
-        cwd,
-        command,
-        client_stream,
-    } = request;
+    let workspace = request.workspace;
     let workspace_path = std::path::Path::new(&workspace.workspace_path);
     // Publish this command's helper before the request is sent. The helper is the
     // only addressable handle on work inside the workspace's pid namespace, and a
@@ -323,15 +319,7 @@ fn run_on_helper(
             None
         }
     };
-    let mut result = send_command(
-        &mut helper,
-        runtime_pid,
-        runtime_starttime_ticks,
-        workspace,
-        cwd,
-        command,
-        client_stream,
-    );
+    let mut result = send_command(&mut helper, &request);
     if let Ok(output) = result.as_mut() {
         output.helper_pid = Some(helper.child.id());
     }

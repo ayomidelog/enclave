@@ -1,5 +1,7 @@
 //! Running commands in a workspace and moving data in and out of it.
 
+use base64::Engine;
+
 use super::*;
 
 /// Register a direct CLI command so an idle sweep cannot stop the workspace
@@ -89,6 +91,10 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
         .get("background")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let stdin = parse_exec_stdin(params)?;
+    if background && stdin.is_some() {
+        bail!("background exec does not support stdin");
+    }
 
     let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
     let client_stream = match client_stream {
@@ -145,6 +151,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
             scrub,
             ttl_secs,
             client_stream,
+            stdin,
         },
     )?;
     if let Some(job_id) = result.job_id.as_deref() {
@@ -159,6 +166,26 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
         workspace::ActivityKind::Process,
     )?;
     Ok(serde_json::to_value(result)?)
+}
+
+fn parse_exec_stdin(params: &Value) -> Result<Option<Vec<u8>>> {
+    let Some(stdin) = params.get("stdin") else {
+        return Ok(None);
+    };
+    if stdin.is_null() {
+        return Ok(None);
+    }
+    let encoded = stdin
+        .get("inline_base64")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("stdin requires 'inline_base64'"))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|error| anyhow::anyhow!("stdin is not valid base64: {error}"))?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        bail!("stdin exceeds 16 MiB");
+    }
+    Ok(Some(bytes))
 }
 
 /// Stop the command a workspace is running right now.

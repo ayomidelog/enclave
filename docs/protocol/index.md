@@ -131,6 +131,9 @@ A gap is announced with a `stream_gap` event. Filters are `sandbox`,
 `GET .../ls?path=/home/...&recursive=` returns typed directory entries. Paths are
 confined to the workspace `/home` view.
 
+Buffered `POST .../workspaces/{workspace}/exec` accepts
+`stdin: {"inline_base64": "..."}`; framed exec streams accept STDIN frames.
+
 ## Framed exec stream
 
 `POST .../workspaces/{workspace}/exec/stream` with `Upgrade: enclave-stream/1`

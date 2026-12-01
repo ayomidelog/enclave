@@ -113,6 +113,25 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     .expect("decode stdout");
     assert!(String::from_utf8_lossy(&stdout).contains("api-live"));
 
+    let stdin = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b"api-stdin\n");
+    let result = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-c", "cat"],
+                "cwd": "/home",
+                "stdin": { "inline_base64": stdin }
+            })),
+        )
+        .expect("exec with stdin");
+    assert_eq!(result["exit_code"], 0);
+    let stdout = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        result["stdout_base64"].as_str().expect("stdout base64"),
+    )
+    .expect("decode stdin output");
+    assert_eq!(stdout, b"api-stdin\n");
+
     let background = client
         .post(
             "/v1/sandboxes/api-test/workspaces/app/exec",

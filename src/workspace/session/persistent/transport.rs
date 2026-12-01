@@ -6,11 +6,12 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 use crate::workspace::types::WorkspaceMetadata;
 
-use super::{PersistentHelper, MAX_HELPER_OUTPUT_BYTES};
+use super::{HelperCommand, PersistentHelper, MAX_HELPER_OUTPUT_BYTES};
 
 /// The largest response one helper can produce.
 ///
@@ -72,6 +73,8 @@ struct CommandRequest<'a> {
     workspace_id: &'a str,
     cwd: &'a str,
     command: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stdin_base64: Option<&'a str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,12 +95,7 @@ pub(crate) struct PersistentCommandOutput {
 
 pub(super) fn send_command(
     helper: &mut PersistentHelper,
-    runtime_pid: u32,
-    runtime_starttime_ticks: u64,
-    workspace: &WorkspaceMetadata,
-    cwd: &str,
-    command: &[String],
-    client_stream: Option<&UnixStream>,
+    command: &HelperCommand<'_>,
 ) -> Result<PersistentCommandOutput> {
     let started = Instant::now();
     // The helper creates its socket just before it is ready, so a connect that
@@ -115,7 +113,7 @@ pub(super) fn send_command(
             }
             Err(error) => {
                 return Err(helper_failure(
-                    workspace,
+                    command.workspace,
                     format!(
                         "failed to connect to helper at {}: {error}",
                         helper.socket.display()
@@ -124,23 +122,39 @@ pub(super) fn send_command(
             }
         }
     };
+    let stdin_base64 = command
+        .stdin
+        .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
     let request = CommandRequest {
         auth_token: &helper.auth_token,
-        runtime_pid,
-        runtime_starttime_ticks,
-        sandbox_id: &workspace.sandbox_id,
-        workspace_id: &workspace.id,
-        cwd,
-        command,
+        runtime_pid: command.runtime_pid,
+        runtime_starttime_ticks: command.runtime_starttime_ticks,
+        sandbox_id: &command.workspace.sandbox_id,
+        workspace_id: &command.workspace.id,
+        cwd: command.cwd,
+        command: command.command,
+        stdin_base64: stdin_base64.as_deref(),
     };
-    serde_json::to_writer(&mut stream, &request)
-        .map_err(|error| helper_failure(workspace, format!("failed to encode command: {error}")))?;
+    serde_json::to_writer(&mut stream, &request).map_err(|error| {
+        helper_failure(
+            command.workspace,
+            format!("failed to encode command: {error}"),
+        )
+    })?;
     stream.write_all(b"\n").map_err(|error| {
-        helper_failure(workspace, format!("failed to terminate command: {error}"))
+        helper_failure(
+            command.workspace,
+            format!("failed to terminate command: {error}"),
+        )
     })?;
     stream
         .shutdown(std::net::Shutdown::Write)
-        .map_err(|error| helper_failure(workspace, format!("failed to finish command: {error}")))?;
+        .map_err(|error| {
+            helper_failure(
+                command.workspace,
+                format!("failed to finish command: {error}"),
+            )
+        })?;
     // The helper answers only after the command's own child exits, so this bound is
     // also the longest one command may run. It is generous by default and only
     // exists so a command that never exits cannot pin this thread and its exec
@@ -148,7 +162,7 @@ pub(super) fn send_command(
     let deadline = crate::deadlines::helper_response();
     stream.set_nonblocking(true).map_err(|error| {
         helper_failure(
-            workspace,
+            command.workspace,
             format!("failed to make helper response nonblocking: {error}"),
         )
     })?;
@@ -156,22 +170,22 @@ pub(super) fn send_command(
     read_response(
         &mut stream,
         &mut response_line,
-        workspace,
+        command.workspace,
         deadline.value,
         deadline.variable,
-        client_stream,
+        command.client_stream,
     )?;
     if response_line.is_empty() {
         return Err(anyhow::Error::new(HelperClosed {
             message: format!(
                 "helper for workspace {} in sandbox {} closed the connection without a result",
-                workspace.id, workspace.sandbox_id
+                command.workspace.id, command.workspace.sandbox_id
             ),
         }));
     }
     let response: CommandResponse = serde_json::from_str(&response_line).map_err(|error| {
         helper_failure(
-            workspace,
+            command.workspace,
             format!("failed to decode command response: {error}"),
         )
     })?;

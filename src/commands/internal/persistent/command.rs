@@ -4,6 +4,10 @@
 //! than a second entry into them. Its output is drained while it runs, because a pipe
 //! that fills would block the child.
 
+use std::io::{Seek, SeekFrom, Write};
+
+use base64::Engine;
+
 use super::*;
 use crate::commands::internal::terminate_group_descendants;
 
@@ -28,6 +32,39 @@ pub(super) fn handle_persistent_command(
         bail!("workspace runtime pidfd is no longer alive");
     }
     let cwd = crate::workspace::sanitize_workspace_cwd(&request.cwd);
+    let stdin = match request.stdin_base64.as_deref() {
+        None => None,
+        Some(encoded) => {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .context("invalid persistent command stdin")?;
+            if bytes.len() > 16 * 1024 * 1024 {
+                bail!("persistent command stdin exceeds 16 MiB");
+            }
+            Some(bytes)
+        }
+    };
+    let stdin_file = match stdin {
+        Some(bytes) => {
+            let fd = unsafe {
+                libc::memfd_create(
+                    c"enclave-stdin".as_ptr() as *const libc::c_char,
+                    libc::MFD_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error())
+                    .context("failed to create persistent command stdin");
+            }
+            let mut file = unsafe { File::from_raw_fd(fd) };
+            file.write_all(&bytes)
+                .context("failed to write persistent command stdin")?;
+            file.seek(SeekFrom::Start(0))
+                .context("failed to rewind persistent command stdin")?;
+            Some(file)
+        }
+        None => None,
+    };
     let (stdout_reader, stdout_writer) = create_pipe()?;
     let (stderr_reader, stderr_writer) = create_pipe()?;
     let child = unsafe { fork() }.context("failed to fork persistent command")?;
@@ -35,6 +72,7 @@ pub(super) fn handle_persistent_command(
         ForkResult::Parent { child } => {
             drop(stdout_writer);
             drop(stderr_writer);
+            drop(stdin_file);
             let (code, stdout, stderr, output_drain) =
                 drain_command_pipes(stdout_reader, stderr_reader, child)?;
             // A foreground command must not leave background work behind; the
@@ -73,6 +111,9 @@ pub(super) fn handle_persistent_command(
             Ok(())
         }
         ForkResult::Child => {
+            if let Some(stdin_file) = stdin_file {
+                redirect_pipe_to_stdio(stdin_file, libc::STDIN_FILENO)?;
+            }
             redirect_pipe_to_stdio(stdout_writer, libc::STDOUT_FILENO)?;
             redirect_pipe_to_stdio(stderr_writer, libc::STDERR_FILENO)?;
             if let Err(error) = run_workspace_command_child(

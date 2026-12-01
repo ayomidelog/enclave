@@ -54,6 +54,8 @@ pub struct WorkspaceExecOptions {
     /// A disconnect cancels the command. A direct library caller has no socket and
     /// is bounded only by the helper response deadline.
     pub client_stream: Option<UnixStream>,
+    /// Bytes delivered to the command's standard input.
+    pub stdin: Option<Vec<u8>>,
 }
 
 impl Default for WorkspaceExecOptions {
@@ -62,6 +64,7 @@ impl Default for WorkspaceExecOptions {
             scrub: true,
             ttl_secs: None,
             client_stream: None,
+            stdin: None,
         }
     }
 }
@@ -162,6 +165,7 @@ pub fn exec_workspace_command_with_options(
             &effective_cwd,
             command,
             options.client_stream.as_ref(),
+            options.stdin.as_deref(),
         )
     }) {
         Ok(output) => output,

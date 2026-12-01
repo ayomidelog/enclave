@@ -17,6 +17,8 @@ struct PersistentCommandRequest {
     workspace_id: String,
     cwd: String,
     command: Vec<String>,
+    #[serde(default)]
+    stdin_base64: Option<String>,
 }
 
 impl PersistentCommandRequest {
