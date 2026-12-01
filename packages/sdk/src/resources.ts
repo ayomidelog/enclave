@@ -354,6 +354,63 @@ export class WorkspaceResource {
     return decodeExec(data);
   }
 
+  async processes(filters: { detached?: boolean; tree?: boolean } = {}): Promise<Record<string, unknown>[]> {
+    return this.transport.request<Record<string, unknown>[]>(
+      "GET",
+      `${this.base}/processes${query({ detached: filters.detached, tree: filters.tree })}`,
+    );
+  }
+
+  async process(pid: number): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `${this.base}/processes/${pid}`,
+    );
+  }
+
+  async signalProcess(pid: number, signal: string): Promise<unknown> {
+    return this.transport.request(
+      "POST",
+      `${this.base}/processes/${pid}/signal`,
+      { signal },
+      newIdempotencyKey(),
+    );
+  }
+
+  async killProcess(pid: number): Promise<unknown> {
+    return this.transport.request(
+      "POST",
+      `${this.base}/processes/${pid}/kill`,
+      undefined,
+      newIdempotencyKey(),
+    );
+  }
+
+  async killAllProcesses(graceMs = 3000): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/processes/kill-all`,
+      { grace_ms: graceMs },
+      newIdempotencyKey(),
+    );
+  }
+
+  async jobs(): Promise<Record<string, unknown>[]> {
+    return this.transport.request<Record<string, unknown>[]>(
+      "GET",
+      `${this.base}/jobs`,
+    );
+  }
+
+  async cancelJob(jobId: string): Promise<unknown> {
+    return this.transport.request(
+      "POST",
+      `${this.base}/jobs/${segment(jobId)}/cancel`,
+      undefined,
+      newIdempotencyKey(),
+    );
+  }
+
   private async action(action: string, body: Record<string, unknown> = {}): Promise<unknown> {
     return this.transport.request(
       "POST",

@@ -403,8 +403,46 @@ class Workspace:
             job_id=data.get("job_id"),
         )
 
-    def processes(self) -> list[dict[str, Any]]:
-        return self.transport.request_json("GET", f"{self.base}/processes")
+    def processes(
+        self, detached: bool | None = None, tree: bool | None = None
+    ) -> list[dict[str, Any]]:
+        return self.transport.request_json(
+            "GET",
+            f"{self.base}/processes"
+            + query({"detached": detached, "tree": tree}),
+        )
+
+    def process(self, pid: int) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", f"{self.base}/processes/{pid}"
+        )
+
+    def kill(self, pid: int) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/processes/{pid}/kill",
+            None,
+            _idempotency_key(),
+        )
+
+    def kill_all(self, grace_ms: int = 3000) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/processes/kill-all",
+            {"grace_ms": grace_ms},
+            _idempotency_key(),
+        )
+
+    def jobs(self) -> list[dict[str, Any]]:
+        return self.transport.request_json("GET", f"{self.base}/jobs")
+
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/jobs/{segment(job_id)}/cancel",
+            None,
+            _idempotency_key(),
+        )
 
     def signal(self, pid: int, signal: str) -> dict[str, Any]:
         return self.transport.request_json(

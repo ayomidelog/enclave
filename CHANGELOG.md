@@ -4,6 +4,8 @@
 
 ### Added
 
+- The TypeScript and Python SDKs now expose process reads, signals, kill,
+  kill-all, and job listing/cancellation alongside leases and templates.
 - The TypeScript and Python SDKs now expose leases and templates alongside the
   existing sandbox, workspace, file, operation, and stream resources.
 - `--log-format text|json|auto` selects the log format for one invocation

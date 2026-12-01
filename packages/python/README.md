@@ -16,6 +16,10 @@ print(result.stdout.decode(), result.exit_code)
 workspace.files.write("/home/notes.md", b"hello")
 print(workspace.files.list("/home"))
 
+processes = workspace.processes(tree=True)
+workspace.kill_all(1000)
+workspace.cancel_job("job-id")
+
 lease = enc.leases.acquire(target={"sandbox": "devbox"}, ttl_ms=60_000)
 enc.leases.release(lease["lease_id"])
 

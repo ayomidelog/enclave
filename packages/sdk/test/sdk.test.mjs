@@ -447,3 +447,58 @@ test("manages leases and templates", async () => {
     await daemon.close();
   }
 });
+
+test("reads processes and manages jobs", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    const payload = await body({ req: request });
+    seen.push({ method: request.method, url: request.url, payload: payload.toString() });
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    if (request.method === "GET" && request.url.startsWith("/v1/sandboxes/demo/workspaces/app/processes?tree=true")) {
+      envelope({ res: response }, 200, [{ pid: 42, state: "S", children: [] }]);
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/sandboxes/demo/workspaces/app/processes/42") {
+      envelope({ res: response }, 200, { pid: 42, state: "S" });
+      return;
+    }
+    if (request.method === "POST" && request.url.endsWith("/processes/42/signal")) {
+      envelope({ res: response }, 200, { pid: 42, signaled: true });
+      return;
+    }
+    if (request.method === "POST" && request.url.endsWith("/processes/42/kill")) {
+      envelope({ res: response }, 200, { pid: 42, killed: true });
+      return;
+    }
+    if (request.method === "POST" && request.url.endsWith("/processes/kill-all")) {
+      envelope({ res: response }, 200, { signaled: 1, killed: 0, remaining: 0 });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/sandboxes/demo/workspaces/app/jobs") {
+      envelope({ res: response }, 200, [{ id: "job-1", status: "running" }]);
+      return;
+    }
+    if (request.method === "POST" && request.url.endsWith("/jobs/job-1/cancel")) {
+      envelope({ res: response }, 200, { job_id: "job-1", cancelled: true });
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: "no", retryable: false });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const ws = enc.sandbox("demo").workspace("app");
+    assert.equal((await ws.processes({ tree: true }))[0]["state"], "S");
+    assert.equal((await ws.process(42))["pid"], 42);
+    await ws.signalProcess(42, "TERM");
+    await ws.killProcess(42);
+    assert.equal((await ws.killAllProcesses(100))["remaining"], 0);
+    assert.equal((await ws.jobs())[0]["id"], "job-1");
+    await ws.cancelJob("job-1");
+    assert.ok(seen.some((entry) => entry.url.endsWith("/processes/42/signal")));
+  } finally {
+    await daemon.close();
+  }
+});

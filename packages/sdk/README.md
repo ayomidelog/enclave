@@ -18,6 +18,10 @@ console.log(result.stdout.toString(), result.exitCode);
 await ws.files.write("/home/notes.md", Buffer.from("hello"));
 console.log(await ws.files.list("/home"));
 
+const processes = await ws.processes({ tree: true });
+await ws.killAllProcesses(1000);
+await ws.cancelJob("job-id");
+
 const lease = await enc.leases.acquire({ target: { sandbox: "devbox" }, ttlMs: 60_000 });
 await enc.leases.release(lease.lease_id);
 

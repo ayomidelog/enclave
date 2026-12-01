@@ -148,6 +148,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(payload)
+        elif method == "GET" and self.path.endswith("/processes?tree=True"):
+            self._envelope([{"pid": 42, "state": "S", "children": []}])
+        elif method == "GET" and self.path.endswith("/processes/42"):
+            self._envelope({"pid": 42, "state": "S"})
+        elif method == "POST" and self.path.endswith("/processes/42/signal"):
+            self._envelope({"pid": 42, "signaled": True})
+        elif method == "POST" and self.path.endswith("/processes/42/kill"):
+            self._envelope({"pid": 42, "killed": True})
+        elif method == "POST" and self.path.endswith("/processes/kill-all"):
+            self._envelope({"signaled": 1, "killed": 0, "remaining": 0})
+        elif method == "GET" and self.path.endswith("/jobs"):
+            self._envelope([{"id": "job-1", "status": "running"}])
+        elif method == "POST" and self.path.endswith("/jobs/job-1/cancel"):
+            self._envelope({"job_id": "job-1", "cancelled": True})
         elif method == "POST" and self.path == "/v1/leases":
             self._envelope({"lease_id": "lease-1", "holder": "test"})
         elif method == "GET" and self.path == "/v1/leases":
@@ -324,6 +338,17 @@ class SdkTest(unittest.TestCase):
         self.assertEqual(enc.templates.list()[0]["version"], "1")
         enc.templates.instantiate("node", "1", "demo", "app-copy")
         enc.templates.remove("node", "1")
+
+    def test_processes_and_jobs(self):
+        enc = Enclave.connect(self.socket_path)
+        ws = enc.sandbox("demo").workspace("app")
+        self.assertEqual(ws.processes(tree=True)[0]["state"], "S")
+        self.assertEqual(ws.process(42)["pid"], 42)
+        ws.signal(42, "TERM")
+        ws.kill(42)
+        self.assertEqual(ws.kill_all(100)["remaining"], 0)
+        self.assertEqual(ws.jobs()[0]["id"], "job-1")
+        ws.cancel_job("job-1")
 
     def test_events_stream(self):
         enc = Enclave.connect(self.socket_path)
