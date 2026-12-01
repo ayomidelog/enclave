@@ -134,6 +134,16 @@ impl AuthManager {
         audit::record_many(&self.state_dir, &events)
     }
 
+    /// Resolve a per-command secret reference without changing the workspace.
+    pub fn resolve_exec_secret(
+        &self,
+        owner: Option<&str>,
+        env_var: &str,
+        source: &str,
+    ) -> Result<Option<WorkspaceAuthToken>> {
+        resolution::exec_secret(&self.state_dir, owner, env_var, source)
+    }
+
     /// The provider tokens a workspace's `auth` declaration resolves to.
     pub fn resolve_tokens(
         &self,

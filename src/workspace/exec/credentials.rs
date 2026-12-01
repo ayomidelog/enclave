@@ -38,6 +38,48 @@ pub(super) fn refresh(
     )
 }
 
+/// Resolve the per-command secret references for one command.
+///
+/// A reference with no stored value fails the command rather than running it
+/// without the credential the caller asked for. That is the opposite of a
+/// workspace declaration, which may legitimately be absent and simply omit the
+/// variable.
+pub(super) fn resolve_exec_secrets(
+    state_dir: &Path,
+    workspace: &WorkspaceMetadata,
+    secrets: &[super::WorkspaceExecSecret],
+) -> Result<Vec<crate::auth::WorkspaceAuthToken>> {
+    if secrets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let manager = crate::auth::AuthManager::new(state_dir.to_path_buf());
+    let mut resolved = Vec::with_capacity(secrets.len());
+    for secret in secrets {
+        let token = manager
+            .resolve_exec_secret(workspace.owner.as_deref(), &secret.name, &secret.source)?
+            .ok_or_else(|| {
+                crate::error::coded(
+                    crate::error::ErrorCode::InvalidRequest,
+                    format!(
+                        "secret '{}' from '{}' has no stored value",
+                        secret.name, secret.source
+                    ),
+                )
+            })?;
+        if resolved
+            .iter()
+            .any(|existing: &crate::auth::WorkspaceAuthToken| existing.env_var == token.env_var)
+        {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::InvalidRequest,
+                format!("secret '{}' is requested more than once", secret.name),
+            ));
+        }
+        resolved.push(token);
+    }
+    Ok(resolved)
+}
+
 /// Replace every injected value in `text` with `[REDACTED]`.
 ///
 /// The values are the ones the command was actually run with, so a workspace is

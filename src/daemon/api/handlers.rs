@@ -590,15 +590,6 @@ fn workspace_action(
             } else if let Some(command) = body.get("command").and_then(Value::as_str) {
                 params["command"] = json!(["/bin/sh", "-lc", command]);
             }
-            if body
-                .get("secrets")
-                .and_then(Value::as_array)
-                .is_some_and(|secrets| !secrets.is_empty())
-            {
-                return Err(error::unsupported(
-                    "per-call secret references are not available; declare them on the workspace",
-                ));
-            }
             let cwd = body
                 .get("cwd")
                 .and_then(Value::as_str)

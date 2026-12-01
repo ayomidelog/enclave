@@ -214,6 +214,44 @@ fn resolve_env_tokens(
     tokens
 }
 
+/// Resolve one per-command secret reference to the value it names.
+///
+/// A per-command secret is not part of the workspace's declaration, so it is
+/// resolved on demand from the same store and scope a workspace credential uses.
+/// The requested environment variable is the name the command sees; the source
+/// chooses the store slot, which is what lets one credential be exposed under a
+/// different variable for one command.
+pub(super) fn exec_secret(
+    state_dir: &Path,
+    owner: Option<&str>,
+    env_var: &str,
+    source: &str,
+) -> Result<Option<WorkspaceAuthToken>> {
+    names::validate_env_token_name(env_var)?;
+    let (channel, name) = source
+        .split_once(':')
+        .ok_or_else(|| anyhow::anyhow!("secret source must be provider:<name> or env:<name>"))?;
+    if name.is_empty() {
+        anyhow::bail!("secret source must name a stored credential");
+    }
+    let mut token = match channel {
+        "provider" => {
+            names::validate_token_name(name)?;
+            resolve_providers(state_dir, owner, &[name.to_string()], Report::Quiet)
+                .into_iter()
+                .next()
+        }
+        "env" => resolve_env_tokens(state_dir, owner, &[name.to_string()], Report::Quiet)
+            .into_iter()
+            .next(),
+        _ => anyhow::bail!("secret source must be provider:<name> or env:<name>"),
+    };
+    if let Some(token) = token.as_mut() {
+        token.env_var = env_var.to_string();
+    }
+    Ok(token)
+}
+
 /// The store slot an environment token reads its value from.
 ///
 /// A name that is one of the providers' variables reads that provider's token:

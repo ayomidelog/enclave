@@ -65,6 +65,12 @@ impl HelperClosed {
 }
 
 #[derive(Debug, Serialize)]
+struct ExecSecret<'a> {
+    name: &'a str,
+    value: &'a str,
+}
+
+#[derive(Debug, Serialize)]
 struct CommandRequest<'a> {
     auth_token: &'a str,
     runtime_pid: u32,
@@ -75,6 +81,8 @@ struct CommandRequest<'a> {
     command: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     stdin_base64: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    secret_env: Vec<ExecSecret<'a>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -125,6 +133,14 @@ pub(super) fn send_command(
     let stdin_base64 = command
         .stdin
         .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+    let secret_env = command
+        .secrets
+        .iter()
+        .map(|secret| ExecSecret {
+            name: &secret.env_var,
+            value: &secret.token,
+        })
+        .collect();
     let request = CommandRequest {
         auth_token: &helper.auth_token,
         runtime_pid: command.runtime_pid,
@@ -134,6 +150,7 @@ pub(super) fn send_command(
         cwd: command.cwd,
         command: command.command,
         stdin_base64: stdin_base64.as_deref(),
+        secret_env,
     };
     serde_json::to_writer(&mut stream, &request).map_err(|error| {
         helper_failure(

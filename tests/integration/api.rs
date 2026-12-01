@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
+use enclave::auth::{AuthManager, TokenScope};
 use enclave_client::Client;
 use enclave_protocol::http::Method;
 use serde_json::json;
@@ -131,6 +132,44 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     )
     .expect("decode stdin output");
     assert_eq!(stdout, b"api-stdin\n");
+
+    AuthManager::new(&state)
+        .store_token(&TokenScope::Shared, "github", "exec-secret-value", true)
+        .expect("store exec secret");
+    let result = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-c", "printf %s \"$CALL_TOKEN\""],
+                "cwd": "/home",
+                "scrub": false,
+                "secrets": [{ "name": "CALL_TOKEN", "source": "provider:github" }]
+            })),
+        )
+        .expect("exec with per-command secret");
+    assert_eq!(result["exit_code"], 0);
+    let stdout = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        result["stdout_base64"].as_str().expect("stdout base64"),
+    )
+    .expect("decode secret output");
+    assert_eq!(stdout, b"exec-secret-value");
+    let result = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-c", "printf %s \"$CALL_TOKEN\""],
+                "cwd": "/home",
+                "secrets": [{ "name": "CALL_TOKEN", "source": "provider:github" }]
+            })),
+        )
+        .expect("exec with scrubbed per-command secret");
+    let stdout = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        result["stdout_base64"].as_str().expect("stdout base64"),
+    )
+    .expect("decode scrubbed secret output");
+    assert_eq!(stdout, b"[REDACTED]");
 
     let background = client
         .post(

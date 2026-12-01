@@ -8,6 +8,14 @@
 
 use super::*;
 
+mod secrets;
+
+#[derive(Debug, Deserialize)]
+struct ExecSecret {
+    name: String,
+    value: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct PersistentCommandRequest {
     auth_token: String,
@@ -19,6 +27,8 @@ struct PersistentCommandRequest {
     command: Vec<String>,
     #[serde(default)]
     stdin_base64: Option<String>,
+    #[serde(default)]
+    secret_env: Vec<ExecSecret>,
 }
 
 impl PersistentCommandRequest {

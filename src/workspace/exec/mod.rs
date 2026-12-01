@@ -39,6 +39,18 @@ pub(crate) use detached::spawn_workspace_command_detached;
 pub(crate) use pty::{attach_slave, resize as resize_pty};
 pub(crate) use streaming::{cancel_group, spawn as spawn_streaming, StreamInput, StreamingOptions};
 
+/// One credential a caller asks for on a single command.
+///
+/// `name` is the environment variable the command sees, while `source` names the
+/// stored credential (`provider:<name>` or `env:<name>`). The value is resolved
+/// when the command runs, so a rotated token is used without restarting the
+/// workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceExecSecret {
+    pub name: String,
+    pub source: String,
+}
+
 /// What a caller can ask of an exec.
 #[derive(Debug)]
 pub struct WorkspaceExecOptions {
@@ -56,6 +68,8 @@ pub struct WorkspaceExecOptions {
     pub client_stream: Option<UnixStream>,
     /// Bytes delivered to the command's standard input.
     pub stdin: Option<Vec<u8>>,
+    /// Credentials resolved for this command only.
+    pub secrets: Vec<WorkspaceExecSecret>,
 }
 
 impl Default for WorkspaceExecOptions {
@@ -65,6 +79,7 @@ impl Default for WorkspaceExecOptions {
             ttl_secs: None,
             client_stream: None,
             stdin: None,
+            secrets: Vec::new(),
         }
     }
 }
@@ -139,7 +154,16 @@ pub fn exec_workspace_command_with_options(
     // rewriting them here is what makes a revocation take effect on the next
     // command instead of the next restart. What is returned is what the command
     // was actually given, which is what the scrubber and the audit act on.
-    let injected = credentials::refresh(state_dir, &workspace, runtime_pid)?;
+    let mut injected = credentials::refresh(state_dir, &workspace, runtime_pid)?;
+    let exec_secrets = credentials::resolve_exec_secrets(state_dir, &workspace, &options.secrets)?;
+    for secret in &exec_secrets {
+        if !injected
+            .iter()
+            .any(|existing| existing.token == secret.token)
+        {
+            injected.push(secret.clone());
+        }
+    }
 
     let mut job = crate::workspace::JobRecord::new(
         &workspace.sandbox_id,
@@ -166,6 +190,7 @@ pub fn exec_workspace_command_with_options(
             command,
             options.client_stream.as_ref(),
             options.stdin.as_deref(),
+            &exec_secrets,
         )
     }) {
         Ok(output) => output,

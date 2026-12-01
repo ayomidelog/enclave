@@ -182,7 +182,10 @@ pub(crate) use exec::{
     attach_slave, cancel_group, resize_pty, spawn_streaming, stream_secrets, RotatingScrubber,
     StreamInput, StreamingOptions,
 };
-pub use exec::{exec_workspace_command, exec_workspace_command_with_options, WorkspaceExecOptions};
+pub use exec::{
+    exec_workspace_command, exec_workspace_command_with_options, WorkspaceExecOptions,
+    WorkspaceExecSecret,
+};
 pub use inventory::{ResourceIdentity, ResourceInventory, ResourceKind};
 pub use jobs::{JobMode, JobRecord, JobStatus};
 pub use logs::workspace_logs;

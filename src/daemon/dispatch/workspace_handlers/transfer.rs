@@ -92,8 +92,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let stdin = parse_exec_stdin(params)?;
+    let secrets = parse_exec_secrets(params)?;
     if background && stdin.is_some() {
         bail!("background exec does not support stdin");
+    }
+    if background && !secrets.is_empty() {
+        bail!("background exec does not support per-command secrets");
     }
 
     let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
@@ -152,6 +156,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
             ttl_secs,
             client_stream,
             stdin,
+            secrets,
         },
     )?;
     if let Some(job_id) = result.job_id.as_deref() {
@@ -166,6 +171,38 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
         workspace::ActivityKind::Process,
     )?;
     Ok(serde_json::to_value(result)?)
+}
+
+fn parse_exec_secrets(params: &Value) -> Result<Vec<workspace::WorkspaceExecSecret>> {
+    let Some(value) = params.get("secrets") else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("secrets must be an array"))?;
+    if items.len() > 32 {
+        bail!("at most 32 per-command secrets may be requested");
+    }
+    items
+        .iter()
+        .map(|item| {
+            let name = item
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("each secret requires a string 'name'"))?;
+            let source = item
+                .get("source")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("each secret requires a string 'source'"))?;
+            Ok(workspace::WorkspaceExecSecret {
+                name: name.to_string(),
+                source: source.to_string(),
+            })
+        })
+        .collect()
 }
 
 fn parse_exec_stdin(params: &Value) -> Result<Option<Vec<u8>>> {

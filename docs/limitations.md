@@ -62,10 +62,10 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   file, and log streams scrub injected token values as frames are produced. All
   streams use WINDOW credit with a daemon-side initial window of 256 KiB and a
   4 MiB cap.
-- **Provider scoping is per workspace, not per command**: a workspace's
-  credentials come from its own declaration and its owner's namespace, so every
-  command run in it sees the same set. There is no way to run one command with a
-  different set from the next.
+- **Provider scoping is per workspace, not per command**: workspace-declared
+  credentials come from its own declaration and its owner's namespace. A buffered
+  exec can add named, per-command secrets with `secrets: [{name, source}]`, but
+  framed exec streams do not yet accept per-command secrets.
 - **Auth-provider plugins source built-in providers only**: an auth plugin must
   declare one or more of `enclave`, `github`, or `npm` and grant
   `permissions.secrets_read` for each. It cannot add a new provider name or

@@ -138,7 +138,11 @@ archive with `&archive=tar` or `&archive=tar.gz`. `PUT` writes atomically, and
 are confined to the workspace `/home` view.
 
 Buffered `POST .../workspaces/{workspace}/exec` accepts
-`stdin: {"inline_base64": "..."}`; framed exec streams accept STDIN frames.
+`stdin: {"inline_base64": "..."}` and per-command secrets as
+`secrets: [{"name": "NPM_TOKEN", "source": "provider:npm"}]` (or
+`env:NAME`). The secret is resolved from the workspace owner's store for that
+command only, exposed under `name`, and scrubbed from captured output unless
+`scrub` is false. Framed exec streams accept STDIN frames.
 
 ## Framed exec stream
 

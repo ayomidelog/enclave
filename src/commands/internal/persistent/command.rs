@@ -65,6 +65,7 @@ pub(super) fn handle_persistent_command(
         }
         None => None,
     };
+    let secret_dir = super::secrets::SecretDirectory::create(&request.secret_env)?;
     let (stdout_reader, stdout_writer) = create_pipe()?;
     let (stderr_reader, stderr_writer) = create_pipe()?;
     let child = unsafe { fork() }.context("failed to fork persistent command")?;
@@ -98,6 +99,7 @@ pub(super) fn handle_persistent_command(
                     output_drain.grace.as_millis()
                 );
             }
+            drop(secret_dir);
             let response = PersistentCommandResponse {
                 exit_code: code,
                 stdout: crate::workspace::session::output_to_string(stdout),
@@ -122,6 +124,9 @@ pub(super) fn handle_persistent_command(
                 &request.sandbox_id,
                 &request.workspace_id,
                 &request.command,
+                secret_dir
+                    .as_ref()
+                    .map(super::secrets::SecretDirectory::path),
             ) {
                 eprintln!("enclave: {error:#}");
                 std::process::exit(1);
