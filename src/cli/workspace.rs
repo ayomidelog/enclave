@@ -102,6 +102,10 @@ pub struct WorkspaceCpArgs {
     pub gzip: bool,
     #[arg(long, default_value_t = false)]
     pub overwrite: bool,
+    #[arg(long, default_value_t = false)]
+    pub no_recursive: bool,
+    #[arg(long, default_value_t = false)]
+    pub no_preserve_mode: bool,
 }
 
 #[derive(Args, Debug)]

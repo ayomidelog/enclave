@@ -18,7 +18,8 @@ use self::path::{
     validate_direction_paths, validate_host_destination, validate_host_source, Direction,
 };
 use self::stream::{
-    run_host_to_workspace, run_workspace_to_host, validate_workspace_source, workspace_path_exists,
+    run_host_to_workspace, run_workspace_to_host, set_default_host_modes,
+    set_default_workspace_modes, validate_workspace_source, workspace_path_exists,
     workspace_path_has_symlink, workspace_path_is_directory, TransferContext,
 };
 
@@ -26,6 +27,8 @@ use self::stream::{
 pub(crate) struct CopyOptions<'a> {
     pub(crate) gzip: bool,
     pub(crate) overwrite: bool,
+    pub(crate) recursive: bool,
+    pub(crate) preserve_mode: bool,
     pub(crate) client_stream: Option<&'a UnixStream>,
 }
 
@@ -47,6 +50,8 @@ pub fn copy_workspace_path(
         CopyOptions {
             gzip: false,
             overwrite: false,
+            recursive: true,
+            preserve_mode: true,
             client_stream: None,
         },
     )
@@ -63,6 +68,8 @@ pub(crate) fn copy_workspace_path_with_connection(
 ) -> Result<WorkspaceCpResult> {
     let gzip = options.gzip;
     let overwrite = options.overwrite;
+    let recursive = options.recursive;
+    let preserve_mode = options.preserve_mode;
     let client_stream = options.client_stream;
     let direction = Direction::parse(direction)?;
     validate_direction_paths(src, dst, direction)?;
@@ -98,6 +105,12 @@ pub(crate) fn copy_workspace_path_with_connection(
         if gzip && !source_is_dir {
             bail!("--gzip is supported only for directory workspace copies");
         }
+        if source_is_dir && !recursive {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::InvalidRequest,
+                "copying a directory requires recursive=true",
+            ));
+        }
         let destination_is_dir = match direction {
             Direction::HostToWorkspace => {
                 workspace_path_is_directory(&workspace, dst, client_stream)?
@@ -110,7 +123,7 @@ pub(crate) fn copy_workspace_path_with_connection(
 
         let source_name = path::source_name(src)?;
         let destination = path::destination_plan(dst, &source_name, destination_is_dir)?;
-        match direction {
+        let output = match direction {
             Direction::HostToWorkspace => run_host_to_workspace(
                 &workspace,
                 src,
@@ -134,7 +147,19 @@ pub(crate) fn copy_workspace_path_with_connection(
                     client_stream,
                 },
             ),
+        }?;
+        if !preserve_mode {
+            let final_path = destination.final_path(&source_name);
+            match direction {
+                Direction::HostToWorkspace => set_default_workspace_modes(
+                    &workspace,
+                    &final_path.to_string_lossy(),
+                    client_stream,
+                )?,
+                Direction::WorkspaceToHost => set_default_host_modes(&final_path)?,
+            }
         }
+        Ok(output)
     })?;
 
     crate::perf::record_transfer(transfer.logical_bytes);

@@ -34,10 +34,10 @@ mod workspace_fs;
 pub(super) use archive::{
     extract_workspace_archive_with_stats, restore_workspace_metadata, write_host_directory_archive,
 };
-pub(super) use transfer::{run_host_to_workspace, run_workspace_to_host};
+pub(super) use transfer::{run_host_to_workspace, run_workspace_to_host, set_default_host_modes};
 pub(super) use workspace_fs::{
-    validate_workspace_source, workspace_path_exists, workspace_path_has_symlink,
-    workspace_path_is_directory,
+    set_default_workspace_modes, validate_workspace_source, workspace_path_exists,
+    workspace_path_has_symlink, workspace_path_is_directory,
 };
 
 // Entry points the copy tests address through `super::stream`.

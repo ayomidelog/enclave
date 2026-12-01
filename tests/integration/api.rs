@@ -1,6 +1,7 @@
 //! The v1 HTTP control API against a live daemon.
 
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -321,6 +322,51 @@ fn control_api_ensures_executes_and_replays_idempotently() {
             .read_file("api-test", "app", "/home/overwrite.txt")
             .expect("overwritten file"),
         b"after"
+    );
+
+    let mode_source = state.join("cp-mode-source.txt");
+    std::fs::write(&mode_source, b"mode").expect("host mode source");
+    std::fs::set_permissions(&mode_source, std::fs::Permissions::from_mode(0o600))
+        .expect("host mode source permissions");
+    client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/cp",
+            Some(&json!({
+                "src": mode_source.to_string_lossy(),
+                "dst": "/home/default-mode.txt",
+                "direction": "host_to_workspace",
+                "preserve_mode": false
+            })),
+        )
+        .expect("copy with default mode");
+    let listing = client
+        .list_files("api-test", "app", "/home", false)
+        .expect("list default mode file");
+    let copied = listing
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["name"] == "default-mode.txt")
+        .expect("copied file entry");
+    assert_eq!(copied["mode"].as_u64().expect("mode") & 0o777, 0o644);
+
+    let directory_source = state.join("cp-directory-source");
+    std::fs::create_dir_all(&directory_source).expect("host directory source");
+    std::fs::write(directory_source.join("file.txt"), b"nested").expect("nested file");
+    let not_recursive = client.post(
+        "/v1/sandboxes/api-test/workspaces/app/cp",
+        Some(&json!({
+            "src": directory_source.to_string_lossy(),
+            "dst": "/home/not-recursive",
+            "direction": "host_to_workspace",
+            "recursive": false
+        })),
+    );
+    assert_eq!(
+        not_recursive
+            .expect_err("directory copy without recursive should fail")
+            .code(),
+        Some(ErrorCode::InvalidArgument)
     );
 
     let mut events = UnixStream::connect(socket_dir.join("manager.sock")).expect("connect events");

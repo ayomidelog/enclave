@@ -41,6 +41,8 @@ pub(super) fn run_workspace_cp(
         },
         "gzip": args.gzip,
         "overwrite": args.overwrite,
+        "recursive": !args.no_recursive,
+        "preserve_mode": !args.no_preserve_mode,
     });
     let response = if args.progress {
         send_with_progress(ctx.socket, request)?

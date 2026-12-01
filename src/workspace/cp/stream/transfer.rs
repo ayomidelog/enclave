@@ -78,6 +78,27 @@ pub(crate) fn run_host_regular_file_to_workspace(
     })
 }
 
+pub(crate) fn set_default_host_modes(path: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("failed to inspect {}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        return Ok(());
+    }
+    if metadata.is_dir() {
+        for entry in
+            fs::read_dir(path).with_context(|| format!("failed to read {}", path.display()))?
+        {
+            set_default_host_modes(&entry?.path())?;
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("failed to set default mode on {}", path.display()))?;
+    } else if metadata.is_file() {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644))
+            .with_context(|| format!("failed to set default mode on {}", path.display()))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn is_regular_file(path: &str) -> Result<bool> {
     let metadata = fs::symlink_metadata(path)
         .with_context(|| format!("host source '{}' does not exist", path))?;

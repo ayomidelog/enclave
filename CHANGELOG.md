@@ -122,6 +122,7 @@
 - `POST /v1/daemon/stop` is now served by the v1 API, and the generated
   OpenAPI document includes the drain, stop, operation-log, sandbox-wait,
   named-snapshot-delete, file, and listing routes with their real paths.
+- Workspace copies support explicit recursion and mode preservation controls.
 - Buffered exec reports the terminating signal and validates a strict working
   directory before starting the command.
 - File writes accept a per-request `max_bytes` limit, and quota-backed

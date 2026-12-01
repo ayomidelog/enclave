@@ -105,6 +105,19 @@ pub(crate) fn remove_workspace_staging_directory(workspace: &WorkspaceMetadata, 
     let _ = run_workspace_utility(workspace, &["rm", "-rf", "--", stage], None);
 }
 
+pub(crate) fn set_default_workspace_modes(
+    workspace: &WorkspaceMetadata,
+    path: &str,
+    client_stream: Option<&UnixStream>,
+) -> Result<()> {
+    let output = run_workspace_utility(
+        workspace,
+        &["chmod", "-R", "u=rwX,go=rX", "--", path],
+        client_stream,
+    )?;
+    ensure_transfer_success("workspace mode normalization", &output)
+}
+
 pub(crate) fn workspace_path_exists(
     workspace: &WorkspaceMetadata,
     path: &str,
