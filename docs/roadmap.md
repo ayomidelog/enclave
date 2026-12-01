@@ -46,8 +46,7 @@ Implemented in the current tree:
 
 Still open from the target design:
 
-- A detailed typed health-check list with a wedge detector, and shipped
-  dashboards or long-range usage history. Per-project live usage is available through
+- Shipped dashboards and long-range usage history. Per-project live usage is available through
   `GET /v1/projects/{name}/usage`. Socket-group access and non-root
   daemon-client commands are available.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and

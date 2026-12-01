@@ -60,6 +60,13 @@ continue, new mutations return `DAEMON_DRAINING` with a retry hint, and
 requests cancellation before waiting. Drain is one-way until the daemon
 restarts; `GET /v1/daemon/health` reports `state: "draining"`.
 
+## Health
+
+`GET /v1/health` returns the daemon state and a typed checks list for the state
+lock, socket, cgroup v2, free disk space, and active operations. It also reports
+active operations and a conservative operation-age wedge signal. `/v1/health/live`
+and `/v1/health/ready` are the lightweight probe endpoints.
+
 ## Lifecycle and ensure
 
 `PUT /v1/sandboxes/{name}` and

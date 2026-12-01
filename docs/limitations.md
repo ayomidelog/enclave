@@ -114,6 +114,14 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   `timeout_ms`, or are asked to cancel first with `cancel: true`; reads and
   health checks continue throughout.
 
+## Health
+
+- **Health checks are local and heuristic**: `/v1/health` reports the daemon
+  state lock, socket, cgroup v2, free disk space, active operations, and a
+  30-minute operation-age wedge signal. Worker queue depth and per-operation
+  progress are not exposed yet, so `queues` is empty and a legitimately long
+  operation can look stalled. Use operation logs and the journal for detail.
+
 ## Operations and logs
 
 - **Per-operation logs are in memory and bounded**: the daemon keeps the most

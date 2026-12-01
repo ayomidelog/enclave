@@ -45,7 +45,7 @@ enclave doctor [--repair]
 | `daemon drain` | Enter drain mode: reads stay available, new mutations return `DAEMON_DRAINING`, and in-flight lifecycle work is allowed to finish or is cancelled with `--cancel` before the timeout. |
 | `daemon start --metrics-enabled` | Also serve the opt-in Prometheus endpoint on `GET /v1/metrics`; see [Metrics](metrics.md). |
 | `ping` | Send a ping to the daemon and print the response. |
-| `health` | Print daemon health information (state dir, uptime, etc.). |
+| `health` | Print daemon state, typed health checks, active operations, and the operation-age wedge signal. |
 | `doctor` | Run diagnostic checks: registry consistency, orphaned and nested workspace cgroups, orphaned mounts and sandbox rootfs mounts, workspace networking (veth interfaces, NAT rules, and anti-spoofing rules), loop devices backing workspace images, orphan runtimes whose metadata is gone, the operation journal, host capabilities, published host ports no running workspace is using, idle workspaces, task-count pressure, and tracked detached-process pressure. Mounts and interfaces Enclave did not create are reported separately and left in place. |
 | `doctor --repair` | Reconcile registry and filesystem state, resolve an interrupted lifecycle transition (complete an interrupted stop, roll back an interrupted start), remove stale workspace mounts and namespace state, retire firewall rules for interfaces that are gone, stop idle workspaces through the verified stop path, and validate daemon ownership. Only mounts and rules Enclave created are released; anything it cannot attribute to itself is reported and left alone. Requires a running daemon unless global `--start-daemon` is supplied. |
 

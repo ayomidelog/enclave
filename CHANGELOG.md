@@ -122,6 +122,10 @@
 - `POST /v1/daemon/stop` is now served by the v1 API, and the generated
   OpenAPI document includes the drain, stop, operation-log, sandbox-wait,
   named-snapshot-delete, file, and listing routes with their real paths.
+- `/v1/health` now returns a typed checks list for the state lock, socket,
+  cgroup v2, disk space, and active operations, plus active-operation detail and
+  a conservative operation-age wedge signal. The detailed-health capability is
+  now advertised.
 - Pause/resume hardening: pause/resume are audited mutations, paused workspaces
   remain represented during startup reconciliation and in stats, capacity, and
   quota accounting, stop/destroy/sandbox-wide stop thaw them first, resume

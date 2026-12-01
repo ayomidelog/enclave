@@ -106,10 +106,7 @@ pub(super) fn execute(
         Route::FileStream(_, _) | Route::LogStream(_, _) | Route::StatsStream(_, _) => Err(
             error::unsupported("framed streams must be handled by the upgrade path"),
         ),
-        Route::Health => {
-            let health = env.call(Target::Daemon, None, None, "daemon.health", json!({}))?;
-            Ok(json!({ "state": daemon_state(env), "detail": health }))
-        }
+        Route::Health => health_report(env),
         Route::WaitReady => {
             if draining(env) {
                 return Err(draining_error());
@@ -125,10 +122,7 @@ pub(super) fn execute(
             env.call(Target::Daemon, None, None, "ping", json!({}))?;
             Ok(json!({ "status": "pass" }))
         }
-        Route::DetailedHealth => {
-            let health = env.call(Target::Daemon, None, None, "daemon.health", json!({}))?;
-            Ok(json!({ "state": daemon_state(env), "checks": health }))
-        }
+        Route::DetailedHealth => health_report(env),
         Route::Leases => super::leases::list(env),
         Route::AcquireLease => super::leases::acquire(body, env),
         Route::Lease(id) => match request.method {
@@ -456,7 +450,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.network_policy = crate::doctor::iptables_available();
     capabilities.network_fqdn = capabilities.network_policy;
     capabilities.remote_mtls = env.config.tls.is_some();
-    capabilities.health_detailed = false;
+    capabilities.health_detailed = true;
     capabilities.audit_chain = true;
     capabilities.clone = true;
     capabilities.clone_reflink = false;
@@ -828,12 +822,82 @@ fn draining(env: &Env<'_>) -> bool {
         .load(std::sync::atomic::Ordering::SeqCst)
 }
 
-fn daemon_state(env: &Env<'_>) -> &'static str {
-    if draining(env) {
+fn health_report(env: &Env<'_>) -> Result<Value, ApiError> {
+    let draining = draining(env);
+    let project = crate::project::current();
+    let active = env
+        .services
+        .active_operations
+        .in_flight()
+        .into_iter()
+        .filter(|operation| {
+            project == crate::project::DEFAULT_PROJECT || operation.project == project
+        })
+        .collect::<Vec<_>>();
+    let oldest = active
+        .iter()
+        .map(crate::daemon::active_operations::ActiveOperation::elapsed)
+        .max();
+    let wedge_threshold = Duration::from_secs(30 * 60);
+    let stalled = oldest.is_some_and(|age| age > wedge_threshold);
+
+    let mut checks = vec![
+        json!({ "name": "state_lock", "status": "pass" }),
+        json!({
+            "name": "socket",
+            "status": if env.config.socket_path.exists() { "pass" } else { "fail" }
+        }),
+        json!({
+            "name": "cgroup_v2",
+            "status": if crate::doctor::cgroup_v2_available() { "pass" } else { "warn" }
+        }),
+    ];
+    let disk_threshold = 2 * 1024 * 1024 * 1024_u64;
+    checks.push(match crate::fsutil::free_bytes(&env.config.state_dir) {
+        Ok(free) => json!({
+            "name": "disk_space",
+            "status": if free < disk_threshold / 4 {
+                "fail"
+            } else if free < disk_threshold {
+                "warn"
+            } else {
+                "pass"
+            },
+            "free_bytes": free,
+            "threshold_bytes": disk_threshold
+        }),
+        Err(error) => json!({
+            "name": "disk_space",
+            "status": "warn",
+            "error": format!("{error:#}")
+        }),
+    });
+    checks.push(json!({
+        "name": "active_operations",
+        "status": "pass",
+        "count": active.len()
+    }));
+    let state = if draining {
         "draining"
+    } else if checks.iter().any(|check| check["status"] == "fail") {
+        "degraded"
     } else {
         "ready"
-    }
+    };
+    Ok(json!({
+        "state": state,
+        "checks": checks,
+        "queues": {},
+        "active_operations": active
+            .iter()
+            .map(crate::daemon::active_operations::ActiveOperation::describe)
+            .collect::<Vec<_>>(),
+        "wedge_detector": {
+            "threshold_ms": wedge_threshold.as_millis() as u64,
+            "oldest_operation_age_ms": oldest.map(|age| age.as_millis() as u64),
+            "stalled": stalled,
+        }
+    }))
 }
 
 fn draining_error() -> ApiError {

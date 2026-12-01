@@ -288,7 +288,11 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         String::from_utf8_lossy(&cli.stderr)
     );
     let info = client.get("/v1/daemon").expect("daemon info");
-    assert_eq!(info["capabilities"]["health_detailed"], false);
+    assert_eq!(info["capabilities"]["health_detailed"], true);
+    let health = client.get("/v1/health").expect("detailed health");
+    assert!(health["checks"].is_array());
+    assert_eq!(health["state"], "ready");
+    assert!(health["wedge_detector"]["stalled"].is_boolean());
 
     let lease = client
         .post(

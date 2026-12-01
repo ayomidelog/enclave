@@ -7,6 +7,7 @@ mod loopback;
 mod mounts;
 mod paths;
 mod permissions;
+mod space;
 
 pub use copies::{copy_file_range_file, reflink_copy_file};
 #[cfg(test)]
@@ -32,6 +33,7 @@ pub(crate) use mounts::{
 pub use paths::{ensure_path_within, slugify};
 pub(crate) use permissions::temporary_path_for;
 pub use permissions::{ensure_secure_dir, verify_secure_socket};
+pub(crate) use space::free_bytes;
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
