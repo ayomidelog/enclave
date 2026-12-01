@@ -23,6 +23,14 @@ unless the host has been configured with socket-group access.
 Inputs: `version`, `channel`, `prefix`, `start-daemon`, `ephemeral`, `up`,
 `workspace-directory`, `workspaces`, and `sandbox-only`.
 
+## Conformance fixtures
+
+`conformance/v1` holds language-neutral request/response fixtures plus event
+stream steps. The reference runner replays them against an ephemeral daemon;
+an event step opens `/v1/events`, runs a trigger request on another connection,
+and reads until the captured operation id and finish event appear. The same
+suite runs in the privileged CI job.
+
 ## Supply-chain gate
 
 The `supply-chain` CI job uses the pinned cargo-deny action for license, source,

@@ -4,6 +4,8 @@
 
 ### Added
 
+- The conformance suite supports event-stream steps and covers operation events
+  through a live `/v1/events` reader.
 - `POST /v1/templates/build` and `enclave template build --file` build a template
   from declarative TOML, resolving `extends`, running setup commands, applying
   env, seeding from another template, and recording provenance.
