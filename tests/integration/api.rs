@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use enclave::auth::{AuthManager, TokenScope};
 use enclave_client::Client;
 use enclave_protocol::http::Method;
+use enclave_protocol::ErrorCode;
 use serde_json::json;
 
 use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
@@ -227,6 +228,25 @@ fn control_api_ensures_executes_and_replays_idempotently() {
             .expect("read file"),
         b"hello file api"
     );
+    let too_large = client.request(
+        Method::Put,
+        "/v1/sandboxes/api-test/workspaces/app/files?path=/home/too-large.txt&max_bytes=4",
+        Some(&json!({ "data": "too large" })),
+        None,
+    );
+    assert_eq!(
+        too_large
+            .expect_err("max_bytes should reject the write")
+            .code(),
+        Some(ErrorCode::PayloadTooLarge)
+    );
+    assert!(
+        client
+            .read_file("api-test", "app", "/home/too-large.txt")
+            .is_err(),
+        "a rejected write must not create the file"
+    );
+
     let listing = client
         .list_files("api-test", "app", "/home", false)
         .expect("list files");

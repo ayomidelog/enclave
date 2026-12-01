@@ -24,7 +24,27 @@ pub(super) fn write_file(
     env: &Env<'_>,
 ) -> Result<Value, ApiError> {
     let path = required_path(request)?;
-    let root = workspace_root(&env.config.state_dir, sandbox, workspace)?;
+    if let Some(limit) = parse_max_bytes(request)? {
+        if request.body.len() as u64 > limit {
+            return Err(ApiError::new(
+                ErrorCode::PayloadTooLarge,
+                format!("request body exceeds max_bytes {limit}"),
+            )
+            .with_details(json!({
+                "path": path,
+                "max_bytes": limit,
+                "body_bytes": request.body.len(),
+            })));
+        }
+    }
+    let metadata = workspace::workspace_metadata(&env.config.state_dir, sandbox, workspace)
+        .map_err(|error| {
+            ApiError::new(
+                ErrorCode::WorkspaceNotFound,
+                format!("workspace {workspace} in sandbox {sandbox} was not found: {error:#}"),
+            )
+        })?;
+    let root = workspace_root_for(&metadata);
     let target = resolve(&root, &path)?;
     let overwrite = request
         .query
@@ -54,17 +74,83 @@ pub(super) fn write_file(
             .with_details(json!({ "path": path })));
         }
     }
+    let existing_bytes = target
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    let growth = (request.body.len() as u64).saturating_sub(existing_bytes);
+    ensure_disk_space(&metadata, &root, &path, growth)?;
     let mode = target
         .metadata()
         .map(|metadata| metadata.permissions().mode() & 0o777)
         .unwrap_or(0o644);
-    fsutil::write_file_atomic(&target, &request.body, mode).map_err(|error| {
+    fsutil::write_file_atomic(&target, &request.body, mode)
+        .map_err(|error| write_error(&path, error))?;
+    Ok(json!({ "path": path, "bytes_written": request.body.len() }))
+}
+
+fn parse_max_bytes(request: &HttpRequest) -> Result<Option<u64>, ApiError> {
+    let Some(raw) = request.query.get("max_bytes") else {
+        return Ok(None);
+    };
+    raw.parse::<u64>().map(Some).map_err(|_| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            "max_bytes must be a non-negative integer",
+        )
+        .with_details(json!({ "max_bytes": raw }))
+    })
+}
+
+fn ensure_disk_space(
+    metadata: &workspace::WorkspaceMetadata,
+    root: &Path,
+    path: &str,
+    growth: u64,
+) -> Result<(), ApiError> {
+    if growth == 0
+        || metadata.limits.disk_bytes.is_none()
+        || metadata.home_mount_source_path.is_some()
+        || !fsutil::is_mountpoint(root).unwrap_or(false)
+    {
+        return Ok(());
+    }
+    let remaining = fsutil::free_bytes(root).map_err(|error| {
         ApiError::new(
             ErrorCode::Internal,
-            format!("failed to write {path}: {error:#}"),
+            format!("failed to read free space for {path}: {error:#}"),
         )
     })?;
-    Ok(json!({ "path": path, "bytes_written": request.body.len() }))
+    if growth > remaining {
+        return Err(ApiError::new(
+            ErrorCode::DiskQuotaExceeded,
+            format!("writing {path} needs {growth} bytes but only {remaining} remain"),
+        )
+        .with_details(json!({
+            "path": path,
+            "requested_bytes": growth,
+            "remaining_bytes": remaining,
+        })));
+    }
+    Ok(())
+}
+
+fn write_error(path: &str, error: anyhow::Error) -> ApiError {
+    if error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .any(|error| error.raw_os_error() == Some(libc::ENOSPC))
+    {
+        return ApiError::new(
+            ErrorCode::DiskQuotaExceeded,
+            format!("writing {path} exhausted the workspace disk quota"),
+        )
+        .with_details(json!({ "path": path }));
+    }
+    ApiError::new(
+        ErrorCode::Internal,
+        format!("failed to write {path}: {error:#}"),
+    )
 }
 
 pub(super) fn list(
@@ -219,10 +305,15 @@ fn workspace_root(state_dir: &Path, sandbox: &str, workspace: &str) -> Result<Pa
                 format!("workspace {workspace} in sandbox {sandbox} was not found: {error:#}"),
             )
         })?;
-    Ok(metadata
+    Ok(workspace_root_for(&metadata))
+}
+
+fn workspace_root_for(metadata: &workspace::WorkspaceMetadata) -> PathBuf {
+    metadata
         .home_mount_source_path
+        .as_deref()
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(metadata.filesystem_path)))
+        .unwrap_or_else(|| PathBuf::from(&metadata.filesystem_path))
 }
 
 fn required_path(request: &HttpRequest) -> Result<String, ApiError> {

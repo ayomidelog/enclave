@@ -133,9 +133,12 @@ A gap is announced with a `stream_gap` event. Filters are `sandbox`,
 `workspace`, and `type`.
 
 `GET .../files?path=/home/...` streams file bytes, or a directory as a tar
-archive with `&archive=tar` or `&archive=tar.gz`. `PUT` writes atomically, and
-`GET .../ls?path=/home/...&recursive=` returns typed directory entries. Paths
-are confined to the workspace `/home` view.
+archive with `&archive=tar` or `&archive=tar.gz`. `PUT` writes atomically and
+accepts `&max_bytes=`; a larger body returns `PAYLOAD_TOO_LARGE` and a
+quota-backed workspace that cannot fit the write returns `DISK_QUOTA_EXCEEDED`
+with `requested_bytes` and `remaining_bytes`. `GET
+.../ls?path=/home/...&recursive=` returns typed directory entries. Paths are
+confined to the workspace `/home` view.
 
 Buffered `POST .../workspaces/{workspace}/exec` accepts
 `stdin: {"inline_base64": "..."}` and per-command secrets as

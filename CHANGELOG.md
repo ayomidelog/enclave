@@ -122,6 +122,9 @@
 - `POST /v1/daemon/stop` is now served by the v1 API, and the generated
   OpenAPI document includes the drain, stop, operation-log, sandbox-wait,
   named-snapshot-delete, file, and listing routes with their real paths.
+- File writes accept a per-request `max_bytes` limit, and quota-backed
+  workspaces reject an oversized write with `DISK_QUOTA_EXCEEDED` before it
+  starts.
 - Buffered exec accepts per-command secret references by name and source, with
   the value available only to that command and scrubbed from captured output.
 - Workspace copies can replace an existing destination with `--overwrite`; the
