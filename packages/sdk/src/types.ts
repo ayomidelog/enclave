@@ -118,6 +118,7 @@ export interface WorkspaceSpec {
 
 export interface ExecOptions {
   cwd?: string;
+  env?: Record<string, string>;
   timeoutMs?: number;
   maxOutputBytes?: number;
   strictCwd?: boolean;

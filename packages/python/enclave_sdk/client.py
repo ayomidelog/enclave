@@ -379,6 +379,7 @@ class Workspace:
         self,
         argv: list[str],
         cwd: str = "/home",
+        env: dict[str, str] | None = None,
         timeout_ms: int | None = None,
         max_output_bytes: int | None = None,
         strict_cwd: bool = False,
@@ -387,6 +388,7 @@ class Workspace:
         body = {
             "argv": argv,
             "cwd": cwd,
+            "env": env,
             "timeout_ms": timeout_ms,
             "max_output_bytes": max_output_bytes,
             "strict_cwd": strict_cwd,

@@ -70,6 +70,8 @@ pub struct WorkspaceExecOptions {
     pub stdin: Option<Vec<u8>>,
     /// Credentials resolved for this command only.
     pub secrets: Vec<WorkspaceExecSecret>,
+    /// Additional environment variables for this command.
+    pub env: Vec<(String, String)>,
 }
 
 impl Default for WorkspaceExecOptions {
@@ -80,6 +82,7 @@ impl Default for WorkspaceExecOptions {
             client_stream: None,
             stdin: None,
             secrets: Vec::new(),
+            env: Vec::new(),
         }
     }
 }
@@ -191,6 +194,7 @@ pub fn exec_workspace_command_with_options(
             options.client_stream.as_ref(),
             options.stdin.as_deref(),
             &exec_secrets,
+            &options.env,
         )
     }) {
         Ok(output) => output,

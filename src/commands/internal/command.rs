@@ -67,6 +67,7 @@ pub(crate) fn run_workspace_command(args: WorkspaceCommandInternalArgs) -> Resul
                     &args.workspace_id,
                     &args.command,
                     None,
+                    &[],
                 ) {
                     eprintln!("enclave: {err:#}");
                     std::process::exit(1);
@@ -103,6 +104,7 @@ pub(crate) fn run_workspace_command(args: WorkspaceCommandInternalArgs) -> Resul
                 &args.workspace_id,
                 &args.command,
                 None,
+                &[],
             ) {
                 eprintln!("enclave: {err:#}");
                 std::process::exit(1);
@@ -225,6 +227,7 @@ pub(crate) fn run_workspace_command_child(
     workspace_id: &str,
     command: &[String],
     secrets_dir: Option<&std::path::Path>,
+    extra_env: &[(String, String)],
 ) -> Result<()> {
     if command.is_empty() {
         bail!("workspace command helper requires a command");
@@ -248,6 +251,9 @@ pub(crate) fn run_workspace_command_child(
         .arg(format!("WORKSPACE_ID={workspace_id}"));
     if let Some(secret_dir) = secrets_dir {
         cmd.arg(format!("ENCLAVE_EXEC_SECRETS_DIR={}", secret_dir.display()));
+    }
+    for (name, value) in extra_env {
+        cmd.arg(format!("{name}={value}"));
     }
     cmd.arg("/bin/sh")
         .arg("-c")

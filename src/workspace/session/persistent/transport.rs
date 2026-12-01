@@ -83,6 +83,8 @@ struct CommandRequest<'a> {
     stdin_base64: Option<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     secret_env: Vec<ExecSecret<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    env: Vec<(&'a str, &'a str)>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,6 +146,11 @@ pub(super) fn send_command(
             value: &secret.token,
         })
         .collect();
+    let env = command
+        .env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
     let request = CommandRequest {
         auth_token: &helper.auth_token,
         runtime_pid: command.runtime_pid,
@@ -154,6 +161,7 @@ pub(super) fn send_command(
         command: command.command,
         stdin_base64: stdin_base64.as_deref(),
         secret_env,
+        env,
     };
     serde_json::to_writer(&mut stream, &request).map_err(|error| {
         helper_failure(

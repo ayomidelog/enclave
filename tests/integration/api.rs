@@ -135,6 +135,37 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     .expect("decode stdin output");
     assert_eq!(stdout, b"api-stdin\n");
 
+    let result = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-c", "printf %s \"$NODE_ENV\""],
+                "cwd": "/home",
+                "env": { "NODE_ENV": "live-env" }
+            })),
+        )
+        .expect("exec with environment");
+    let stdout = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        result["stdout_base64"].as_str().expect("stdout base64"),
+    )
+    .expect("decode env output");
+    assert_eq!(stdout, b"live-env");
+    let invalid_env = client.post(
+        "/v1/sandboxes/api-test/workspaces/app/exec",
+        Some(&json!({
+            "argv": ["/bin/sh", "-c", "true"],
+            "cwd": "/home",
+            "env": { "BAD-NAME": "x" }
+        })),
+    );
+    assert_eq!(
+        invalid_env
+            .expect_err("invalid env name should fail")
+            .code(),
+        Some(ErrorCode::InvalidArgument)
+    );
+
     AuthManager::new(&state)
         .store_token(&TokenScope::Shared, "github", "exec-secret-value", true)
         .expect("store exec secret");

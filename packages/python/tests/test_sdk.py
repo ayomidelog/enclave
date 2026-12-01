@@ -286,9 +286,17 @@ class SdkTest(unittest.TestCase):
         workspace = sandbox.workspace("app").ensure(memory_mb=256)
         self.assertEqual(workspace.value.status, "running")
 
-        result = sandbox.workspace("app").exec(["/bin/sh", "-lc", "python3 --version"])
+        result = sandbox.workspace("app").exec(
+            ["/bin/sh", "-lc", "python3 --version"], env={"NODE_ENV": "test"}
+        )
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(result.stdout, b"v3.12\n")
+        exec_record = next(
+            record
+            for record in Handler.records
+            if str(record["path"]).endswith("/workspaces/app/exec")
+        )
+        self.assertIn(b"NODE_ENV", exec_record["body"])
 
         sandbox.workspace("app").files.write("/home/notes.md", b"hello")
         self.assertEqual(sandbox.workspace("app").files.read("/home/notes.md"), b"file-body")

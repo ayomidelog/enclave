@@ -151,8 +151,8 @@ with `requested_bytes` and `remaining_bytes`. `GET
 .../ls?path=/home/...&recursive=` returns typed directory entries. Paths are
 confined to the workspace `/home` view.
 
-Buffered `POST .../workspaces/{workspace}/exec` accepts
-`stdin: {"inline_base64": "..."}` and per-command secrets as
+Buffered `POST .../workspaces/{workspace}/exec` accepts a string-valued
+`env` object, `stdin: {"inline_base64": "..."}` and per-command secrets as
 `secrets: [{"name": "NPM_TOKEN", "source": "provider:npm"}]` (or
 `env:NAME`). The secret is resolved from the workspace owner's store for that
 command only, exposed under `name`, and scrubbed from captured output unless

@@ -29,6 +29,8 @@ struct PersistentCommandRequest {
     stdin_base64: Option<String>,
     #[serde(default)]
     secret_env: Vec<ExecSecret>,
+    #[serde(default)]
+    env: Vec<(String, String)>,
 }
 
 impl PersistentCommandRequest {

@@ -123,9 +123,13 @@ test("connects, ensures resources, execs, reads and writes files", async () => {
     const ensureCall = seen.find((entry) => entry.url.endsWith("/workspaces/app"));
     assert.match(ensureCall.payload, /"memory_mb":256/);
 
-    const result = await sandbox.workspace("app").exec(["node", "--version"]);
+    const result = await sandbox.workspace("app").exec(["node", "--version"], {
+      env: { NODE_ENV: "test" },
+    });
     assert.equal(result.exitCode, 0);
     assert.equal(result.stdout.toString(), "v22\n");
+    const execCall = seen.find((entry) => entry.url.endsWith("/workspaces/app/exec"));
+    assert.match(execCall.payload, /"env":\{"NODE_ENV":"test"\}/);
 
     const ws = sandbox.workspace("app");
     await ws.files.write("/home/notes.md", Buffer.from("hello"));

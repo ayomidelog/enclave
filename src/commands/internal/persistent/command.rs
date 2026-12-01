@@ -127,6 +127,7 @@ pub(super) fn handle_persistent_command(
                 secret_dir
                     .as_ref()
                     .map(super::secrets::SecretDirectory::path),
+                &request.env,
             ) {
                 eprintln!("enclave: {error:#}");
                 std::process::exit(1);

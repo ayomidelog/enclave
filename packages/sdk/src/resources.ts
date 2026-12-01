@@ -352,6 +352,7 @@ export class WorkspaceResource {
   async exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
     const body: Record<string, unknown> = { argv };
     if (options.cwd !== undefined) body["cwd"] = options.cwd;
+    if (options.env !== undefined) body["env"] = options.env;
     if (options.timeoutMs !== undefined) body["timeout_ms"] = options.timeoutMs;
     if (options.maxOutputBytes !== undefined) body["max_output_bytes"] = options.maxOutputBytes;
     if (options.strictCwd !== undefined) body["strict_cwd"] = options.strictCwd;

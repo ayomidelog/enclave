@@ -95,6 +95,7 @@ struct HelperCommand<'a> {
     client_stream: Option<&'a UnixStream>,
     stdin: Option<&'a [u8]>,
     secrets: &'a [crate::auth::WorkspaceAuthToken],
+    env: &'a [(String, String)],
 }
 
 pub(crate) fn execute_persistent_command(
@@ -104,6 +105,7 @@ pub(crate) fn execute_persistent_command(
     client_stream: Option<&UnixStream>,
     stdin: Option<&[u8]>,
     secrets: &[crate::auth::WorkspaceAuthToken],
+    env: &[(String, String)],
 ) -> Result<PersistentCommandOutput> {
     let runtime_pid = workspace
         .runtime_pid
@@ -142,6 +144,7 @@ pub(crate) fn execute_persistent_command(
             client_stream,
             stdin,
             secrets,
+            env,
         },
     )
 }
