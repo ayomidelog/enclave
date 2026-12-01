@@ -27,9 +27,10 @@ Do not open public issues for unpatched vulnerabilities.
 
 ## Security Scope
 
-For the current threat model, workspace storage exposure, provider credential
-handling, setup-command caveats, and operational guidance, see
-[docs/security.md](docs/security.md).
+The control-plane and plugin threat model is in
+[docs/threat-model.md](docs/threat-model.md). For workspace storage exposure,
+provider credential handling, setup-command caveats, and operational guidance,
+see [docs/security.md](docs/security.md).
 
 Provider tokens are stored in the state directory, scoped to a namespace, validated
 for ownership and mode before use, never accepted as a command-line argument, never

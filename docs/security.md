@@ -4,6 +4,10 @@ Enclave implements multiple layers of security hardening across privilege manage
 
 ## Threat Model
 
+The control-plane, plugin, supply-chain, and remote-access boundaries are
+summarized in [threat-model.md](threat-model.md). The workload guarantees and
+non-goals below cover the guest-side boundary.
+
 **Guarantees (what Enclave enforces):**
 
 - Workspace runtimes execute inside dedicated user, PID, mount, network, and UTS namespaces.

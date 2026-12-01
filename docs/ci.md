@@ -23,6 +23,16 @@ unless the host has been configured with socket-group access.
 Inputs: `version`, `channel`, `prefix`, `start-daemon`, `ephemeral`, `up`,
 `workspace-directory`, `workspaces`, and `sandbox-only`.
 
+## Supply-chain gate
+
+The `supply-chain` CI job uses the pinned cargo-deny action for license, source,
+wildcard-dependency, and advisory policy, then runs cargo-audit against the
+RustSec database with a current toolchain. Both gates read the advisory
+exceptions in `deny.toml`; the reasons for each exception are recorded there and
+the control-plane model is in [threat-model.md](threat-model.md). Third-party
+workflow actions are pinned by commit, and checkout credentials are not
+persisted.
+
 ## Node fixtures
 
 `@enclave/testing` creates a temporary state directory and socket, starts an

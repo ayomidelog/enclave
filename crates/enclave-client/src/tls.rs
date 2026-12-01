@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
@@ -157,21 +158,20 @@ fn default_server_name(address: &str) -> String {
 }
 
 fn read_certs(path: &PathBuf) -> Result<Vec<CertificateDer<'static>>, ClientError> {
-    let mut reader = BufReader::new(File::open(path).map_err(|source| ClientError::Io {
+    let reader = BufReader::new(File::open(path).map_err(|source| ClientError::Io {
         context: "failed to open TLS certificate",
         source,
     })?);
-    rustls_pemfile::certs(&mut reader)
+    CertificateDer::pem_reader_iter(reader)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ClientError::Protocol(format!("invalid TLS certificate: {error}")))
 }
 
 fn read_key(path: &PathBuf) -> Result<PrivateKeyDer<'static>, ClientError> {
-    let mut reader = BufReader::new(File::open(path).map_err(|source| ClientError::Io {
+    let reader = BufReader::new(File::open(path).map_err(|source| ClientError::Io {
         context: "failed to open TLS key",
         source,
     })?);
-    rustls_pemfile::private_key(&mut reader)
-        .map_err(|error| ClientError::Protocol(format!("invalid TLS key: {error}")))?
-        .ok_or_else(|| ClientError::Protocol("TLS key file contains no private key".to_string()))
+    PrivateKeyDer::from_pem_reader(reader)
+        .map_err(|error| ClientError::Protocol(format!("invalid TLS key: {error}")))
 }

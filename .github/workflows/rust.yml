@@ -106,6 +106,33 @@ jobs:
           cargo test --workspace --all-targets --locked --no-fail-fast \
             -- --skip integration:: --skip stress::
 
+  # Dependency policy is a product gate, not a periodic report: an advisory,
+  # yanked crate, disallowed license, or unknown source blocks the branch. The
+  # audit step is intentionally separate from cargo-deny so a RustSec database
+  # update is visible under its own step name.
+  supply-chain:
+    name: supply-chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependency, license, and advisory policy
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+      - uses: ./.github/actions/setup
+      - name: Install the current toolchain for the audit
+        run: rustup toolchain install stable --profile minimal
+      - name: Install cargo-audit
+        run: cargo +stable install cargo-audit --version 0.22.2 --locked
+      - name: RustSec advisory database
+        run: |
+          cargo +stable audit \
+            --ignore RUSTSEC-2026-0009 \
+            --ignore RUSTSEC-2026-0543
+
   sdk:
     name: typescript-sdk
     runs-on: ubuntu-latest
@@ -279,7 +306,7 @@ jobs:
   summary:
     name: summary
     if: always()
-    needs: [workflows, checks, sdk, python-sdk, perf, privileged, stress]
+    needs: [workflows, checks, supply-chain, sdk, python-sdk, perf, privileged, stress]
     runs-on: ubuntu-latest
     steps:
       - name: Write the job table
@@ -291,6 +318,7 @@ jobs:
             echo '| --- | --- |'
             echo '| workflows | ${{ needs.workflows.result }} |'
             echo '| checks | ${{ needs.checks.result }} |'
+            echo '| supply-chain | ${{ needs.supply-chain.result }} |'
             echo '| typescript-sdk | ${{ needs.sdk.result }} |'
             echo '| python-sdk | ${{ needs.python-sdk.result }} |'
             echo '| perf | ${{ needs.perf.result }} |'

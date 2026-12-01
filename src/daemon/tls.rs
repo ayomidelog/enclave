@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
@@ -392,21 +393,20 @@ fn looks_like_http(line: &[u8]) -> bool {
 }
 
 fn read_certs(path: &PathBuf) -> Result<Vec<CertificateDer<'static>>> {
-    let mut reader = BufReader::new(
+    let reader = BufReader::new(
         File::open(path).with_context(|| format!("failed to open {}", path.display()))?,
     );
-    rustls_pemfile::certs(&mut reader)
+    CertificateDer::pem_reader_iter(reader)
         .collect::<Result<Vec<_>, _>>()
         .with_context(|| format!("failed to read certificates from {}", path.display()))
 }
 
 fn read_key(path: &PathBuf) -> Result<PrivateKeyDer<'static>> {
-    let mut reader = BufReader::new(
+    let reader = BufReader::new(
         File::open(path).with_context(|| format!("failed to open {}", path.display()))?,
     );
-    rustls_pemfile::private_key(&mut reader)
-        .with_context(|| format!("failed to read private key from {}", path.display()))?
-        .ok_or_else(|| anyhow::anyhow!("no private key found in {}", path.display()))
+    PrivateKeyDer::from_pem_reader(reader)
+        .with_context(|| format!("failed to read private key from {}", path.display()))
 }
 
 fn common_name(cert: &CertificateDer<'_>) -> Option<String> {

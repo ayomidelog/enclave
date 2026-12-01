@@ -1,0 +1,109 @@
+# Threat model
+
+This document covers the Enclave control plane and its trust boundaries. It is
+separate from the workload-isolation guarantees and gaps in
+[security.md](security.md) and [limitations.md](limitations.md).
+
+## Assets
+
+- Workspace filesystems, snapshots, templates, and project state.
+- Provider credentials in the daemon auth store and in running commands.
+- The daemon control socket, TLS listener, registry, policy, audit chain, and
+  operation journals.
+- Host resources the daemon can name: mounts, loop devices, cgroups, network
+  namespaces, interfaces, and firewall rules.
+- Plugin artifacts, signing keys, and plugin data directories.
+
+## Trust boundaries
+
+| Boundary | Crossing |
+|---|---|
+| Client to daemon | Unix socket peer credentials or mutual TLS, then UID policy and project roles |
+| Daemon to workspace | Namespace helper, cgroup, mount, and network-policy enforcement |
+| Daemon to plugin | Out-of-process JSON-RPC, manifest permissions, Landlock, rlimits, signatures |
+| Workspace to host network | Network namespace, iptables policy, published-port mapping |
+| Host administrator to trust store | Root-owned plugin key and plugin directories |
+
+The daemon is trusted with host root. A malicious host root or kernel is outside
+the model. Plugins run with the daemon UID and a restricted filesystem view, not
+a separate UID, cgroup, or seccomp profile; that residual risk is documented in
+[limitations.md](limitations.md).
+
+## Control plane
+
+- **Spoofing.** Local callers are identified by `SO_PEERCRED`; TLS callers are
+  identified by a client certificate verified against the configured CA. The
+  common name maps to the same UID policy path as a local caller. Interactive
+  sessions remain Unix-socket only.
+- **Tampering.** Registry, policy, journal, and credential files are written
+  through atomic replacement and advisory locks. State directories and sockets
+  are owner-only unless a socket group is explicitly configured.
+- **Elevation.** Project roles and the policy engine are checked before dispatch.
+  Host-global actions such as policy editing, plugin trust changes, and wipe
+  remain restricted. Drain rejects new mutations while allowing reads.
+- **Replay.** Mutating idempotency keys are scoped to project, caller UID,
+  method, path, and key, and retained for a bounded window. A different request
+  under the same key is a conflict rather than a replay.
+- **Denial of service.** Request classes have bounded queues and worker counts;
+  request bodies, headers, helper output, logs, events, and stream credits are
+  bounded; rate limits and project quotas apply before work is admitted.
+- **Repudiation.** Mutating operations append to the audit chain, and lifecycle
+  journals preserve operation phases and outcomes.
+
+## Plugins
+
+- Plugins are separate executables, so a crash or hang is isolated from the
+  daemon. Calls have deadlines, restart backoff, and `fail_open`/`fail_closed`
+  policy handling.
+- A plugin sees only its artifact, system runtime paths, declared read/write
+  paths, and its private data directory. Declared permissions and resource
+  limits are validated at load time; unknown fields fail closed.
+- When a trust-key directory exists, every plugin must have a valid Ed25519
+  signature over the artifact tree digest. State-local keys can be listed and
+  revoked; system keys are host-managed.
+- A plugin without a granted permission is denied at the RPC boundary, and the
+  denial is recorded in the audit path.
+
+## Credentials
+
+- Tokens are stored in the state directory under a namespace, validated for
+  owner and mode, injected as protected files, and scrubbed from captured and
+  streamed output.
+- Buffered exec can request named credentials for one command. The helper stages
+  them in a private per-command directory and removes it when the command ends.
+- Credentials are re-resolved for each command and periodically for open
+  streams. Earlier output is not rewritten retroactively.
+- Secret values are not accepted in argv, are not written to logs, and are
+  redacted from audit-visible output.
+
+## Workspace and host
+
+- Workspaces use user, PID, mount, network, and UTS namespaces; reduced
+  capabilities; seccomp deny rules; read-only proc/sys paths; and a private
+  network namespace with default host-local and metadata blocks.
+- Storage is either a host-mounted directory or a quota-backed ext4 image.
+  Snapshot and template writes are staged and committed atomically.
+- Published ports are bound on the host by the daemon, not by a workspace
+  process. Policy source filtering is not implemented.
+- A kernel vulnerability or a host-root attacker can escape these boundaries;
+  they are outside the product guarantee.
+
+## Supply chain
+
+- CI workflows pin third-party actions by commit, use least-privilege
+  permissions, and disable checkout credential persistence.
+- `cargo-deny` gates licenses, sources, wildcard dependencies, and advisories.
+  `cargo-audit` runs against the RustSec database with the same explicitly
+  documented advisory exceptions as `deny.toml`.
+- Plugin artifacts can be signed and verified. Runtime artifacts enforce their
+  published SHA-256; detached runtime signatures and SBOM publication remain
+  open.
+- Release binaries are built from a locked dependency graph. Reproducible builds,
+  provenance attestations, and signed release artifacts remain release-engineering
+  work.
+
+## Remote access
+
+Mutual TLS 1.3 is implemented for the control plane and is byte-transparent for
+requests, events, and framed streams. A project-scoped bearer token mode and SSH
+tunnels are not implemented.

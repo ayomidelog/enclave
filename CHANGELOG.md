@@ -4,6 +4,11 @@
 
 ### Added
 
+- A supply-chain gate in CI: cargo-deny checks licenses, sources, wildcard
+  dependencies, and advisories; cargo-audit checks the RustSec database with the
+  same documented exceptions. The control-plane threat model is in
+  `docs/threat-model.md`, and TLS PEM parsing now uses `rustls-pki-types`
+  instead of the unmaintained `rustls-pemfile` crate.
 - A versioned HTTP/1.1 control API served on the daemon Unix socket. It exposes
   typed envelopes, capability discovery, sandbox and workspace lifecycle,
   `ensure`, buffered exec, operations, idempotent mutations, server-sent events,
