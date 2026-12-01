@@ -111,8 +111,9 @@
   after failure, and honor `fail_open` or `fail_closed`.
 - Plugin management commands: `plugin install`, `enable`, `disable`,
   `permissions`, `logs`, and `key list|remove`. Installation stages a local
-  artifact, validates its manifest and signature, and swaps it into the state
-  directory atomically. Enable/disable overrides survive reinstalling,
+  artifact, accepts a local `.tar`/`.tar.gz` archive with safe extraction,
+  validates its manifest and signature, and swaps it into the state directory
+  atomically. Enable/disable overrides survive reinstalling,
   per-plugin stderr and lifecycle logs are bounded and readable through the
   daemon, and a state-local signing key can be revoked.
 - Auth-provider plugins: resident plugins declare built-in providers and

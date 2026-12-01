@@ -6,8 +6,11 @@ use std::os::unix::fs::PermissionsExt;
 use base64::Engine;
 use enclave_client::Client;
 use enclave_protocol::ErrorCode;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::json;
+use tar::Builder;
 
 use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
 
@@ -50,12 +53,23 @@ fn plugin_install_enable_disable_logs_and_permissions_work() {
     )
     .expect("key");
 
+    let archive = state.join("source-deny.tar.gz");
+    let file = fs::File::create(&archive).expect("archive");
+    let encoder = GzEncoder::new(file, Compression::default());
+    let mut builder = Builder::new(encoder);
+    builder
+        .append_dir_all("source-deny", &source)
+        .expect("append plugin source");
+    builder.finish().expect("finish archive");
+    let encoder = builder.into_inner().expect("archive encoder");
+    encoder.finish().expect("finish gzip");
+
     let mut daemon = TestDaemon::new(&state, &socket_dir);
     daemon.start();
     let socket = socket_dir.join("manager.sock");
     let client = Client::new(&socket);
 
-    let output = daemon.cli(&["plugin", "install", source.to_str().expect("source path")]);
+    let output = daemon.cli(&["plugin", "install", archive.to_str().expect("archive path")]);
     assert!(
         output.status.success(),
         "install failed: {}{}",

@@ -117,3 +117,64 @@ fn logs_are_kept_per_plugin_and_tailed() {
     assert!(lines[0].contains("second line"), "{lines:?}");
     let _ = fs::remove_dir_all(state);
 }
+
+#[test]
+fn install_accepts_a_tar_gz_archive() {
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use tar::Builder;
+
+    let state = temp_state("install-archive");
+    let source = source_plugin(&state, "1");
+    let archive_path = state.join("source.tar.gz");
+    let file = fs::File::create(&archive_path).expect("archive");
+    let encoder = GzEncoder::new(file, Compression::default());
+    let mut builder = Builder::new(encoder);
+    builder
+        .append_dir_all("source-1", &source)
+        .expect("append source");
+    builder.finish().expect("finish archive");
+    let encoder = builder.into_inner().expect("archive encoder");
+    encoder.finish().expect("finish gzip");
+
+    let installed = install(&state, &archive_path).expect("install archive");
+    assert_eq!(installed.name, "installed-policy");
+    assert!(state.join("plugins/installed-policy/check.sh").is_file());
+    assert!(!state
+        .join("plugins/.staging")
+        .read_dir()
+        .expect("staging")
+        .any(|entry| entry
+            .expect("entry")
+            .file_name()
+            .to_string_lossy()
+            .contains(".extract")));
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn archive_install_rejects_parent_paths() {
+    use tar::{Builder, Header};
+
+    let state = temp_state("install-archive-traversal");
+    let archive_path = state.join("unsafe.tar");
+    let mut builder = Builder::new(Vec::new());
+    let mut header = Header::new_gnu();
+    header.set_size(1);
+    header.set_mode(0o644);
+    {
+        let name = b"../escape";
+        header.as_mut_bytes()[..name.len()].copy_from_slice(name);
+    }
+    header.set_cksum();
+    builder
+        .append(&header, &b"x"[..])
+        .expect("append unsafe entry");
+    let bytes = builder.into_inner().expect("archive bytes");
+    fs::write(&archive_path, bytes).expect("write archive");
+
+    let error = install(&state, &archive_path).expect_err("unsafe archive must fail");
+    assert!(format!("{error:#}").contains("unsafe"), "{error:#}");
+    assert!(!state.join("escape").exists());
+    let _ = fs::remove_dir_all(state);
+}

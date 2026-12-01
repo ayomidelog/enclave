@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 
+mod archive;
 pub(crate) mod auth;
 mod install;
 mod keys;

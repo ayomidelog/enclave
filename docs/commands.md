@@ -250,7 +250,7 @@ dedicated projects is `$ENCLAVE_PROJECT_HOME`,
 ## Plugins
 
 ```bash
-enclave plugin install <path>
+enclave plugin install <path|archive>
 enclave plugin list
 enclave plugin enable <name>
 enclave plugin disable <name>

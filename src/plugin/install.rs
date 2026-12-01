@@ -18,7 +18,6 @@ pub fn install(state_dir: &Path, source: &Path) -> Result<PluginView> {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     crate::operation::check_cancelled()?;
-    let source = source_root(source)?;
     let root = plugins_root(state_dir);
     let staging_root = root.join(".staging");
     fs::create_dir_all(&staging_root)
@@ -28,6 +27,10 @@ pub fn install(state_dir: &Path, source: &Path) -> Result<PluginView> {
     fs::set_permissions(&staging_root, fs::Permissions::from_mode(0o700))
         .with_context(|| format!("failed to secure {}", staging_root.display()))?;
 
+    let (source, extracted) = match super::archive::prepare_source(state_dir, source)? {
+        Some((source, cleanup)) => (source, Some(cleanup)),
+        None => (source_root(source)?, None),
+    };
     let id = uuid::Uuid::new_v4().to_string();
     let staging = staging_root.join(&id);
     let backup = staging_root.join(format!("{id}.backup"));
@@ -91,6 +94,9 @@ pub fn install(state_dir: &Path, source: &Path) -> Result<PluginView> {
         Ok(view)
     })();
     let _ = fs::remove_dir_all(&staging);
+    if let Some(extracted) = extracted {
+        let _ = fs::remove_dir_all(extracted);
+    }
     if result.is_err() {
         let _ = fs::remove_dir_all(&backup);
     }

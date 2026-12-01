@@ -256,12 +256,15 @@ enclave plugin digest ./my-plugin
 curl --unix-socket /run/enclave/manager.sock http://enclave/v1/plugins
 ```
 
-`plugin install` accepts a local artifact directory (or its `plugin.toml`),
-copies it to a private staging directory under `<state-dir>/plugins/.staging/`,
-validates the manifest and signature against the daemon trust store, and renames
-it into `<state-dir>/plugins/<name>/`. Reinstalling the same name swaps the
-artifact atomically and preserves its enable/disable state. Symlinks and special
-files in the source are rejected.
+`plugin install` accepts a local artifact directory, its `plugin.toml`, or a
+`.tar`, `.tar.gz`, or `.tgz` archive, copies it to a private staging directory
+under `<state-dir>/plugins/.staging/`, validates the manifest and signature
+against the daemon trust store, and renames it into
+`<state-dir>/plugins/<name>/`. Archives may contain `plugin.toml` at the root or
+in exactly one top-level directory; extraction rejects absolute paths, `..`,
+symlinks, special files, duplicate entries, and artifacts over the install
+limits. Reinstalling the same name swaps the artifact atomically and preserves
+its enable/disable state. Remote URL installation is not implemented.
 
 `plugin enable` and `plugin disable` write a state-local override in
 `<state-dir>/plugin-state/<name>`; the override applies to a plugin from any
