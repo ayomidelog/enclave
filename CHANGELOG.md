@@ -4,6 +4,8 @@
 
 ### Added
 
+- The v1 conformance suite now covers the daemon and sandbox stats aggregates
+  and the process tree/single-process routes.
 - The Python SDK now exposes snapshot list, create, restore, delete, verify,
   and diff operations.
 - The TypeScript and Python SDKs now expose process reads, signals, kill,
