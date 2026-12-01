@@ -99,6 +99,7 @@ pub(super) fn execute(
         Route::DaemonInfo => daemon_info(env),
         Route::Drain => drain(env, body),
         Route::DaemonStop => daemon_stop(env),
+        Route::Stats => super::stats::list(env),
         Route::Metrics => Err(error::unsupported("metrics are served by the scrape path")),
         Route::ExecStream(_, _) => Err(error::unsupported(
             "the exec stream must be handled by the upgrade path",

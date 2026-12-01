@@ -4,6 +4,8 @@
 
 ### Added
 
+- `GET /v1/stats` exposes an aggregate snapshot of visible running workspaces,
+  including CPU, memory, process/task counts, network, and block I/O.
 - Authorization denials are appended to the audit chain, and `enclave audit
   export` writes the selected entries as JSONL.
 - Process management now supports single-process reads, detached and tree

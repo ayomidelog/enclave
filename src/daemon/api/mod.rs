@@ -17,6 +17,7 @@ mod processes;
 mod project;
 mod projects;
 mod routes;
+mod stats;
 mod stream;
 
 use std::io::{BufReader, Cursor, Read};

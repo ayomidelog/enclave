@@ -451,6 +451,14 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .expect("status");
     assert_eq!(status["status"], "running");
     assert_eq!(status["limits"]["memory_bytes"], 256 * 1024 * 1024);
+    let stats = client.get("/v1/stats").expect("daemon stats");
+    assert!(stats["count"].as_u64().unwrap_or(0) >= 1);
+    assert!(stats["items"].is_array());
+    assert!(stats["items"]
+        .as_array()
+        .expect("stats items")
+        .iter()
+        .any(|item| item["name"] == "app"));
 
     let cloned = client
         .post(

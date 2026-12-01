@@ -15,6 +15,7 @@ pub(super) enum Route {
     HealthReady,
     DetailedHealth,
     Metrics,
+    Stats,
     Audit,
     AuditVerify,
     Templates,
@@ -133,6 +134,7 @@ impl Route {
             (Method::Get, ["health", "ready"]) => Ok(Self::HealthReady),
             (Method::Get, ["health"]) => Ok(Self::DetailedHealth),
             (Method::Get, ["metrics"]) => Ok(Self::Metrics),
+            (Method::Get, ["stats"]) => Ok(Self::Stats),
             (Method::Get, ["audit"]) => Ok(Self::Audit),
             (Method::Get, ["audit", "verify"]) => Ok(Self::AuditVerify),
             (Method::Get, ["leases"]) => Ok(Self::Leases),
@@ -349,6 +351,7 @@ impl Route {
             Self::Health
             | Self::DetailedHealth
             | Self::Metrics
+            | Self::Stats
             | Self::HealthLive
             | Self::HealthReady
             | Self::WaitReady
@@ -592,6 +595,7 @@ impl Route {
             Self::HealthReady => "health.ready",
             Self::DetailedHealth => "health.detailed",
             Self::Metrics => "metrics.scrape",
+            Self::Stats => "stats.list",
             Self::Audit => "audit.list",
             Self::AuditVerify => "audit.verify",
             Self::Leases => "lease.list",

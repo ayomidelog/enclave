@@ -74,6 +74,14 @@ active operations, worker queue depth and capacity for the control, transfer,
 and exec classes, and a conservative operation-age wedge signal.
 `/v1/health/live` and `/v1/health/ready` are the lightweight probe endpoints.
 
+## Stats
+
+`GET /v1/stats` returns aggregate resource information for the running
+workspaces visible to the caller: counts, processes and tasks, CPU, memory,
+network, block I/O, and the per-workspace `items`. Per-workspace stats remain at
+`GET .../workspaces/{workspace}/stats`; the aggregate is a point-in-time sample,
+not a time series.
+
 ## Lifecycle and ensure
 
 `PUT /v1/sandboxes/{name}` and
