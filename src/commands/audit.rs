@@ -13,7 +13,7 @@ pub(crate) fn run_audit_command(socket: &Path, command: AuditCommands) -> Result
             let response = send_managed(
                 socket,
                 "audit.list",
-                json!({ "since": args.since, "action": args.action }),
+                json!({ "since": args.since, "action": args.action, "actor": args.actor }),
             )?;
             if is_json() {
                 return emit_json(response);
@@ -27,6 +27,35 @@ pub(crate) fn run_audit_command(socket: &Path, command: AuditCommands) -> Result
                     "{} {} uid={} {} {} {}",
                     entry.seq, entry.ts, entry.actor_uid, entry.action, entry.target, entry.result
                 );
+            }
+            Ok(())
+        }
+        AuditCommands::Export(args) => {
+            let response = send_managed(
+                socket,
+                "audit.list",
+                json!({ "since": args.since, "action": args.action, "actor": args.actor }),
+            )?;
+            let entries: Vec<crate::audit::AuditEntry> = serde_json::from_value(response)?;
+            let mut output = String::new();
+            for entry in &entries {
+                output.push_str(&serde_json::to_string(entry)?);
+                output.push('\n');
+            }
+            if let Some(path) = args.output {
+                std::fs::write(&path, output).map_err(|error| {
+                    anyhow::anyhow!("failed to write {}: {error}", path.display())
+                })?;
+                if is_json() {
+                    return emit_json(json!({ "entries": entries.len(), "path": path }));
+                }
+                println!(
+                    "exported {} audit entries to {}",
+                    entries.len(),
+                    path.display()
+                );
+            } else {
+                print!("{output}");
             }
             Ok(())
         }

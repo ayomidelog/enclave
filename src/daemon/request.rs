@@ -137,11 +137,16 @@ pub(super) fn handle_client(
     if let Err(error) =
         super::project_scope::authorize(&services.projects, &project, peer_uid, &request.action)
     {
-        let response = Response::err_code(
-            crate::error::code_of(&error),
-            format!("{error:#}"),
-            operation_id,
+        let code = crate::error::code_of(&error);
+        audit_denial(
+            services,
+            peer_uid,
+            &request.action,
+            &operation_target(&request.params),
+            &operation_id,
+            code,
         );
+        let response = Response::err_code(code, format!("{error:#}"), operation_id);
         write_response(&mut stream, &response)?;
         return Ok(());
     }
@@ -155,6 +160,14 @@ pub(super) fn handle_client(
         return Ok(());
     }
     if let Err(err) = policy::authorize(&config.state_dir, peer_uid, &request.action) {
+        audit_denial(
+            services,
+            peer_uid,
+            &request.action,
+            &operation_target(&request.params),
+            &operation_id,
+            ErrorCode::PolicyDenied,
+        );
         let response = Response::err_code(ErrorCode::PolicyDenied, err.to_string(), operation_id);
         write_response(&mut stream, &response)?;
         return Ok(());
@@ -330,6 +343,26 @@ pub(super) fn handle_client(
 
     write_response(&mut stream, &response)?;
     Ok(())
+}
+
+fn audit_denial(
+    services: &services::DaemonServices,
+    peer_uid: u32,
+    action: &str,
+    target: &str,
+    operation_id: &str,
+    code: ErrorCode,
+) {
+    if let Err(error) = services.audit.append(
+        peer_uid,
+        action,
+        target,
+        Some(operation_id),
+        "denied",
+        Some(code.as_str()),
+    ) {
+        tracing::warn!("failed to append authorization-denial audit entry: {error:#}");
+    }
 }
 
 fn target_names(params: &serde_json::Value) -> (Option<String>, Option<String>) {

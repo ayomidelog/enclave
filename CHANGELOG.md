@@ -4,6 +4,8 @@
 
 ### Added
 
+- Authorization denials are appended to the audit chain, and `enclave audit
+  export` writes the selected entries as JSONL.
 - Process management now supports single-process reads, detached and tree
   filters, and workspace-wide kill-all with a grace window. Process records
   expose their kernel state and millisecond age.

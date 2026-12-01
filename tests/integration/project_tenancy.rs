@@ -246,6 +246,12 @@ fn projects_enforce_roles_quotas_and_isolate_state() {
     let alpha_entries = alpha_audit.as_array().cloned().unwrap_or_default();
     assert!(!alpha_entries.is_empty(), "alpha audit was empty");
     assert!(
+        alpha_entries.iter().any(|entry| {
+            entry["result"] == "denied" && entry["error_code"] == "PROJECT_FORBIDDEN"
+        }),
+        "cross-project denial missing from the audit chain: {alpha_audit:?}"
+    );
+    assert!(
         alpha_entries
             .iter()
             .all(|entry| entry["project"] == "alpha"),

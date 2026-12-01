@@ -1,8 +1,11 @@
+use std::path::PathBuf;
+
 use clap::{Args, Subcommand};
 
 #[derive(Subcommand, Debug)]
 pub enum AuditCommands {
     List(AuditListArgs),
+    Export(AuditExportArgs),
     Verify,
 }
 
@@ -12,4 +15,18 @@ pub struct AuditListArgs {
     pub since: Option<u64>,
     #[arg(long)]
     pub action: Option<String>,
+    #[arg(long)]
+    pub actor: Option<u32>,
+}
+
+#[derive(Args, Debug)]
+pub struct AuditExportArgs {
+    #[arg(long)]
+    pub since: Option<u64>,
+    #[arg(long)]
+    pub action: Option<String>,
+    #[arg(long)]
+    pub actor: Option<u32>,
+    #[arg(long)]
+    pub output: Option<PathBuf>,
 }

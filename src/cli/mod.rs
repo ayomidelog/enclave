@@ -26,7 +26,7 @@ pub use admin::{
     PolicyClearArgs, PolicyDefaultArgs, PolicyRuleArgs, RegistryRepairArgs, RootfsExportArgs,
     RootfsFetchArgs, RootfsImportArgs,
 };
-pub use audit::{AuditCommands, AuditListArgs};
+pub use audit::{AuditCommands, AuditExportArgs, AuditListArgs};
 pub use auth::{AuthListArgs, AuthStoreArgs, AuthTokenArgs};
 pub use common::{
     CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, TlsServerArgs,

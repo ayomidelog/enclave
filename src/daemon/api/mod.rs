@@ -454,6 +454,30 @@ fn process(
     }
 }
 
+fn audit_denial(
+    services: &DaemonServices,
+    peer_uid: u32,
+    route: &routes::Route,
+    operation_id: &str,
+    code: ErrorCode,
+) {
+    let target = match (route.sandbox(), route.workspace()) {
+        (Some(sandbox), Some(workspace)) => format!("{sandbox}/{workspace}"),
+        (Some(sandbox), None) => sandbox.to_string(),
+        _ => "-".to_string(),
+    };
+    if let Err(error) = services.audit.append(
+        peer_uid,
+        route.policy_action(),
+        &target,
+        Some(operation_id),
+        "denied",
+        Some(code.as_str()),
+    ) {
+        tracing::warn!("failed to append authorization-denial audit entry: {error:#}");
+    }
+}
+
 fn authorize(
     route: &routes::Route,
     config: &DaemonConfig,
@@ -473,13 +497,12 @@ fn authorize(
         ));
     }
     if project != crate::project::DEFAULT_PROJECT && matches!(route, routes::Route::Metrics) {
-        return Err(failure(
-            operation_id.to_string(),
-            ApiError::new(
-                ErrorCode::ProjectForbidden,
-                "this host-wide endpoint is only available in the default project",
-            ),
-        ));
+        let api = ApiError::new(
+            ErrorCode::ProjectForbidden,
+            "this host-wide endpoint is only available in the default project",
+        );
+        audit_denial(services, peer_uid, route, operation_id, api.code);
+        return Err(failure(operation_id.to_string(), api));
     }
     if let Err(error) = super::project_scope::authorize(
         &services.projects,
@@ -487,18 +510,17 @@ fn authorize(
         peer_uid,
         route.policy_action(),
     ) {
-        return Err(failure(
-            operation_id.to_string(),
-            error::from_internal(
-                &error,
-                &error::Context {
-                    target: route.target(),
-                    sandbox: route.sandbox(),
-                    workspace: route.workspace(),
-                    action: route.policy_action(),
-                },
-            ),
-        ));
+        let api = error::from_internal(
+            &error,
+            &error::Context {
+                target: route.target(),
+                sandbox: route.sandbox(),
+                workspace: route.workspace(),
+                action: route.policy_action(),
+            },
+        );
+        audit_denial(services, peer_uid, route, operation_id, api.code);
+        return Err(failure(operation_id.to_string(), api));
     }
     if let Err(error) = super::project_scope::check_request(&services.projects, project) {
         let mut api = error::from_internal(
@@ -517,30 +539,27 @@ fn authorize(
     }
     if let Err(error) = crate::policy::authorize(&config.state_dir, peer_uid, route.policy_action())
     {
-        return Err(failure(
-            operation_id.to_string(),
-            ApiError::new(ErrorCode::PolicyDenied, error.to_string()).with_details(
-                serde_json::json!({ "action": route.policy_action(), "uid": peer_uid }),
-            ),
-        ));
+        let api = ApiError::new(ErrorCode::PolicyDenied, error.to_string())
+            .with_details(serde_json::json!({ "action": route.policy_action(), "uid": peer_uid }));
+        audit_denial(services, peer_uid, route, operation_id, api.code);
+        return Err(failure(operation_id.to_string(), api));
     }
     if let Some(sandbox) = route.sandbox() {
         if let Err(error) = super::project_scope::ensure_resource(
             &config.state_dir,
             &serde_json::json!({ "sandbox": sandbox }),
         ) {
-            return Err(failure(
-                operation_id.to_string(),
-                error::from_internal(
-                    &error,
-                    &error::Context {
-                        target: route.target(),
-                        sandbox: Some(sandbox),
-                        workspace: route.workspace(),
-                        action: route.policy_action(),
-                    },
-                ),
-            ));
+            let api = error::from_internal(
+                &error,
+                &error::Context {
+                    target: route.target(),
+                    sandbox: Some(sandbox),
+                    workspace: route.workspace(),
+                    action: route.policy_action(),
+                },
+            );
+            audit_denial(services, peer_uid, route, operation_id, api.code);
+            return Err(failure(operation_id.to_string(), api));
         }
     }
     Ok(peer_uid)

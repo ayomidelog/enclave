@@ -585,6 +585,22 @@ fn control_api_ensures_executes_and_replays_idempotently() {
 
     let audit = client.get("/v1/audit/verify").expect("audit verify");
     assert_eq!(audit["ok"], true);
+    let export_path = state.join("audit-export.jsonl");
+    daemon
+        .cli(&[
+            "audit",
+            "export",
+            "--output",
+            export_path.to_str().expect("export path"),
+        ])
+        .status
+        .success()
+        .then_some(())
+        .expect("audit export");
+    let exported = std::fs::read_to_string(&export_path).expect("read audit export");
+    assert!(exported
+        .lines()
+        .all(|line| { serde_json::from_str::<serde_json::Value>(line).is_ok() }));
 
     let cli = daemon.cli(&["--json", "workspace", "status", "api-test", "app"]);
     assert!(cli.status.success(), "cli json status failed: {cli:?}");
