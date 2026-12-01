@@ -88,6 +88,8 @@ struct CommandRequest<'a> {
 #[derive(Debug, Deserialize)]
 struct CommandResponse {
     exit_code: i32,
+    #[serde(default)]
+    signal: Option<String>,
     stdout: String,
     stderr: String,
 }
@@ -95,6 +97,7 @@ struct CommandResponse {
 #[derive(Debug)]
 pub(crate) struct PersistentCommandOutput {
     pub(crate) exit_code: i32,
+    pub(crate) signal: Option<String>,
     pub(crate) stdout: String,
     pub(crate) stderr: String,
     /// The host pid of the helper that supervised the command.
@@ -208,6 +211,7 @@ pub(super) fn send_command(
     })?;
     Ok(PersistentCommandOutput {
         exit_code: response.exit_code,
+        signal: response.signal,
         stdout: response.stdout,
         stderr: response.stderr,
         helper_pid: None,

@@ -49,6 +49,7 @@ impl PersistentCommandRequest {
 #[derive(Debug, Serialize)]
 struct PersistentCommandResponse {
     exit_code: i32,
+    signal: Option<String>,
     stdout: String,
     stderr: String,
 }

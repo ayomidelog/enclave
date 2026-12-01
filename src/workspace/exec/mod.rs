@@ -276,6 +276,7 @@ pub fn exec_workspace_command_with_options(
     Ok(WorkspaceExecResult {
         job_id: Some(job.id),
         exit_code,
+        signal: output.signal,
         stdout,
         stderr,
         mount_ns,

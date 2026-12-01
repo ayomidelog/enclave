@@ -172,6 +172,31 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     .expect("decode scrubbed secret output");
     assert_eq!(stdout, b"[REDACTED]");
 
+    let signal = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-c", "kill -TERM $$"],
+                "cwd": "/home"
+            })),
+        )
+        .expect("signal exec");
+    assert_eq!(signal["exit_code"], 143);
+    assert_eq!(signal["signal"], "SIGTERM");
+
+    let invalid_cwd = client.post(
+        "/v1/sandboxes/api-test/workspaces/app/exec",
+        Some(&json!({
+            "argv": ["/bin/sh", "-c", "true"],
+            "cwd": "/home/does-not-exist",
+            "strict_cwd": true
+        })),
+    );
+    assert_eq!(
+        invalid_cwd.expect_err("strict cwd should fail").code(),
+        Some(ErrorCode::InvalidCwd)
+    );
+
     let background = client
         .post(
             "/v1/sandboxes/api-test/workspaces/app/exec",

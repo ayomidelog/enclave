@@ -145,7 +145,10 @@ Buffered `POST .../workspaces/{workspace}/exec` accepts
 `secrets: [{"name": "NPM_TOKEN", "source": "provider:npm"}]` (or
 `env:NAME`). The secret is resolved from the workspace owner's store for that
 command only, exposed under `name`, and scrubbed from captured output unless
-`scrub` is false. Framed exec streams accept STDIN frames.
+`scrub` is false. A buffered exec result includes `signal` when the command
+terminated from a signal. `strict_cwd: true` rejects a missing or out-of-view
+`cwd` with `INVALID_CWD` before running the command. Framed exec streams accept
+STDIN frames.
 
 ## Framed exec stream
 

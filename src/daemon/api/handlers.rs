@@ -599,12 +599,35 @@ fn workspace_action(
                 .get("strict_cwd")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            if strict_cwd && cwd != "/home" && !cwd.starts_with("/home/") {
-                return Err(ApiError::new(
-                    ErrorCode::InvalidCwd,
-                    format!("cwd {cwd} is outside the workspace /home view"),
-                )
-                .with_details(json!({ "requested": cwd, "effective": "/home" })));
+            if strict_cwd {
+                let effective = crate::workspace::sanitize_workspace_cwd(&cwd);
+                if cwd != "/home" && !cwd.starts_with("/home/") {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidCwd,
+                        format!("cwd {cwd} is outside the workspace /home view"),
+                    )
+                    .with_details(json!({ "requested": cwd, "effective": "/home" })));
+                }
+                if let Ok(metadata) =
+                    crate::workspace::workspace_metadata(&env.config.state_dir, sandbox, workspace)
+                {
+                    if let Some(pid) = metadata.runtime_pid {
+                        let candidate = std::path::Path::new("/proc")
+                            .join(pid.to_string())
+                            .join("root")
+                            .join(effective.trim_start_matches('/'));
+                        if !candidate.is_dir() {
+                            return Err(ApiError::new(
+                                ErrorCode::InvalidCwd,
+                                format!("cwd {cwd} is not reachable in the workspace"),
+                            )
+                            .with_details(json!({
+                                "requested": cwd,
+                                "effective": effective,
+                            })));
+                        }
+                    }
+                }
             }
             params["cwd"] = Value::String(cwd.clone());
             let started = Instant::now();
@@ -753,7 +776,7 @@ fn exec_result(
     let engine = base64::engine::general_purpose::STANDARD;
     Ok(json!({
         "exit_code": result.get("exit_code").cloned().unwrap_or(json!(0)),
-        "signal": Value::Null,
+        "signal": result.get("signal").cloned().unwrap_or(Value::Null),
         "stdout_base64": engine.encode(stdout),
         "stderr_base64": engine.encode(stderr),
         "truncated": truncated,

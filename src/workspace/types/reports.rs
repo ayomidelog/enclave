@@ -15,6 +15,8 @@ pub struct WorkspaceExecResult {
     #[serde(default)]
     pub job_id: Option<String>,
     pub exit_code: i32,
+    #[serde(default)]
+    pub signal: Option<String>,
     pub stdout: String,
     pub stderr: String,
     pub mount_ns: String,
