@@ -16,6 +16,12 @@ print(result.stdout.decode(), result.exit_code)
 workspace.files.write("/home/notes.md", b"hello")
 print(workspace.files.list("/home"))
 
+lease = enc.leases.acquire(target={"sandbox": "devbox"}, ttl_ms=60_000)
+enc.leases.release(lease["lease_id"])
+
+template = enc.templates.build("devbox", "app", "node")
+enc.templates.instantiate(template["name"], template["version"], "devbox", "app-copy")
+
 for event in enc.events(sandbox="devbox"):
     print(event.type, event.data)
 

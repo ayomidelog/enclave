@@ -148,6 +148,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(payload)
+        elif method == "POST" and self.path == "/v1/leases":
+            self._envelope({"lease_id": "lease-1", "holder": "test"})
+        elif method == "GET" and self.path == "/v1/leases":
+            self._envelope([{"lease_id": "lease-1", "holder": "test"}])
+        elif method == "DELETE" and self.path == "/v1/leases/lease-1":
+            self._envelope({"lease_id": "lease-1", "released": True})
+        elif method == "GET" and self.path == "/v1/templates":
+            self._envelope([{"name": "node", "version": "1"}])
+        elif method == "POST" and self.path == "/v1/templates":
+            self._envelope({"name": "node", "version": "1"})
+        elif method == "POST" and self.path == "/v1/templates/node/1/instantiate":
+            self._envelope({"workspace": {"id": "app-1", "name": "app"}})
+        elif method == "DELETE" and self.path == "/v1/templates/node/1":
+            self._envelope({"removed": True})
         elif method == "POST" and self.path == "/v1/operations/op-1/cancel":
             self._envelope(
                 {
@@ -296,6 +310,20 @@ class SdkTest(unittest.TestCase):
                 exited = True
         self.assertEqual(body, b"file-body")
         self.assertTrue(exited)
+
+    def test_leases_and_templates(self):
+        enc = Enclave.connect(self.socket_path)
+        lease = enc.leases.acquire(
+            target={"sandbox": "demo"}, holder="test", ttl_ms=5000
+        )
+        self.assertEqual(lease["lease_id"], "lease-1")
+        self.assertEqual(enc.leases.list()[0]["lease_id"], "lease-1")
+        enc.leases.release("lease-1")
+        template = enc.templates.build("demo", "app", "node")
+        self.assertEqual(template["name"], "node")
+        self.assertEqual(enc.templates.list()[0]["version"], "1")
+        enc.templates.instantiate("node", "1", "demo", "app-copy")
+        enc.templates.remove("node", "1")
 
     def test_events_stream(self):
         enc = Enclave.connect(self.socket_path)

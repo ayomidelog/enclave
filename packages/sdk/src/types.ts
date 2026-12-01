@@ -186,3 +186,39 @@ export interface PreflightCheck {
   remediation?: string;
   capability_impact?: string;
 }
+
+export interface Lease {
+  lease_id: string;
+  holder?: string;
+  target?: Record<string, string>;
+  expires_at?: string;
+  [key: string]: unknown;
+}
+
+export interface LeaseSpec {
+  target?: { sandbox?: string; workspace?: string };
+  holder?: string;
+  ttlMs?: number;
+  onRelease?: Record<string, unknown>;
+  idempotencyKey?: string;
+}
+
+export interface Template {
+  name: string;
+  version: string;
+  [key: string]: unknown;
+}
+
+export interface TemplateBuildSpec {
+  sandbox: string;
+  workspace: string;
+  name: string;
+  version?: string;
+  idempotencyKey?: string;
+}
+
+export interface TemplateInstantiateSpec {
+  sandbox: string;
+  workspace: string;
+  idempotencyKey?: string;
+}

@@ -4,6 +4,8 @@
 
 ### Added
 
+- The TypeScript and Python SDKs now expose leases and templates alongside the
+  existing sandbox, workspace, file, operation, and stream resources.
 - `--log-format text|json|auto` selects the log format for one invocation
   without changing the environment.
 - Project-local `enclave.toml` connection and project settings are discovered by

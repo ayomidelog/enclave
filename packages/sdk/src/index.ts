@@ -9,6 +9,8 @@ export {
   PortsResource,
   SnapshotsResource,
   OperationsResource,
+  LeasesResource,
+  TemplatesResource,
 } from "./resources.js";
 export {
   EnclaveError,
@@ -40,9 +42,14 @@ export type {
   FileEntry,
   EgressRule,
   IngressRule,
+  Lease,
+  LeaseSpec,
   Limits,
   Lifecycle,
   NetworkPolicy,
+  Template,
+  TemplateBuildSpec,
+  TemplateInstantiateSpec,
   Operation,
   PreflightCheck,
   SandboxInfo,

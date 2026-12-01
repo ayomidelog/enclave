@@ -62,6 +62,8 @@ class Enclave:
     def __init__(self, transport: Transport):
         self.transport = transport
         self.operations = Operations(transport)
+        self.leases = Leases(transport)
+        self.templates = Templates(transport)
 
     @classmethod
     def connect(
@@ -477,6 +479,97 @@ class Files:
             )
             for entry in entries
         ]
+
+
+class Leases:
+    def __init__(self, transport: Transport):
+        self.transport = transport
+
+    def list(self) -> list[dict[str, Any]]:
+        return self.transport.request_json("GET", "/v1/leases")
+
+    def get(self, lease_id: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", f"/v1/leases/{segment(lease_id)}"
+        )
+
+    def acquire(
+        self,
+        target: dict[str, str] | None = None,
+        holder: str | None = None,
+        ttl_ms: int | None = None,
+        on_release: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = {
+            "target": target,
+            "holder": holder,
+            "ttl_ms": ttl_ms,
+            "on_release": on_release,
+        }
+        return self.transport.request_json(
+            "POST", "/v1/leases", _without_none(body), _idempotency_key()
+        )
+
+    def renew(self, lease_id: str, ttl_ms: int = 60_000) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"/v1/leases/{segment(lease_id)}/renew",
+            {"ttl_ms": ttl_ms},
+            _idempotency_key(),
+        )
+
+    def release(self, lease_id: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "DELETE",
+            f"/v1/leases/{segment(lease_id)}",
+            None,
+            _idempotency_key(),
+        )
+
+
+class Templates:
+    def __init__(self, transport: Transport):
+        self.transport = transport
+
+    def list(self) -> list[dict[str, Any]]:
+        return self.transport.request_json("GET", "/v1/templates")
+
+    def get(self, name: str, version: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", f"/v1/templates/{segment(name)}/{segment(version)}"
+        )
+
+    def build(
+        self,
+        sandbox: str,
+        workspace: str,
+        name: str,
+        version: str = "1",
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            "/v1/templates",
+            {"sandbox": sandbox, "workspace": workspace, "name": name, "version": version},
+            _idempotency_key(),
+        )
+
+    def instantiate(
+        self, name: str, version: str, sandbox: str, workspace: str
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"/v1/templates/{segment(name)}/{segment(version)}/instantiate",
+            {"sandbox": sandbox, "workspace": workspace},
+            _idempotency_key(),
+        )
+
+    def remove(self, name: str, version: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "DELETE",
+            f"/v1/templates/{segment(name)}/{segment(version)}",
+            None,
+            _idempotency_key(),
+        )
 
 
 class Operations:

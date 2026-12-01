@@ -390,3 +390,60 @@ test("streams a file through the framed upgrade", async () => {
     await daemon.close();
   }
 });
+
+test("manages leases and templates", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    const payload = await body({ req: request });
+    seen.push({ method: request.method, url: request.url, payload: payload.toString() });
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/leases") {
+      envelope({ res: response }, 200, { lease_id: "lease-1", holder: "test" });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/leases") {
+      envelope({ res: response }, 200, [{ lease_id: "lease-1", holder: "test" }]);
+      return;
+    }
+    if (request.method === "DELETE" && request.url === "/v1/leases/lease-1") {
+      envelope({ res: response }, 200, { lease_id: "lease-1", released: true });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/templates") {
+      envelope({ res: response }, 200, [{ name: "node", version: "1" }]);
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/templates") {
+      envelope({ res: response }, 200, { name: "node", version: "1" });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/templates/node/1/instantiate") {
+      envelope({ res: response }, 200, { workspace: { id: "app-1", name: "app" } });
+      return;
+    }
+    if (request.method === "DELETE" && request.url === "/v1/templates/node/1") {
+      envelope({ res: response }, 200, { removed: true });
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: "no", retryable: false });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const lease = await enc.leases.acquire({ holder: "test", ttlMs: 5000, target: { sandbox: "demo" } });
+    assert.equal(lease.lease_id, "lease-1");
+    assert.equal((await enc.leases.list())[0].lease_id, "lease-1");
+    await enc.leases.release("lease-1");
+    const template = await enc.templates.build({ sandbox: "demo", workspace: "app", name: "node" });
+    assert.equal(template.name, "node");
+    assert.equal((await enc.templates.list())[0].version, "1");
+    await enc.templates.instantiate("node", "1", { sandbox: "demo", workspace: "app-copy" });
+    await enc.templates.remove("node", "1");
+    assert.ok(seen.some((entry) => entry.url === "/v1/leases" && entry.payload.includes("\"ttl_ms\":5000")));
+    assert.ok(seen.some((entry) => entry.url.endsWith("/instantiate")));
+  } finally {
+    await daemon.close();
+  }
+});

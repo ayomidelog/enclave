@@ -18,6 +18,15 @@ console.log(result.stdout.toString(), result.exitCode);
 await ws.files.write("/home/notes.md", Buffer.from("hello"));
 console.log(await ws.files.list("/home"));
 
+const lease = await enc.leases.acquire({ target: { sandbox: "devbox" }, ttlMs: 60_000 });
+await enc.leases.release(lease.lease_id);
+
+const template = await enc.templates.build({ sandbox: "devbox", workspace: "app", name: "node" });
+await enc.templates.instantiate(template.name, template.version, {
+  sandbox: "devbox",
+  workspace: "app-copy",
+});
+
 for await (const event of enc.events({ sandbox: "devbox" })) {
   console.log(event.type, event.data);
 }

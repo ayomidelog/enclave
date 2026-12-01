@@ -14,9 +14,14 @@ import type {
   FileEntry,
   Limits,
   Lifecycle,
+  Lease,
+  LeaseSpec,
   NetworkPolicy,
   Operation,
   PreflightCheck,
+  Template,
+  TemplateBuildSpec,
+  TemplateInstantiateSpec,
   SandboxInfo,
   SandboxSpec,
   WorkspaceInfo,
@@ -506,6 +511,101 @@ export class OperationsResource {
   }
 }
 
+export class LeasesResource {
+  constructor(private readonly transport: Transport) {}
+
+  async list(): Promise<Lease[]> {
+    return this.transport.request<Lease[]>("GET", "/v1/leases");
+  }
+
+  async get(id: string): Promise<Lease> {
+    return this.transport.request<Lease>("GET", `/v1/leases/${segment(id)}`);
+  }
+
+  async acquire(spec: LeaseSpec = {}): Promise<Lease> {
+    const body: Record<string, unknown> = {};
+    if (spec.target !== undefined) body["target"] = spec.target;
+    if (spec.holder !== undefined) body["holder"] = spec.holder;
+    if (spec.ttlMs !== undefined) body["ttl_ms"] = spec.ttlMs;
+    if (spec.onRelease !== undefined) body["on_release"] = spec.onRelease;
+    return this.transport.request<Lease>(
+      "POST",
+      "/v1/leases",
+      body,
+      spec.idempotencyKey ?? newIdempotencyKey(),
+    );
+  }
+
+  async renew(id: string, ttlMs = 60_000): Promise<Lease> {
+    return this.transport.request<Lease>(
+      "POST",
+      `/v1/leases/${segment(id)}/renew`,
+      { ttl_ms: ttlMs },
+      newIdempotencyKey(),
+    );
+  }
+
+  async release(id: string): Promise<Lease> {
+    return this.transport.request<Lease>(
+      "DELETE",
+      `/v1/leases/${segment(id)}`,
+      undefined,
+      newIdempotencyKey(),
+    );
+  }
+}
+
+export class TemplatesResource {
+  constructor(private readonly transport: Transport) {}
+
+  async list(): Promise<Template[]> {
+    return this.transport.request<Template[]>("GET", "/v1/templates");
+  }
+
+  async get(name: string, version: string): Promise<Template> {
+    return this.transport.request<Template>(
+      "GET",
+      `/v1/templates/${segment(name)}/${segment(version)}`,
+    );
+  }
+
+  async build(spec: TemplateBuildSpec): Promise<Template> {
+    return this.transport.request<Template>(
+      "POST",
+      "/v1/templates",
+      {
+        sandbox: spec.sandbox,
+        workspace: spec.workspace,
+        name: spec.name,
+        version: spec.version ?? "1",
+      },
+      spec.idempotencyKey ?? newIdempotencyKey(),
+    );
+  }
+
+  async instantiate(
+    name: string,
+    version: string,
+    spec: TemplateInstantiateSpec,
+  ): Promise<Record<string, unknown>> {
+    return this.transport.request(
+      "POST",
+      `/v1/templates/${segment(name)}/${segment(version)}/instantiate`,
+      { sandbox: spec.sandbox, workspace: spec.workspace },
+      spec.idempotencyKey ?? newIdempotencyKey(),
+    );
+  }
+
+  async remove(name: string, version: string): Promise<unknown> {
+    return this.transport.request(
+      "DELETE",
+      `/v1/templates/${segment(name)}/${segment(version)}`,
+      undefined,
+      newIdempotencyKey(),
+    );
+  }
+}
+
 export interface ConnectOptions {
   socketPath?: string;
   clientName?: string;
@@ -537,12 +637,16 @@ export class Enclave {
 
   readonly sandboxes: SandboxesResource;
   readonly operations: OperationsResource;
+  readonly leases: LeasesResource;
+  readonly templates: TemplatesResource;
   readonly transport: Transport;
 
   constructor(transport: Transport) {
     this.transport = transport;
     this.sandboxes = new SandboxesResource(transport);
     this.operations = new OperationsResource(transport);
+    this.leases = new LeasesResource(transport);
+    this.templates = new TemplatesResource(transport);
   }
 
   sandbox(name: string): SandboxResource {
