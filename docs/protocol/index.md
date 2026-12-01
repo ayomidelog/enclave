@@ -273,7 +273,10 @@ host-mounted project directories and published ports are not inherited.
 
 `GET /v1/templates` lists templates, `POST /v1/templates` builds one from a
 workspace snapshot, `POST /v1/templates/{name}/{version}/instantiate` creates a
-workspace from it, and `DELETE /v1/templates/{name}/{version}` removes it.
+workspace from it, and `DELETE /v1/templates/{name}/{version}` removes it. A
+`{version}` path segment may be an exact stored version or a semver range such
+as `^1`; a range resolves to the highest stored semver version that matches,
+while a non-semver exact version is still accepted.
 
 ## Audit
 

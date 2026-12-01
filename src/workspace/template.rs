@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
+use super::template_spec::TemplateSpec;
 use super::{
     create_workspace_with_options, restore_workspace_snapshot, workspace_metadata,
     WorkspaceCreateOptions, WorkspaceLimits, WorkspaceMetadata,
@@ -19,6 +20,8 @@ pub struct TemplateManifest {
     pub source_sandbox: String,
     pub source_workspace: String,
     pub workspace: TemplateWorkspace,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<TemplateSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,6 +102,7 @@ pub fn build(
             created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
             source_sandbox: workspace.sandbox_id.clone(),
             source_workspace: workspace.id.clone(),
+            definition: None,
             workspace: TemplateWorkspace {
                 limits: workspace.limits.clone(),
                 auth_providers: workspace.auth_providers.clone(),
@@ -165,12 +169,46 @@ fn list_in(root: &Path) -> Result<Vec<TemplateManifest>> {
     Ok(manifests)
 }
 
-pub fn get(state_dir: &Path, name: &str, version: &str) -> Result<TemplateManifest> {
+/// Resolve an exact version or the highest stored semver version matching a range.
+pub fn resolve_template_version(state_dir: &Path, name: &str, selector: &str) -> Result<String> {
     validate_component(name, "template name")?;
-    validate_component(version, "template version")?;
+    if selector.is_empty() {
+        bail!("template version selector must not be empty");
+    }
+    let root = current_root(state_dir).join(name);
+    if root.join(selector).is_dir() {
+        return Ok(selector.to_string());
+    }
+    let requirement = semver::VersionReq::parse(selector)
+        .with_context(|| format!("invalid template version or semver range '{selector}'"))?;
+    let entries =
+        std::fs::read_dir(&root).with_context(|| format!("template {name} was not found"))?;
+    let mut matched = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Some(version) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if let Ok(parsed) = semver::Version::parse(&version) {
+            if requirement.matches(&parsed) {
+                matched.push((parsed, version));
+            }
+        }
+    }
+    matched.sort_by(|left, right| left.0.cmp(&right.0));
+    matched
+        .pop()
+        .map(|(_, version)| version)
+        .ok_or_else(|| anyhow::anyhow!("no template {name} matches version range '{selector}'"))
+}
+
+pub fn get(state_dir: &Path, name: &str, version: &str) -> Result<TemplateManifest> {
+    let version = resolve_template_version(state_dir, name, version)?;
     let path = current_root(state_dir)
         .join(name)
-        .join(version)
+        .join(&version)
         .join("manifest.json");
     let raw =
         std::fs::read(&path).with_context(|| format!("template {name}@{version} was not found"))?;
@@ -185,14 +223,15 @@ pub fn instantiate(
     new_name: &str,
 ) -> Result<WorkspaceMetadata> {
     crate::operation::check_cancelled()?;
+    let version = resolve_template_version(state_dir, template_name, version)?;
     crate::plugin::storage::ensure_template_local(
         state_dir,
         &crate::project::current(),
         template_name,
-        version,
+        &version,
     )?;
-    let manifest = get(state_dir, template_name, version)?;
-    let template_dir = current_root(state_dir).join(template_name).join(version);
+    let manifest = get(state_dir, template_name, &version)?;
+    let template_dir = current_root(state_dir).join(template_name).join(&version);
     let target = create_workspace_with_options(
         state_dir,
         sandbox_selector,
@@ -285,3 +324,7 @@ pub(crate) fn validate_component(value: &str, label: &str) -> Result<()> {
 fn default_project() -> String {
     crate::project::DEFAULT_PROJECT.to_string()
 }
+
+#[cfg(test)]
+#[path = "../../tests/src/workspace/template.rs"]
+mod tests;

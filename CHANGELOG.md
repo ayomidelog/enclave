@@ -4,6 +4,9 @@
 
 ### Added
 
+- Template definitions parse from TOML with limits, lifecycle, env, network,
+  setup, seed, and `extends` fields, and template versions resolve from semver
+  ranges such as `^1`.
 - Published ports apply the workspace ingress `from`/`ports` source rules to the
   original peer before proxying the connection.
 - Snapshots accept labels, a `keep` pin, and a TTL, and garbage collection
