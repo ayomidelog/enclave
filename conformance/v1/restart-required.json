@@ -1,0 +1,43 @@
+{
+  "name": "restart-required",
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-restart",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "bootstrap_method": "cached_rootfs", "suite": "bookworm" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-restart/workspaces/app",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "start": true, "limits": { "memory_mb": 256, "max_procs": 64 } }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-restart/workspaces/app",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "disk_mb": 2048, "allow_restart": false }
+      },
+      "expect": {
+        "status": 409,
+        "json": { "schema_version": 1, "ok": false, "error.code": "RESTART_REQUIRED" }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conf-restart",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "name": "operation-logs",
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-logs",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "bootstrap_method": "cached_rootfs", "suite": "bookworm" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conf-logs",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } },
+      "capture": { "operation": "operation_id" }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/operations/{{operation}}/logs",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": {
+        "status": 200,
+        "json": { "schema_version": 1, "ok": true },
+        "contains": { "data.logs": "lifecycle operation started" }
+      }
+    }
+  ]
+}

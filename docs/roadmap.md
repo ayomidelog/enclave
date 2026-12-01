@@ -7,7 +7,8 @@ This roadmap focuses on the next practical steps for making Enclave more useful 
 Implemented in the current tree:
 
 - Cargo workspace with `enclave-protocol` and `enclave-client`; generated JSON
-  Schema and OpenAPI with a CI drift gate.
+  Schema and OpenAPI with a CI drift gate; a live v1 conformance suite with
+  multi-step scenarios.
 - v1 HTTP/JSON API over the Unix socket: typed envelopes, closed error codes,
   capability discovery, operations, idempotency, `ensure`, waits, events,
   files, project `up`/`down`, leases, processes, jobs, health, preflight, and

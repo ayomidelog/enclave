@@ -1,0 +1,13 @@
+{
+  "name": "invalid-idempotency-key",
+  "request": {
+    "method": "POST",
+    "path": "/v1/sandboxes/conf-missing/start",
+    "headers": { "Enclave-Protocol": "1", "Idempotency-Key": "bad key!" },
+    "body": {}
+  },
+  "expect": {
+    "status": 400,
+    "json": { "schema_version": 1, "ok": false, "error.code": "INVALID_ARGUMENT" }
+  }
+}

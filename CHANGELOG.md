@@ -122,6 +122,10 @@
 - `POST /v1/daemon/stop` is now served by the v1 API, and the generated
   OpenAPI document includes the drain, stop, operation-log, sandbox-wait,
   named-snapshot-delete, file, and listing routes with their real paths.
+- The language-neutral v1 conformance suite now supports multi-step fixtures,
+  captured variables, and contains expectations. New fixtures cover idempotent
+  replay, operation logs, restart-required, absent sandbox waits, invalid
+  idempotency keys, and named snapshot deletion.
 - Buffered exec accepts inline base64 stdin through the API and SDK; the CLI
   buffered path still leaves stdin unforwarded.
 - `enclave lease list` and `enclave lease revoke` expose the live lease set and
