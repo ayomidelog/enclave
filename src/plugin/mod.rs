@@ -15,6 +15,7 @@ mod manifest;
 mod process;
 mod sandbox;
 mod signature;
+pub(crate) mod sink;
 mod state;
 pub(crate) mod storage;
 mod supervisor;
@@ -69,6 +70,7 @@ pub fn set_enabled(state_dir: &Path, name: &str, enabled: bool) -> Result<Plugin
     let plugin = permissions(state_dir, name)?;
     state::set_enabled(state_dir, name, enabled)?;
     auth::clear_cache();
+    sink::invalidate();
     let _ = logs::append(
         state_dir,
         name,
@@ -199,6 +201,7 @@ pub fn authorize_workspace_start(
 }
 
 pub fn shutdown() {
+    sink::shutdown();
     supervisor::global().shutdown();
 }
 

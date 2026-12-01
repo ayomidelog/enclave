@@ -1,9 +1,10 @@
 # Plugins
 
-A plugin is an out-of-process executable described by `plugin.toml`. The
-current extension point is a policy hook before workspace start. Plugins can run
-once per hook or stay resident, may request filesystem reads and writes, and can
-be signed and restricted to trusted artifacts.
+A plugin is an out-of-process executable described by `plugin.toml`. Enclave
+supports admission policy hooks, auth providers, snapshot/template storage, and
+audit/event sinks. Plugins can run once per call or stay resident, may request
+filesystem reads and writes, and can be signed and restricted to trusted
+artifacts.
 
 ## Manifest
 
@@ -199,6 +200,33 @@ created for a template build or clone are not mirrored.
 Only the first enabled storage plugin that declares the requested store is used.
 A plugin failure fails the operation rather than silently treating the object as
 stored.
+
+## Sink plugins
+
+A `sink` plugin receives audit entries and event records out of process:
+
+```toml
+[plugin]
+name = "sink-syslog"
+kind = "sink"
+mode = "long_lived"
+sinks = ["audit", "events"]
+command = "./sink-syslog"
+timeout_secs = 10
+
+[plugin.permissions]
+network = true
+```
+
+The daemon calls `sink.audit` with `{"entry": {...}}` for every appended audit
+record and `sink.event` with `{"event": {...}}` for every published event. The
+payloads are the same JSON the API returns. Delivery uses a bounded queue of
+1024 records and never blocks a request or event publisher; a full queue drops
+the record and logs at most one warning per minute. A failing sink is logged,
+counted in the plugin metrics, and retried by the usual supervisor backoff.
+Sinks are best-effort by design and cannot fail the operation that produced the
+record. Only enabled sink plugins that declare the matching sink receive that
+record.
 
 ## Signed artifacts
 

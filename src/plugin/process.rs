@@ -277,6 +277,7 @@ impl LongLivedProcess {
                 "plugin": plugin.name,
                 "providers": plugin.providers,
                 "stores": plugin.stores,
+                "sinks": plugin.sinks,
             }),
             Duration::from_secs(plugin.timeout_secs.unwrap_or(10)),
         )?;

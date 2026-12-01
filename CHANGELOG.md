@@ -4,6 +4,8 @@
 
 ### Added
 
+- Sink plugins receive audit entries and event records through `sink.audit`
+  and `sink.event` with a bounded, non-blocking delivery queue.
 - Mutating lifecycle requests accept `?async=true`, returning `202` with a
   queued operation while the work continues in the background.
 - The v1 conformance suite now covers the daemon and sandbox stats aggregates

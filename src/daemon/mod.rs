@@ -164,6 +164,9 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         Err(error) => tracing::warn!("failed to trim the operation journal: {error:#}"),
     }
     crate::policy::ensure_policy(&config.state_dir)?;
+    if let Err(error) = crate::plugin::sink::init(&config.state_dir) {
+        tracing::warn!("failed to start plugin sinks: {error:#}");
+    }
     socket::prepare_runtime_paths(&config.socket_path, &config.pid_file)?;
     let services = services::DaemonServices {
         rate_limiter: Arc::new(RateLimiter::with_global_limit(

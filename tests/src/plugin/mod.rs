@@ -299,3 +299,53 @@ fn a_long_lived_plugin_that_never_answers_times_out() {
     supervisor.shutdown();
     let _ = fs::remove_dir_all(state);
 }
+
+#[test]
+fn sink_plugins_require_a_supported_sink_and_resident_mode() {
+    let state = temp_state("sinks");
+    let plugin_dir = state.join("plugins/sink");
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    let script = plugin_dir.join("sink.sh");
+    write_script(&script, "#!/bin/sh\nread line\nexit 0\n");
+    let manifest = plugin_dir.join("plugin.toml");
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"sink\"\nkind = \"sink\"\nmode = \"long_lived\"\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    assert!(
+        validate_path(&manifest).is_err(),
+        "a sink without declared sinks must fail"
+    );
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"sink\"\nkind = \"sink\"\nmode = \"long_lived\"\nsinks = [\"unknown\"]\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    assert!(validate_path(&manifest).is_err(), "unknown sinks must fail");
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"sink\"\nkind = \"sink\"\nmode = \"oneshot\"\nsinks = [\"audit\"]\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    assert!(
+        validate_path(&manifest).is_err(),
+        "one-shot sinks must fail"
+    );
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"sink\"\nkind = \"sink\"\nmode = \"long_lived\"\nsinks = [\"audit\", \"events\"]\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    let plugin = validate_path(&manifest).expect("valid sink");
+    assert_eq!(plugin.sinks, vec!["audit", "events"]);
+    let _ = fs::remove_dir_all(state);
+}

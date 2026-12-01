@@ -141,7 +141,9 @@ impl AuditLog {
         file.write_all(b"\n")?;
         file.sync_data()?;
         state.seq = seq;
-        state.last_hash = entry.hash;
+        state.last_hash = entry.hash.clone();
+        drop(chains);
+        crate::plugin::sink::audit(&entry);
         Ok(())
     }
 }

@@ -64,7 +64,7 @@ impl EventBroker {
         let mut state = self.lock();
         let seq = state.next_seq;
         state.next_seq += 1;
-        state.events.push_back(Event {
+        let event = Event {
             seq,
             event_type,
             at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -73,11 +73,13 @@ impl EventBroker {
             workspace,
             operation_id,
             data,
-        });
+        };
+        state.events.push_back(event.clone());
         while state.events.len() > EVENT_BUFFER_LIMIT {
             state.events.pop_front();
         }
         drop(state);
+        crate::plugin::sink::event(&event);
         self.ready.notify_all();
     }
 

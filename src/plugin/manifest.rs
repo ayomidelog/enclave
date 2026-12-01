@@ -110,6 +110,8 @@ pub struct PluginInfo {
     #[serde(default)]
     pub stores: Vec<String>,
     #[serde(default)]
+    pub sinks: Vec<String>,
+    #[serde(default)]
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub mode: PluginMode,
@@ -130,6 +132,7 @@ pub struct PluginView {
     pub enabled: bool,
     pub providers: Vec<String>,
     pub stores: Vec<String>,
+    pub sinks: Vec<String>,
     pub timeout_secs: Option<u64>,
     pub mode: PluginMode,
     pub on_failure: PluginFailurePolicy,
@@ -170,6 +173,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
         enabled: manifest.plugin.enabled,
         providers: manifest.plugin.providers,
         stores: manifest.plugin.stores,
+        sinks: manifest.plugin.sinks,
         timeout_secs: manifest.plugin.timeout_secs,
         mode: manifest.plugin.mode,
         on_failure: manifest.plugin.on_failure,
@@ -202,6 +206,7 @@ pub(super) fn validate(info: &PluginInfo) -> Result<()> {
     }
     validate_providers(info)?;
     validate_storage(info)?;
+    validate_sinks(info)?;
     validate_permissions(&info.permissions)?;
     Ok(())
 }
@@ -237,6 +242,27 @@ fn validate_storage(info: &PluginInfo) -> Result<()> {
         }
         if info.stores.is_empty() {
             bail!("storage plugins must declare at least one store");
+        }
+    }
+    Ok(())
+}
+
+fn validate_sinks(info: &PluginInfo) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for sink in &info.sinks {
+        if !matches!(sink.as_str(), "audit" | "events") {
+            bail!("plugin sinks contains unsupported sink '{sink}'");
+        }
+        if !seen.insert(sink.clone()) {
+            bail!("plugin sinks lists '{sink}' more than once");
+        }
+    }
+    if info.kind == "sink" {
+        if info.mode != PluginMode::LongLived {
+            bail!("sink plugins require mode = \"long_lived\"");
+        }
+        if info.sinks.is_empty() {
+            bail!("sink plugins must declare at least one sink");
         }
     }
     Ok(())
