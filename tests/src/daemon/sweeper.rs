@@ -69,6 +69,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         }),
         events: crate::daemon::events::EventBroker::new(),
         audit: Arc::new(crate::audit::AuditLog::open(&state_dir).expect("audit log")),
+        resource_limits: Arc::new(crate::daemon::resource_limits::ResourceLimitTracker::default()),
         fqdn_cache: Arc::new(crate::network::fqdn::FqdnCache::default()),
         projects: Arc::new(
             crate::project::ProjectCatalog::load(&state_dir).expect("project catalog"),

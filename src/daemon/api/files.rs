@@ -11,8 +11,10 @@ use enclave_protocol::http::HttpRequest;
 use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::{json, Value};
 
+use crate::daemon::events;
 use crate::fsutil;
 use crate::hostcmd::HostCommand;
+use crate::operation;
 use crate::workspace;
 
 use super::handlers::Env;
@@ -79,13 +81,18 @@ pub(super) fn write_file(
         .map(|metadata| metadata.len())
         .unwrap_or(0);
     let growth = (request.body.len() as u64).saturating_sub(existing_bytes);
-    ensure_disk_space(&metadata, &root, &path, growth)?;
+    ensure_disk_space(&metadata, &root, &path, growth, env, sandbox, workspace)?;
     let mode = target
         .metadata()
         .map(|metadata| metadata.permissions().mode() & 0o777)
         .unwrap_or(0o644);
-    fsutil::write_file_atomic(&target, &request.body, mode)
-        .map_err(|error| write_error(&path, error))?;
+    fsutil::write_file_atomic(&target, &request.body, mode).map_err(|error| {
+        let api = write_error(&path, error);
+        if api.code == ErrorCode::DiskQuotaExceeded {
+            publish_disk_limit(env, sandbox, workspace, &path, None, None);
+        }
+        api
+    })?;
     Ok(json!({ "path": path, "bytes_written": request.body.len() }))
 }
 
@@ -107,6 +114,9 @@ fn ensure_disk_space(
     root: &Path,
     path: &str,
     growth: u64,
+    env: &Env<'_>,
+    sandbox: &str,
+    workspace: &str,
 ) -> Result<(), ApiError> {
     if growth == 0
         || metadata.limits.disk_bytes.is_none()
@@ -122,6 +132,7 @@ fn ensure_disk_space(
         )
     })?;
     if growth > remaining {
+        publish_disk_limit(env, sandbox, workspace, path, Some(growth), Some(remaining));
         return Err(ApiError::new(
             ErrorCode::DiskQuotaExceeded,
             format!("writing {path} needs {growth} bytes but only {remaining} remain"),
@@ -133,6 +144,29 @@ fn ensure_disk_space(
         })));
     }
     Ok(())
+}
+
+fn publish_disk_limit(
+    env: &Env<'_>,
+    sandbox: &str,
+    workspace: &str,
+    path: &str,
+    requested: Option<u64>,
+    remaining: Option<u64>,
+) {
+    events::resource_limit_hit(
+        &env.services.events,
+        Some(sandbox),
+        Some(workspace),
+        operation::current().as_deref(),
+        json!({
+            "resource": "disk",
+            "reason": "quota",
+            "path": path,
+            "requested_bytes": requested,
+            "remaining_bytes": remaining,
+        }),
+    );
 }
 
 fn write_error(path: &str, error: anyhow::Error) -> ApiError {

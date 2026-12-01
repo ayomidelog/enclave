@@ -162,6 +162,12 @@ pub(crate) fn sweep_at(
                 "failed to refresh durable jobs before sweep: {error:#}"
             );
         }
+        let project =
+            crate::project::sandbox_project_for_id(&config.state_dir, &workspace.sandbox_id)?
+                .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string());
+        services
+            .resource_limits
+            .observe(&services.events, &project, &workspace);
     }
     let expired = services
         .activity

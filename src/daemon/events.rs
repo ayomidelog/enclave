@@ -180,6 +180,22 @@ pub(crate) fn operation_finished(
     );
 }
 
+pub(crate) fn resource_limit_hit(
+    broker: &EventBroker,
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+    operation_id: Option<&str>,
+    data: Value,
+) {
+    broker.publish(
+        EventType::ResourceLimitHit,
+        sandbox.map(str::to_string),
+        workspace.map(str::to_string),
+        operation_id.map(str::to_string),
+        data,
+    );
+}
+
 pub(crate) fn state_changed(
     broker: &EventBroker,
     sandbox: Option<&str>,

@@ -26,6 +26,7 @@ mod ports;
 mod project_scope;
 mod rate_limiter;
 mod request;
+mod resource_limits;
 mod services;
 mod shutdown;
 mod socket;
@@ -189,6 +190,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         }),
         events: events::EventBroker::new(),
         audit: Arc::new(crate::audit::AuditLog::open(&config.state_dir)?),
+        resource_limits: Arc::new(resource_limits::ResourceLimitTracker::default()),
         fqdn_cache: Arc::new(crate::network::fqdn::FqdnCache::default()),
         projects: Arc::new(crate::project::ProjectCatalog::load(&config.state_dir)?),
         draining: Arc::new(AtomicBool::new(false)),

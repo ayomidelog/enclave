@@ -26,6 +26,7 @@ pub(crate) struct DaemonServices {
     pub(crate) policy: Arc<super::policy::IdlePolicy>,
     pub(crate) events: Arc<super::events::EventBroker>,
     pub(crate) audit: Arc<crate::audit::AuditLog>,
+    pub(crate) resource_limits: Arc<super::resource_limits::ResourceLimitTracker>,
     pub(crate) fqdn_cache: Arc<crate::network::fqdn::FqdnCache>,
     pub(crate) projects: Arc<crate::project::ProjectCatalog>,
     pub(crate) draining: Arc<AtomicBool>,

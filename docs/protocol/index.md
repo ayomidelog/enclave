@@ -62,8 +62,9 @@ restarts; `GET /v1/daemon/health` reports `state: "draining"`.
 
 The event stream publishes operation start, phase, and finish; sandbox and
 workspace state changes; workspace idle-stop and retention-destroy; port
-publish/close; cleanup incomplete; and stream-gap events. Resource-limit-hit and
-network-denied events remain open.
+publish/close; cleanup incomplete; resource-limit-hit (memory OOM and pids for
+running workspaces, and disk quota failures); and stream-gap events.
+Network-denied events remain open.
 
 ## Health
 
