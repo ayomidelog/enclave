@@ -125,7 +125,11 @@ fn paths() -> Value {
         ("/v1/leases", "listLeases"),
         ("/v1/leases/{id}", "getLease"),
         ("/v1/templates", "listTemplates"),
+        ("/v1/stats", "getDaemonStats"),
         ("/v1/plugins", "listPlugins"),
+        ("/v1/plugins/keys", "listPluginKeys"),
+        ("/v1/plugins/{name}", "getPlugin"),
+        ("/v1/plugins/{name}/logs", "pluginLogs"),
         ("/v1/projects", "listProjects"),
         ("/v1/projects/{name}", "getProject"),
         ("/v1/projects/{name}/usage", "getProjectUsage"),
@@ -173,6 +177,10 @@ fn paths() -> Value {
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/processes",
             "listProcesses",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/processes/{pid}",
+            "getProcess",
         ),
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network",
@@ -247,6 +255,7 @@ fn paths() -> Value {
         ),
         ("/v1/leases/{id}", "releaseLease"),
         ("/v1/templates/{name}/{version}", "removeTemplate"),
+        ("/v1/plugins/keys/{name}", "removePluginKey"),
     ];
     for (path, operation_id) in deletes {
         let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
@@ -259,6 +268,9 @@ fn paths() -> Value {
 
     let posts = [
         ("/v1/projects", "createProject"),
+        ("/v1/plugins/install", "installPlugin"),
+        ("/v1/plugins/{name}/enable", "enablePlugin"),
+        ("/v1/plugins/{name}/disable", "disablePlugin"),
         ("/v1/daemon/drain", "drainDaemon"),
         ("/v1/daemon/stop", "stopDaemon"),
         ("/v1/doctor", "runDoctor"),
@@ -332,6 +344,10 @@ fn paths() -> Value {
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/processes/{pid}/kill",
             "killProcess",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/processes/kill-all",
+            "killAllProcesses",
         ),
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/jobs/{job}/cancel",
