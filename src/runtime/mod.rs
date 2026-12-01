@@ -8,6 +8,7 @@ mod download;
 mod install;
 mod manifest;
 mod paths;
+mod signature;
 
 use download::ReleaseSource;
 use paths::RuntimePaths;

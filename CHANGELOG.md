@@ -6,6 +6,9 @@
 
 - The v1 conformance suite now covers the daemon and sandbox stats aggregates
   and the process tree/single-process routes.
+- The runtime installer verifies a detached Ed25519 signature when a pinned key
+  exists at `<prefix>/trust/release.pub`, and rejects missing or mismatched
+  signatures before extraction.
 - The MCP adapter exposes snapshot, restore, logs, and stats tools, and serves
   `enclave://` log and stats resources.
 - The TypeScript SDK exposes workspace cloning, matching the existing Python

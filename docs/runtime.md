@@ -23,6 +23,13 @@ and each version keeps a manifest with its hash and source. A local archive may
 carry a `<archive>.sha256` sidecar; without one, the local file is trusted and
 its binary hash is recorded for later `verify`.
 
+If `<prefix>/trust/release.pub` exists (a base64 raw Ed25519 key or an Ed25519
+SubjectPublicKeyInfo PEM), the installer requires a detached
+`<archive>.sig` sidecar containing the base64 Ed25519 signature over the
+archive's SHA-256 digest. A missing signature, wrong key, or tampered archive
+aborts installation before extraction. Release artifacts do not ship these
+signatures yet, so installs without a pinned key remain hash-only.
+
 The current version is stored in `<prefix>/current`. Removing the current
 version requires `--force`.
 

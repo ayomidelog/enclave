@@ -1,6 +1,10 @@
 use std::fs;
 use std::io::Write;
 
+use base64::Engine;
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use sha2::{Digest, Sha256};
+
 use crate::cli::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,
     RuntimeVerifyArgs,
@@ -98,5 +102,63 @@ fn a_damaged_binary_fails_verification() {
         prefix: prefix(&prefix_path),
     }))
     .is_err());
+    let _ = fs::remove_dir_all(root);
+}
+
+fn write_trust_key(prefix_path: &std::path::Path) -> Ed25519KeyPair {
+    let trust = prefix_path.join("trust");
+    fs::create_dir_all(&trust).expect("trust directory");
+    let keypair = Ed25519KeyPair::from_seed_unchecked(&[17_u8; 32]).expect("keypair");
+    fs::write(
+        trust.join("release.pub"),
+        base64::engine::general_purpose::STANDARD.encode(keypair.public_key().as_ref()),
+    )
+    .expect("trust key");
+    keypair
+}
+
+fn sign_archive(archive: &std::path::Path, keypair: &Ed25519KeyPair) {
+    let bytes = fs::read(archive).expect("archive bytes");
+    let digest = Sha256::digest(&bytes);
+    let signature = keypair.sign(&digest);
+    fs::write(
+        format!("{}.sig", archive.display()),
+        base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+    )
+    .expect("signature");
+}
+
+#[test]
+fn installs_a_signed_local_runtime_and_rejects_a_missing_signature() {
+    let (root, prefix_path) = fixture("signed");
+    let archive = root.join("enclave-test.tar.gz");
+    let keypair = write_trust_key(&prefix_path);
+    sign_archive(&archive, &keypair);
+    run(RuntimeCommands::Install(RuntimeInstallArgs {
+        version: Some("2.0.0".into()),
+        channel: "stable".into(),
+        prefix: prefix(&prefix_path),
+        from: Some(archive),
+        force: false,
+    }))
+    .expect("signed install");
+    assert!(prefix_path.join("versions/2.0.0/enclave").is_file());
+
+    let (root, prefix_path) = fixture("missing-signature");
+    let archive = root.join("enclave-test.tar.gz");
+    write_trust_key(&prefix_path);
+    let error = run(RuntimeCommands::Install(RuntimeInstallArgs {
+        version: Some("1.2.3".into()),
+        channel: "stable".into(),
+        prefix: prefix(&prefix_path),
+        from: Some(archive),
+        force: false,
+    }))
+    .expect_err("missing signature must fail");
+    assert!(
+        format!("{error:#}").contains("signature is required"),
+        "{error:#}"
+    );
+    assert!(!prefix_path.join("versions/1.2.3").exists());
     let _ = fs::remove_dir_all(root);
 }

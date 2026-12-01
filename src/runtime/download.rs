@@ -22,6 +22,7 @@ pub(crate) enum ReleaseSource {
 pub(crate) struct Downloaded {
     pub archive: PathBuf,
     pub checksum: String,
+    pub signature: Option<PathBuf>,
     pub source: String,
 }
 
@@ -51,6 +52,7 @@ pub(crate) fn download_release(
     version: &str,
     channel: &str,
     destination: &Path,
+    signature_destination: Option<&Path>,
 ) -> Result<Downloaded> {
     let version = normalize_version(version);
     let url = format!("{RELEASE_BASE}/download/v{version}/{ARCHIVE_NAME}");
@@ -69,9 +71,13 @@ pub(crate) fn download_release(
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
     curl_to_file(&url, destination)?;
+    if let Some(signature_destination) = signature_destination {
+        curl_to_file(&format!("{url}.sig"), signature_destination)?;
+    }
     Ok(Downloaded {
         archive: destination.to_path_buf(),
         checksum,
+        signature: signature_destination.map(Path::to_path_buf),
         source: format!("github:{channel}:{version}"),
     })
 }

@@ -8,6 +8,7 @@ use flate2::read::GzDecoder;
 use super::download::{self, ReleaseSource};
 use super::manifest::{self, Manifest};
 use super::paths::RuntimePaths;
+use super::signature;
 
 pub(crate) struct Installed {
     pub version: String,
@@ -38,7 +39,8 @@ fn install_into(
     force: bool,
 ) -> Result<Installed> {
     let mut downloaded = None;
-    let (archive, expected, version, source_label) = match source {
+    let require_signature = paths.trust_key().is_file();
+    let (archive, expected, signature_path, version, source_label) = match source {
         ReleaseSource::Local { path, version } => {
             if !path.is_file() {
                 bail!("runtime source {} is not a file", path.display());
@@ -52,7 +54,14 @@ fn install_into(
                         &manifest::hash_file(&path).unwrap_or_default()[..12]
                     )
                 });
-            (path, checksum, version, "local".to_string())
+            let signature = PathBuf::from(format!("{}.sig", path.display()));
+            (
+                path,
+                checksum,
+                Some(signature),
+                version,
+                "local".to_string(),
+            )
         }
         ReleaseSource::GitHub { version, channel } => {
             let version = match version {
@@ -60,11 +69,24 @@ fn install_into(
                 None => download::latest_version(&channel)?,
             };
             let destination = staging.join("enclave.tar.gz");
-            let release = download::download_release(&version, &channel, &destination)?;
+            let signature_destination =
+                require_signature.then(|| staging.join("enclave.tar.gz.sig"));
+            let release = download::download_release(
+                &version,
+                &channel,
+                &destination,
+                signature_destination.as_deref(),
+            )?;
             let expected = parse_checksum(&release.checksum)?;
             let label = release.source.clone();
             downloaded = Some(release.archive.clone());
-            (release.archive, Some(expected), version, label)
+            (
+                release.archive,
+                Some(expected),
+                release.signature,
+                version,
+                label,
+            )
         }
     };
 
@@ -74,6 +96,7 @@ fn install_into(
             bail!("runtime archive hash {actual} does not match expected {expected}");
         }
     }
+    signature::verify_if_configured(paths, &archive, signature_path.as_deref())?;
 
     let binary = staging.join("enclave");
     if is_tar_gzip(&archive)? {

@@ -29,4 +29,8 @@ impl RuntimePaths {
     pub(crate) fn manifest(&self, version: &str) -> PathBuf {
         self.version_dir(version).join("manifest.json")
     }
+
+    pub(crate) fn trust_key(&self) -> PathBuf {
+        self.prefix.join("trust/release.pub")
+    }
 }
