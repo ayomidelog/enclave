@@ -251,8 +251,11 @@ are resolved through the daemon's host resolver when the policy is applied and
 refreshed on the sweep; only IPv4 addresses are installed. `ingress` is a list
 of allow rules with `from` IP/CIDR sources and optional `ports`/`protocol`; a
 non-empty list installs an `ENCLAVE_INGRESS` chain and drops anything not
-matched, after allowing loopback and established connections. The daemon applies
-the policy inside the workspace network namespace, including live updates.
+matched, after allowing loopback and established connections. Published ports
+are proxied by the daemon, so the same `from`/`ports`/`protocol` rules also
+filter the original peer before a connection is proxied; rules match the
+workspace-side port and TCP traffic. The daemon applies the policy inside the
+workspace network namespace, including live updates.
 
 ## Snapshots and clone
 

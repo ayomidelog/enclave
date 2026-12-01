@@ -38,12 +38,13 @@ pub(super) fn ensure_workspace_ports_started(
         )
     })?;
 
-    if let Err(err) = port_publisher.apply_workspace_ports_strict(
+    if let Err(err) = port_publisher.apply_workspace_ports_strict_with_workspace(
         &metadata.sandbox_id,
         &metadata.id,
         runtime_pid,
         workspace_ip,
         &metadata.published_ports,
+        Some(std::path::Path::new(&metadata.workspace_path)),
     ) {
         port_publisher.clear_workspace_ports(&metadata.sandbox_id, &metadata.id);
         let _ = workspace::stop_workspace(state_dir, &metadata.sandbox_id, &metadata.id);
@@ -113,12 +114,13 @@ pub(super) fn update_workspace_definition_with_runtime(
                 updated.id
             )
         })?;
-        port_publisher.apply_workspace_ports_strict(
+        port_publisher.apply_workspace_ports_strict_with_workspace(
             &updated.sandbox_id,
             &updated.id,
             runtime_pid,
             workspace_ip,
             &updated.published_ports,
+            Some(std::path::Path::new(&updated.workspace_path)),
         )
     } else {
         port_publisher.clear_workspace_ports(&updated.sandbox_id, &updated.id);
@@ -205,12 +207,13 @@ pub(super) fn rollback_workspace_definition_update(
                 port_publisher.clear_workspace_ports(&previous.sandbox_id, &previous.id);
                 return;
             };
-            if let Err(err) = port_publisher.apply_workspace_ports_strict(
+            if let Err(err) = port_publisher.apply_workspace_ports_strict_with_workspace(
                 &previous.sandbox_id,
                 &previous.id,
                 runtime_pid,
                 workspace_ip,
                 &previous.published_ports,
+                Some(std::path::Path::new(&previous.workspace_path)),
             ) {
                 tracing::warn!(
                     "failed to restore published ports for {} after rollback: {err:#}",

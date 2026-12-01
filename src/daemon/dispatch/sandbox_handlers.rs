@@ -168,12 +168,13 @@ pub(super) fn dispatch_sandbox_resume(
                 port_failures.push(format!("{}: missing runtime PID", workspace.name));
                 continue;
             };
-            let statuses = port_publisher.reconcile_workspace_ports(
+            let statuses = port_publisher.reconcile_workspace_ports_with_workspace(
                 &workspace.sandbox_id,
                 &workspace.id,
                 pid,
                 ip,
                 &workspace.published_ports,
+                Some(std::path::Path::new(&workspace.workspace_path)),
             )?;
             for status in statuses {
                 if let workspace::PublishedPortState::Failed = status.state {

@@ -22,7 +22,19 @@ pub(crate) fn run_accept_loop(
         // reaped within one poll interval of going quiet.
         live.shutdown_idle(CONNECTION_IDLE_TIMEOUT);
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((stream, peer)) => {
+                if !filter::allow(
+                    activity.workspace_path.as_deref(),
+                    peer.ip(),
+                    workspace_port,
+                ) {
+                    tracing::debug!(
+                        "published port connection from {} was denied by workspace ingress policy",
+                        peer.ip()
+                    );
+                    let _ = stream.shutdown(Shutdown::Both);
+                    continue;
+                }
                 // A connection to a published service is real workspace activity
                 // even when it did not arrive through the Enclave control socket.
                 // The live-connection check keeps the workspace pinned for the

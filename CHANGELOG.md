@@ -4,6 +4,8 @@
 
 ### Added
 
+- Published ports apply the workspace ingress `from`/`ports` source rules to the
+  original peer before proxying the connection.
 - Snapshots accept labels, a `keep` pin, and a TTL, and garbage collection
   removes expired snapshots and trims the oldest unpinned ones beyond a count.
 - `enclave plugin install` accepts an HTTPS archive URL with an optional pinned

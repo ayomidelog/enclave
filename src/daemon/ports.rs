@@ -79,12 +79,13 @@ pub(super) fn reconcile_published_ports(
             continue;
         };
 
-        port_publisher.reconcile_workspace_ports(
+        port_publisher.reconcile_workspace_ports_with_workspace(
             &workspace.sandbox_id,
             &workspace.id,
             runtime_pid,
             workspace_ip,
             &workspace.published_ports,
+            Some(std::path::Path::new(&workspace.workspace_path)),
         )?;
         services.activity.refresh_jobs_for_workspace(
             state_dir,
