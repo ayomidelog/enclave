@@ -403,6 +403,45 @@ class Workspace:
             job_id=data.get("job_id"),
         )
 
+    def snapshots(self) -> list[dict[str, Any]]:
+        return self.transport.request_json("GET", f"{self.base}/snapshots")
+
+    def create_snapshot(self, name: str | None = None) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/snapshots",
+            _without_none({"name": name}),
+            _idempotency_key(),
+        )
+
+    def restore_snapshot(self, name: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/snapshots/{segment(name)}/restore",
+            {"snapshot": name},
+            _idempotency_key(),
+        )
+
+    def delete_snapshot(self, name: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "DELETE",
+            f"{self.base}/snapshots/{segment(name)}",
+            None,
+            _idempotency_key(),
+        )
+
+    def verify_snapshot(self, name: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", f"{self.base}/snapshots/{segment(name)}/verify"
+        )
+
+    def diff_snapshots(self, before: str, after: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET",
+            f"{self.base}/snapshots/diff"
+            + query({"a": before, "b": after}),
+        )
+
     def processes(
         self, detached: bool | None = None, tree: bool | None = None
     ) -> list[dict[str, Any]]:

@@ -16,6 +16,9 @@ print(result.stdout.decode(), result.exit_code)
 workspace.files.write("/home/notes.md", b"hello")
 print(workspace.files.list("/home"))
 
+workspace.create_snapshot("before-change")
+workspace.restore_snapshot("before-change")
+
 processes = workspace.processes(tree=True)
 workspace.kill_all(1000)
 workspace.cancel_job("job-id")

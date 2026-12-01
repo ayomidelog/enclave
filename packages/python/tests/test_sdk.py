@@ -148,6 +148,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(payload)
+        elif method == "GET" and self.path.endswith("/snapshots"):
+            self._envelope([{"name": "snap-1", "path": "/state/snap-1"}])
+        elif method == "POST" and self.path.endswith("/snapshots"):
+            self._envelope({"name": "snap-1"})
+        elif method == "POST" and self.path.endswith("/snapshots/snap-1/restore"):
+            self._envelope({"restored": "snap-1"})
+        elif method == "DELETE" and self.path.endswith("/snapshots/snap-1"):
+            self._envelope({"deleted": "snap-1"})
+        elif method == "GET" and self.path.endswith("/snapshots/snap-1/verify"):
+            self._envelope({"valid": True, "files": 1})
+        elif method == "GET" and "/snapshots/diff?" in self.path:
+            self._envelope({"changed": []})
         elif method == "GET" and self.path.endswith("/processes?tree=True"):
             self._envelope([{"pid": 42, "state": "S", "children": []}])
         elif method == "GET" and self.path.endswith("/processes/42"):
@@ -349,6 +361,16 @@ class SdkTest(unittest.TestCase):
         self.assertEqual(ws.kill_all(100)["remaining"], 0)
         self.assertEqual(ws.jobs()[0]["id"], "job-1")
         ws.cancel_job("job-1")
+
+    def test_snapshots(self):
+        enc = Enclave.connect(self.socket_path)
+        ws = enc.sandbox("demo").workspace("app")
+        self.assertEqual(ws.snapshots()[0]["name"], "snap-1")
+        self.assertEqual(ws.create_snapshot("snap-1")["name"], "snap-1")
+        self.assertEqual(ws.restore_snapshot("snap-1")["restored"], "snap-1")
+        self.assertEqual(ws.verify_snapshot("snap-1")["valid"], True)
+        self.assertEqual(ws.diff_snapshots("snap-0", "snap-1")["changed"], [])
+        self.assertEqual(ws.delete_snapshot("snap-1")["deleted"], "snap-1")
 
     def test_events_stream(self):
         enc = Enclave.connect(self.socket_path)

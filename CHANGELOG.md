@@ -4,6 +4,8 @@
 
 ### Added
 
+- The Python SDK now exposes snapshot list, create, restore, delete, verify,
+  and diff operations.
 - The TypeScript and Python SDKs now expose process reads, signals, kill,
   kill-all, and job listing/cancellation alongside leases and templates.
 - The TypeScript and Python SDKs now expose leases and templates alongside the
