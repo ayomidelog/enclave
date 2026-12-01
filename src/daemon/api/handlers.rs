@@ -240,6 +240,30 @@ pub(super) fn execute(
                 Value::Object(params),
             )
         }
+        Route::BuildTemplateFile => {
+            let template = body
+                .get("template")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "template build requires 'template' text",
+                    )
+                })?;
+            let sandbox = body.get("sandbox").and_then(Value::as_str).ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "template build requires 'sandbox'",
+                )
+            })?;
+            env.call(
+                Target::Daemon,
+                None,
+                None,
+                "template.build_file",
+                json!({ "sandbox": sandbox, "template": template }),
+            )
+        }
         Route::InstantiateTemplate(name, version) => env.call(
             Target::Workspace,
             body.get("sandbox").and_then(Value::as_str),

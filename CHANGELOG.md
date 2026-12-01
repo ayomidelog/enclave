@@ -4,6 +4,9 @@
 
 ### Added
 
+- `POST /v1/templates/build` and `enclave template build --file` build a template
+  from declarative TOML, resolving `extends`, running setup commands, applying
+  env, seeding from another template, and recording provenance.
 - Releases publish a CycloneDX SBOM and GitHub provenance and SBOM
   attestations alongside the archive.
 - Template definitions parse from TOML with limits, lifecycle, env, network,

@@ -272,11 +272,14 @@ host-mounted project directories and published ports are not inherited.
 ## Templates
 
 `GET /v1/templates` lists templates, `POST /v1/templates` builds one from a
-workspace snapshot, `POST /v1/templates/{name}/{version}/instantiate` creates a
-workspace from it, and `DELETE /v1/templates/{name}/{version}` removes it. A
-`{version}` path segment may be an exact stored version or a semver range such
-as `^1`; a range resolves to the highest stored semver version that matches,
-while a non-semver exact version is still accepted.
+workspace snapshot, `POST /v1/templates/build` builds one from a declarative
+TOML body (`{sandbox, template}`), `POST /v1/templates/{name}/{version}/instantiate`
+creates a workspace from it, and `DELETE /v1/templates/{name}/{version}` removes
+it. A declarative build resolves `extends`, restores an optional template seed,
+runs the setup commands, records provenance, and stores the snapshot plus the
+resolved definition. A `{version}` path segment may be an exact stored version
+or a semver range such as `^1`; a range resolves to the highest stored semver
+version that matches, while a non-semver exact version is still accepted.
 
 ## Audit
 

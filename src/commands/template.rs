@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{anyhow, Context, Result};
 use serde_json::json;
 
 use crate::cli::TemplateCommands;
@@ -10,16 +10,34 @@ use super::{emit_json, is_json, send_managed};
 pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> Result<()> {
     match command {
         TemplateCommands::Build(args) => {
-            let response = send_managed(
-                socket,
-                "template.build",
-                json!({
-                    "sandbox": args.sandbox,
-                    "workspace": args.workspace,
-                    "name": args.name,
-                    "version": args.version,
-                }),
-            )?;
+            let response = if let Some(file) = &args.file {
+                let template = std::fs::read_to_string(file)
+                    .with_context(|| format!("failed to read {}", file.display()))?;
+                send_managed(
+                    socket,
+                    "template.build_file",
+                    json!({ "sandbox": args.sandbox, "template": template }),
+                )?
+            } else {
+                let workspace = args
+                    .workspace
+                    .as_deref()
+                    .ok_or_else(|| anyhow!("template build requires <workspace> or --file"))?;
+                let name = args
+                    .name
+                    .as_deref()
+                    .ok_or_else(|| anyhow!("template build requires --name"))?;
+                send_managed(
+                    socket,
+                    "template.build",
+                    json!({
+                        "sandbox": args.sandbox,
+                        "workspace": workspace,
+                        "name": name,
+                        "version": args.version.as_deref().unwrap_or("1"),
+                    }),
+                )?
+            };
             if is_json() {
                 return emit_json(response);
             }

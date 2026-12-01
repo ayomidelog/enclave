@@ -14,6 +14,16 @@ pub(super) fn dispatch_template_build(params: &Value, config: &DaemonConfig) -> 
     )?)?)
 }
 
+pub(super) fn dispatch_template_build_file(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let text = require_param_str(params, &["template", "text"])?;
+    Ok(serde_json::to_value(workspace::build_from_spec(
+        &config.state_dir,
+        sandbox,
+        text,
+    )?)?)
+}
+
 pub(super) fn dispatch_template_get(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let name = require_param_str(params, &["name"])?;
     let version = require_param_str(params, &["version"])?;

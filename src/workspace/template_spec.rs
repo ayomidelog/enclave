@@ -225,7 +225,8 @@ impl WorkspaceSpec {
             }
         }
         if let Some(seed) = &self.seed {
-            super::snapshot::validate_snapshot_name(&seed.from_snapshot)?;
+            crate::workspace::template_spec::parse_template_ref(&seed.from_snapshot)
+                .context("template seed must use NAME@VERSION_RANGE")?;
         }
         Ok(())
     }

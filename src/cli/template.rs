@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use clap::{Args, Subcommand};
 
 #[derive(Subcommand, Debug)]
@@ -12,11 +14,13 @@ pub enum TemplateCommands {
 #[derive(Args, Debug)]
 pub struct TemplateBuildArgs {
     pub sandbox: String,
-    pub workspace: String,
+    pub workspace: Option<String>,
     #[arg(long)]
-    pub name: String,
-    #[arg(long, default_value = "1")]
-    pub version: String,
+    pub name: Option<String>,
+    #[arg(long)]
+    pub version: Option<String>,
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]

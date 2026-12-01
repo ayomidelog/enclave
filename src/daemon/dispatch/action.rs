@@ -73,6 +73,7 @@ pub(super) enum Action {
     WorkspaceSnapshotVerify,
     WorkspaceSnapshotDiff,
     TemplateBuild,
+    TemplateBuildFile,
     TemplateList,
     TemplateGet,
     TemplateInstantiate,
@@ -137,6 +138,7 @@ impl Action {
                 | Self::WorkspaceSnapshotExport
                 | Self::WorkspaceSnapshotImport
                 | Self::TemplateBuild
+                | Self::TemplateBuildFile
                 | Self::TemplateInstantiate
                 | Self::WorkspacePortPublish
                 | Self::WorkspacePortUnpublish
@@ -221,6 +223,7 @@ impl Action {
             "workspace.snapshot.delete" => Self::WorkspaceSnapshotDelete,
             "workspace.snapshot.verify" => Self::WorkspaceSnapshotVerify,
             "template.build" => Self::TemplateBuild,
+            "template.build_file" => Self::TemplateBuildFile,
             "template.list" => Self::TemplateList,
             "template.get" => Self::TemplateGet,
             "template.instantiate" => Self::TemplateInstantiate,

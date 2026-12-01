@@ -14,7 +14,7 @@ lifecycle = { idle_stop_after_secs = 900 }
 env = { NODE_ENV = "development" }
 network = { preset = "loopback-only" }
 setup = ["corepack enable", "pnpm config set store-dir /home/.pnpm-store"]
-seed = { from_snapshot = "node-20-warm" }
+seed = { from_snapshot = "node-20-warm@1.0.0" }
 "#
 }
 
@@ -36,7 +36,7 @@ fn parses_the_declarative_template_shape() {
             .seed
             .as_ref()
             .map(|seed| seed.from_snapshot.as_str()),
-        Some("node-20-warm")
+        Some("node-20-warm@1.0.0")
     );
     let limits = spec.to_limits();
     assert_eq!(limits.memory_bytes, Some(1024 * 1024 * 1024));
@@ -54,7 +54,7 @@ fn rejects_unknown_and_unsafe_fields() {
     assert!(TemplateSpec::parse(&env).is_err());
     let setup = example().replace("setup = [\"corepack enable\"", "setup = [\"\"");
     assert!(TemplateSpec::parse(&setup).is_err());
-    let seed = example().replace("node-20-warm", "../escape");
+    let seed = example().replace("node-20-warm@1.0.0", "../escape");
     assert!(TemplateSpec::parse(&seed).is_err());
 }
 

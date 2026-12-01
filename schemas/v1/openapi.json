@@ -3705,6 +3705,34 @@
         }
       }
     },
+    "/v1/templates/build": {
+      "post": {
+        "operationId": "buildTemplateFile",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
     "/v1/templates/{name}/{version}": {
       "delete": {
         "operationId": "removeTemplate",

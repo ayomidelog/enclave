@@ -359,6 +359,7 @@ fn paths() -> Value {
         ("/v1/leases", "acquireLease"),
         ("/v1/leases/{id}/renew", "renewLease"),
         ("/v1/templates", "buildTemplate"),
+        ("/v1/templates/build", "buildTemplateFile"),
         (
             "/v1/templates/{name}/{version}/instantiate",
             "instantiateTemplate",

@@ -37,6 +37,7 @@ pub(super) enum Route {
     ProjectRole(String, u32),
     ProjectUsage(String),
     BuildTemplate,
+    BuildTemplateFile,
     InstantiateTemplate(String, String),
     RemoveTemplate(String, String),
     Leases,
@@ -168,6 +169,7 @@ impl Route {
             }
             (Method::Get, ["projects", name, "usage"]) => Ok(Self::ProjectUsage(decode(name))),
             (Method::Post, ["templates"]) => Ok(Self::BuildTemplate),
+            (Method::Post, ["templates", "build"]) => Ok(Self::BuildTemplateFile),
             (Method::Get, ["templates", name, version]) => {
                 Ok(Self::Template(decode(name), decode(version)))
             }
@@ -391,7 +393,7 @@ impl Route {
             | Self::OperationWait(_) => "daemon.health",
             Self::CancelOperation(_) => "daemon.doctor",
             Self::AcquireLease | Self::Lease(_) | Self::RenewLease(_) => "daemon.health",
-            Self::BuildTemplate => "workspace.snapshot",
+            Self::BuildTemplate | Self::BuildTemplateFile => "workspace.snapshot",
             Self::InstantiateTemplate(_, _) => "workspace.create",
             Self::RemoveTemplate(_, _) => "workspace.snapshot",
             Self::Sandboxes => "sandbox.list",
@@ -583,6 +585,7 @@ impl Route {
                 | Self::RenewLease(_)
                 | Self::ExecStream(_, _)
                 | Self::BuildTemplate
+                | Self::BuildTemplateFile
                 | Self::InstantiateTemplate(_, _)
                 | Self::RemoveTemplate(_, _)
                 | Self::PluginInstall
@@ -641,7 +644,7 @@ impl Route {
             Self::ProjectRemove(_) => "project.remove",
             Self::ProjectRole(_, _) => "project.role",
             Self::ProjectUsage(_) => "project.usage",
-            Self::BuildTemplate => "template.build",
+            Self::BuildTemplate | Self::BuildTemplateFile => "template.build",
             Self::InstantiateTemplate(_, _) => "template.instantiate",
             Self::RemoveTemplate(_, _) => "template.remove",
             Self::AcquireLease => "lease.acquire",

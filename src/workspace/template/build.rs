@@ -1,0 +1,301 @@
+//! Building a template from a declarative file.
+
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use chrono::{SecondsFormat, Utc};
+
+use crate::workspace::template_spec::{
+    parse_template_ref, LifecycleSpec, LimitsSpec, SeedSpec, TemplateSpec, WorkspaceSpec,
+};
+use crate::workspace::{
+    copy_dir_recursive, create_workspace_snapshot_unmirrored, create_workspace_with_options,
+    destroy_workspace, exec_workspace_command_with_options, restore_workspace_snapshot,
+    start_workspace_with_security, stop_workspace, WorkspaceCreateOptions, WorkspaceExecOptions,
+    WorkspaceMetadata,
+};
+
+use super::{
+    current_root, get, project_root, resolve_template_version, validate_component,
+    TemplateManifest, TemplateProvenance, TemplateWorkspace,
+};
+
+pub fn build_from_spec(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    text: &str,
+) -> Result<TemplateManifest> {
+    crate::operation::check_cancelled()?;
+    let spec = TemplateSpec::parse(text)?;
+    let (spec, bases) = resolve_extends(state_dir, spec)?;
+    validate_component(&spec.name, "template name")?;
+    validate_component(&spec.version, "template version")?;
+    let project = crate::project::current();
+    let destination = project_root(state_dir, &project)
+        .join(&spec.name)
+        .join(&spec.version);
+    if destination.exists() {
+        bail!("template {}@{} already exists", spec.name, spec.version);
+    }
+
+    let scratch_name = format!("template-build-{}", short_id());
+    let scratch = create_workspace_with_options(
+        state_dir,
+        sandbox_selector,
+        &scratch_name,
+        workspace_options(&spec),
+    )?;
+
+    let result = (|| {
+        if let Some(seed) = &spec.workspace.seed {
+            restore_seed(state_dir, &scratch, seed)?;
+        }
+        let started =
+            start_workspace_with_security(state_dir, &scratch.sandbox_id, &scratch.id, None, None)?;
+        run_setup(state_dir, &started, &spec.workspace)?;
+        crate::operation::check_cancelled()?;
+
+        let snapshot = create_workspace_snapshot_unmirrored(
+            state_dir,
+            &started.sandbox_id,
+            &started.id,
+            Some(&format!("template-{}-{}", spec.name, short_id())),
+        )?;
+        let manifest = manifest_for(&spec, &started, &bases);
+        let staging = destination.with_file_name(format!(
+            ".{}-{}-{}.staging",
+            spec.name,
+            spec.version,
+            short_id()
+        ));
+        let stored = store(
+            state_dir,
+            &project,
+            &manifest,
+            Path::new(&snapshot.path),
+            &destination,
+            &staging,
+        );
+        let _ = std::fs::remove_dir_all(&snapshot.path);
+        stored
+    })();
+
+    let _ = stop_workspace(state_dir, &scratch.sandbox_id, &scratch.id);
+    let _ = destroy_workspace(state_dir, &scratch.sandbox_id, &scratch.id);
+    result
+}
+
+fn resolve_extends(
+    state_dir: &Path,
+    mut spec: TemplateSpec,
+) -> Result<(TemplateSpec, Vec<String>)> {
+    let mut bases = Vec::new();
+    while let Some(extends) = spec.extends.clone() {
+        let (name, requirement) = parse_template_ref(&extends)?;
+        let version = resolve_template_version(state_dir, &name, &requirement.to_string())?;
+        let manifest = get(state_dir, &name, &version)?;
+        let base = manifest
+            .definition
+            .clone()
+            .unwrap_or_else(|| spec_from_manifest(&manifest));
+        bases.push(format!("{name}@{version}"));
+        spec = TemplateSpec::merge(&base, &spec)?;
+    }
+    Ok((spec, bases))
+}
+
+fn spec_from_manifest(manifest: &TemplateManifest) -> TemplateSpec {
+    let limits = &manifest.workspace.limits;
+    TemplateSpec {
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        description: None,
+        extends: None,
+        workspace: WorkspaceSpec {
+            limits: LimitsSpec {
+                memory_mb: limits.memory_bytes.map(|bytes| bytes.div_ceil(1024 * 1024)),
+                disk_mb: limits.disk_bytes.map(|bytes| bytes.div_ceil(1024 * 1024)),
+                cpu_percent: limits.cpu_percent,
+                max_procs: limits.max_processes,
+                max_open_files: limits.max_open_files,
+            },
+            lifecycle: LifecycleSpec {
+                idle_stop_after_secs: manifest.workspace.idle_stop_after_secs,
+                destroy_after_secs: manifest.workspace.destroy_after_secs,
+                keep_running: Some(manifest.workspace.keep_running),
+                clear_tmp_on_restart: Some(manifest.workspace.clear_tmp_on_restart),
+            },
+            env: Default::default(),
+            network: Some(manifest.workspace.network_policy.clone()),
+            setup: Vec::new(),
+            seed: None,
+        },
+    }
+}
+
+fn workspace_options(spec: &TemplateSpec) -> WorkspaceCreateOptions {
+    let lifecycle = &spec.workspace.lifecycle;
+    WorkspaceCreateOptions {
+        limits: spec.to_limits(),
+        home_mount_source: None,
+        auth_providers: Vec::new(),
+        owner: None,
+        env_tokens: Vec::new(),
+        published_ports: Vec::new(),
+        clear_tmp_on_restart: lifecycle.clear_tmp_on_restart.unwrap_or(false),
+        keep_running: lifecycle.keep_running.unwrap_or(false),
+        idle_stop_after_secs: lifecycle.idle_stop_after_secs,
+        destroy_after_secs: lifecycle.destroy_after_secs,
+        network_policy: spec.workspace.network.clone().unwrap_or_default(),
+    }
+}
+
+fn restore_seed(state_dir: &Path, workspace: &WorkspaceMetadata, seed: &SeedSpec) -> Result<()> {
+    let (name, requirement) = parse_template_ref(&seed.from_snapshot)?;
+    let version = resolve_template_version(state_dir, &name, &requirement.to_string())?;
+    crate::plugin::storage::ensure_template_local(
+        state_dir,
+        &crate::project::current(),
+        &name,
+        &version,
+    )?;
+    let template_dir = current_root(state_dir).join(&name).join(&version);
+    let seed_name = format!("template-seed-{}", short_id());
+    let target = crate::workspace::snapshot::snapshot_path(workspace, &seed_name);
+    let result = (|| {
+        copy_dir_recursive(&template_dir, &target)?;
+        restore_workspace_snapshot(state_dir, &workspace.sandbox_id, &workspace.id, &seed_name)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&target);
+    result
+}
+
+fn run_setup(state_dir: &Path, workspace: &WorkspaceMetadata, spec: &WorkspaceSpec) -> Result<()> {
+    if spec.setup.is_empty() {
+        return Ok(());
+    }
+    let env: Vec<(String, String)> = spec
+        .env
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    for command in &spec.setup {
+        crate::operation::check_cancelled()?;
+        let result = exec_workspace_command_with_options(
+            state_dir,
+            &workspace.sandbox_id,
+            &workspace.id,
+            "/home",
+            &["/bin/sh".to_string(), "-c".to_string(), command.clone()],
+            WorkspaceExecOptions {
+                env: env.clone(),
+                ..Default::default()
+            },
+        )?;
+        if result.exit_code != 0 {
+            bail!(
+                "template setup command `{command}` exited with {}: {}",
+                result.exit_code,
+                result.stderr.trim()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn manifest_for(
+    spec: &TemplateSpec,
+    workspace: &WorkspaceMetadata,
+    bases: &[String],
+) -> TemplateManifest {
+    let now = timestamp();
+    TemplateManifest {
+        name: spec.name.clone(),
+        version: spec.version.clone(),
+        project: crate::project::current(),
+        created_at: now.clone(),
+        source_sandbox: workspace.sandbox_id.clone(),
+        source_workspace: workspace.id.clone(),
+        definition: Some(spec.clone()),
+        provenance: Some(TemplateProvenance {
+            created_at: now,
+            daemon_version: env!("CARGO_PKG_VERSION").to_string(),
+            kernel: kernel_release(),
+            bases: bases.to_vec(),
+            setup: spec.workspace.setup.clone(),
+        }),
+        workspace: TemplateWorkspace {
+            limits: spec.to_limits(),
+            auth_providers: Vec::new(),
+            owner: None,
+            env_tokens: Vec::new(),
+            clear_tmp_on_restart: spec
+                .workspace
+                .lifecycle
+                .clear_tmp_on_restart
+                .unwrap_or(false),
+            keep_running: spec.workspace.lifecycle.keep_running.unwrap_or(false),
+            idle_stop_after_secs: spec.workspace.lifecycle.idle_stop_after_secs,
+            destroy_after_secs: spec.workspace.lifecycle.destroy_after_secs,
+            network_policy: spec.workspace.network.clone().unwrap_or_default(),
+        },
+    }
+}
+
+fn store(
+    state_dir: &Path,
+    project: &str,
+    manifest: &TemplateManifest,
+    snapshot_path: &Path,
+    destination: &Path,
+    staging: &Path,
+) -> Result<TemplateManifest> {
+    std::fs::create_dir_all(destination.parent().expect("template parent"))
+        .with_context(|| format!("failed to create {}", destination.display()))?;
+    let _ = std::fs::remove_dir_all(staging);
+    copy_dir_recursive(snapshot_path, staging)?;
+    crate::operation::check_cancelled()?;
+    std::fs::rename(staging, destination)
+        .with_context(|| format!("failed to install {}", destination.display()))?;
+    let result = (|| {
+        crate::fsutil::write_file_atomic(
+            &destination.join("manifest.json"),
+            &serde_json::to_vec_pretty(manifest)?,
+            0o600,
+        )?;
+        crate::plugin::storage::put_template(
+            state_dir,
+            project,
+            &manifest.name,
+            &manifest.version,
+            destination,
+        )?;
+        Ok(manifest.clone())
+    })();
+    if result.is_err() {
+        let _ = crate::plugin::storage::delete_template(
+            state_dir,
+            project,
+            &manifest.name,
+            &manifest.version,
+        );
+        let _ = std::fs::remove_dir_all(destination);
+        let _ = std::fs::remove_dir_all(staging);
+    }
+    result
+}
+
+fn timestamp() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn short_id() -> String {
+    uuid::Uuid::new_v4().to_string()[..8].to_string()
+}
+
+fn kernel_release() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default()
+}

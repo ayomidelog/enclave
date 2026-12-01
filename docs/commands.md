@@ -120,12 +120,16 @@ unit.
 
 ```bash
 enclave template build <sandbox> <workspace> --name NAME [--version V]
+enclave template build <sandbox> --file ./template.toml
 enclave template list
 enclave template show NAME [--version V]
 enclave template instantiate <sandbox> NAME [--version V] --as WORKSPACE
 enclave template remove NAME [--version V]
 ```
 
+A file build parses the declarative TOML definition, resolves its `extends`
+range, runs `setup` in a scratch workspace with the declared env, optionally
+seeds from another template, and records the resolved definition and provenance.
 A template stores a workspace's snapshot plus its limits, auth providers, owner,
 env tokens, tmp policy, and lifecycle policy. Instantiation creates a workspace
 in any sandbox in the same project and seeds it from the stored snapshot.

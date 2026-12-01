@@ -10,6 +10,9 @@ use super::{
     WorkspaceCreateOptions, WorkspaceLimits, WorkspaceMetadata,
 };
 
+mod build;
+pub use build::build_from_spec;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplateManifest {
     pub name: String,
@@ -22,6 +25,19 @@ pub struct TemplateManifest {
     pub workspace: TemplateWorkspace,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<TemplateSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<TemplateProvenance>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateProvenance {
+    pub created_at: String,
+    pub daemon_version: String,
+    pub kernel: String,
+    #[serde(default)]
+    pub bases: Vec<String>,
+    #[serde(default)]
+    pub setup: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +119,7 @@ pub fn build(
             source_sandbox: workspace.sandbox_id.clone(),
             source_workspace: workspace.id.clone(),
             definition: None,
+            provenance: None,
             workspace: TemplateWorkspace {
                 limits: workspace.limits.clone(),
                 auth_providers: workspace.auth_providers.clone(),

@@ -52,6 +52,7 @@ mod snapshot;
 mod start_intent;
 mod stop_intent;
 mod support;
+mod template_build;
 mod tmp_isolation;
 mod veth_collision;
 mod workspace_cp;
