@@ -2,6 +2,7 @@ mod admin;
 mod audit;
 mod auth;
 mod common;
+mod config;
 mod daemon;
 mod lease;
 mod observability;
@@ -32,6 +33,7 @@ pub use common::{
     CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, TlsServerArgs,
     UpArgs, ValidateArgs, WipeArgs,
 };
+pub use config::{ConfigCommands, ConfigShowArgs};
 pub use daemon::{DrainArgs, RunArgs, StartArgs};
 pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use observability::{
@@ -140,6 +142,10 @@ pub enum Commands {
     },
     Ping,
     Health,
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommands,
+    },
     Doctor(DoctorArgs),
     Init,
     Up(UpArgs),

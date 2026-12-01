@@ -16,6 +16,7 @@
 
 mod audit;
 mod auth;
+mod config;
 mod config_defaults;
 mod confirm;
 mod daemon;
@@ -72,6 +73,14 @@ pub fn run() -> Result<()> {
     let _config_load = crate::perf::Timer::new("cli.config_load");
     let file_config = crate::config::load_config(cli.config.as_deref())?;
     config_defaults::apply_config_defaults(&mut cli, &matches, &file_config);
+    let project_config_path = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| crate::config::find_project_config(&cwd));
+    let project_config = project_config_path
+        .as_deref()
+        .map(crate::config::load_project_config)
+        .transpose()?;
+    config_defaults::apply_project_defaults(&mut cli, &matches, project_config.as_ref());
     daemon::configure_automatic_start_defaults(&file_config, cli.start_daemon);
     project::apply_selection(&mut cli, &matches)?;
     ensure_command_permissions(&cli.command)?;
@@ -114,6 +123,7 @@ pub fn run() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(())
         }
+        Commands::Config { ref command } => config::run_config_command(command, &cli, &matches),
         Commands::Doctor(args) if args.host => {
             let checks = crate::doctor::preflight(&crate::paths::default_state_dir(), &cli.socket);
             let ok = !crate::doctor::failed(&checks);

@@ -41,6 +41,42 @@ pub struct FileConfig {
     pub metrics_enabled: Option<bool>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProjectConfig {
+    pub connection: Option<ConnectionSection>,
+    pub project: Option<ProjectSection>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ConnectionSection {
+    pub socket: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProjectSection {
+    pub name: Option<String>,
+}
+
+pub const PROJECT_CONFIG_NAME: &str = "enclave.toml";
+
+pub fn find_project_config(start_dir: &Path) -> Option<PathBuf> {
+    let mut current = Some(start_dir);
+    while let Some(directory) = current {
+        let candidate = directory.join(PROJECT_CONFIG_NAME);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        current = directory.parent();
+    }
+    None
+}
+
+pub fn load_project_config(path: &Path) -> Result<ProjectConfig> {
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    toml::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
+}
+
 pub fn load_config(explicit_path: Option<&Path>) -> Result<FileConfig> {
     let Some(path) = resolve_config_path(explicit_path) else {
         return Ok(FileConfig::default());
@@ -113,7 +149,7 @@ fn validate_file_config(config: &FileConfig) -> Result<()> {
     Ok(())
 }
 
-fn resolve_config_path(explicit_path: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn resolve_config_path(explicit_path: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = explicit_path {
         return Some(path.to_path_buf());
     }

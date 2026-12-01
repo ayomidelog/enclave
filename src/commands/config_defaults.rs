@@ -15,7 +15,7 @@ use clap::parser::ValueSource;
 use clap::ArgMatches;
 
 use crate::cli::{Cli, Commands, DaemonCommands};
-use crate::config::FileConfig;
+use crate::config::{FileConfig, ProjectConfig};
 
 /// Fill in every value the config file supplies and the command line did not.
 pub(crate) fn apply_config_defaults(cli: &mut Cli, matches: &ArgMatches, file_config: &FileConfig) {
@@ -85,6 +85,35 @@ pub(crate) fn apply_config_defaults(cli: &mut Cli, matches: &ArgMatches, file_co
             }
         },
         _ => {}
+    }
+}
+
+/// Apply project-local connection settings after the user config.
+pub(crate) fn apply_project_defaults(
+    cli: &mut Cli,
+    matches: &ArgMatches,
+    project_config: Option<&ProjectConfig>,
+) {
+    let Some(project_config) = project_config else {
+        return;
+    };
+    if arg_uses_default(matches, "socket") {
+        if let Some(socket) = project_config
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.socket.as_ref())
+        {
+            cli.socket = socket.clone();
+        }
+    }
+    if cli.project.is_none() {
+        if let Some(name) = project_config
+            .project
+            .as_ref()
+            .and_then(|project| project.name.as_ref())
+        {
+            cli.project = Some(name.clone());
+        }
     }
 }
 

@@ -183,3 +183,28 @@ fn resolve_config_path_prefers_explicit() {
         Some(PathBuf::from("/custom/config.toml"))
     );
 }
+
+#[test]
+fn project_config_is_found_by_walking_up_and_parses_connection_and_project() {
+    let root =
+        std::env::temp_dir().join(format!("enclave-project-config-{}", uuid::Uuid::new_v4()));
+    let nested = root.join("one/two");
+    fs::create_dir_all(&nested).expect("nested directory");
+    let path = root.join(PROJECT_CONFIG_NAME);
+    fs::write(
+        &path,
+        "[connection]\nsocket = \"/tmp/project.sock\"\n\n[project]\nname = \"alpha\"\n",
+    )
+    .expect("project config");
+    assert_eq!(find_project_config(&nested), Some(path.clone()));
+    let parsed = load_project_config(&path).expect("parse project config");
+    assert_eq!(
+        parsed.connection.expect("connection").socket.as_deref(),
+        Some(Path::new("/tmp/project.sock"))
+    );
+    assert_eq!(
+        parsed.project.expect("project").name.as_deref(),
+        Some("alpha")
+    );
+    let _ = fs::remove_dir_all(root);
+}

@@ -12,6 +12,24 @@ The configuration file is loaded from the first path that exists:
 
 If no configuration file is found, Enclave uses built-in defaults.
 
+## Project connection file
+
+A project may add `enclave.toml` at or above the current directory. It is found
+by walking parent directories and applies to commands that connect to a daemon:
+
+```toml
+[connection]
+socket = "/run/user/1000/enclave/manager.sock"
+
+[project]
+name = "alpha"
+```
+
+Precedence is explicit command-line flags, then the nearest `enclave.toml`, then
+the user configuration file, then built-in defaults. `enclave config show
+--effective` prints the resolved config paths, socket, project, and automatic
+start setting.
+
 ## Example
 
 ```toml

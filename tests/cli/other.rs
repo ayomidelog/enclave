@@ -324,3 +324,13 @@ fn snapshot_import_parses_name_and_replace() {
     assert!(args.replace);
     assert_eq!(args.archive, std::path::PathBuf::from("/tmp/snap1.tar.gz"));
 }
+
+#[test]
+fn config_show_parses_the_effective_flag() {
+    let cli = Cli::parse_from(["enclave", "config", "show", "--effective"]);
+    let Commands::Config { command } = cli.command else {
+        panic!("expected config command");
+    };
+    let ConfigCommands::Show(args) = command;
+    assert!(args.effective);
+}

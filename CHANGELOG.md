@@ -4,6 +4,9 @@
 
 ### Added
 
+- Project-local `enclave.toml` connection and project settings are discovered by
+  walking parent directories, with `enclave config show --effective` reporting
+  the resolved values.
 - `GET /v1/stats` exposes an aggregate snapshot of visible running workspaces,
   including CPU, memory, process/task counts, network, and block I/O.
 - Authorization denials are appended to the audit chain, and `enclave audit
