@@ -5,7 +5,17 @@ import { McpServer, TOOLS } from "../dist/index.js";
 
 test("publishes the workspace tools", () => {
   const names = TOOLS.map((tool) => tool.name);
-  for (const name of ["workspace_create", "exec", "read_file", "write_file", "list_files"]) {
+  for (const name of [
+    "workspace_create",
+    "exec",
+    "read_file",
+    "write_file",
+    "list_files",
+    "snapshot",
+    "restore",
+    "logs",
+    "stats",
+  ]) {
     assert.ok(names.includes(name), `missing ${name}`);
   }
 });

@@ -85,6 +85,54 @@ export const TOOLS = [
     },
   },
   {
+    name: "snapshot",
+    description: "Create a workspace snapshot.",
+    inputSchema: {
+      type: "object",
+      required: ["sandbox", "workspace"],
+      properties: {
+        sandbox: { type: "string" },
+        workspace: { type: "string" },
+        name: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "restore",
+    description: "Restore a workspace snapshot.",
+    inputSchema: {
+      type: "object",
+      required: ["sandbox", "workspace", "snapshot"],
+      properties: {
+        sandbox: { type: "string" },
+        workspace: { type: "string" },
+        snapshot: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "logs",
+    description: "Read captured workspace command logs.",
+    inputSchema: {
+      type: "object",
+      required: ["sandbox", "workspace"],
+      properties: {
+        sandbox: { type: "string" },
+        workspace: { type: "string" },
+        tail: { type: "number" },
+      },
+    },
+  },
+  {
+    name: "stats",
+    description: "Read a workspace resource snapshot.",
+    inputSchema: {
+      type: "object",
+      required: ["sandbox", "workspace"],
+      properties: { sandbox: { type: "string" }, workspace: { type: "string" } },
+    },
+  },
+  {
     name: "list_files",
     description: "List files under a directory in a workspace.",
     inputSchema: {
@@ -120,13 +168,17 @@ export class McpServer {
         case "initialize":
           return ok(id, {
             protocolVersion: "2024-11-05",
-            capabilities: { tools: {} },
+            capabilities: { tools: {}, resources: {} },
             serverInfo: { name: "enclave", version: "0.1.0" },
           });
         case "ping":
           return ok(id, {});
         case "tools/list":
           return ok(id, { tools: TOOLS });
+        case "resources/list":
+          return ok(id, { resources: await this.listResources() });
+        case "resources/read":
+          return ok(id, await this.readResource(request.params ?? {}));
         case "tools/call":
           return ok(id, await this.callTool(request.params ?? {}));
         default:
@@ -142,6 +194,52 @@ export class McpServer {
       }
       return error(id, -32603, caught instanceof Error ? caught.message : String(caught));
     }
+  }
+
+  private async listResources(): Promise<unknown[]> {
+    const enclave = await this.connect();
+    const resources = [];
+    for (const sandbox of await enclave.sandboxes.list()) {
+      for (const workspace of await enclave.sandbox(sandbox.name).workspaces().list()) {
+        const base = `enclave://${encodeURIComponent(sandbox.name)}/${encodeURIComponent(workspace.name)}`;
+        resources.push({
+          uri: `${base}/logs`,
+          name: `${sandbox.name}/${workspace.name} logs`,
+          mimeType: "application/json",
+        });
+        resources.push({
+          uri: `${base}/stats`,
+          name: `${sandbox.name}/${workspace.name} stats`,
+          mimeType: "application/json",
+        });
+      }
+    }
+    return resources;
+  }
+
+  private async readResource(params: Record<string, unknown>): Promise<unknown> {
+    const uri = String(params["uri"] ?? "");
+    if (!uri.startsWith("enclave://")) {
+      throw new Error("resource uri must start with enclave://");
+    }
+    const parts = uri.slice("enclave://".length).split("/");
+    if (parts.length !== 3) {
+      throw new Error("resource uri must name a sandbox, workspace, and resource");
+    }
+    const sandbox = decodeURIComponent(parts[0] ?? "");
+    const workspace = decodeURIComponent(parts[1] ?? "");
+    const kind = parts[2] ?? "";
+    const ws = (await this.connect()).sandbox(sandbox).workspace(workspace);
+    const text =
+      kind === "logs"
+        ? JSON.stringify(await ws.logs())
+        : kind === "stats"
+          ? JSON.stringify(await ws.stats(), null, 2)
+          : undefined;
+    if (text === undefined) {
+      throw new Error(`unknown resource kind ${kind}`);
+    }
+    return { contents: [{ uri, mimeType: "application/json", text }] };
   }
 
   private async callTool(params: Record<string, unknown>): Promise<unknown> {
@@ -189,6 +287,30 @@ export class McpServer {
           Buffer.from(requiredString(args, "content")),
         );
         return textResult("written");
+      case "snapshot": {
+        const name = typeof args["name"] === "string" ? args["name"] : undefined;
+        return textResult(JSON.stringify(await ws.snapshots.create(name), null, 2));
+      }
+      case "restore":
+        return textResult(
+          JSON.stringify(
+            await ws.snapshots.restore(requiredString(args, "snapshot")),
+            null,
+            2,
+          ),
+        );
+      case "logs":
+        return textResult(
+          JSON.stringify(
+            await ws.logs(
+              typeof args["tail"] === "number" ? { tail: args["tail"] } : {},
+            ),
+            null,
+            2,
+          ),
+        );
+      case "stats":
+        return textResult(JSON.stringify(await ws.stats(), null, 2));
       case "list_files": {
         const entries = await ws.files.list(
           requiredString(args, "path"),

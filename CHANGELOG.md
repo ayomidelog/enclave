@@ -6,6 +6,8 @@
 
 - The v1 conformance suite now covers the daemon and sandbox stats aggregates
   and the process tree/single-process routes.
+- The MCP adapter exposes snapshot, restore, logs, and stats tools, and serves
+  `enclave://` log and stats resources.
 - The TypeScript SDK exposes workspace cloning, matching the existing Python
   client.
 - Both SDKs expose the daemon-wide stats aggregate directly.

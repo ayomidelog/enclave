@@ -217,6 +217,14 @@ export class WorkspaceResource {
     return this.transport.request<Record<string, unknown>>("GET", `${this.base}/stats`);
   }
 
+  async logs(options: { tail?: number } = {}): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/logs`,
+      options.tail === undefined ? {} : { tail: options.tail },
+    );
+  }
+
   async ensure(spec: WorkspaceSpec = {}): Promise<EnsureResult<WorkspaceInfo>> {
     const body: Record<string, unknown> = {
       ...limitsBody(spec.limits),
