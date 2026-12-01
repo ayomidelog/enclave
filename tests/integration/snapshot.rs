@@ -11,8 +11,9 @@ use enclave::sandbox::{
     create_sandbox, destroy_sandbox, start_sandbox, stop_sandbox, BootstrapMethod,
 };
 use enclave::workspace::{
-    create_workspace, create_workspace_snapshot, destroy_workspace, restore_workspace_snapshot,
-    start_workspace, stop_workspace, WorkspaceLimits,
+    create_workspace, create_workspace_snapshot, create_workspace_snapshot_with_options,
+    destroy_workspace, gc_workspace_snapshots, list_workspace_snapshots,
+    restore_workspace_snapshot, start_workspace, stop_workspace, SnapshotOptions, WorkspaceLimits,
 };
 
 use super::support::{prepare_cached_rootfs, root_only, state_dir};
@@ -112,6 +113,94 @@ fn snapshot_restore_recovers_quota_backed_workspace_state() {
     let restored = fs::read_to_string(Path::new(&workspace.filesystem_path).join("state.txt"))
         .expect("read restored file");
     assert_eq!(restored, "before");
+
+    stop_workspace(&state, &sandbox.id, &workspace.id).expect("stop workspace");
+    destroy_workspace(&state, &sandbox.id, &workspace.id).expect("destroy workspace");
+    stop_sandbox(&state, &sandbox.id).expect("stop sandbox");
+    destroy_sandbox(&state, &sandbox.id).expect("destroy sandbox");
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn snapshot_labels_keep_and_ttl_drive_garbage_collection() {
+    if !root_only() {
+        return;
+    }
+
+    let state = state_dir("enclave-int-snapshot-retention");
+    prepare_cached_rootfs(&state, "bookworm");
+    let sandbox = create_sandbox(
+        &state,
+        "debootstrap",
+        "itest-snapshot-retention-sandbox",
+        "bookworm",
+        "http://deb.debian.org/debian",
+        &BootstrapMethod::CachedRootfs,
+    )
+    .expect("create sandbox");
+    start_sandbox(&state, &sandbox.id).expect("start sandbox");
+    let workspace = create_workspace(&state, &sandbox.id, "ws", WorkspaceLimits::default())
+        .expect("create workspace");
+
+    let mut labels = std::collections::BTreeMap::new();
+    labels.insert("suite".to_string(), "ci".to_string());
+    let pinned = create_workspace_snapshot_with_options(
+        &state,
+        &sandbox.id,
+        &workspace.id,
+        Some("pinned"),
+        SnapshotOptions {
+            labels: labels.clone(),
+            keep: true,
+            ttl_secs: Some(1),
+        },
+    )
+    .expect("pinned snapshot");
+    assert_eq!(pinned.labels, labels);
+    assert!(pinned.keep);
+    assert_eq!(pinned.ttl_secs, Some(1));
+    create_workspace_snapshot_with_options(
+        &state,
+        &sandbox.id,
+        &workspace.id,
+        Some("expiring"),
+        SnapshotOptions {
+            ttl_secs: Some(1),
+            ..SnapshotOptions::default()
+        },
+    )
+    .expect("expiring snapshot");
+
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    let removed = gc_workspace_snapshots(&state, &sandbox.id, &workspace.id, 10, None)
+        .expect("ttl garbage collection");
+    assert!(
+        removed.iter().any(|snapshot| snapshot.name == "expiring"),
+        "{removed:?}"
+    );
+    assert!(
+        !removed.iter().any(|snapshot| snapshot.name == "pinned"),
+        "keep pins must survive expiry: {removed:?}"
+    );
+
+    for name in ["a", "b", "c"] {
+        create_workspace_snapshot(&state, &sandbox.id, &workspace.id, Some(name))
+            .expect("counted snapshot");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let removed = gc_workspace_snapshots(&state, &sandbox.id, &workspace.id, 1, None)
+        .expect("count garbage collection");
+    let mut removed_names = removed
+        .iter()
+        .map(|snapshot| snapshot.name.as_str())
+        .collect::<Vec<_>>();
+    removed_names.sort();
+    assert_eq!(removed_names, vec!["a", "b"], "{removed:?}");
+    let listed =
+        list_workspace_snapshots(&state, &sandbox.id, &workspace.id).expect("list snapshots");
+    assert!(listed.iter().any(|snapshot| snapshot.name == "pinned"));
+    assert!(listed.iter().any(|snapshot| snapshot.name == "c"));
 
     stop_workspace(&state, &sandbox.id, &workspace.id).expect("stop workspace");
     destroy_workspace(&state, &sandbox.id, &workspace.id).expect("destroy workspace");

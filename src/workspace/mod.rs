@@ -209,9 +209,10 @@ pub(crate) use snapshot::{
     validate_snapshot_name, verify_snapshot_directory,
 };
 pub use snapshot::{
-    count_project_snapshots, create_workspace_snapshot, delete_workspace_snapshot,
-    export_workspace_snapshot_archive, gc_workspace_snapshots, import_workspace_snapshot_archive,
-    list_workspace_snapshots, restore_workspace_snapshot, DEFAULT_SNAPSHOT_KEEP,
+    count_project_snapshots, create_workspace_snapshot, create_workspace_snapshot_with_options,
+    delete_workspace_snapshot, export_workspace_snapshot_archive, gc_workspace_snapshots,
+    import_workspace_snapshot_archive, list_workspace_snapshots, restore_workspace_snapshot,
+    SnapshotOptions, DEFAULT_SNAPSHOT_KEEP,
 };
 pub use stats::{list_running_workspace_stats, workspace_stats};
 pub use types::{

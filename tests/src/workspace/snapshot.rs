@@ -74,6 +74,9 @@ fn snapshot(name: &str, created_at: &str) -> WorkspaceSnapshotInfo {
         name: name.to_string(),
         created_at: created_at.to_string(),
         path: format!("/snapshots/{name}"),
+        labels: Default::default(),
+        keep: false,
+        ttl_secs: None,
     }
 }
 
@@ -203,4 +206,22 @@ fn copy_dir_recursive_stops_at_a_cancellation_checkpoint() {
     );
     assert!(!dst.join("file.txt").exists());
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_options_validate_labels_and_ttl() {
+    let mut options = SnapshotOptions::default();
+    options.labels.insert("suite".to_string(), "ci".to_string());
+    assert!(options.validate().is_ok());
+    options
+        .labels
+        .insert("bad key".to_string(), "value".to_string());
+    assert!(options.validate().is_err());
+    options.labels.clear();
+    options.ttl_secs = Some(0);
+    assert!(options.validate().is_err());
+    options.ttl_secs = Some(31_536_001);
+    assert!(options.validate().is_err());
+    options.ttl_secs = Some(60);
+    assert!(options.validate().is_ok());
 }

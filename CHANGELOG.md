@@ -4,6 +4,8 @@
 
 ### Added
 
+- Snapshots accept labels, a `keep` pin, and a TTL, and garbage collection
+  removes expired snapshots and trims the oldest unpinned ones beyond a count.
 - `enclave plugin install` accepts an HTTPS archive URL with an optional pinned
   SHA-256 digest, with loopback-only plain HTTP for local development.
 - Lifecycle plugins receive pre/post hooks for workspace start, stop, snapshot

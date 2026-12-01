@@ -55,6 +55,9 @@ pub fn list_workspace_snapshots(
                     name: entry.file_name().to_string_lossy().to_string(),
                     created_at: "<unknown>".to_string(),
                     digest: None,
+                    labels: Default::default(),
+                    keep: false,
+                    ttl_secs: None,
                 }
             };
 
@@ -62,6 +65,9 @@ pub fn list_workspace_snapshots(
                 name: snapshot.name,
                 created_at: snapshot.created_at,
                 path: path.to_string_lossy().to_string(),
+                labels: snapshot.labels,
+                keep: snapshot.keep,
+                ttl_secs: snapshot.ttl_secs,
             });
         }
 
@@ -101,18 +107,42 @@ pub fn gc_workspace_snapshots(
     sandbox_selector: &str,
     workspace_selector: &str,
     keep: usize,
+    max_age_secs: Option<u64>,
 ) -> Result<Vec<WorkspaceSnapshotInfo>> {
     let workspace =
         crate::workspace::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
     let all = list_workspace_snapshots(state_dir, sandbox_selector, workspace_selector)?;
-    if all.len() <= keep {
+    let now = Utc::now();
+    let mut pinned = Vec::new();
+    let mut retained = Vec::new();
+    let mut to_remove = Vec::new();
+    for snapshot in all {
+        if snapshot.keep {
+            pinned.push(snapshot);
+            continue;
+        }
+        let created = chrono::DateTime::parse_from_rfc3339(&snapshot.created_at)
+            .ok()
+            .map(|time| time.with_timezone(&Utc));
+        let age = created.map(|time| (now - time).num_seconds().max(0) as u64);
+        let expired = age.is_some_and(|age| {
+            snapshot.ttl_secs.is_some_and(|ttl| age >= ttl)
+                || max_age_secs.is_some_and(|max_age| age >= max_age)
+        });
+        if expired {
+            to_remove.push(snapshot);
+        } else {
+            retained.push(snapshot);
+        }
+    }
+    newest_first(&mut retained);
+    if retained.len() > keep {
+        to_remove.extend(retained.split_off(keep));
+    }
+    drop(pinned);
+    if to_remove.is_empty() {
         return Ok(Vec::new());
     }
-
-    let mut sorted = all;
-    newest_first(&mut sorted);
-
-    let to_remove = sorted.split_off(keep);
     let worker_count = to_remove.len().min(4);
     let chunk_size = to_remove.len().div_ceil(worker_count);
     let chunks = to_remove

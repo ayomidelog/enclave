@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,48 @@ pub(crate) struct SnapshotMetadata {
     created_at: String,
     #[serde(default)]
     digest: Option<String>,
+    #[serde(default)]
+    labels: BTreeMap<String, String>,
+    #[serde(default)]
+    keep: bool,
+    #[serde(default)]
+    ttl_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SnapshotOptions {
+    pub labels: BTreeMap<String, String>,
+    pub keep: bool,
+    pub ttl_secs: Option<u64>,
+}
+
+impl SnapshotOptions {
+    pub fn validate(&self) -> Result<()> {
+        if self.labels.len() > 32 {
+            bail!("snapshot labels accept at most 32 entries");
+        }
+        for (key, value) in &self.labels {
+            if key.is_empty()
+                || key.len() > 63
+                || !key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+            {
+                bail!("snapshot label keys must be 1-63 safe characters");
+            }
+            if value.len() > 255 || value.chars().any(char::is_control) {
+                bail!(
+                    "snapshot label '{key}' value must be at most 255 characters without control characters"
+                );
+            }
+        }
+        if let Some(ttl) = self.ttl_secs {
+            if !(1..=31_536_000).contains(&ttl) {
+                bail!("snapshot ttl_secs must be between 1 and 31536000");
+            }
+        }
+        Ok(())
+    }
 }
 
 struct SnapshotRestorePaths<'a> {
@@ -43,8 +86,8 @@ mod paths;
 mod restore;
 
 pub use archive::{export_workspace_snapshot_archive, import_workspace_snapshot_archive};
-pub use create::create_workspace_snapshot;
 pub(crate) use create::create_workspace_snapshot_unmirrored;
+pub use create::{create_workspace_snapshot, create_workspace_snapshot_with_options};
 pub use delete::delete_workspace_snapshot;
 pub use hash::{SnapshotDiffEntry, SnapshotVerification};
 pub use list::{count_project_snapshots, gc_workspace_snapshots, list_workspace_snapshots};

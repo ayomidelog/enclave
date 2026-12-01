@@ -3,6 +3,8 @@
 //! Each of these is the response of one command, so the shapes are grouped by
 //! the command they answer rather than by the fields they happen to share.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::limits::WorkspaceLimits;
@@ -168,6 +170,12 @@ pub struct WorkspaceSnapshotInfo {
     pub name: String,
     pub created_at: String,
     pub path: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+    #[serde(default)]
+    pub keep: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

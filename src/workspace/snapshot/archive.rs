@@ -110,6 +110,9 @@ pub fn import_workspace_snapshot_archive(
                 name: target_name.to_string(),
                 created_at: metadata.created_at.clone(),
                 digest: metadata.digest.clone(),
+                labels: metadata.labels.clone(),
+                keep: metadata.keep,
+                ttl_secs: metadata.ttl_secs,
             };
             let metadata_path = staging.join("snapshot.json");
             crate::fsutil::write_file_atomic(
@@ -148,6 +151,9 @@ pub fn import_workspace_snapshot_archive(
                 name: final_metadata.name,
                 created_at: final_metadata.created_at,
                 path: destination.to_string_lossy().to_string(),
+                labels: final_metadata.labels,
+                keep: final_metadata.keep,
+                ttl_secs: final_metadata.ttl_secs,
             })
         })();
         let _ = fs::remove_dir_all(&staging);

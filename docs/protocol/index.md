@@ -259,9 +259,12 @@ the policy inside the workspace network namespace, including live updates.
 `GET .../snapshots` lists snapshots, `POST .../snapshots` creates one,
 `DELETE .../snapshots/{name}` removes one, `GET .../snapshots/{name}/verify`
 recomputes its tree digest, and `GET .../snapshots/diff?a=&b=` lists changed
-paths. `POST .../clone` copies a
-workspace from a fresh or named snapshot; host-mounted project directories and
-published ports are not inherited.
+paths. A create request accepts `labels` (an object of strings), `keep`, and
+`ttl_secs`; `POST .../snapshots/gc` takes `keep` and `max_age_secs`. Garbage
+collection removes expired snapshots and then trims the oldest unpinned
+snapshots beyond `keep`, while `keep: true` snapshots are never removed by
+either rule. `POST .../clone` copies a workspace from a fresh or named snapshot;
+host-mounted project directories and published ports are not inherited.
 
 ## Templates
 

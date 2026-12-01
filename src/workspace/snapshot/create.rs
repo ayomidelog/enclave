@@ -6,11 +6,28 @@ pub fn create_workspace_snapshot(
     workspace_selector: &str,
     snapshot_name: Option<&str>,
 ) -> Result<WorkspaceSnapshotInfo> {
+    create_workspace_snapshot_with_options(
+        state_dir,
+        sandbox_selector,
+        workspace_selector,
+        snapshot_name,
+        SnapshotOptions::default(),
+    )
+}
+
+pub fn create_workspace_snapshot_with_options(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    snapshot_name: Option<&str>,
+    options: SnapshotOptions,
+) -> Result<WorkspaceSnapshotInfo> {
     create_workspace_snapshot_inner(
         state_dir,
         sandbox_selector,
         workspace_selector,
         snapshot_name,
+        options,
         true,
     )
 }
@@ -26,6 +43,7 @@ pub(crate) fn create_workspace_snapshot_unmirrored(
         sandbox_selector,
         workspace_selector,
         snapshot_name,
+        SnapshotOptions::default(),
         false,
     )
 }
@@ -35,6 +53,7 @@ fn create_workspace_snapshot_inner(
     sandbox_selector: &str,
     workspace_selector: &str,
     snapshot_name: Option<&str>,
+    options: SnapshotOptions,
     mirror: bool,
 ) -> Result<WorkspaceSnapshotInfo> {
     crate::operation::check_cancelled()?;
@@ -56,6 +75,7 @@ fn create_workspace_snapshot_inner(
         .map(str::to_string)
         .unwrap_or_else(default_snapshot_name);
     validate_snapshot_name(&snapshot_name)?;
+    options.validate()?;
     let workspace_dir = PathBuf::from(&workspace.workspace_path);
     let workspace_dir =
         crate::fsutil::ensure_path_within(&workspace_dir, &workspace_dir, "workspace path")?;
@@ -103,6 +123,9 @@ fn create_workspace_snapshot_inner(
             // newest N could keep the older of two snapshots and delete the one
             // just taken. RFC3339 with milliseconds still sorts lexicographically.
             created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            labels: options.labels.clone(),
+            keep: options.keep,
+            ttl_secs: options.ttl_secs,
         };
         let metadata_path = snapshot_dir.join("snapshot.json");
         crate::fsutil::write_file_atomic(
@@ -124,6 +147,9 @@ fn create_workspace_snapshot_inner(
             name: metadata.name,
             created_at: metadata.created_at,
             path: snapshot_dir.to_string_lossy().to_string(),
+            labels: metadata.labels,
+            keep: metadata.keep,
+            ttl_secs: metadata.ttl_secs,
         })
     });
     if let Err(err) = snapshot_result {

@@ -9,6 +9,13 @@ pub(super) fn run_workspace_snapshot(
         args.workspace,
         args.sandbox
     );
+    let mut labels = serde_json::Map::new();
+    for label in &args.labels {
+        let (key, value) = label.split_once('=').ok_or_else(|| {
+            anyhow::anyhow!("snapshot labels must use KEY=VALUE, found '{label}'")
+        })?;
+        labels.insert(key.to_string(), json!(value));
+    }
     let response = send_managed(
         ctx.socket,
         "workspace.snapshot",
@@ -16,6 +23,9 @@ pub(super) fn run_workspace_snapshot(
             "sandbox": args.sandbox,
             "workspace": args.workspace,
             "name": args.name,
+            "labels": labels,
+            "keep": args.keep,
+            "ttl_secs": args.ttl,
         }),
     )?;
     let snapshot: WorkspaceSnapshotInfo = serde_json::from_value(response)?;
@@ -107,6 +117,7 @@ pub(super) fn run_workspace_snapshot_gc(
             "sandbox": args.sandbox,
             "workspace": args.workspace,
             "keep": args.keep,
+            "max_age_secs": args.max_age,
         }),
     )?;
     if is_json() {

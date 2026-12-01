@@ -286,6 +286,12 @@ pub struct WorkspaceSnapshotArgs {
     pub workspace: String,
     #[arg(long)]
     pub name: Option<String>,
+    #[arg(long = "label", value_name = "KEY=VALUE")]
+    pub labels: Vec<String>,
+    #[arg(long, default_value_t = false)]
+    pub keep: bool,
+    #[arg(long, value_name = "SECONDS")]
+    pub ttl: Option<u64>,
 }
 
 #[derive(Args, Debug)]
@@ -341,6 +347,8 @@ pub struct WorkspaceSnapshotGcArgs {
     pub workspace: String,
     #[arg(long, default_value_t = default_snapshot_keep())]
     pub keep: usize,
+    #[arg(long, value_name = "SECONDS")]
+    pub max_age: Option<u64>,
 }
 
 #[derive(clap::Args, Debug)]
