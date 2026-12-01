@@ -718,6 +718,10 @@ export class Enclave {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/daemon/health");
   }
 
+  async stats(): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>("GET", "/v1/stats");
+  }
+
   async preflight(): Promise<{ ok: boolean; checks: PreflightCheck[] }> {
     return this.transport.request("GET", "/v1/host/preflight");
   }

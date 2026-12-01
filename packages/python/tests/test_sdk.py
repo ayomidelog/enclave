@@ -148,6 +148,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(payload)
+        elif method == "GET" and self.path == "/v1/stats":
+            self._envelope({"count": 2, "items": []})
         elif method == "GET" and self.path.endswith("/snapshots"):
             self._envelope([{"name": "snap-1", "path": "/state/snap-1"}])
         elif method == "POST" and self.path.endswith("/snapshots"):
@@ -339,6 +341,7 @@ class SdkTest(unittest.TestCase):
 
     def test_leases_and_templates(self):
         enc = Enclave.connect(self.socket_path)
+        self.assertEqual(enc.stats()["count"], 2)
         lease = enc.leases.acquire(
             target={"sandbox": "demo"}, holder="test", ttl_ms=5000
         )

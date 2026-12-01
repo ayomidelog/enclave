@@ -100,6 +100,9 @@ class Enclave:
     def health(self) -> dict[str, Any]:
         return self.transport.request_json("GET", "/v1/daemon/health")
 
+    def stats(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/stats")
+
     def preflight(self) -> tuple[bool, list[PreflightCheck]]:
         data = self.transport.request_json("GET", "/v1/host/preflight")
         return bool(data.get("ok")), [

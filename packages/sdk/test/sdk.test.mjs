@@ -400,6 +400,10 @@ test("manages leases and templates", async () => {
       envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
       return;
     }
+    if (request.method === "GET" && request.url === "/v1/stats") {
+      envelope({ res: response }, 200, { count: 2, items: [] });
+      return;
+    }
     if (request.method === "POST" && request.url === "/v1/leases") {
       envelope({ res: response }, 200, { lease_id: "lease-1", holder: "test" });
       return;
@@ -432,6 +436,7 @@ test("manages leases and templates", async () => {
   });
   try {
     const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    assert.equal((await enc.stats())["count"], 2);
     const lease = await enc.leases.acquire({ holder: "test", ttlMs: 5000, target: { sandbox: "demo" } });
     assert.equal(lease.lease_id, "lease-1");
     assert.equal((await enc.leases.list())[0].lease_id, "lease-1");
