@@ -462,6 +462,10 @@ test("reads processes and manages jobs", async () => {
       envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
       return;
     }
+    if (request.method === "POST" && request.url === "/v1/sandboxes/demo/workspaces/app/clone") {
+      envelope({ res: response }, 200, { workspace: { id: "copy-1", name: "copy" } });
+      return;
+    }
     if (request.method === "GET" && request.url.startsWith("/v1/sandboxes/demo/workspaces/app/processes?tree=true")) {
       envelope({ res: response }, 200, [{ pid: 42, state: "S", children: [] }]);
       return;
@@ -495,6 +499,7 @@ test("reads processes and manages jobs", async () => {
   try {
     const enc = await Enclave.connect({ socketPath: daemon.socketPath });
     const ws = enc.sandbox("demo").workspace("app");
+    assert.equal((await ws.clone("copy"))["workspace"]["id"], "copy-1");
     assert.equal((await ws.processes({ tree: true }))[0]["state"], "S");
     assert.equal((await ws.process(42))["pid"], 42);
     await ws.signalProcess(42, "TERM");

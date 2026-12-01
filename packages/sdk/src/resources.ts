@@ -270,6 +270,18 @@ export class WorkspaceResource {
     return this.action("keep", lifecycleBody(lifecycle));
   }
 
+  async clone(newName: string, fromSnapshot?: string): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/clone`,
+      {
+        as: newName,
+        ...(fromSnapshot === undefined ? {} : { from_snapshot: fromSnapshot }),
+      },
+      newIdempotencyKey(),
+    );
+  }
+
   async wait(condition = "running", timeoutMs = 30_000): Promise<unknown> {
     return this.transport.request(
       "GET",

@@ -18,6 +18,7 @@ console.log(result.stdout.toString(), result.exitCode);
 await ws.files.write("/home/notes.md", Buffer.from("hello"));
 console.log(await ws.files.list("/home"));
 
+const copy = await ws.clone("app-copy");
 const processes = await ws.processes({ tree: true });
 await ws.killAllProcesses(1000);
 await ws.cancelJob("job-id");
