@@ -6,6 +6,8 @@
 
 - The v1 conformance suite now covers the daemon and sandbox stats aggregates
   and the process tree/single-process routes.
+- The daemon exposes a runtime log-level endpoint that reloads its tracing
+  filter without restarting.
 - The runtime installer verifies a detached Ed25519 signature when a pinned key
   exists at `<prefix>/trust/release.pub`, and rejects missing or mismatched
   signatures before extraction.

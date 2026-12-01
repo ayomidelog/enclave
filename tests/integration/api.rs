@@ -586,6 +586,13 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     );
     let info = client.get("/v1/daemon").expect("daemon info");
     assert_eq!(info["capabilities"]["health_detailed"], true);
+    let level = client
+        .post("/v1/daemon/log-level", Some(&json!({ "filter": "debug" })))
+        .expect("set log level");
+    assert_eq!(level["filter"], "debug");
+    client
+        .post("/v1/daemon/log-level", Some(&json!({ "filter": "info" })))
+        .expect("restore log level");
     let health = client.get("/v1/health").expect("detailed health");
     assert!(health["checks"].is_array());
     assert_eq!(health["state"], "ready");

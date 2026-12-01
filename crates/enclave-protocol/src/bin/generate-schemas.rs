@@ -275,6 +275,7 @@ fn paths() -> Value {
         ("/v1/plugins/{name}/disable", "disablePlugin"),
         ("/v1/daemon/drain", "drainDaemon"),
         ("/v1/daemon/stop", "stopDaemon"),
+        ("/v1/daemon/log-level", "setLogLevel"),
         ("/v1/doctor", "runDoctor"),
         ("/v1/up", "up"),
         ("/v1/down", "down"),

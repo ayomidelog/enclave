@@ -604,6 +604,34 @@
         }
       }
     },
+    "/v1/daemon/log-level": {
+      "post": {
+        "operationId": "setLogLevel",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
     "/v1/daemon/stop": {
       "post": {
         "operationId": "stopDaemon",

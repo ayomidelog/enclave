@@ -99,6 +99,15 @@ pub(super) fn execute(
         Route::DaemonInfo => daemon_info(env),
         Route::Drain => drain(env, body),
         Route::DaemonStop => daemon_stop(env),
+        Route::LogLevel => {
+            let filter = body
+                .get("filter")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ApiError::new(ErrorCode::InvalidArgument, "missing 'filter'"))?;
+            crate::logging::set_filter(filter)
+                .map_err(|error| ApiError::new(ErrorCode::InvalidArgument, format!("{error:#}")))?;
+            Ok(json!({ "filter": filter }))
+        }
         Route::Stats => super::stats::list(env),
         Route::Metrics => Err(error::unsupported("metrics are served by the scrape path")),
         Route::AuditExport => Err(error::unsupported(

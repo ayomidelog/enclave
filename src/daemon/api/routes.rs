@@ -8,6 +8,7 @@ pub(super) enum Route {
     DaemonInfo,
     Drain,
     DaemonStop,
+    LogLevel,
     Health,
     WaitReady,
     Preflight,
@@ -130,6 +131,7 @@ impl Route {
             (Method::Get, ["daemon", "health"]) => Ok(Self::Health),
             (Method::Post, ["daemon", "drain"]) => Ok(Self::Drain),
             (Method::Post, ["daemon", "stop"]) => Ok(Self::DaemonStop),
+            (Method::Post, ["daemon", "log-level"]) => Ok(Self::LogLevel),
             (Method::Get, ["daemon", "wait-ready"]) => Ok(Self::WaitReady),
             (Method::Get, ["host", "preflight"]) => Ok(Self::Preflight),
             (Method::Get, ["health", "live"]) => Ok(Self::HealthLive),
@@ -354,6 +356,7 @@ impl Route {
         match self {
             Self::DaemonInfo | Self::Drain => "daemon.drain",
             Self::DaemonStop => "daemon.stop",
+            Self::LogLevel => "daemon.log_level",
             Self::Health
             | Self::DetailedHealth
             | Self::Metrics
@@ -597,6 +600,7 @@ impl Route {
             Self::DaemonInfo => "daemon.info",
             Self::Drain => "daemon.drain",
             Self::DaemonStop => "daemon.stop",
+            Self::LogLevel => "daemon.log_level",
             Self::Health => "daemon.health",
             Self::WaitReady => "daemon.wait_ready",
             Self::Preflight => "host.preflight",
