@@ -7,6 +7,7 @@
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
@@ -226,32 +227,51 @@ pub(super) fn handle_client(
     }
     let _dispatch = crate::perf::Timer::new("daemon.dispatch");
     let metrics_started = Instant::now();
-    let response = match dispatch::dispatch(request, config, shutdown, services, Some(&stream)) {
-        Ok(result) => Response::ok(result, operation_id.clone()),
-        Err(err) => {
-            // A lifecycle failure is the one place the id is worth repeating at
-            // the default log level: it is how an operator finds the journal
-            // record for the operation that failed.
-            tracing::error!(
-                action = %request_action,
-                target = %request_target,
-                error = %format!("{err:#}"),
-                "request failed"
+    let phase_observer = lifecycle.then(|| {
+        let broker = Arc::clone(&services.events);
+        let operation_id = operation_id.clone();
+        let action = request_action.clone();
+        let sandbox = event_sandbox.clone();
+        let workspace = event_workspace.clone();
+        Rc::new(move |phase: &str| {
+            super::events::operation_phase(
+                &broker,
+                &operation_id,
+                &action,
+                sandbox.as_deref(),
+                workspace.as_deref(),
+                phase,
             );
-            // The whole chain, not only the outermost message. A lifecycle failure
-            // is usually a context wrapped around the call that actually failed
-            // ("failed to initialize workspace storage <path>: ... truncate: File
-            // too large"), and sending only the outer half leaves the client with a
-            // message that names what was attempted and not why it failed. The log
-            // line above already carries the chain; this is what makes the CLI
-            // agree with it.
-            Response::err_code(
-                crate::error::code_of(&err),
-                format!("{err:#}"),
-                operation_id.clone(),
-            )
+        }) as operation::PhaseObserver
+    });
+    let response = operation::with_phase_observer(phase_observer, || {
+        match dispatch::dispatch(request, config, shutdown, services, Some(&stream)) {
+            Ok(result) => Response::ok(result, operation_id.clone()),
+            Err(err) => {
+                // A lifecycle failure is the one place the id is worth repeating at
+                // the default log level: it is how an operator finds the journal
+                // record for the operation that failed.
+                tracing::error!(
+                    action = %request_action,
+                    target = %request_target,
+                    error = %format!("{err:#}"),
+                    "request failed"
+                );
+                // The whole chain, not only the outermost message. A lifecycle failure
+                // is usually a context wrapped around the call that actually failed
+                // ("failed to initialize workspace storage <path>: ... truncate: File
+                // too large"), and sending only the outer half leaves the client with a
+                // message that names what was attempted and not why it failed. The log
+                // line above already carries the chain; this is what makes the CLI
+                // agree with it.
+                Response::err_code(
+                    crate::error::code_of(&err),
+                    format!("{err:#}"),
+                    operation_id.clone(),
+                )
+            }
         }
-    };
+    });
     drop(_dispatch);
 
     if lifecycle {

@@ -383,7 +383,7 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .expect("start for events");
     let mut stream_text = String::new();
     let mut buffer = [0_u8; 4096];
-    while !stream_text.contains("operation_finished") {
+    while !stream_text.contains("operation_phase") {
         let read = events.read(&mut buffer).expect("read event stream");
         if read == 0 {
             break;
@@ -393,6 +393,10 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     assert!(
         stream_text.contains("operation_started"),
         "event stream did not deliver operation events: {stream_text}"
+    );
+    assert!(
+        stream_text.contains("event: operation_phase"),
+        "event stream did not deliver an operation phase: {stream_text}"
     );
     assert!(
         stream_text.contains("event: operation_finished"),

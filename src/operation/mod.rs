@@ -15,6 +15,9 @@
 //! is what lets the CLI, the logs, and the journal name the same operation without
 //! threading an id through every signature.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 mod cancel;
 mod current;
 mod journal;
@@ -34,6 +37,34 @@ pub use store::{
     cancel_record, close_unfinished_records, latest, latest_for, list, load, mark_cancelling,
     prune_terminal_records, record_outcome,
 };
+
+pub(crate) type PhaseObserver = Rc<dyn Fn(&str)>;
+
+thread_local! {
+    static PHASE_OBSERVER: RefCell<Option<PhaseObserver>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn with_phase_observer<T>(
+    observer: Option<PhaseObserver>,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<PhaseObserver>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PHASE_OBSERVER.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = PHASE_OBSERVER.with(|slot| slot.replace(observer));
+    let _restore = Restore(previous);
+    operation()
+}
+
+pub(crate) fn observe_phase(phase: &str) {
+    let observer = PHASE_OBSERVER.with(|slot| slot.borrow().clone());
+    if let Some(observer) = observer {
+        observer(phase);
+    }
+}
 
 #[cfg(test)]
 #[path = "../../tests/src/operation/mod.rs"]

@@ -137,7 +137,7 @@
   default remains refusing an existing entry.
 - The file API can return a directory as `?archive=tar` or `?archive=tar.gz`,
   and the Rust client exposes `get_bytes` for binary responses.
-- The event stream now emits workspace idle-stop and retention-destroy events,
+- The event stream now emits operation phase events, plus workspace idle-stop and retention-destroy events,
   port published/closed events, and cleanup-incomplete events when a workspace
   stop or destroy leaves resources behind.
 - The language-neutral v1 conformance suite now supports multi-step fixtures,

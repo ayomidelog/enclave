@@ -22,6 +22,7 @@ mod stream;
 use std::io::{BufReader, Cursor, Read};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
@@ -280,7 +281,27 @@ fn process(
                 route.workspace(),
             );
         }
-        let (envelope, result, error_code) = match handlers::execute(&route, request, &body, &env) {
+        let phase_observer = route.is_mutating().then(|| {
+            let broker = Arc::clone(&services.events);
+            let operation_id = operation_id.clone();
+            let kind = route.operation_kind();
+            let sandbox = route.sandbox().map(str::to_string);
+            let workspace = route.workspace().map(str::to_string);
+            Rc::new(move |phase: &str| {
+                events::operation_phase(
+                    &broker,
+                    &operation_id,
+                    kind,
+                    sandbox.as_deref(),
+                    workspace.as_deref(),
+                    phase,
+                );
+            }) as operation::PhaseObserver
+        });
+        let executed = operation::with_phase_observer(phase_observer, || {
+            handlers::execute(&route, request, &body, &env)
+        });
+        let (envelope, result, error_code) = match executed {
             Ok(data) => {
                 let result = operation_result(&data);
                 (

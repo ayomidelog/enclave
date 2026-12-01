@@ -48,6 +48,7 @@ impl Journal {
             phase_started: std::time::Instant::now(),
         };
         journal.persist(Durability::Required)?;
+        crate::operation::observe_phase("starting");
         Ok(journal)
     }
 
@@ -64,14 +65,17 @@ impl Journal {
     }
 
     pub fn phase(&mut self, phase: impl Into<String>) -> Result<()> {
+        let phase = phase.into();
         self.close_phase();
-        self.record.phase(phase);
+        self.record.phase(phase.clone());
         // A phase is a progress note, not a recovery input: what recovery needs
         // is the record's existence and its terminal status, and the registry
         // holds the transitional state that drives rollback. Writing it without
         // fsync keeps the newest note best effort, so a power loss can only lose
         // the detail of how far the operation had got, never a durable claim.
-        self.persist(Durability::BestEffort)
+        self.persist(Durability::BestEffort)?;
+        crate::operation::observe_phase(&phase);
+        Ok(())
     }
 
     pub fn succeed(mut self) -> Result<OperationRecord> {

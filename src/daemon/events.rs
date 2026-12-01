@@ -141,6 +141,23 @@ pub(crate) fn operation_started(
     );
 }
 
+pub(crate) fn operation_phase(
+    broker: &EventBroker,
+    operation_id: &str,
+    kind: &str,
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+    phase: &str,
+) {
+    broker.publish(
+        EventType::OperationPhase,
+        sandbox.map(str::to_string),
+        workspace.map(str::to_string),
+        Some(operation_id.to_string()),
+        serde_json::json!({ "kind": kind, "phase": phase }),
+    );
+}
+
 pub(crate) fn operation_finished(
     broker: &EventBroker,
     operation_id: &str,

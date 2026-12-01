@@ -60,9 +60,9 @@ continue, new mutations return `DAEMON_DRAINING` with a retry hint, and
 requests cancellation before waiting. Drain is one-way until the daemon
 restarts; `GET /v1/daemon/health` reports `state: "draining"`.
 
-The event stream publishes operation start/finish, sandbox and workspace state
-changes, workspace idle-stop and retention-destroy, port publish/close, cleanup
-incomplete, and stream-gap events. Operation-phase, resource-limit-hit, and
+The event stream publishes operation start, phase, and finish; sandbox and
+workspace state changes; workspace idle-stop and retention-destroy; port
+publish/close; cleanup incomplete; and stream-gap events. Resource-limit-hit and
 network-denied events remain open.
 
 ## Health
