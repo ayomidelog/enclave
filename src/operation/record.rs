@@ -15,6 +15,7 @@ use super::current;
 #[serde(rename_all = "snake_case")]
 pub enum OperationStatus {
     Planned,
+    Queued,
     Running,
     Succeeded,
     Failed,

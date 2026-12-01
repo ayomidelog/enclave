@@ -119,7 +119,11 @@ journal, `GET /v1/operations/{id}` reads one including its result or typed error
 code,
 `GET /v1/operations/{id}/logs` returns the structured daemon log lines captured
 for it, and `GET /v1/operations/{id}/wait?timeout_ms=` long-polls until it is
-terminal.
+terminal. A mutating lifecycle request may add `?async=true`; the daemon
+persists a `queued` record, starts the work on a background thread, and
+returns `202` with the operation. Streams, leases, and cancellation stay
+synchronous because they need the request connection or an already-running
+operation.
 `Idempotency-Key` scopes a key to `(project, caller UID, method, path, key)`;
 replay returns the original envelope and a different request under the same key
 returns `IDEMPOTENCY_CONFLICT`. Records are retained for 24 hours, and an

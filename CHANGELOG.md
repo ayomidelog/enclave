@@ -4,6 +4,8 @@
 
 ### Added
 
+- Mutating lifecycle requests accept `?async=true`, returning `202` with a
+  queued operation while the work continues in the background.
 - The v1 conformance suite now covers the daemon and sandbox stats aggregates
   and the process tree/single-process routes.
 - The daemon exposes a runtime log-level endpoint that reloads its tracing

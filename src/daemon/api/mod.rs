@@ -1,4 +1,5 @@
 mod audit;
+mod background;
 mod ensure;
 mod error;
 mod exec_stream;
@@ -142,6 +143,89 @@ fn process(
         (Some(sandbox), None) => sandbox.to_string(),
         _ => "-".to_string(),
     };
+
+    let async_requested = match request.query.get("async").map(String::as_str) {
+        Some("true") | Some("1") => true,
+        Some("false") | Some("0") | None => false,
+        Some(other) => {
+            return Processed::Buffered(failure(
+                operation_id,
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("async must be true or false, found '{other}'"),
+                ),
+            ))
+        }
+    };
+    if async_requested {
+        if !route.supports_async() {
+            return Processed::Buffered(failure(
+                operation_id,
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "async is only supported for mutating lifecycle routes",
+                ),
+            ));
+        }
+        let request_for_background = background::Request {
+            route,
+            http: request.clone(),
+            body,
+            project: project.clone(),
+            operation_id: operation_id.clone(),
+            target: target_label,
+            peer_uid,
+        };
+        let spawn = || -> Result<(u16, Value), ApiError> {
+            let operation = background::spawn(request_for_background, config, services, shutdown)?;
+            let envelope = Envelope::success(operation_id.clone(), operation);
+            let value = serde_json::to_value(&envelope).map_err(|error| {
+                ApiError::new(
+                    ErrorCode::Internal,
+                    format!("failed to serialize response envelope: {error}"),
+                )
+            })?;
+            Ok((202, value))
+        };
+        let outcome = match request.header(enclave_protocol::version::IDEMPOTENCY_HEADER) {
+            Some(key) => {
+                let fingerprint = idempotency::fingerprint(
+                    &project,
+                    request.method.as_str(),
+                    &request.path,
+                    &request.body,
+                );
+                idempotency::execute(
+                    &config.state_dir,
+                    &idempotency::Request {
+                        uid: peer_uid,
+                        project: &project,
+                        method: request.method.as_str(),
+                        path: &request.path,
+                        key,
+                        fingerprint: &fingerprint,
+                    },
+                    spawn,
+                )
+                .map(|outcome| (outcome.status, outcome.body))
+            }
+            None => spawn(),
+        };
+        return match outcome {
+            Ok((status, value)) => match serde_json::to_vec(&value) {
+                Ok(body) => Processed::Buffered(HttpResponse::json(status, body)),
+                Err(error) => Processed::Buffered(failure(
+                    operation_id,
+                    ApiError::new(
+                        ErrorCode::Internal,
+                        format!("failed to encode response envelope: {error}"),
+                    ),
+                )),
+            },
+            Err(error) => Processed::Buffered(failure(operation_id, error)),
+        };
+    }
+
     let active = route.is_mutating().then(|| {
         services.active_operations.begin(
             &operation_id,
@@ -277,7 +361,7 @@ fn process(
         config,
         shutdown,
         services,
-        stream: &*stream,
+        stream: Some(&*stream),
     };
 
     let build = || -> Result<(u16, Value), ApiError> {

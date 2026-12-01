@@ -730,6 +730,41 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     );
     assert_eq!(kill_all["remaining"], 0);
 
+    let accepted = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/stop?async=true",
+            Some(&json!({})),
+        )
+        .expect("async stop");
+    assert_eq!(accepted["state"], "queued");
+    let async_id = accepted["operation_id"]
+        .as_str()
+        .expect("async operation id")
+        .to_string();
+    let finished = client
+        .get(&format!("/v1/operations/{async_id}/wait?timeout_ms=10000"))
+        .expect("wait for async stop");
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    assert_eq!(
+        client
+            .get("/v1/sandboxes/api-test/workspaces/app/status")
+            .expect("async stop status")["status"],
+        "stopped"
+    );
+    client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/start",
+            Some(&json!({})),
+        )
+        .expect("restart after async stop");
+    let invalid_async = client.get("/v1/daemon?async=true");
+    assert_eq!(
+        invalid_async
+            .expect_err("read routes cannot be async")
+            .code(),
+        Some(ErrorCode::InvalidArgument)
+    );
+
     let first = client
         .request(
             Method::Post,

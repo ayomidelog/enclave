@@ -23,7 +23,7 @@ pub(super) struct Env<'a> {
     pub(super) config: &'a DaemonConfig,
     pub(super) shutdown: &'a Arc<AtomicBool>,
     pub(super) services: &'a DaemonServices,
-    pub(super) stream: &'a std::os::unix::net::UnixStream,
+    pub(super) stream: Option<&'a std::os::unix::net::UnixStream>,
 }
 
 impl Env<'_> {
@@ -73,7 +73,7 @@ impl Env<'_> {
             self.config,
             self.shutdown,
             self.services,
-            Some(self.stream),
+            self.stream,
         )
         .map_err(|error| {
             error::from_internal(

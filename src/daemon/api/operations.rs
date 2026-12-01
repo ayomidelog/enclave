@@ -169,6 +169,7 @@ fn not_found(id: &str) -> ApiError {
 fn status_wire(status: &OperationStatus) -> &'static str {
     match status {
         OperationStatus::Planned => "planned",
+        OperationStatus::Queued => "queued",
         OperationStatus::Running => "running",
         OperationStatus::Succeeded => "succeeded",
         OperationStatus::Failed => "failed",
@@ -176,9 +177,10 @@ fn status_wire(status: &OperationStatus) -> &'static str {
     }
 }
 
-fn to_api(record: OperationRecord) -> Operation {
+pub(super) fn to_api(record: OperationRecord) -> Operation {
     let state = match record.status {
         OperationStatus::Planned | OperationStatus::Running => OperationState::Running,
+        OperationStatus::Queued => OperationState::Queued,
         OperationStatus::Succeeded => OperationState::Succeeded,
         OperationStatus::Failed => OperationState::Failed,
         OperationStatus::Cancelled => OperationState::Cancelled,

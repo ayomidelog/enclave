@@ -595,6 +595,18 @@ impl Route {
         )
     }
 
+    /// Mutations that may run in the background after a 202 response.
+    ///
+    /// Streams and leases need the request connection, and cancellation needs
+    /// to reach an operation that is already running, so those stay synchronous.
+    pub(super) fn supports_async(&self) -> bool {
+        self.is_mutating()
+            && !matches!(
+                self,
+                Self::AcquireLease | Self::ExecStream(_, _) | Self::CancelOperation(_)
+            )
+    }
+
     pub(super) fn operation_kind(&self) -> &'static str {
         match self {
             Self::DaemonInfo => "daemon.info",

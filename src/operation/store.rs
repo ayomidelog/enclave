@@ -47,7 +47,7 @@ pub fn close_unfinished_records(state_dir: &Path, reason: &str) -> Result<Vec<St
             };
             if !matches!(
                 record.status,
-                OperationStatus::Planned | OperationStatus::Running
+                OperationStatus::Planned | OperationStatus::Queued | OperationStatus::Running
             ) {
                 continue;
             }
@@ -107,7 +107,7 @@ fn prune_root(root: &Path) -> Result<usize> {
         };
         if matches!(
             record.status,
-            OperationStatus::Planned | OperationStatus::Running
+            OperationStatus::Planned | OperationStatus::Queued | OperationStatus::Running
         ) {
             continue;
         }
@@ -199,6 +199,57 @@ pub fn record_outcome(
         .with_context(|| format!("failed to parse operation journal {}", path.display()))?;
     record.result = result;
     record.error_code = error_code.map(str::to_string);
+    persist_record(&root, &record, Durability::Required)
+}
+
+/// Record a mutation that has been accepted but has not started its work yet.
+pub fn queue_record(
+    state_dir: &Path,
+    project: &str,
+    id: &str,
+    kind: &str,
+    target: &str,
+    actor_uid: u32,
+) -> Result<OperationRecord> {
+    let root = crate::project::operations_dir(state_dir, project);
+    fs::create_dir_all(&root)
+        .with_context(|| format!("failed to create operation journal {}", root.display()))?;
+    let mut record = OperationRecord::new(kind, target);
+    record.id = id.to_string();
+    record.project = project.to_string();
+    record.actor_uid = actor_uid;
+    record.status = OperationStatus::Queued;
+    record.phase = "queued".to_string();
+    persist_record(&root, &record, Durability::Required)?;
+    Ok(record)
+}
+
+/// Write the terminal outcome for work that has no lifecycle journal.
+///
+/// Lifecycle operations persist their own terminal record. Other mutations rely
+/// on this after their background work completes, and a record that is already
+/// terminal keeps the status the lifecycle code chose.
+pub fn finish_record(
+    state_dir: &Path,
+    project: &str,
+    id: &str,
+    error: Option<(&str, &str)>,
+    result: Option<serde_json::Value>,
+) -> Result<()> {
+    let root = crate::project::operations_dir(state_dir, project);
+    let path = root.join(format!("{id}.json"));
+    let data = fs::read(&path)
+        .with_context(|| format!("failed to read operation journal {}", path.display()))?;
+    let mut record: OperationRecord = serde_json::from_slice(&data)
+        .with_context(|| format!("failed to parse operation journal {}", path.display()))?;
+    if !record.status.is_terminal() {
+        match &error {
+            Some((_, message)) => record.fail(*message),
+            None => record.succeed(),
+        }
+    }
+    record.result = result;
+    record.error_code = error.map(|(code, _)| code.to_string());
     persist_record(&root, &record, Durability::Required)
 }
 

@@ -34,8 +34,8 @@ pub use record::{OperationRecord, OperationStatus, RecordedPhase};
 #[cfg(test)]
 pub(crate) use store::JOURNAL_TERMINAL_LIMIT;
 pub use store::{
-    cancel_record, close_unfinished_records, latest, latest_for, list, load, mark_cancelling,
-    prune_terminal_records, record_outcome,
+    cancel_record, close_unfinished_records, finish_record, latest, latest_for, list, load,
+    mark_cancelling, prune_terminal_records, queue_record, record_outcome,
 };
 
 pub(crate) type PhaseObserver = Rc<dyn Fn(&str)>;

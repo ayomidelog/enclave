@@ -463,7 +463,10 @@ pub(super) fn assert_recovered(fixture: &CrashFixture) {
     let open = records
         .iter()
         .filter(|(_, status, _)| {
-            matches!(status, OperationStatus::Planned | OperationStatus::Running)
+            matches!(
+                status,
+                OperationStatus::Planned | OperationStatus::Queued | OperationStatus::Running
+            )
         })
         .map(|(id, _, kind)| format!("{id} ({kind})"))
         .collect::<Vec<_>>();

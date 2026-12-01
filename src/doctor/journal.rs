@@ -56,7 +56,9 @@ pub(crate) fn check_operation_journal(
                 Some(record)
                     if matches!(
                         record.status,
-                        OperationStatus::Planned | OperationStatus::Running
+                        OperationStatus::Planned
+                            | OperationStatus::Queued
+                            | OperationStatus::Running
                     ) =>
                 {
                     if !running.contains(&record.id) {
