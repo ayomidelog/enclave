@@ -19,12 +19,13 @@ use self::path::{
 };
 use self::stream::{
     run_host_to_workspace, run_workspace_to_host, validate_workspace_source, workspace_path_exists,
-    workspace_path_has_symlink, workspace_path_is_directory,
+    workspace_path_has_symlink, workspace_path_is_directory, TransferContext,
 };
 
 #[derive(Clone, Copy)]
 pub(crate) struct CopyOptions<'a> {
     pub(crate) gzip: bool,
+    pub(crate) overwrite: bool,
     pub(crate) client_stream: Option<&'a UnixStream>,
 }
 
@@ -45,6 +46,7 @@ pub fn copy_workspace_path(
         direction,
         CopyOptions {
             gzip: false,
+            overwrite: false,
             client_stream: None,
         },
     )
@@ -60,6 +62,7 @@ pub(crate) fn copy_workspace_path_with_connection(
     options: CopyOptions<'_>,
 ) -> Result<WorkspaceCpResult> {
     let gzip = options.gzip;
+    let overwrite = options.overwrite;
     let client_stream = options.client_stream;
     let direction = Direction::parse(direction)?;
     validate_direction_paths(src, dst, direction)?;
@@ -114,16 +117,22 @@ pub(crate) fn copy_workspace_path_with_connection(
                 &destination,
                 &source_name,
                 host_source_bytes.unwrap_or_default(),
-                gzip,
-                client_stream,
+                TransferContext {
+                    gzip,
+                    overwrite,
+                    client_stream,
+                },
             ),
             Direction::WorkspaceToHost => run_workspace_to_host(
                 &workspace,
                 src,
                 &destination,
                 &source_name,
-                gzip,
-                client_stream,
+                TransferContext {
+                    gzip,
+                    overwrite,
+                    client_stream,
+                },
             ),
         }
     })?;

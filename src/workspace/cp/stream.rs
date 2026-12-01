@@ -54,12 +54,14 @@ pub(crate) use hostfs::{cstring, ensure_host_entry_absent, open_host_directory};
 pub(crate) use process::{set_pipe_capacity, wait_child_output};
 pub(crate) use utility::{ensure_transfer_success, run_workspace_utility};
 pub(crate) use workspace_fs::{
-    create_workspace_staging_directory, move_workspace_path, remove_workspace_staging_directory,
+    create_workspace_staging_directory, move_workspace_path, remove_workspace_destination,
+    remove_workspace_staging_directory,
 };
 
-struct TransferContext<'a> {
-    gzip: bool,
-    client_stream: Option<&'a UnixStream>,
+pub(super) struct TransferContext<'a> {
+    pub(super) gzip: bool,
+    pub(super) overwrite: bool,
+    pub(super) client_stream: Option<&'a UnixStream>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -140,8 +142,39 @@ impl HostStagingDirectory {
         &self.stage_path
     }
 
-    pub(super) fn commit(mut self, source_name: &str, target_name: &str) -> Result<()> {
-        ensure_host_entry_absent(&self.parent, target_name)?;
+    pub(super) fn commit(
+        mut self,
+        source_name: &str,
+        target_name: &str,
+        overwrite: bool,
+    ) -> Result<()> {
+        if overwrite {
+            let target = self
+                .stage_path
+                .parent()
+                .expect("host staging path has a parent")
+                .join(target_name);
+            match fs::symlink_metadata(&target) {
+                Ok(metadata) if metadata.file_type().is_dir() => {
+                    fs::remove_dir_all(&target).with_context(|| {
+                        format!("failed to replace host destination {}", target.display())
+                    })?;
+                }
+                Ok(_) => {
+                    fs::remove_file(&target).with_context(|| {
+                        format!("failed to replace host destination {}", target.display())
+                    })?;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("failed to inspect host destination {}", target.display())
+                    })
+                }
+            }
+        } else {
+            ensure_host_entry_absent(&self.parent, target_name)?;
+        }
         let source = cstring(&format!("{}/{}", self.stage_name, source_name))?;
         let target = cstring(target_name)?;
         let result = unsafe {

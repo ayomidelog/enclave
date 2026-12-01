@@ -221,6 +221,10 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_cp(
     let dst = require_param_str(params, &["dst"])?;
     let direction = require_param_str(params, &["direction"])?;
     let gzip = params.get("gzip").and_then(Value::as_bool).unwrap_or(false);
+    let overwrite = params
+        .get("overwrite")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace)?;
     // A copy can run for minutes. Hold the same activity lease a command holds
     // for its whole transfer, so an idle sweep cannot stop the runtime halfway
@@ -241,6 +245,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_cp(
         direction,
         workspace::CopyOptions {
             gzip,
+            overwrite,
             client_stream,
         },
     )?;

@@ -217,7 +217,9 @@ fn validated_archive_commits_once_without_overwriting_destination() {
         extract_workspace_archive(&archive_data[..], &stage, "source.txt").unwrap(),
         4
     );
-    stage.commit("source.txt", "destination.txt").unwrap();
+    stage
+        .commit("source.txt", "destination.txt", false)
+        .unwrap();
     assert_eq!(
         std::fs::read_to_string(root.join("destination.txt")).unwrap(),
         "safe"
@@ -226,10 +228,18 @@ fn validated_archive_commits_once_without_overwriting_destination() {
     std::fs::write(root.join("existing.txt"), "keep").unwrap();
     let stage = HostStagingDirectory::create(&root).unwrap();
     extract_workspace_archive(&archive_data[..], &stage, "source.txt").unwrap();
-    assert!(stage.commit("source.txt", "existing.txt").is_err());
+    assert!(stage.commit("source.txt", "existing.txt", false).is_err());
     assert_eq!(
         std::fs::read_to_string(root.join("existing.txt")).unwrap(),
         "keep"
+    );
+
+    let stage = HostStagingDirectory::create(&root).unwrap();
+    extract_workspace_archive(&archive_data[..], &stage, "source.txt").unwrap();
+    stage.commit("source.txt", "existing.txt", true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("existing.txt")).unwrap(),
+        "safe"
     );
     std::fs::remove_dir_all(root).unwrap();
 }

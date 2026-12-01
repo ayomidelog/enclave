@@ -40,6 +40,7 @@ pub(super) fn run_workspace_cp(
             PathSide::Workspace => "workspace_to_host",
         },
         "gzip": args.gzip,
+        "overwrite": args.overwrite,
     });
     let response = if args.progress {
         send_with_progress(ctx.socket, request)?

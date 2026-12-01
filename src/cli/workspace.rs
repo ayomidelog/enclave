@@ -100,6 +100,8 @@ pub struct WorkspaceCpArgs {
     pub progress: bool,
     #[arg(long, default_value_t = false)]
     pub gzip: bool,
+    #[arg(long, default_value_t = false)]
+    pub overwrite: bool,
 }
 
 #[derive(Args, Debug)]

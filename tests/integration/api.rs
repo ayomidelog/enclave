@@ -216,6 +216,29 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     assert!(archive.windows(8).any(|window| window == b"file.txt"));
     assert!(archive.windows(8).any(|window| window == b"archived"));
 
+    client
+        .write_file("api-test", "app", "/home/overwrite.txt", b"before", true)
+        .expect("write overwrite target");
+    let source = state.join("cp-overwrite-source.txt");
+    std::fs::write(&source, b"after").expect("host overwrite source");
+    client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/cp",
+            Some(&json!({
+                "src": source.to_string_lossy(),
+                "dst": "/home/overwrite.txt",
+                "direction": "host_to_workspace",
+                "overwrite": true
+            })),
+        )
+        .expect("overwrite copy");
+    assert_eq!(
+        client
+            .read_file("api-test", "app", "/home/overwrite.txt")
+            .expect("overwritten file"),
+        b"after"
+    );
+
     let mut events = UnixStream::connect(socket_dir.join("manager.sock")).expect("connect events");
     events
         .set_read_timeout(Some(Duration::from_secs(10)))
