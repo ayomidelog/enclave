@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use enclave_client::Client;
 use enclave_protocol::http::Method;
@@ -143,15 +143,26 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .expect("background exec");
     let job_id = background["job_id"].as_str().expect("job id").to_string();
 
-    let processes = client
-        .get("/v1/sandboxes/api-test/workspaces/app/processes")
-        .expect("process list");
-    let process = processes
-        .as_array()
-        .expect("processes")
-        .iter()
-        .find(|process| process["job_id"] == job_id.as_str())
-        .expect("background process");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let process = loop {
+        let processes = client
+            .get("/v1/sandboxes/api-test/workspaces/app/processes")
+            .expect("process list");
+        if let Some(process) = processes
+            .as_array()
+            .expect("processes")
+            .iter()
+            .find(|process| process["job_id"] == job_id.as_str())
+            .cloned()
+        {
+            break process;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "background process {job_id} was not visible"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let pid = process["pid"].as_u64().expect("namespace pid");
     assert!(process["host_pid"].as_u64().is_some());
 
@@ -185,6 +196,25 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .expect("entries")
         .iter()
         .any(|entry| entry["name"] == "api.txt"));
+
+    client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": [
+                    "/bin/sh",
+                    "-lc",
+                    "mkdir -p /home/archive && printf archived > /home/archive/file.txt"
+                ],
+                "cwd": "/home"
+            })),
+        )
+        .expect("create archive directory");
+    let archive = client
+        .get_bytes("/v1/sandboxes/api-test/workspaces/app/files?path=/home/archive&archive=tar")
+        .expect("directory archive");
+    assert!(archive.windows(8).any(|window| window == b"file.txt"));
+    assert!(archive.windows(8).any(|window| window == b"archived"));
 
     let mut events = UnixStream::connect(socket_dir.join("manager.sock")).expect("connect events");
     events

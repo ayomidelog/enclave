@@ -1,8 +1,10 @@
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::{SecondsFormat, TimeZone, Utc};
 use enclave_protocol::http::HttpRequest;
@@ -10,6 +12,7 @@ use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::{json, Value};
 
 use crate::fsutil;
+use crate::hostcmd::HostCommand;
 use crate::workspace;
 
 use super::handlers::Env;
@@ -112,19 +115,80 @@ pub(super) fn send_file(
     let target = resolve(&root, &path)?;
     let metadata = fs::metadata(&target).map_err(|error| io_error(&path, error))?;
     if metadata.is_dir() {
-        return Err(ApiError::new(
-            ErrorCode::PathNotAllowed,
-            format!("{path} is a directory; directory archives are not enabled"),
-        )
-        .with_details(json!({ "path": path })));
+        let archive = request.query.get("archive").map(String::as_str);
+        let (gzip, content_type) = match archive {
+            Some("tar") => (false, "application/x-tar"),
+            Some("tar.gz" | "tgz") => (true, "application/gzip"),
+            _ => {
+                return Err(ApiError::new(
+                    ErrorCode::PathNotAllowed,
+                    format!("{path} is a directory; request ?archive=tar or ?archive=tar.gz"),
+                )
+                .with_details(json!({ "path": path })));
+            }
+        };
+        let archive_path = fsutil::temporary_path_for(&state_dir.join("file-archive"));
+        let result = create_directory_archive(&target, &root, &archive_path, gzip);
+        if let Err(error) = result {
+            let _ = fs::remove_file(&archive_path);
+            return Err(ApiError::new(
+                ErrorCode::Internal,
+                format!("failed to archive {path}: {error:#}"),
+            ));
+        }
+        let sent = send_path(stream, &archive_path, content_type, &path);
+        let _ = fs::remove_file(&archive_path);
+        return sent;
     }
-    let mut file = File::open(&target).map_err(|error| io_error(&path, error))?;
+    send_path(stream, &target, "application/octet-stream", &path)
+}
+
+fn create_directory_archive(
+    target: &Path,
+    root: &Path,
+    archive: &Path,
+    gzip: bool,
+) -> anyhow::Result<()> {
+    let (parent, name) = if target == root {
+        (target, OsStr::new("."))
+    } else {
+        (
+            target
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("directory has no parent"))?,
+            target
+                .file_name()
+                .ok_or_else(|| anyhow::anyhow!("directory has no name"))?,
+        )
+    };
+    let mut command = HostCommand::new("tar").arg("-C").arg(parent);
+    command = if gzip {
+        command.arg("-czf")
+    } else {
+        command.arg("-cf")
+    };
+    command
+        .arg(archive)
+        .arg(name)
+        .timeout(Duration::from_secs(600))
+        .run_checked()?;
+    Ok(())
+}
+
+fn send_path(
+    stream: &mut UnixStream,
+    target: &Path,
+    content_type: &str,
+    label: &str,
+) -> Result<(), ApiError> {
+    let metadata = fs::metadata(target).map_err(|error| io_error(label, error))?;
+    let mut file = File::open(target).map_err(|error| io_error(label, error))?;
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         metadata.len()
     );
     if let Err(error) = stream.write_all(header.as_bytes()) {
-        tracing::warn!("file response header failed for {path}: {error}");
+        tracing::warn!("file response header failed for {label}: {error}");
         return Ok(());
     }
     let mut buffer = [0_u8; 64 * 1024];
@@ -133,12 +197,12 @@ pub(super) fn send_file(
             Ok(0) => break,
             Ok(read) => {
                 if let Err(error) = stream.write_all(&buffer[..read]) {
-                    tracing::warn!("file response body failed for {path}: {error}");
+                    tracing::warn!("file response body failed for {label}: {error}");
                     return Ok(());
                 }
             }
             Err(error) => {
-                tracing::warn!("file read failed for {path}: {error}");
+                tracing::warn!("file read failed for {label}: {error}");
                 return Ok(());
             }
         }

@@ -132,9 +132,10 @@ with `OPERATION_CANCELLED`, and the record keeps its phases and error.
 A gap is announced with a `stream_gap` event. Filters are `sandbox`,
 `workspace`, and `type`.
 
-`GET .../files?path=/home/...` streams file bytes, `PUT` writes atomically, and
-`GET .../ls?path=/home/...&recursive=` returns typed directory entries. Paths are
-confined to the workspace `/home` view.
+`GET .../files?path=/home/...` streams file bytes, or a directory as a tar
+archive with `&archive=tar` or `&archive=tar.gz`. `PUT` writes atomically, and
+`GET .../ls?path=/home/...&recursive=` returns typed directory entries. Paths
+are confined to the workspace `/home` view.
 
 Buffered `POST .../workspaces/{workspace}/exec` accepts
 `stdin: {"inline_base64": "..."}`; framed exec streams accept STDIN frames.

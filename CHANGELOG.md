@@ -122,6 +122,8 @@
 - `POST /v1/daemon/stop` is now served by the v1 API, and the generated
   OpenAPI document includes the drain, stop, operation-log, sandbox-wait,
   named-snapshot-delete, file, and listing routes with their real paths.
+- The file API can return a directory as `?archive=tar` or `?archive=tar.gz`,
+  and the Rust client exposes `get_bytes` for binary responses.
 - The event stream now emits workspace idle-stop and retention-destroy events,
   port published/closed events, and cleanup-incomplete events when a workspace
   stop or destroy leaves resources behind.

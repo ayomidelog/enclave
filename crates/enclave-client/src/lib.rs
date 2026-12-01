@@ -106,6 +106,15 @@ impl Client {
         self.request(Method::Delete, path, None, None)
     }
 
+    pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>, ClientError> {
+        let response = self.send(Method::Get, path, &[], "application/octet-stream", None)?;
+        if (200..300).contains(&response.status) {
+            Ok(response.body)
+        } else {
+            Err(api_error(response))
+        }
+    }
+
     pub fn get_text(&self, path: &str) -> Result<String, ClientError> {
         let response = self.send(Method::Get, path, &[], "text/plain", None)?;
         if !(200..300).contains(&response.status) {
