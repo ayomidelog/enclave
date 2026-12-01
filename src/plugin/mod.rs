@@ -10,6 +10,7 @@ pub(crate) mod auth;
 mod install;
 mod keys;
 mod landlock;
+pub(crate) mod lifecycle;
 mod logs;
 mod manifest;
 mod process;
@@ -126,7 +127,7 @@ pub fn authorize_workspace_start(
             },
         });
         let started = Instant::now();
-        let decision = match invoke(state_dir, &plugin, &params) {
+        let decision = match invoke(state_dir, &plugin, PLUGIN_CALL_METHOD, &params) {
             Ok(decision) => decision,
             Err(error) => {
                 let outcome = if crate::error::code_of(&error) == crate::error::ErrorCode::Cancelled
@@ -248,15 +249,16 @@ fn parse_decision(response: &serde_json::Value) -> Result<(String, Option<String
 fn invoke(
     state_dir: &Path,
     plugin: &PluginView,
+    method: &str,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     match plugin.mode {
-        PluginMode::Oneshot => process::call_oneshot(state_dir, plugin, PLUGIN_CALL_METHOD, params),
+        PluginMode::Oneshot => process::call_oneshot(state_dir, plugin, method, params),
         PluginMode::LongLived => {
             let request = serde_json::json!({
                 "jsonrpc": "2.0",
                 "id": 1,
-                "method": PLUGIN_CALL_METHOD,
+                "method": method,
                 "params": params,
             });
             supervisor::global().call(state_dir, plugin, &request)

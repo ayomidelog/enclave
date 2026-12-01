@@ -4,8 +4,13 @@ pub(super) fn dispatch_workspace_snapshot(params: &Value, config: &DaemonConfig)
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace_selector = require_param_str(params, &["workspace", "workspace_id", "name"])?;
     let name = params.get("name").and_then(Value::as_str);
+    let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
+    let target = crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata);
+    let extra = json!({ "snapshot": name });
+    crate::plugin::lifecycle::pre(&config.state_dir, "pre_snapshot", &target, extra.clone())?;
     let result =
         workspace::create_workspace_snapshot(&config.state_dir, sandbox, workspace_selector, name)?;
+    crate::plugin::lifecycle::post(&config.state_dir, "post_snapshot", &target, extra);
     Ok(serde_json::to_value(result)?)
 }
 
@@ -13,12 +18,17 @@ pub(super) fn dispatch_workspace_restore(params: &Value, config: &DaemonConfig) 
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace_selector = require_param_str(params, &["workspace", "workspace_id", "name"])?;
     let snapshot = require_param_str(params, &["snapshot"])?;
+    let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
+    let target = crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata);
+    let extra = json!({ "snapshot": snapshot });
+    crate::plugin::lifecycle::pre(&config.state_dir, "pre_restore", &target, extra.clone())?;
     let result = workspace::restore_workspace_snapshot(
         &config.state_dir,
         sandbox,
         workspace_selector,
         snapshot,
     )?;
+    crate::plugin::lifecycle::post(&config.state_dir, "post_restore", &target, extra);
     Ok(serde_json::to_value(result)?)
 }
 

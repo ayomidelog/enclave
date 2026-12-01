@@ -112,6 +112,8 @@ pub struct PluginInfo {
     #[serde(default)]
     pub sinks: Vec<String>,
     #[serde(default)]
+    pub hooks: Vec<String>,
+    #[serde(default)]
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub mode: PluginMode,
@@ -133,6 +135,7 @@ pub struct PluginView {
     pub providers: Vec<String>,
     pub stores: Vec<String>,
     pub sinks: Vec<String>,
+    pub hooks: Vec<String>,
     pub timeout_secs: Option<u64>,
     pub mode: PluginMode,
     pub on_failure: PluginFailurePolicy,
@@ -174,6 +177,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
         providers: manifest.plugin.providers,
         stores: manifest.plugin.stores,
         sinks: manifest.plugin.sinks,
+        hooks: manifest.plugin.hooks,
         timeout_secs: manifest.plugin.timeout_secs,
         mode: manifest.plugin.mode,
         on_failure: manifest.plugin.on_failure,
@@ -207,6 +211,7 @@ pub(super) fn validate(info: &PluginInfo) -> Result<()> {
     validate_providers(info)?;
     validate_storage(info)?;
     validate_sinks(info)?;
+    validate_hooks(info)?;
     validate_permissions(&info.permissions)?;
     Ok(())
 }
@@ -264,6 +269,40 @@ fn validate_sinks(info: &PluginInfo) -> Result<()> {
         if info.sinks.is_empty() {
             bail!("sink plugins must declare at least one sink");
         }
+    }
+    Ok(())
+}
+
+fn validate_hooks(info: &PluginInfo) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for hook in &info.hooks {
+        if !matches!(
+            hook.as_str(),
+            "pre_start"
+                | "post_start"
+                | "pre_stop"
+                | "post_stop"
+                | "pre_snapshot"
+                | "post_snapshot"
+                | "pre_restore"
+                | "post_restore"
+                | "pre_clone"
+                | "post_clone"
+                | "pre_destroy"
+                | "post_destroy"
+        ) {
+            bail!("plugin hooks contains unsupported hook '{hook}'");
+        }
+        if !seen.insert(hook.clone()) {
+            bail!("plugin hooks lists '{hook}' more than once");
+        }
+    }
+    if info.kind == "lifecycle" {
+        if info.hooks.is_empty() {
+            bail!("lifecycle plugins must declare at least one hook");
+        }
+    } else if !info.hooks.is_empty() {
+        bail!("only lifecycle plugins may declare hooks");
     }
     Ok(())
 }

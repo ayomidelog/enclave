@@ -1,8 +1,8 @@
 # Plugins
 
 A plugin is an out-of-process executable described by `plugin.toml`. Enclave
-supports admission policy hooks, auth providers, snapshot/template storage, and
-audit/event sinks. Plugins can run once per call or stay resident, may request
+supports admission policy hooks, lifecycle hooks, auth providers,
+snapshot/template storage, and audit/event sinks. Plugins can run once per call or stay resident, may request
 filesystem reads and writes, and can be signed and restricted to trusted
 artifacts.
 
@@ -200,6 +200,40 @@ created for a template build or clone are not mirrored.
 Only the first enabled storage plugin that declares the requested store is used.
 A plugin failure fails the operation rather than silently treating the object as
 stored.
+
+## Lifecycle plugins
+
+A `lifecycle` plugin observes or gates workspace operations:
+
+```toml
+[plugin]
+name = "audit-hooks"
+kind = "lifecycle"
+mode = "oneshot" # or long_lived
+hooks = [
+  "pre_start", "post_start", "pre_stop", "post_stop",
+  "pre_snapshot", "post_snapshot", "pre_restore", "post_restore",
+  "pre_clone", "post_clone", "pre_destroy", "post_destroy",
+]
+command = "./audit-hooks"
+timeout_secs = 5
+```
+
+Each call uses the method `hook.<name>` with `{operation_id, project, hook,
+sandbox:{id,name}, workspace:{id,name}}`. Snapshot and restore calls add
+`snapshot`; clone calls add `target` or `targets`; post-destroy adds `mode`.
+
+A pre hook must return `{"result":{"decision":"allow"|"deny","message":"..."}}`.
+A denial becomes `POLICY_DENIED` and aborts before the operation changes host
+state. A missing decision or a failed call follows `on_failure`: `fail_closed`
+aborts with `PLUGIN_UNAVAILABLE`, while `fail_open` logs and continues. Post
+hooks run after a successful operation; their failures are logged and never fail
+the completed operation. Hooks are discovered per call, so enabling or disabling
+a plugin takes effect on the next hook.
+
+Hooks fire for workspace-scoped API operations, including workspace creation.
+Sandbox-wide start/stop, template instantiation, and automatic sweeper actions
+currently bypass them.
 
 ## Sink plugins
 

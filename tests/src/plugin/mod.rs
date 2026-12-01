@@ -349,3 +349,53 @@ fn sink_plugins_require_a_supported_sink_and_resident_mode() {
     assert_eq!(plugin.sinks, vec!["audit", "events"]);
     let _ = fs::remove_dir_all(state);
 }
+
+#[test]
+fn lifecycle_plugins_require_supported_hooks() {
+    let state = temp_state("hooks");
+    let plugin_dir = state.join("plugins/hooks");
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    let script = plugin_dir.join("hook.sh");
+    write_script(&script, "#!/bin/sh\nread line\nexit 0\n");
+    let manifest = plugin_dir.join("plugin.toml");
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"hooks\"\nkind = \"lifecycle\"\nmode = \"oneshot\"\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    assert!(
+        validate_path(&manifest).is_err(),
+        "a lifecycle plugin without hooks must fail"
+    );
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"hooks\"\nkind = \"policy\"\nhooks = [\"pre_start\"]\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    assert!(
+        validate_path(&manifest).is_err(),
+        "non-lifecycle plugins cannot declare hooks"
+    );
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"hooks\"\nkind = \"lifecycle\"\nhooks = [\"pre_unknown\"]\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    assert!(validate_path(&manifest).is_err(), "unknown hooks must fail");
+    write_manifest(
+        &manifest,
+        &format!(
+            "[plugin]\nname = \"hooks\"\nkind = \"lifecycle\"\nhooks = [\"pre_start\", \"post_destroy\"]\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    let plugin = validate_path(&manifest).expect("valid lifecycle plugin");
+    assert_eq!(plugin.hooks, vec!["pre_start", "post_destroy"]);
+    let _ = fs::remove_dir_all(state);
+}

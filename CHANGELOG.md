@@ -4,6 +4,9 @@
 
 ### Added
 
+- Lifecycle plugins receive pre/post hooks for workspace start, stop, snapshot
+  create/restore, clone, and destroy; a pre-hook denial aborts with
+  `POLICY_DENIED`.
 - Sink plugins receive audit entries and event records through `sink.audit`
   and `sink.event` with a bounded, non-blocking delivery queue.
 - Mutating lifecycle requests accept `?async=true`, returning `202` with a

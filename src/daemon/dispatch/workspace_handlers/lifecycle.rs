@@ -20,6 +20,16 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
         "start" => {
             let previous_state =
                 workspace_state_before(&config.state_dir, sandbox, workspace_selector);
+            if let Ok(metadata) =
+                workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)
+            {
+                crate::plugin::lifecycle::pre(
+                    &config.state_dir,
+                    "pre_start",
+                    &crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata),
+                    json!({}),
+                )?;
+            }
             let metadata = workspace::start_workspace_with_security(
                 &config.state_dir,
                 sandbox,
@@ -35,6 +45,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
             )?;
             let metadata =
                 ensure_workspace_ports_started(&config.state_dir, &metadata, port_publisher)?;
+            crate::plugin::lifecycle::post(
+                &config.state_dir,
+                "post_start",
+                &crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata),
+                json!({ "state": "running" }),
+            );
             Ok(with_transition(
                 serde_json::to_value(metadata)?,
                 previous_state,
@@ -44,6 +60,14 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
         "stop" => {
             let previous_state =
                 workspace_state_before(&config.state_dir, sandbox, workspace_selector);
+            let before =
+                workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
+            crate::plugin::lifecycle::pre(
+                &config.state_dir,
+                "pre_stop",
+                &crate::plugin::lifecycle::Target::for_workspace(sandbox, &before),
+                json!({}),
+            )?;
             let (metadata, certificate) = workspace::stop_workspace_with_certificate(
                 &config.state_dir,
                 sandbox,
@@ -86,6 +110,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                     certificate.failure_summary()
                 );
             }
+            crate::plugin::lifecycle::post(
+                &config.state_dir,
+                "post_stop",
+                &crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata),
+                json!({ "state": "stopped" }),
+            );
             Ok(with_transition(
                 json!({ "workspace": metadata, "certificate": certificate }),
                 previous_state,
@@ -134,6 +164,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                 workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
             let previous_state = metadata_before.status.as_str();
             let mode = parse_cleanup_mode(params)?;
+            crate::plugin::lifecycle::pre(
+                &config.state_dir,
+                "pre_destroy",
+                &crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata_before),
+                json!({}),
+            )?;
             let report = workspace::destroy_workspace_with_mode(
                 &config.state_dir,
                 sandbox,
@@ -168,6 +204,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                     certificate.failure_summary()
                 );
             }
+            crate::plugin::lifecycle::post(
+                &config.state_dir,
+                "post_destroy",
+                &crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata_before),
+                json!({ "mode": report.mode.as_str() }),
+            );
             Ok(with_transition(
                 json!({
                     "workspace_id": report.workspace_id,

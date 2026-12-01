@@ -7,6 +7,8 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_clone(
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let source = require_param_str(params, &["workspace", "workspace_id", "source"])?;
     let snapshot = params.get("from_snapshot").and_then(Value::as_str);
+    let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, source)?;
+    let target = crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata);
     if let Some(names) = params.get("names").and_then(Value::as_array) {
         let names = names
             .iter()
@@ -16,11 +18,17 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_clone(
                     .ok_or_else(|| anyhow::anyhow!("clone names must be strings"))
             })
             .collect::<Result<Vec<_>>>()?;
+        let extra = json!({ "targets": names });
+        crate::plugin::lifecycle::pre(&config.state_dir, "pre_clone", &target, extra.clone())?;
         let cloned = crate::workspace::clone_count(&config.state_dir, sandbox, source, &names)?;
+        crate::plugin::lifecycle::post(&config.state_dir, "post_clone", &target, extra);
         return Ok(serde_json::to_value(cloned)?);
     }
     let name = require_param_str(params, &["as", "name", "target"])?;
+    let extra = json!({ "target": name });
+    crate::plugin::lifecycle::pre(&config.state_dir, "pre_clone", &target, extra.clone())?;
     let cloned =
         crate::workspace::clone_workspace(&config.state_dir, sandbox, source, name, snapshot)?;
+    crate::plugin::lifecycle::post(&config.state_dir, "post_clone", &target, extra);
     Ok(serde_json::to_value(cloned)?)
 }

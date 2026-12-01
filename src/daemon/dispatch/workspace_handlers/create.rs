@@ -75,6 +75,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
             WorkspaceStatus::Stopped.as_str(),
         ));
     }
+    crate::plugin::lifecycle::pre(
+        &config.state_dir,
+        "pre_start",
+        &crate::plugin::lifecycle::Target::for_workspace(sandbox_id, &metadata),
+        json!({}),
+    )?;
     let started = workspace::start_workspace_with_security(
         &config.state_dir,
         sandbox_id,
@@ -83,6 +89,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
         config.workspace_selinux_label.as_deref(),
     )?;
     let started = ensure_workspace_ports_started(&config.state_dir, &started, port_publisher)?;
+    crate::plugin::lifecycle::post(
+        &config.state_dir,
+        "post_start",
+        &crate::plugin::lifecycle::Target::for_workspace(sandbox_id, &started),
+        json!({ "state": "running" }),
+    );
     // Creating a workspace also starts it by default, so the response describes
     // the whole change: there was no workspace, and there is now a running one.
     Ok(with_transition(
