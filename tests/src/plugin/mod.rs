@@ -399,3 +399,30 @@ fn lifecycle_plugins_require_supported_hooks() {
     assert_eq!(plugin.hooks, vec!["pre_start", "post_destroy"]);
     let _ = fs::remove_dir_all(state);
 }
+
+#[test]
+fn remote_plugin_urls_require_safe_transport_and_a_pinned_digest_format() {
+    let remote = download::parse(
+        "https://example.invalid/plugins/demo.tar.gz#sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    )
+    .expect("parse")
+    .expect("remote");
+    assert_eq!(remote.file_name, "demo.tar.gz");
+    assert_eq!(
+        remote.digest.as_deref(),
+        Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    );
+    assert!(download::parse("http://example.invalid/demo.tar.gz").is_err());
+    assert!(download::parse("http://127.0.0.1:8080/demo.tar.gz")
+        .expect("loopback http")
+        .is_some());
+    assert!(download::parse("https://example.invalid/demo.zip").is_err());
+    assert!(
+        download::parse("https://example.invalid/demo.tar.gz#sha256=abc").is_err(),
+        "short digests must fail"
+    );
+    assert!(download::parse("https://example.invalid/demo.tar.gz#md5=abc").is_err());
+    assert!(download::parse("/var/lib/enclave/demo.tar.gz")
+        .expect("local path")
+        .is_none());
+}

@@ -2,9 +2,9 @@ use super::*;
 
 pub(super) fn install(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let source = require_param_str(params, &["source", "path"])?;
-    Ok(serde_json::to_value(crate::plugin::install(
+    Ok(serde_json::to_value(crate::plugin::install_source(
         &config.state_dir,
-        std::path::Path::new(source),
+        source,
     )?)?)
 }
 

@@ -26,7 +26,7 @@ pub enum PluginKeyCommands {
 
 #[derive(Args, Debug)]
 pub struct PluginInstallArgs {
-    pub source: PathBuf,
+    pub source: String,
 }
 
 #[derive(Args, Debug)]

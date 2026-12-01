@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 
 mod archive;
 pub(crate) mod auth;
+mod download;
 mod install;
 mod keys;
 mod landlock;
@@ -29,7 +30,7 @@ pub use signature::{artifact_digest, artifact_digest_hex};
 use manifest::load_manifest;
 use signature::TrustStore;
 
-pub use install::install;
+pub use install::{install, install_source};
 pub use keys::{list as list_keys, remove as remove_key, TrustKey};
 
 const PLUGIN_CALL_METHOD: &str = "hook.pre_workspace_start";

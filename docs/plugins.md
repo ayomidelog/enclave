@@ -308,6 +308,7 @@ trust-boundary bypass.
 
 ```bash
 enclave plugin install ./my-plugin
+enclave plugin install https://example.com/plugins/deny-list.tar.gz#sha256=<digest>
 enclave plugin list
 enclave plugin enable NAME
 enclave plugin disable NAME
@@ -318,15 +319,22 @@ enclave plugin digest ./my-plugin
 curl --unix-socket /run/enclave/manager.sock http://enclave/v1/plugins
 ```
 
-`plugin install` accepts a local artifact directory, its `plugin.toml`, or a
-`.tar`, `.tar.gz`, or `.tgz` archive, copies it to a private staging directory
-under `<state-dir>/plugins/.staging/`, validates the manifest and signature
-against the daemon trust store, and renames it into
-`<state-dir>/plugins/<name>/`. Archives may contain `plugin.toml` at the root or
-in exactly one top-level directory; extraction rejects absolute paths, `..`,
-symlinks, special files, duplicate entries, and artifacts over the install
-limits. Reinstalling the same name swaps the artifact atomically and preserves
-its enable/disable state. Remote URL installation is not implemented.
+`plugin install` accepts a local artifact directory, its `plugin.toml`, a
+`.tar`, `.tar.gz`, or `.tgz` archive, or an `https://` URL to one. It copies or
+downloads the artifact into a private staging directory under
+`<state-dir>/plugins/.staging/`, validates the manifest and signature against
+the daemon trust store, and renames it into `<state-dir>/plugins/<name>/`.
+Archives may contain `plugin.toml` at the root or in exactly one top-level
+directory; extraction rejects absolute paths, `..`, symlinks, special files,
+duplicate entries, and artifacts over the install limits. Reinstalling the same
+name swaps the artifact atomically and preserves its enable/disable state.
+
+Remote URLs must use HTTPS. Plain HTTP is accepted only for loopback hosts.
+Append `#sha256=<64 hex characters>` to pin the archive digest; a mismatch
+aborts before extraction. Downloads follow redirects within the same scheme,
+cap the archive at 256 MiB, and time out after 300 seconds. Without a fragment
+the transport is the only integrity check, so pin the digest for production
+installs.
 
 `plugin enable` and `plugin disable` write a state-local override in
 `<state-dir>/plugin-state/<name>`; the override applies to a plugin from any

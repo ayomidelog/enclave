@@ -13,6 +13,18 @@ const MAX_FILES: usize = 8192;
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
+pub fn install_source(state_dir: &Path, source: &str) -> Result<PluginView> {
+    match super::download::parse(source)? {
+        Some(remote) => {
+            let (archive, staging) = super::download::download(state_dir, &remote)?;
+            let result = install(state_dir, &archive);
+            let _ = fs::remove_dir_all(&staging);
+            result
+        }
+        None => install(state_dir, Path::new(source)),
+    }
+}
+
 pub fn install(state_dir: &Path, source: &Path) -> Result<PluginView> {
     let _install = INSTALL_LOCK
         .lock()
