@@ -208,7 +208,10 @@ window causes the producer to block with at most one frame of buffered data.
 
 `GET .../processes` returns namespace PIDs with their host PID, parent, group,
 command, age, CPU, RSS, thread count, and tracked job. `POST
-.../processes/{pid}/signal` accepts a whitelisted signal, and `POST
+.../processes/{pid}` returns one process, `.../processes?detached=&tree=`
+filters and nests the list, and `.../processes/kill-all` sends `TERM`, waits
+`grace_ms`, then sends `KILL` to every process except the workspace init.
+`.../processes/{pid}/signal` accepts a whitelisted signal, and `POST
 .../processes/{pid}/kill` sends `SIGKILL`. `GET .../jobs` lists durable commands;
 `POST .../jobs/{id}/cancel` signals the tracked process group.
 

@@ -62,8 +62,10 @@ pub(super) enum Route {
     LogStream(String, String),
     StatsStream(String, String),
     Processes(String, String),
+    Process(String, String, u32),
     ProcessSignal(String, String, u32),
     ProcessKill(String, String, u32),
+    ProcessKillAll(String, String),
     Jobs(String, String),
     JobCancel(String, String, String),
     SnapshotVerify(String, String, String),
@@ -292,6 +294,13 @@ impl Route {
             }
             (
                 Method::Post,
+                ["sandboxes", sandbox, "workspaces", workspace, "processes", "kill-all"],
+            ) => Ok(Self::ProcessKillAll(decode(sandbox), decode(workspace))),
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "processes", pid]) => Ok(
+                Self::Process(decode(sandbox), decode(workspace), parse_pid(pid)?),
+            ),
+            (
+                Method::Post,
                 ["sandboxes", sandbox, "workspaces", workspace, "processes", pid, "signal"],
             ) => Ok(Self::ProcessSignal(
                 decode(sandbox),
@@ -396,8 +405,10 @@ impl Route {
             Self::WorkspaceNetworkGet(_, _) => "workspace.status",
             Self::WorkspaceNetworkSet(_, _) => "workspace.update",
             Self::WorkspaceRuntime(_, _) => "workspace.status",
-            Self::Processes(_, _) | Self::Jobs(_, _) => "workspace.status",
-            Self::ProcessSignal(_, _, _) | Self::ProcessKill(_, _, _) => "workspace.exec",
+            Self::Processes(_, _) | Self::Process(_, _, _) | Self::Jobs(_, _) => "workspace.status",
+            Self::ProcessSignal(_, _, _)
+            | Self::ProcessKill(_, _, _)
+            | Self::ProcessKillAll(_, _) => "workspace.exec",
             Self::JobCancel(_, _, _) => "workspace.exec",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",
@@ -444,8 +455,10 @@ impl Route {
             | Self::DeleteWorkspace(_, _)
             | Self::WorkspaceAction(_, _, _)
             | Self::Processes(_, _)
+            | Self::Process(_, _, _)
             | Self::ProcessSignal(_, _, _)
             | Self::ProcessKill(_, _, _)
+            | Self::ProcessKillAll(_, _)
             | Self::Jobs(_, _)
             | Self::JobCancel(_, _, _)
             | Self::SnapshotVerify(_, _, _)
@@ -478,8 +491,10 @@ impl Route {
             | Self::LogStream(sandbox, _)
             | Self::StatsStream(sandbox, _)
             | Self::Processes(sandbox, _)
+            | Self::Process(sandbox, _, _)
             | Self::ProcessSignal(sandbox, _, _)
             | Self::ProcessKill(sandbox, _, _)
+            | Self::ProcessKillAll(sandbox, _)
             | Self::Jobs(sandbox, _)
             | Self::JobCancel(sandbox, _, _)
             | Self::SnapshotVerify(sandbox, _, _)
@@ -502,8 +517,10 @@ impl Route {
             | Self::LogStream(_, workspace)
             | Self::StatsStream(_, workspace)
             | Self::Processes(_, workspace)
+            | Self::Process(_, workspace, _)
             | Self::ProcessSignal(_, workspace, _)
             | Self::ProcessKill(_, workspace, _)
+            | Self::ProcessKillAll(_, workspace)
             | Self::Jobs(_, workspace)
             | Self::JobCancel(_, workspace, _)
             | Self::SnapshotVerify(_, workspace, _)
@@ -525,6 +542,7 @@ impl Route {
                 | Self::DeleteWorkspace(_, _)
                 | Self::ProcessSignal(_, _, _)
                 | Self::ProcessKill(_, _, _)
+                | Self::ProcessKillAll(_, _)
                 | Self::JobCancel(_, _, _)
                 | Self::WorkspaceAction(
                     _,
@@ -622,6 +640,8 @@ impl Route {
             Self::EnsureWorkspace(_, _) => "workspace.ensure",
             Self::DeleteWorkspace(_, _) => "workspace.delete",
             Self::Processes(_, _) => "workspace.processes",
+            Self::Process(_, _, _) => "workspace.process.get",
+            Self::ProcessKillAll(_, _) => "workspace.process.kill_all",
             Self::ProcessSignal(_, _, _) => "workspace.process.signal",
             Self::ProcessKill(_, _, _) => "workspace.process.kill",
             Self::Jobs(_, _) => "workspace.jobs",

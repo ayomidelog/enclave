@@ -22,7 +22,11 @@ pub struct WorkspaceProcess {
     #[serde(default)]
     pub process_group: u32,
     pub command: String,
+    #[serde(default)]
+    pub state: String,
     pub age_secs: Option<u64>,
+    #[serde(default)]
+    pub age_ms: Option<u64>,
     pub cpu_percent: Option<f64>,
     pub rss_bytes: Option<u64>,
     pub threads: Option<u64>,
@@ -94,7 +98,11 @@ pub fn list_workspace_processes(
             ppid: identity.ppid,
             process_group: identity.process_group,
             command,
+            state: identity.state,
             age_secs: identity.age_secs,
+            age_ms: identity
+                .age_secs
+                .map(|seconds| seconds.saturating_mul(1000)),
             cpu_percent: identity.cpu_percent,
             rss_bytes,
             threads: identity.threads,
@@ -108,6 +116,7 @@ pub fn list_workspace_processes(
 struct ProcessIdentity {
     ppid: u32,
     process_group: u32,
+    state: String,
     age_secs: Option<u64>,
     cpu_percent: Option<f64>,
     threads: Option<u64>,
@@ -120,6 +129,7 @@ fn read_process_identity(pid: u32) -> Result<ProcessIdentity> {
         .map(|(_, rest)| rest)
         .context("stat")?;
     let fields = rest.split_whitespace().collect::<Vec<_>>();
+    let state = fields.first().copied().unwrap_or("?").to_string();
     let ppid = fields.get(1).and_then(|v| v.parse().ok()).unwrap_or(0);
     let process_group = fields.get(2).and_then(|v| v.parse().ok()).unwrap_or(0);
     let starttime = fields.get(19).and_then(|v| v.parse::<u64>().ok());
@@ -129,6 +139,7 @@ fn read_process_identity(pid: u32) -> Result<ProcessIdentity> {
     Ok(ProcessIdentity {
         ppid,
         process_group,
+        state,
         age_secs,
         cpu_percent,
         threads,
@@ -289,6 +300,67 @@ pub fn namespace_pid(host_pid: u32) -> Option<u32> {
 
 /// Signal one process after proving it is inside the workspace namespace and
 /// that the host pid still names the process the namespace lookup described.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct KillAllOutcome {
+    pub signaled: usize,
+    pub killed: usize,
+    pub remaining: usize,
+}
+
+/// Terminate every process in the workspace PID namespace except its init.
+///
+/// The init process is the workspace runtime; signalling it would stop the
+/// workspace rather than clean up one command's descendants. Signals are sent by
+/// namespace pid so the same identity checks as a single-process signal apply.
+pub fn kill_all_workspace_processes(
+    state_dir: &std::path::Path,
+    sandbox: &str,
+    workspace: &str,
+    grace_ms: u64,
+) -> anyhow::Result<KillAllOutcome> {
+    let metadata = crate::workspace::workspace_metadata(state_dir, sandbox, workspace)?;
+    if !metadata.status.is_running() {
+        anyhow::bail!("workspace {} is not running", metadata.name);
+    }
+    let runtime_pid = metadata
+        .runtime_pid
+        .ok_or_else(|| anyhow::anyhow!("workspace {} has no runtime pid", metadata.name))?;
+    let targets = namespace_targets(runtime_pid)?;
+    let mut signaled = 0usize;
+    for pid in &targets {
+        if signal_workspace_process(state_dir, sandbox, workspace, *pid, libc::SIGTERM).is_ok() {
+            signaled += 1;
+        }
+    }
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(grace_ms.min(60_000));
+    loop {
+        if std::time::Instant::now() >= deadline || namespace_targets(runtime_pid)?.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let mut killed = 0usize;
+    for pid in namespace_targets(runtime_pid)? {
+        if signal_workspace_process(state_dir, sandbox, workspace, pid, libc::SIGKILL).is_ok() {
+            killed += 1;
+        }
+    }
+    Ok(KillAllOutcome {
+        signaled,
+        killed,
+        remaining: namespace_targets(runtime_pid)?.len(),
+    })
+}
+
+fn namespace_targets(runtime_pid: u32) -> anyhow::Result<Vec<u32>> {
+    Ok(pids_in_namespace(runtime_pid)?
+        .into_iter()
+        .filter_map(namespace_pid)
+        .filter(|pid| *pid != 1)
+        .collect())
+}
+
 pub fn signal_workspace_process(
     state_dir: &std::path::Path,
     sandbox: &str,

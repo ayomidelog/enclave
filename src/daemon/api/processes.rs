@@ -1,3 +1,6 @@
+use std::collections::{BTreeMap, HashSet};
+
+use enclave_protocol::http::HttpRequest;
 use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::{json, Value};
 
@@ -8,7 +11,80 @@ use crate::workspace::ps::ProcessEntry;
 use super::error::Target;
 use super::handlers::Env;
 
-pub(super) fn list(sandbox: &str, workspace_name: &str, env: &Env<'_>) -> Result<Value, ApiError> {
+pub(super) fn list(
+    request: &HttpRequest,
+    sandbox: &str,
+    workspace_name: &str,
+    env: &Env<'_>,
+) -> Result<Value, ApiError> {
+    let mut processes = collect_process_values(sandbox, workspace_name, env)?;
+    if let Some(detached) = request.query.get("detached").map(String::as_str) {
+        let wanted = match detached {
+            "true" | "1" => true,
+            "false" | "0" => false,
+            _ => {
+                return Err(ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "detached must be true or false",
+                ))
+            }
+        };
+        processes.retain(|process| process["detached"].as_bool().unwrap_or(false) == wanted);
+    }
+    if request
+        .query
+        .get("tree")
+        .is_some_and(|value| value == "true")
+    {
+        processes = nest_processes(processes);
+    }
+    Ok(Value::Array(processes))
+}
+
+pub(super) fn get(
+    sandbox: &str,
+    workspace_name: &str,
+    pid: u32,
+    env: &Env<'_>,
+) -> Result<Value, ApiError> {
+    collect_process_values(sandbox, workspace_name, env)?
+        .into_iter()
+        .find(|process| process["pid"].as_u64() == Some(pid as u64))
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::ProcessNotFound,
+                format!("process {pid} was not found in the workspace"),
+            )
+            .with_details(json!({ "sandbox": sandbox, "workspace": workspace_name, "pid": pid }))
+        })
+}
+
+pub(super) fn kill_all(
+    sandbox: &str,
+    workspace_name: &str,
+    body: &Value,
+    env: &Env<'_>,
+) -> Result<Value, ApiError> {
+    let grace_ms = body
+        .get("grace_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(3000)
+        .clamp(0, 60_000);
+    let outcome = workspace::processes::kill_all_workspace_processes(
+        &env.config.state_dir,
+        sandbox,
+        workspace_name,
+        grace_ms,
+    )
+    .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
+    serde_json::to_value(outcome).map_err(internal)
+}
+
+fn collect_process_values(
+    sandbox: &str,
+    workspace_name: &str,
+    env: &Env<'_>,
+) -> Result<Vec<Value>, ApiError> {
     let metadata = workspace::workspace_metadata(&env.config.state_dir, sandbox, workspace_name)
         .map_err(|error| workspace_error(sandbox, workspace_name, error))?;
     let entries = env.call(
@@ -35,7 +111,9 @@ pub(super) fn list(sandbox: &str, workspace_name: &str, env: &Env<'_>) -> Result
                 "pgid": workspace::processes::namespace_pid(process.process_group)
                     .unwrap_or(process.process_group),
                 "command": process.command,
+                "state": process.state,
                 "age_secs": process.age_secs,
+                "age_ms": process.age_ms,
                 "cpu_percent": process.cpu_percent,
                 "rss_bytes": process.rss_bytes,
                 "threads": process.threads,
@@ -44,7 +122,45 @@ pub(super) fn list(sandbox: &str, workspace_name: &str, env: &Env<'_>) -> Result
             }));
         }
     }
-    Ok(Value::Array(processes))
+    Ok(processes)
+}
+
+fn nest_processes(processes: Vec<Value>) -> Vec<Value> {
+    let pids = processes
+        .iter()
+        .filter_map(|process| process["pid"].as_u64())
+        .collect::<HashSet<_>>();
+    let mut children: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
+    let mut roots = Vec::new();
+    for process in processes {
+        let pid = process["pid"].as_u64().unwrap_or(0);
+        let ppid = process["ppid"].as_u64().unwrap_or(0);
+        if pid != ppid && pids.contains(&ppid) {
+            children.entry(ppid).or_default().push(process);
+        } else {
+            roots.push(process);
+        }
+    }
+    for root in &mut roots {
+        attach_children(root, &mut children);
+    }
+    roots
+}
+
+fn attach_children(node: &mut Value, children: &mut BTreeMap<u64, Vec<Value>>) {
+    let pid = node["pid"].as_u64().unwrap_or(0);
+    let nested = children.remove(&pid).map(|mut nested| {
+        for child in &mut nested {
+            attach_children(child, children);
+        }
+        nested
+    });
+    node.as_object_mut()
+        .expect("process record is an object")
+        .insert(
+            "children".to_string(),
+            Value::Array(nested.unwrap_or_default()),
+        );
 }
 
 pub(super) fn signal(

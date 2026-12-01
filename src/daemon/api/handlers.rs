@@ -360,7 +360,15 @@ pub(super) fn execute(
         Route::WorkspaceAction(sandbox, workspace, action) => {
             workspace_action(sandbox, workspace, action.clone(), request, body, env)
         }
-        Route::Processes(sandbox, workspace) => super::processes::list(sandbox, workspace, env),
+        Route::Processes(sandbox, workspace) => {
+            super::processes::list(request, sandbox, workspace, env)
+        }
+        Route::Process(sandbox, workspace, pid) => {
+            super::processes::get(sandbox, workspace, *pid, env)
+        }
+        Route::ProcessKillAll(sandbox, workspace) => {
+            super::processes::kill_all(sandbox, workspace, body, env)
+        }
         Route::ProcessSignal(sandbox, workspace, pid) => {
             super::processes::signal(sandbox, workspace, *pid, body, env)
         }

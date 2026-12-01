@@ -232,6 +232,32 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     let pid = process["pid"].as_u64().expect("namespace pid");
     assert!(process["host_pid"].as_u64().is_some());
 
+    let single = client
+        .get(&format!(
+            "/v1/sandboxes/api-test/workspaces/app/processes/{pid}"
+        ))
+        .expect("single process");
+    assert_eq!(single["pid"], pid);
+    assert!(single["state"].is_string());
+    assert!(single.get("age_ms").is_some());
+
+    let detached = client
+        .get("/v1/sandboxes/api-test/workspaces/app/processes?detached=true")
+        .expect("detached processes");
+    assert!(detached
+        .as_array()
+        .expect("detached list")
+        .iter()
+        .any(|process| process["job_id"] == job_id.as_str()));
+    let tree = client
+        .get("/v1/sandboxes/api-test/workspaces/app/processes?tree=true")
+        .expect("process tree");
+    assert!(tree
+        .as_array()
+        .expect("tree list")
+        .iter()
+        .any(|process| process["children"].is_array()));
+
     client
         .post(
             &format!("/v1/sandboxes/api-test/workspaces/app/processes/{pid}/signal"),
@@ -582,6 +608,50 @@ fn control_api_ensures_executes_and_replays_idempotently() {
             .any(|operation| operation["kind"] == "workspace.start"),
         "the lifecycle journal is visible through the API"
     );
+
+    let kill_background = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-lc", "sleep 300"],
+                "background": true
+            })),
+        )
+        .expect("background exec for kill-all");
+    let kill_job = kill_background["job_id"]
+        .as_str()
+        .expect("kill-all job id")
+        .to_string();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let processes = client
+            .get("/v1/sandboxes/api-test/workspaces/app/processes")
+            .expect("process list for kill-all");
+        if processes
+            .as_array()
+            .expect("processes")
+            .iter()
+            .any(|process| process["job_id"] == kill_job.as_str())
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "kill-all background process was not visible"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let kill_all = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/processes/kill-all",
+            Some(&json!({ "grace_ms": 100 })),
+        )
+        .expect("kill all processes");
+    assert!(
+        kill_all["signaled"].as_u64().unwrap_or(0) >= 1,
+        "kill-all should signal at least one process"
+    );
+    assert_eq!(kill_all["remaining"], 0);
 
     let first = client
         .request(

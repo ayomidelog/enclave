@@ -4,6 +4,9 @@
 
 ### Added
 
+- Process management now supports single-process reads, detached and tree
+  filters, and workspace-wide kill-all with a grace window. Process records
+  expose their kernel state and millisecond age.
 - A generated JSON Schema for the Enclavefile, structured validation
   diagnostics with stable codes and line/field locations, and walk-up
   Enclavefile discovery from nested project directories.
