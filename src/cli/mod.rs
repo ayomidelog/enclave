@@ -90,6 +90,14 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
+        value_name = "FORMAT",
+        value_parser = ["auto", "text", "json"],
+        help = "log format: auto, text, or json"
+    )]
+    pub log_format: Option<String>,
+    #[arg(
+        long,
+        global = true,
         value_name = "NAME",
         help = "project namespace: a dedicated project daemon when one exists, otherwise a shared-daemon project"
     )]

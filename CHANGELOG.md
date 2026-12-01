@@ -4,6 +4,8 @@
 
 ### Added
 
+- `--log-format text|json|auto` selects the log format for one invocation
+  without changing the environment.
 - Project-local `enclave.toml` connection and project settings are discovered by
   walking parent directories, with `enclave config show --effective` reporting
   the resolved values.

@@ -334,3 +334,10 @@ fn config_show_parses_the_effective_flag() {
     let ConfigCommands::Show(args) = command;
     assert!(args.effective);
 }
+
+#[test]
+fn log_format_flag_parses() {
+    let cli = Cli::parse_from(["enclave", "--log-format", "json", "ping"]);
+    assert_eq!(cli.log_format.as_deref(), Some("json"));
+    assert!(Cli::try_parse_from(["enclave", "--log-format", "yaml", "ping"]).is_err());
+}

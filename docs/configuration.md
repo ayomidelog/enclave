@@ -93,10 +93,11 @@ Since Enclave requires root privileges, the defaults below are the values used w
 
 ## Logging
 
-`ENCLAVE_LOG` sets the filter (default `info`). `ENCLAVE_LOG_FORMAT=json`
-emits JSON lines; when it is unset, a daemon whose stderr is not a terminal
-uses JSON and an interactive CLI uses compact text. The systemd unit sets
-`ENCLAVE_LOG_FORMAT=json`.
+`ENCLAVE_LOG` sets the filter (default `info`). `--log-format json|text|auto`
+overrides the format for one invocation; `ENCLAVE_LOG_FORMAT` supplies the same
+choice for a process. When neither is set, a daemon whose stderr is not a
+terminal uses JSON and an interactive CLI uses compact text. The systemd unit
+sets `ENCLAVE_LOG_FORMAT=json`.
 
 ## Runtime
 
