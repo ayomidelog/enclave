@@ -2,6 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use anyhow::{bail, Result};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::resource_limits::{validate_cpu_percent, validate_memory_bytes};
@@ -14,7 +15,7 @@ pub(crate) fn mib(bytes: u64) -> u64 {
     bytes / (1024 * 1024)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BootstrapMethod {
     #[default]

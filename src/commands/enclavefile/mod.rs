@@ -111,41 +111,42 @@ pub(crate) fn run_validate(args: crate::cli::ValidateArgs) -> Result<()> {
             })?
         }
     };
-    match enclavefile::load_enclavefile(&path) {
-        Ok(ef) => {
-            if is_json() {
-                return emit_json(json!({
-                    "valid": true,
-                    "file": path,
-                    "sandbox": ef.sandbox.name,
-                    "workspaces": ef.workspace.values().map(|workspace| workspace.name.clone()).collect::<Vec<_>>(),
-                }));
-            }
-            println!("{} is valid", path.display());
-            Ok(())
+    let content = std::fs::read_to_string(&path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let diagnostics = enclavefile::diagnostics(&content);
+    if diagnostics.is_empty() {
+        let ef = enclavefile::parse_enclavefile(&content)?;
+        if is_json() {
+            return emit_json(json!({
+                "valid": true,
+                "file": path,
+                "sandbox": ef.sandbox.name,
+                "workspaces": ef.workspace.values().map(|workspace| workspace.name.clone()).collect::<Vec<_>>(),
+            }));
         }
-        Err(error) => {
-            let message = format!("{error:#}");
-            let line = message
-                .split("line ")
-                .nth(1)
-                .and_then(|raw| raw.split_whitespace().next())
-                .and_then(|raw| raw.trim_end_matches(',').parse::<u64>().ok());
-            if is_json() {
-                emit_json(json!({
-                    "valid": false,
-                    "file": path,
-                    "diagnostics": [{
-                        "code": "INVALID_ENCLAVEFILE",
-                        "message": message,
-                        "line": line,
-                    }],
-                }))?;
-                std::process::exit(2);
-            }
-            anyhow::bail!("{}: {}", path.display(), message);
-        }
+        println!("{} is valid", path.display());
+        return Ok(());
     }
+    if is_json() {
+        emit_json(json!({
+            "valid": false,
+            "file": path,
+            "diagnostics": diagnostics,
+        }))?;
+        std::process::exit(2);
+    }
+    let diagnostic = &diagnostics[0];
+    let line = diagnostic
+        .line
+        .map(|line| format!(":{line}"))
+        .unwrap_or_default();
+    bail!(
+        "{}{}: {} [{}]",
+        path.display(),
+        line,
+        diagnostic.message,
+        diagnostic.code
+    );
 }
 
 pub(crate) fn run_down(socket: &Path) -> Result<()> {

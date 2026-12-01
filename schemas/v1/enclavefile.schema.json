@@ -1,0 +1,373 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Enclavefile",
+  "type": "object",
+  "required": [
+    "sandbox"
+  ],
+  "properties": {
+    "sandbox": {
+      "$ref": "#/definitions/SandboxSection"
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/WorkspaceSection"
+      }
+    }
+  },
+  "definitions": {
+    "BootstrapMethod": {
+      "type": "string",
+      "enum": [
+        "debootstrap",
+        "cached_rootfs"
+      ]
+    },
+    "EgressAction": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    },
+    "EgressRule": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "default": "allow",
+          "allOf": [
+            {
+              "$ref": "#/definitions/EgressAction"
+            }
+          ]
+        },
+        "ports": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0.0
+          }
+        },
+        "protocol": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "IngressRule": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ports": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0.0
+          }
+        },
+        "protocol": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "PolicyDefault": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    },
+    "SandboxSection": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "bootstrap_method": {
+          "default": "debootstrap",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BootstrapMethod"
+            }
+          ]
+        },
+        "cpu_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "disk_mb": {
+          "description": "Total disk budget for the sandbox's workspaces, in MiB.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "max_procs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "max_running_workspaces": {
+          "description": "Maximum number of workspace runtimes this sandbox may run at once.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "memory_mb": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "mirror": {
+          "description": "The Debian mirror the sandbox is bootstrapped from.\n\nOmitted means the built-in default, which is what every Enclavefile did before the field existed. The config file has a `mirror` too, but that one is a default for `enclave create`'s flag and has no way to reach `enclave up`; this one travels with the project, the same as `suite` does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "setup": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "suite": {
+          "default": "bookworm",
+          "type": "string"
+        }
+      }
+    },
+    "WorkspaceNetworkPolicy": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "default": "allow",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PolicyDefault"
+            }
+          ]
+        },
+        "egress": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EgressRule"
+          }
+        },
+        "ingress": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IngressRule"
+          }
+        },
+        "preset": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "WorkspaceSection": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "auth": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clear_tmp_on_restart": {
+          "default": false,
+          "type": "boolean"
+        },
+        "cpu_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "cpu_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "destroy_after_secs": {
+          "description": "Override the daemon's destroy-after window for this workspace.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "disk_mb": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "env_tokens": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "idle_stop_after_secs": {
+          "description": "Override the daemon's idle-stop window for this workspace.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "keep_running": {
+          "description": "Keep this workspace through idle sweeps and destroy-after retention.",
+          "default": false,
+          "type": "boolean"
+        },
+        "max_open_files": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "max_procs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "memory_mb": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "name": {
+          "type": "string"
+        },
+        "network": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WorkspaceNetworkPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "owner": {
+          "description": "The auth namespace this workspace's tokens are read from.\n\nOmitted means the state directory's shared namespace.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ports": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_keep_running": {
+          "description": "Keep the workspace alive while its `run` command is alive.",
+          "default": false,
+          "type": "boolean"
+        },
+        "run_ttl_secs": {
+          "description": "Lifetime of the Enclavefile `run` command, when it is a background job.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "workspace_dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -4,6 +4,9 @@
 
 ### Added
 
+- A generated JSON Schema for the Enclavefile, structured validation
+  diagnostics with stable codes and line/field locations, and walk-up
+  Enclavefile discovery from nested project directories.
 - A supply-chain gate in CI: cargo-deny checks licenses, sources, wildcard
   dependencies, and advisories; cargo-audit checks the RustSec database with the
   same documented exceptions. The control-plane threat model is in

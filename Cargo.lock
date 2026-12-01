@@ -348,6 +348,7 @@ dependencies = [
  "nix",
  "ring",
  "rustls",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",

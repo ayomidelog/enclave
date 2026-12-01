@@ -23,6 +23,7 @@ check:
 
 schemas:
 	cargo run --quiet -p enclave-protocol --bin generate-schemas -- schemas/v1
+	cargo run --quiet -p enclave --bin generate-enclavefile-schema -- schemas/v1/enclavefile.schema.json
 
 check-schemas:
 	$(MAKE) schemas

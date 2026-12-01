@@ -1,4 +1,8 @@
-use enclave::enclavefile::{parse_enclavefile, scaffold_enclavefile};
+use std::fs;
+
+use enclave::enclavefile::{
+    diagnostics, find_enclavefile, parse_enclavefile, scaffold_enclavefile, ENCLAVEFILE_NAME,
+};
 
 #[test]
 fn parse_minimal_enclavefile() {
@@ -247,4 +251,37 @@ to = ["bad..address"]
 "#;
     let error = parse_enclavefile(content).expect_err("invalid target");
     assert!(format!("{error:#}").contains("network"));
+}
+
+#[test]
+fn diagnostics_include_code_field_and_line() {
+    let content = r#"
+[sandbox]
+name = "devbox"
+cpu_percent = 200
+"#;
+    let diagnostics = diagnostics(content);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "ENCLAVEFILE_SANDBOX_CPU");
+    assert_eq!(diagnostics[0].field.as_deref(), Some("sandbox.cpu_percent"));
+    assert_eq!(diagnostics[0].line, Some(4));
+}
+
+#[test]
+fn diagnostics_report_toml_syntax_line() {
+    let diagnostics = diagnostics("[sandbox\nname = \"devbox\"\n");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "ENCLAVEFILE_TOML");
+    assert!(diagnostics[0].line.is_some());
+}
+
+#[test]
+fn find_enclavefile_walks_up_from_a_nested_directory() {
+    let root = std::env::temp_dir().join(format!("enclave-enclavefile-{}", uuid::Uuid::new_v4()));
+    let nested = root.join("one/two");
+    fs::create_dir_all(&nested).expect("nested directory");
+    let path = root.join(ENCLAVEFILE_NAME);
+    fs::write(&path, scaffold_enclavefile()).expect("enclavefile");
+    assert_eq!(find_enclavefile(&nested), Some(path));
+    let _ = fs::remove_dir_all(root);
 }

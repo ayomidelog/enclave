@@ -2,21 +2,26 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::resource_limits::validate_cpu_percent;
 use crate::sandbox::BootstrapMethod;
 
+mod diagnostic;
+
+pub use diagnostic::EnclavefileDiagnostic;
+
 pub const ENCLAVEFILE_NAME: &str = "Enclavefile";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct Enclavefile {
     pub sandbox: SandboxSection,
     #[serde(default)]
     pub workspace: BTreeMap<String, WorkspaceSection>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct SandboxSection {
     pub name: String,
     #[serde(default = "default_suite")]
@@ -41,7 +46,7 @@ pub struct SandboxSection {
     pub setup: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct WorkspaceSection {
     pub name: String,
     pub run: Option<String>,
@@ -85,9 +90,13 @@ fn default_suite() -> String {
 }
 
 pub fn find_enclavefile(start_dir: &Path) -> Option<PathBuf> {
-    let candidate = start_dir.join(ENCLAVEFILE_NAME);
-    if candidate.is_file() {
-        return Some(candidate);
+    let mut current = Some(start_dir);
+    while let Some(directory) = current {
+        let candidate = directory.join(ENCLAVEFILE_NAME);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        current = directory.parent();
     }
     None
 }
@@ -101,20 +110,46 @@ pub fn load_enclavefile(path: &Path) -> Result<Enclavefile> {
 pub fn parse_enclavefile(content: &str) -> Result<Enclavefile> {
     let enclavefile: Enclavefile =
         toml::from_str(content).context("failed to parse Enclavefile")?;
-    validate_enclavefile(&enclavefile)?;
+    validate_enclavefile(&enclavefile).map_err(|diagnostic| anyhow::anyhow!(diagnostic.message))?;
     Ok(enclavefile)
 }
 
-fn validate_enclavefile(enclavefile: &Enclavefile) -> Result<()> {
+/// Validate an Enclavefile and return structured diagnostics.
+///
+/// A valid document yields an empty vector. The first parse or semantic error is
+/// reported with a stable code, a field path when known, and a best-effort line.
+pub fn diagnostics(content: &str) -> Vec<EnclavefileDiagnostic> {
+    match toml::from_str::<Enclavefile>(content) {
+        Err(error) => vec![diagnostic::toml_diagnostic(content, &error)],
+        Ok(enclavefile) => match validate_enclavefile(&enclavefile) {
+            Ok(()) => Vec::new(),
+            Err(mut diagnostic) => {
+                if diagnostic.line.is_none() {
+                    if let Some(field) = diagnostic.field.as_deref() {
+                        diagnostic.line = diagnostic::field_line(content, field);
+                    }
+                }
+                vec![diagnostic]
+            }
+        },
+    }
+}
+
+fn validate_enclavefile(enclavefile: &Enclavefile) -> Result<(), EnclavefileDiagnostic> {
     if enclavefile.sandbox.name.is_empty() {
-        bail!("Enclavefile: sandbox.name must not be empty");
+        return Err(EnclavefileDiagnostic::new(
+            "ENCLAVEFILE_SANDBOX_NAME",
+            "sandbox.name",
+            "Enclavefile: sandbox.name must not be empty",
+        ));
     }
     if enclavefile.sandbox.suite.is_empty() {
-        bail!("Enclavefile: sandbox.suite must not be empty");
+        return Err(EnclavefileDiagnostic::new(
+            "ENCLAVEFILE_SANDBOX_SUITE",
+            "sandbox.suite",
+            "Enclavefile: sandbox.suite must not be empty",
+        ));
     }
-    // The suite and the mirror are both bootstrap inputs, so a bad one has to be
-    // refused where it is declared rather than at the start of a multi-minute
-    // debootstrap.
     crate::sandbox::validate_debootstrap_inputs(
         &enclavefile.sandbox.suite,
         enclavefile
@@ -123,77 +158,113 @@ fn validate_enclavefile(enclavefile: &Enclavefile) -> Result<()> {
             .as_deref()
             .unwrap_or(crate::sandbox::DEFAULT_DEBIAN_MIRROR),
     )
-    .map_err(|err| anyhow::anyhow!("Enclavefile: sandbox is invalid: {err}"))?;
+    .map_err(|err| {
+        EnclavefileDiagnostic::new(
+            "ENCLAVEFILE_SANDBOX_INVALID",
+            "sandbox",
+            format!("Enclavefile: sandbox is invalid: {err}"),
+        )
+    })?;
     if let Some(cpu_percent) = enclavefile.sandbox.cpu_percent {
-        validate_cpu_percent(cpu_percent)
-            .map_err(|err| anyhow::anyhow!("Enclavefile: sandbox.cpu_percent is invalid: {err}"))?;
+        validate_cpu_percent(cpu_percent).map_err(|err| {
+            EnclavefileDiagnostic::new(
+                "ENCLAVEFILE_SANDBOX_CPU",
+                "sandbox.cpu_percent",
+                format!("Enclavefile: sandbox.cpu_percent is invalid: {err}"),
+            )
+        })?;
     }
     if enclavefile.sandbox.max_running_workspaces == Some(0) {
-        bail!("Enclavefile: sandbox.max_running_workspaces must be greater than 0");
+        return Err(EnclavefileDiagnostic::new(
+            "ENCLAVEFILE_SANDBOX_MAX_RUNNING",
+            "sandbox.max_running_workspaces",
+            "Enclavefile: sandbox.max_running_workspaces must be greater than 0",
+        ));
     }
     for (key, ws) in &enclavefile.workspace {
         if ws.name.is_empty() {
-            bail!("Enclavefile: workspace.{}.name must not be empty", key);
+            return Err(EnclavefileDiagnostic::new(
+                "ENCLAVEFILE_WORKSPACE_NAME",
+                &format!("workspace.{key}.name"),
+                format!("Enclavefile: workspace.{key}.name must not be empty"),
+            ));
         }
         if let Some(network) = &ws.network {
             network.validate().map_err(|error| {
-                anyhow::anyhow!(
-                    "Enclavefile: workspace.{}.network is invalid: {error:#}",
-                    key
+                EnclavefileDiagnostic::new(
+                    "ENCLAVEFILE_WORKSPACE_NETWORK",
+                    &format!("workspace.{key}.network"),
+                    format!("Enclavefile: workspace.{key}.network is invalid: {error:#}"),
                 )
             })?;
         }
         if let Some(cpu_percent) = ws.cpu_percent {
             validate_cpu_percent(cpu_percent).map_err(|err| {
-                anyhow::anyhow!(
-                    "Enclavefile: workspace.{}.cpu_percent is invalid: {}",
-                    key,
-                    err
+                EnclavefileDiagnostic::new(
+                    "ENCLAVEFILE_WORKSPACE_CPU",
+                    &format!("workspace.{key}.cpu_percent"),
+                    format!("Enclavefile: workspace.{key}.cpu_percent is invalid: {err}"),
                 )
             })?;
         }
         if let Some(path) = &ws.path {
             if path.trim().is_empty() {
-                bail!("Enclavefile: workspace.{}.path must not be empty", key);
+                return Err(EnclavefileDiagnostic::new(
+                    "ENCLAVEFILE_WORKSPACE_PATH",
+                    &format!("workspace.{key}.path"),
+                    format!("Enclavefile: workspace.{key}.path must not be empty"),
+                ));
             }
         }
         if let Some(path) = &ws.workspace_dir {
             if path.trim().is_empty() {
-                bail!(
-                    "Enclavefile: workspace.{}.workspace_dir must not be empty",
-                    key
-                );
+                return Err(EnclavefileDiagnostic::new(
+                    "ENCLAVEFILE_WORKSPACE_PATH",
+                    &format!("workspace.{key}.workspace_dir"),
+                    format!("Enclavefile: workspace.{key}.workspace_dir must not be empty"),
+                ));
             }
         }
         if ws.path.is_some() && ws.workspace_dir.is_some() {
-            bail!(
-                "Enclavefile: workspace.{} cannot define both path and workspace_dir",
-                key
-            );
+            return Err(EnclavefileDiagnostic::new(
+                "ENCLAVEFILE_WORKSPACE_PATH_CONFLICT",
+                &format!("workspace.{key}"),
+                format!("Enclavefile: workspace.{key} cannot define both path and workspace_dir"),
+            ));
         }
         if let Some(owner) = &ws.owner {
             crate::auth::validate_user_id(owner).map_err(|err| {
-                anyhow::anyhow!("Enclavefile: workspace.{}.owner is invalid: {err}", key)
+                EnclavefileDiagnostic::new(
+                    "ENCLAVEFILE_WORKSPACE_OWNER",
+                    &format!("workspace.{key}.owner"),
+                    format!("Enclavefile: workspace.{key}.owner is invalid: {err}"),
+                )
             })?;
         }
         for provider in &ws.auth {
             let normalized = provider.trim().to_ascii_lowercase();
-            crate::auth::provider_env_var(&normalized).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Enclavefile: workspace.{}.auth contains unsupported provider '{}'; supported providers: {}",
-                    key,
-                    provider,
-                    crate::auth::supported_providers().join(", ")
-                )
-            })?;
+            if crate::auth::provider_env_var(&normalized).is_none() {
+                return Err(EnclavefileDiagnostic::new(
+                    "ENCLAVEFILE_WORKSPACE_AUTH",
+                    &format!("workspace.{key}.auth"),
+                    format!(
+                        "Enclavefile: workspace.{key}.auth contains unsupported provider '{}'; supported providers: {}",
+                        provider,
+                        crate::auth::supported_providers().join(", ")
+                    ),
+                ));
+            }
         }
         for env_token in &ws.env_tokens {
             let normalized = env_token.trim().to_ascii_uppercase();
             crate::auth::validate_env_token_name(&normalized).map_err(|err| {
-                anyhow::anyhow!(
-                    "Enclavefile: workspace.{}.env_tokens contains invalid token '{}': {err}",
-                    key,
-                    env_token
+                EnclavefileDiagnostic::new(
+                    "ENCLAVEFILE_WORKSPACE_ENV_TOKEN",
+                    &format!("workspace.{key}.env_tokens"),
+                    format!(
+                        "Enclavefile: workspace.{key}.env_tokens contains invalid token '{}': {err}",
+                        env_token
+                    ),
                 )
             })?;
         }
@@ -201,17 +272,23 @@ fn validate_enclavefile(enclavefile: &Enclavefile) -> Result<()> {
         for port in &ws.ports {
             parsed_ports.push(
                 crate::workspace::PublishedPortSpec::parse(port).map_err(|err| {
-                    anyhow::anyhow!(
-                        "Enclavefile: workspace.{}.ports contains invalid port '{}': {}",
-                        key,
-                        port,
-                        err
+                    EnclavefileDiagnostic::new(
+                        "ENCLAVEFILE_WORKSPACE_PORT",
+                        &format!("workspace.{key}.ports"),
+                        format!(
+                            "Enclavefile: workspace.{key}.ports contains invalid port '{}': {}",
+                            port, err
+                        ),
                     )
                 })?,
             );
         }
         crate::workspace::validate_published_ports(&parsed_ports).map_err(|err| {
-            anyhow::anyhow!("Enclavefile: workspace.{}.ports is invalid: {}", key, err)
+            EnclavefileDiagnostic::new(
+                "ENCLAVEFILE_WORKSPACE_PORTS",
+                &format!("workspace.{key}.ports"),
+                format!("Enclavefile: workspace.{key}.ports is invalid: {err}"),
+            )
         })?;
     }
     Ok(())
