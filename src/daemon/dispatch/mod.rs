@@ -130,6 +130,10 @@ pub(crate) fn dispatch(
         Action::PluginDisable => plugin_handlers::set_enabled(&request.params, config, false),
         Action::PluginLogs => plugin_handlers::logs(&request.params, config),
         Action::PluginPermissions => plugin_handlers::permissions(&request.params, config),
+        Action::PluginKeyList => Ok(serde_json::to_value(crate::plugin::list_keys(
+            &config.state_dir,
+        )?)?),
+        Action::PluginKeyRemove => plugin_handlers::remove_key(&request.params, config),
         Action::DaemonDoctor => dispatch_daemon_doctor(config, port_publisher, services),
         Action::DaemonDoctorRepair => dispatch_daemon_doctor_repair(config, services),
         Action::Init => dispatch_init(config),

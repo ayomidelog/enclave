@@ -183,7 +183,7 @@ fn collect_files(
     Ok(())
 }
 
-fn read_public_key(path: &Path) -> Result<[u8; 32]> {
+pub(super) fn read_public_key(path: &Path) -> Result<[u8; 32]> {
     let raw = read_artifact(path, MAX_MANIFEST_BYTES)
         .with_context(|| format!("failed to read plugin public key {}", path.display()))?;
     let text = String::from_utf8(raw)
@@ -213,6 +213,15 @@ fn read_public_key(path: &Path) -> Result<[u8; 32]> {
             key.len()
         )
     })
+}
+
+pub(super) fn key_fingerprint(key: &[u8; 32]) -> String {
+    let digest = Sha256::digest(key);
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        write!(hex, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    hex
 }
 
 fn read_artifact(path: &Path, limit: u64) -> Result<Vec<u8>> {

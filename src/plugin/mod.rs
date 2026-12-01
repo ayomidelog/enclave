@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 
 pub(crate) mod auth;
 mod install;
+mod keys;
 mod landlock;
 mod logs;
 mod manifest;
@@ -26,6 +27,7 @@ use manifest::load_manifest;
 use signature::TrustStore;
 
 pub use install::install;
+pub use keys::{list as list_keys, remove as remove_key, TrustKey};
 
 const PLUGIN_CALL_METHOD: &str = "hook.pre_workspace_start";
 pub(super) static CATALOG_LOCK: RwLock<()> = RwLock::new(());

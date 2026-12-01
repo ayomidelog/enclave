@@ -75,6 +75,8 @@ pub fn is_host_global_action(action: &str) -> bool {
             | "plugin.disable"
             | "plugin.logs"
             | "plugin.permissions"
+            | "plugin.key.list"
+            | "plugin.key.remove"
             | "sandbox.wipe"
             | "workspace.wipe"
     )

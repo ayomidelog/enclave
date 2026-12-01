@@ -10,8 +10,18 @@ pub enum PluginCommands {
     Disable(PluginNameArgs),
     Logs(PluginLogsArgs),
     Permissions(PluginNameArgs),
+    Key {
+        #[command(subcommand)]
+        command: PluginKeyCommands,
+    },
     Validate(PluginValidateArgs),
     Digest(PluginValidateArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PluginKeyCommands {
+    List,
+    Remove(PluginKeyNameArgs),
 }
 
 #[derive(Args, Debug)]
@@ -21,6 +31,11 @@ pub struct PluginInstallArgs {
 
 #[derive(Args, Debug)]
 pub struct PluginNameArgs {
+    pub name: String,
+}
+
+#[derive(Args, Debug)]
+pub struct PluginKeyNameArgs {
     pub name: String,
 }
 

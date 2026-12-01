@@ -38,7 +38,7 @@ pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,
 };
 pub use operation::{OperationCommands, OperationIdArgs, OperationListArgs, OperationWaitArgs};
-pub use plugin::{PluginCommands, PluginValidateArgs};
+pub use plugin::{PluginCommands, PluginKeyCommands, PluginKeyNameArgs, PluginValidateArgs};
 pub use project::{
     ProjectCommands, ProjectNameArgs, SharedProjectCommands, SharedProjectCreateArgs,
     SharedProjectMemberArgs, SharedProjectRoleArgs,

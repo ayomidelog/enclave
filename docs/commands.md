@@ -256,6 +256,8 @@ enclave plugin enable <name>
 enclave plugin disable <name>
 enclave plugin permissions <name>
 enclave plugin logs <name> [--tail N]
+enclave plugin key list
+enclave plugin key remove <name>
 enclave plugin validate <path>
 enclave plugin digest <path>
 ```
@@ -266,7 +268,8 @@ and snapshot/template storage backends. Plugins can be one-shot or long-lived,
 are restricted by declared network, filesystem, memory, process, and file limits,
 and must be signed when a plugin trust store exists. `plugin install` stages and
 verifies a local artifact atomically; enable/disable overrides persist in the
-state directory, and `plugin logs` reads the bounded per-plugin log. `plugin
+state directory, `plugin logs` reads the bounded per-plugin log, and `plugin key
+list|remove` inspects or revokes state-local trust keys. `plugin
 digest` prints the artifact digest used for signing. See
 [plugins.md](plugins.md) for the manifest, protocol, permissions, signing, auth,
 storage, and supervision behavior.

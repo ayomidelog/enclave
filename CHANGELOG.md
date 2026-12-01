@@ -110,10 +110,11 @@
   version, reuse one process across hook calls, restart with exponential backoff
   after failure, and honor `fail_open` or `fail_closed`.
 - Plugin management commands: `plugin install`, `enable`, `disable`,
-  `permissions`, and `logs`. Installation stages a local artifact, validates its
-  manifest and signature, and swaps it into the state directory atomically.
-  Enable/disable overrides survive reinstalling, and per-plugin stderr and
-  lifecycle logs are bounded and readable through the daemon.
+  `permissions`, `logs`, and `key list|remove`. Installation stages a local
+  artifact, validates its manifest and signature, and swaps it into the state
+  directory atomically. Enable/disable overrides survive reinstalling,
+  per-plugin stderr and lifecycle logs are bounded and readable through the
+  daemon, and a state-local signing key can be revoked.
 - Auth-provider plugins: resident plugins declare built-in providers and
   `secrets_read` permission, negotiate the versioned JSON-RPC handshake, and
   supply cached rotating tokens through `auth.token`. Tokens are injected and

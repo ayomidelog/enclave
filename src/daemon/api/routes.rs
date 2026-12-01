@@ -27,6 +27,8 @@ pub(super) enum Route {
     PluginEnable(String),
     PluginDisable(String),
     PluginLogs(String),
+    PluginKeys,
+    PluginKey(String),
     Project(String),
     ProjectRemove(String),
     ProjectRole(String, u32),
@@ -139,6 +141,8 @@ impl Route {
             (Method::Get, ["templates"]) => Ok(Self::Templates),
             (Method::Get, ["plugins"]) => Ok(Self::Plugins),
             (Method::Post, ["plugins", "install"]) => Ok(Self::PluginInstall),
+            (Method::Get, ["plugins", "keys"]) => Ok(Self::PluginKeys),
+            (Method::Delete, ["plugins", "keys", name]) => Ok(Self::PluginKey(decode(name))),
             (Method::Get, ["plugins", name]) => Ok(Self::Plugin(decode(name))),
             (Method::Get, ["plugins", name, "logs"]) => Ok(Self::PluginLogs(decode(name))),
             (Method::Post, ["plugins", name, "enable"]) => Ok(Self::PluginEnable(decode(name))),
@@ -348,10 +352,12 @@ impl Route {
             | Self::Plugins
             | Self::Plugin(_)
             | Self::PluginLogs(_)
+            | Self::PluginKeys
             | Self::Events => "plugin.list",
             Self::PluginInstall => "plugin.install",
             Self::PluginEnable(_) => "plugin.enable",
             Self::PluginDisable(_) => "plugin.disable",
+            Self::PluginKey(_) => "plugin.key.remove",
             Self::Projects => "project.list",
             Self::Project(_) | Self::ProjectUsage(_) => "project.get",
             Self::ProjectRemove(_) => "project.remove",
@@ -549,6 +555,7 @@ impl Route {
                 | Self::PluginInstall
                 | Self::PluginEnable(_)
                 | Self::PluginDisable(_)
+                | Self::PluginKey(_)
                 | Self::CreateProject
                 | Self::ProjectRemove(_)
                 | Self::ProjectRole(_, _)
@@ -577,6 +584,8 @@ impl Route {
             Self::PluginEnable(_) => "plugin.enable",
             Self::PluginDisable(_) => "plugin.disable",
             Self::PluginLogs(_) => "plugin.logs",
+            Self::PluginKeys => "plugin.key.list",
+            Self::PluginKey(_) => "plugin.key.remove",
             Self::Template(_, _) => "template.get",
             Self::Projects => "project.list",
             Self::CreateProject => "project.create",

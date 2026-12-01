@@ -31,3 +31,11 @@ pub(super) fn permissions(params: &Value, config: &DaemonConfig) -> Result<Value
         name,
     )?)?)
 }
+
+pub(super) fn remove_key(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let name = require_param_str(params, &["name", "key"])?;
+    Ok(json!({
+        "name": name,
+        "removed": crate::plugin::remove_key(&config.state_dir, name)?,
+    }))
+}

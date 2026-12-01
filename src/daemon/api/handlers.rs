@@ -180,6 +180,14 @@ pub(super) fn execute(
                 json!({ "name": name, "tail": tail }),
             )
         }
+        Route::PluginKeys => env.call(Target::Daemon, None, None, "plugin.key.list", json!({})),
+        Route::PluginKey(name) => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "plugin.key.remove",
+            json!({ "name": name }),
+        ),
         Route::Projects => super::projects::list(env),
         Route::CreateProject => super::projects::create(body, env),
         Route::Project(name) => super::projects::get(name, env),

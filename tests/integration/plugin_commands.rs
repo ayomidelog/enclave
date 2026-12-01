@@ -135,6 +135,28 @@ fn plugin_install_enable_disable_logs_and_permissions_work() {
     let output = daemon.cli(&["plugin", "list"]);
     assert!(output.status.success(), "{output:?}");
 
+    let output = daemon.cli(&["plugin", "key", "list"]);
+    assert!(output.status.success(), "{output:?}");
+    let keys = String::from_utf8_lossy(&output.stdout);
+    assert!(keys.contains("test"), "{keys}");
+    assert!(keys.contains("state"), "{keys}");
+
+    let output = daemon.cli(&["plugin", "key", "remove", "test"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("removed test"),
+        "{output:?}"
+    );
+    let output = daemon.cli(&["plugin", "key", "list"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("test"));
+
+    let output = daemon.cli(&["plugin", "list"]);
+    assert!(
+        !output.status.success(),
+        "a revoked trust key must leave signed plugins untrusted: {output:?}"
+    );
+
     client
         .delete("/v1/sandboxes/commands")
         .expect("destroy sandbox");

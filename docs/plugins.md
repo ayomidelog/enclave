@@ -232,11 +232,15 @@ openssl pkeyutl -sign -inkey plugin-key.pem -rawin -in digest.bin -out plugin.si
 base64 -w0 plugin.sig.bin > /etc/enclave/plugins.d/deny-list/plugin.sig
 ```
 
-Multiple keys are tried in turn. Replacing a key file changes the trust set on
-the next discovery; there is no revocation list or key-rotation history. Keep
-plugin directories and key directories root-owned and not writable by the plugin
-or its users: discovery verifies the artifact before execution, so a writable
-directory is a trust-boundary bypass.
+Multiple keys are tried in turn. `enclave plugin key list` shows each key's
+fingerprint, source, and path; `enclave plugin key remove NAME` revokes a
+state-local key. System keys under `/etc/enclave/plugin-keys.d/` are managed by
+the host administrator and can be listed but not removed through the daemon.
+Removing the last key leaves the directory configured and therefore rejects
+every signed plugin until a new key is installed. Keep plugin directories and
+key directories root-owned and not writable by the plugin or its users:
+discovery verifies the artifact before execution, so a writable directory is a
+trust-boundary bypass.
 
 ## Commands
 

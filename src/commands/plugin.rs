@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::cli::PluginCommands;
+use crate::cli::{PluginCommands, PluginKeyCommands};
 
 use super::{emit_json, is_json, send_managed};
 
@@ -91,6 +91,44 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
             );
             Ok(())
         }
+        PluginCommands::Key { command } => match command {
+            PluginKeyCommands::List => {
+                let response = send_managed(socket, "plugin.key.list", serde_json::json!({}))?;
+                if is_json() {
+                    return emit_json(response);
+                }
+                let keys: Vec<crate::plugin::TrustKey> = serde_json::from_value(response)?;
+                if keys.is_empty() {
+                    println!("no plugin keys");
+                }
+                for key in keys {
+                    println!(
+                        "{} {} [{}] {}",
+                        key.name,
+                        key.fingerprint,
+                        if key.system { "system" } else { "state" },
+                        key.path.display()
+                    );
+                }
+                Ok(())
+            }
+            PluginKeyCommands::Remove(args) => {
+                let response = send_managed(
+                    socket,
+                    "plugin.key.remove",
+                    serde_json::json!({ "name": args.name }),
+                )?;
+                if is_json() {
+                    return emit_json(response);
+                }
+                if response["removed"].as_bool().unwrap_or(false) {
+                    println!("removed {}", args.name);
+                } else {
+                    println!("plugin key {} not found", args.name);
+                }
+                Ok(())
+            }
+        },
         PluginCommands::Validate(args) => {
             let plugin = crate::plugin::validate_path(&args.path)?;
             if is_json() {
