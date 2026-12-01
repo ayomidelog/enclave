@@ -341,6 +341,17 @@ Example published asset:
 enclave rootfs fetch --suite bookworm https://github.com/ayomidelog/enclave/releases/download/rootfs-bookworm-2026-06-07/bookworm-rootfs-clean-2026-06-07.tar.gz
 ```
 
+## Leases
+
+```bash
+enclave lease list
+enclave lease revoke <lease-id>
+```
+
+`lease list` shows live leases visible to the current project, including the
+holder, target, and expiry. `lease revoke` releases one lease and applies its
+`on_release` policy immediately.
+
 ## Snapshots
 
 ```bash
@@ -769,6 +780,17 @@ When creating a workspace, you can set per-workspace resource limits:
 The Enclavefile-only `clear_tmp_on_restart = true` setting clears a managed workspace's `/tmp` after a successful workspace or sandbox stop. It is disabled by default and does not affect host-mounted workspace directories.
 
 Sandbox limits are aggregate caps across all running workspaces in that sandbox. Workspace limits apply to the individual workspace process tree.
+
+## Leases
+
+```bash
+enclave lease list
+enclave lease revoke <lease-id>
+```
+
+`lease list` shows live leases visible to the current project, including the
+holder, target, and expiry. `lease revoke` releases one lease and applies its
+`on_release` policy immediately.
 
 ## Snapshots
 

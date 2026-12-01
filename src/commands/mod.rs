@@ -23,6 +23,7 @@ mod enclavefile;
 mod exit;
 mod inspect;
 mod internal;
+mod lease;
 mod operation;
 mod output;
 mod plugin;
@@ -184,6 +185,7 @@ pub fn run() -> Result<()> {
         Commands::Service { command } => service::run_service_command(command),
         Commands::Audit { command } => audit::run_audit_command(&cli.socket, command),
         Commands::Operation { command } => operation::run_operation_command(&cli.socket, command),
+        Commands::Lease { command } => lease::run_lease_command(&cli.socket, command),
         Commands::Logs(args) => inspect::run_operation_logs(&cli.socket, &args.operation),
         Commands::Inspect(args) => inspect::run_inspect(&cli.socket, args.no_redact),
         Commands::Trace(args) => inspect::run_trace(&cli.socket, &args.operation_id),

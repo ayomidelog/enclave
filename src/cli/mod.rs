@@ -3,6 +3,7 @@ mod audit;
 mod auth;
 mod common;
 mod daemon;
+mod lease;
 mod observability;
 mod operation;
 mod plugin;
@@ -32,6 +33,7 @@ pub use common::{
     UpArgs, ValidateArgs, WipeArgs,
 };
 pub use daemon::{DrainArgs, RunArgs, StartArgs};
+pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,
 };
@@ -212,6 +214,10 @@ pub enum Commands {
         command: AuditCommands,
     },
     Logs(LogsArgs),
+    Lease {
+        #[command(subcommand)]
+        command: LeaseCommands,
+    },
     Inspect(InspectArgs),
     Trace(TraceArgs),
     BugReport(BugReportArgs),
