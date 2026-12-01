@@ -268,7 +268,7 @@ pub fn remove(state_dir: &Path, name: &str, version: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_component(value: &str, label: &str) -> Result<()> {
+pub(crate) fn validate_component(value: &str, label: &str) -> Result<()> {
     if value.is_empty()
         || value.len() > 63
         || value == "."

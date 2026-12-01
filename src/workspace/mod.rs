@@ -8,6 +8,7 @@ mod clone;
 mod concurrency_tests;
 mod network_policy;
 mod template;
+mod template_spec;
 
 #[cfg(test)]
 #[path = "../../tests/src/workspace/cancel.rs"]
@@ -215,6 +216,10 @@ pub use snapshot::{
     SnapshotOptions, DEFAULT_SNAPSHOT_KEEP,
 };
 pub use stats::{list_running_workspace_stats, workspace_stats};
+pub use template_spec::{
+    parse_template_ref, resolve_version, LifecycleSpec, LimitsSpec, SeedSpec, TemplateFile,
+    TemplateSpec, WorkspaceSpec,
+};
 pub use types::{
     WorkspaceCpResult, WorkspaceExecResult, WorkspaceLimits, WorkspaceLimitsUpdate,
     WorkspaceListItem, WorkspaceLogsResult, WorkspaceMetadata, WorkspaceResizeResult,
