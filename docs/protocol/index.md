@@ -78,7 +78,8 @@ and exec classes, and a conservative operation-age wedge signal.
 
 `GET /v1/stats` returns aggregate resource information for the running
 workspaces visible to the caller: counts, processes and tasks, CPU, memory,
-network, block I/O, and the per-workspace `items`. Per-workspace stats remain at
+network, block I/O, and the per-workspace `items`. `GET
+/v1/sandboxes/{sandbox}/stats` has the same shape for one sandbox. Per-workspace stats remain at
 `GET .../workspaces/{workspace}/stats`; the aggregate is a point-in-time sample,
 not a time series.
 

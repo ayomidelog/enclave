@@ -140,6 +140,7 @@ fn paths() -> Value {
         ("/v1/events", "streamEvents"),
         ("/v1/sandboxes", "listSandboxes"),
         ("/v1/sandboxes/{sandbox}", "getSandbox"),
+        ("/v1/sandboxes/{sandbox}/stats", "getSandboxStats"),
         ("/v1/sandboxes/{sandbox}/wait", "waitSandbox"),
         ("/v1/sandboxes/{sandbox}/workspaces", "listWorkspaces"),
         (

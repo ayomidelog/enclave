@@ -317,6 +317,7 @@ pub(super) fn execute(
             "the event stream is not available in this build",
         )),
         Route::Sandboxes => env.call(Target::Sandbox, None, None, "sandbox.list", json!({})),
+        Route::SandboxStats(sandbox) => super::stats::sandbox(env, sandbox),
         Route::SandboxWait(sandbox) => wait_sandbox(sandbox, request, env),
         Route::Sandbox(sandbox) => env.call(
             Target::Sandbox,

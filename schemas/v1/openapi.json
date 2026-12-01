@@ -1704,6 +1704,33 @@
         }
       }
     },
+    "/v1/sandboxes/{sandbox}/stats": {
+      "get": {
+        "operationId": "getSandboxStats",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
     "/v1/sandboxes/{sandbox}/stop": {
       "post": {
         "operationId": "stopSandbox",

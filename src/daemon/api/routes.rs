@@ -49,6 +49,7 @@ pub(super) enum Route {
     Events,
     Sandboxes,
     Sandbox(String),
+    SandboxStats(String),
     SandboxWait(String),
     EnsureSandbox(String),
     DeleteSandbox(String),
@@ -180,6 +181,9 @@ impl Route {
             (Method::Get, ["events"]) => Ok(Self::Events),
             (Method::Get, ["sandboxes"]) => Ok(Self::Sandboxes),
             (Method::Get, ["sandboxes", sandbox]) => Ok(Self::Sandbox(decode(sandbox))),
+            (Method::Get, ["sandboxes", sandbox, "stats"]) => {
+                Ok(Self::SandboxStats(decode(sandbox)))
+            }
             (Method::Get, ["sandboxes", sandbox, "wait"]) => Ok(Self::SandboxWait(decode(sandbox))),
             (Method::Put, ["sandboxes", sandbox]) => Ok(Self::EnsureSandbox(decode(sandbox))),
             (Method::Delete, ["sandboxes", sandbox]) => Ok(Self::DeleteSandbox(decode(sandbox))),
@@ -385,7 +389,7 @@ impl Route {
             Self::InstantiateTemplate(_, _) => "workspace.create",
             Self::RemoveTemplate(_, _) => "workspace.snapshot",
             Self::Sandboxes => "sandbox.list",
-            Self::Sandbox(_) | Self::SandboxWait(_) => "sandbox.status",
+            Self::Sandbox(_) | Self::SandboxWait(_) | Self::SandboxStats(_) => "sandbox.status",
             Self::EnsureSandbox(_) => "sandbox.create",
             Self::DeleteSandbox(_) => "sandbox.destroy",
             Self::SandboxAction(_, action) => match action {
@@ -448,6 +452,7 @@ impl Route {
         match self {
             Self::Sandboxes
             | Self::Sandbox(_)
+            | Self::SandboxStats(_)
             | Self::SandboxWait(_)
             | Self::EnsureSandbox(_)
             | Self::DeleteSandbox(_)
@@ -480,6 +485,7 @@ impl Route {
     pub(super) fn sandbox(&self) -> Option<&str> {
         match self {
             Self::Sandbox(sandbox)
+            | Self::SandboxStats(sandbox)
             | Self::SandboxWait(sandbox)
             | Self::EnsureSandbox(sandbox)
             | Self::DeleteSandbox(sandbox)
@@ -628,6 +634,7 @@ impl Route {
             Self::Events => "events.stream",
             Self::Sandboxes => "sandbox.list",
             Self::Sandbox(_) => "sandbox.get",
+            Self::SandboxStats(_) => "sandbox.stats",
             Self::SandboxWait(_) => "sandbox.wait",
             Self::EnsureSandbox(_) => "sandbox.ensure",
             Self::DeleteSandbox(_) => "sandbox.delete",

@@ -11,6 +11,21 @@ use super::handlers::Env;
 pub(super) fn list(env: &Env<'_>) -> Result<Value, ApiError> {
     let stats = workspace::list_running_workspace_stats(&env.config.state_dir)
         .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
+    Ok(aggregate(stats))
+}
+
+pub(super) fn sandbox(env: &Env<'_>, sandbox: &str) -> Result<Value, ApiError> {
+    let status = crate::sandbox::sandbox_status(&env.config.state_dir, sandbox)
+        .map_err(|error| ApiError::new(ErrorCode::SandboxNotFound, format!("{error:#}")))?;
+    let stats = workspace::list_running_workspace_stats(&env.config.state_dir)
+        .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?
+        .into_iter()
+        .filter(|item| item.sandbox_id == status.id)
+        .collect();
+    Ok(aggregate(stats))
+}
+
+fn aggregate(stats: Vec<crate::workspace::WorkspaceStatsReport>) -> Value {
     let count = |status: WorkspaceStatus| stats.iter().filter(|item| item.status == status).count();
     let sum = |value: fn(&crate::workspace::WorkspaceStatsReport) -> Option<u64>| {
         stats.iter().filter_map(value).sum::<u64>()
@@ -21,7 +36,7 @@ pub(super) fn list(env: &Env<'_>) -> Result<Value, ApiError> {
         .iter()
         .filter_map(|item| item.cpu_percent)
         .sum::<f64>();
-    Ok(json!({
+    json!({
         "at": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
         "count": stats.len(),
         "running": count(WorkspaceStatus::Running),
@@ -39,5 +54,5 @@ pub(super) fn list(env: &Env<'_>) -> Result<Value, ApiError> {
             "write_bytes": sum(|item| item.block_write_bytes),
         },
         "items": stats,
-    }))
+    })
 }
