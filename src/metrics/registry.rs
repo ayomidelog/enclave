@@ -110,6 +110,24 @@ pub fn queue_removed(class: &'static str, count: usize) {
     }
 }
 
+pub fn queue_depths() -> [(&'static str, u64); 3] {
+    let metrics = global();
+    [
+        (
+            "control",
+            metrics.control_depth.load(Ordering::Relaxed).max(0) as u64,
+        ),
+        (
+            "transfer",
+            metrics.transfer_depth.load(Ordering::Relaxed).max(0) as u64,
+        ),
+        (
+            "exec",
+            metrics.exec_depth.load(Ordering::Relaxed).max(0) as u64,
+        ),
+    ]
+}
+
 pub fn queue_reset() {
     global().control_depth.store(0, Ordering::Relaxed);
     global().transfer_depth.store(0, Ordering::Relaxed);

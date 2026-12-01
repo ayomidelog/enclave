@@ -69,8 +69,9 @@ network-denied events remain open.
 
 `GET /v1/health` returns the daemon state and a typed checks list for the state
 lock, socket, cgroup v2, free disk space, and active operations. It also reports
-active operations and a conservative operation-age wedge signal. `/v1/health/live`
-and `/v1/health/ready` are the lightweight probe endpoints.
+active operations, worker queue depth and capacity for the control, transfer,
+and exec classes, and a conservative operation-age wedge signal.
+`/v1/health/live` and `/v1/health/ready` are the lightweight probe endpoints.
 
 ## Lifecycle and ensure
 

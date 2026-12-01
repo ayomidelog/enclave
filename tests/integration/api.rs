@@ -512,6 +512,12 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     assert!(health["checks"].is_array());
     assert_eq!(health["state"], "ready");
     assert!(health["wedge_detector"]["stalled"].is_boolean());
+    for class in ["control", "transfer", "exec"] {
+        assert!(health["queues"][class]["depth"].is_u64());
+        assert!(health["queues"][class]["capacity"]
+            .as_u64()
+            .is_some_and(|capacity| capacity > 0));
+    }
 
     let lease = client
         .post(

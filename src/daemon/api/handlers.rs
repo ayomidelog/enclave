@@ -884,6 +884,18 @@ fn health_report(env: &Env<'_>) -> Result<Value, ApiError> {
         "status": "pass",
         "count": active.len()
     }));
+    let depths = crate::metrics::queue_depths();
+    let capacities = crate::daemon::workers::queue_capacities();
+    let queues = capacities
+        .iter()
+        .zip(depths)
+        .map(|((class, capacity), (_, depth))| {
+            (
+                (*class).to_string(),
+                json!({ "depth": depth, "capacity": capacity }),
+            )
+        })
+        .collect::<Map<String, Value>>();
     let state = if draining {
         "draining"
     } else if checks.iter().any(|check| check["status"] == "fail") {
@@ -894,7 +906,7 @@ fn health_report(env: &Env<'_>) -> Result<Value, ApiError> {
     Ok(json!({
         "state": state,
         "checks": checks,
-        "queues": {},
+        "queues": queues,
         "active_operations": active
             .iter()
             .map(crate::daemon::active_operations::ActiveOperation::describe)

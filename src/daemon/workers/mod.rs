@@ -196,6 +196,14 @@ impl RequestWorkerPool {
     }
 }
 
+pub(super) fn queue_capacities() -> [(&'static str, usize); 3] {
+    [
+        ("control", CONTROL_QUEUE_CAPACITY),
+        ("transfer", TRANSFER_QUEUE_CAPACITY),
+        ("exec", EXEC_QUEUE_CAPACITY),
+    ]
+}
+
 fn project_share(workers: usize) -> usize {
     (workers / 2).max(1)
 }
