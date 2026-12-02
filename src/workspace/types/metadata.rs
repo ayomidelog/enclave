@@ -25,6 +25,16 @@ pub struct WorkspaceSnapshotPolicy {
     pub before_resize_shrink: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClonedFrom {
+    pub sandbox_id: String,
+    pub workspace_id: String,
+    #[serde(default)]
+    pub snapshot: Option<String>,
+    #[serde(default)]
+    pub template: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceMetadata {
     pub id: String,
@@ -97,6 +107,9 @@ pub struct WorkspaceMetadata {
 
     #[serde(default)]
     pub assigned_ip: Option<String>,
+    /// Lineage for a workspace created by cloning another.
+    #[serde(default)]
+    pub cloned_from: Option<ClonedFrom>,
 }
 
 impl Default for NamespaceRefs {

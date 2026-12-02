@@ -38,6 +38,11 @@
   `enclave://` log and stats resources.
 - The TypeScript SDK exposes workspace cloning, matching the existing Python
   client.
+- Workspaces accept a `snapshot_policy` that triggers automatic snapshots
+  before destroy, before disk shrink, and on idle stop.
+- Clones record `cloned_from` lineage, protect their source from destruction
+  with `CLONE_SOURCE_BUSY`, and roll back partial fan-out clones unless
+  `--keep-partial` is set.
 - Both SDKs expose the daemon-wide stats aggregate directly.
 - The Python SDK now exposes snapshot list, create, restore, delete, verify,
   and diff operations.

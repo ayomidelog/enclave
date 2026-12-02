@@ -153,6 +153,7 @@ fn a_workspace_the_registry_knows_about_is_left_to_the_other_checks() {
         limits: Default::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     };
     metadata.status = crate::workspace::WorkspaceStatus::Running;
     with_registry_mut(&dir, |registry| {

@@ -35,6 +35,7 @@ fn idle_workspace(dir: &std::path::Path) -> WorkspaceMetadata {
         limits: Default::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     }
 }
 

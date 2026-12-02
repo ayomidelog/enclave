@@ -47,6 +47,8 @@ pub enum ErrorCode {
     CleanupIncomplete,
     /// A plugin failed, timed out, or is restarting.
     PluginUnavailable,
+    /// The workspace is the source of an in-progress clone.
+    CloneSourceBusy,
     /// Anything the raising code did not classify.
     Internal,
 }
@@ -68,6 +70,7 @@ impl ErrorCode {
             Self::Cancelled => "cancelled",
             Self::CleanupIncomplete => "cleanup_incomplete",
             Self::PluginUnavailable => "plugin_unavailable",
+            Self::CloneSourceBusy => "clone_source_busy",
             Self::Internal => "internal",
         }
     }

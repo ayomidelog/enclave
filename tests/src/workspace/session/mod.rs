@@ -99,6 +99,7 @@ fn workspace_fixture() -> super::super::types::WorkspaceMetadata {
         limits: Default::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     }
 }
 

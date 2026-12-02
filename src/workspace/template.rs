@@ -283,6 +283,7 @@ pub fn instantiate(
             idle_stop_after_secs: manifest.workspace.idle_stop_after_secs,
             destroy_after_secs: manifest.workspace.destroy_after_secs,
             network_policy: manifest.workspace.network_policy.clone(),
+            cloned_from: None,
         },
     )?;
     let seed_name = format!(

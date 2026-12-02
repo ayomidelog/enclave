@@ -90,6 +90,7 @@ fn workspace_metadata(
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     }
 }
 
@@ -145,6 +146,7 @@ fn transitional_workspace(
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     };
     (workspace, workspace_dir)
 }

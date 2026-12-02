@@ -8,6 +8,7 @@ mod cgroup_failure;
 mod cgroup_limits;
 mod cleanup_failure;
 mod cleanup_safety;
+mod clone_lineage;
 mod concurrency;
 mod concurrent_exec;
 mod concurrent_ops;

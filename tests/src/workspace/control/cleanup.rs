@@ -85,6 +85,7 @@ fn cleanup_workspace_artifacts_removes_stale_workspace_resources() {
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     };
 
     cleanup_workspace_artifacts(&sandbox, &workspace, CleanupMode::Normal).unwrap();
@@ -164,6 +165,7 @@ fn cleanup_workspace_artifacts_accepts_missing_workspace_root() {
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     };
 
     cleanup_workspace_artifacts(&sandbox, &workspace, CleanupMode::Normal).unwrap();

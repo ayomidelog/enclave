@@ -141,6 +141,7 @@ fn fixture(
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     };
     (workspace, root)
 }

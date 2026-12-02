@@ -60,6 +60,15 @@ pub(super) fn destroy_one(
         else {
             return Ok(None);
         };
+        if crate::workspace::clone::clone_source_busy(&sandbox.id, &workspace.id) {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::CloneSourceBusy,
+                format!(
+                    "workspace '{}' is the source of an in-progress clone",
+                    workspace.name
+                ),
+            ));
+        }
         if let Some(journal) = journal.as_deref_mut() {
             journal.phase("cleanup")?;
         }

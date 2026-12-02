@@ -148,6 +148,7 @@ fn workspace_options(spec: &TemplateSpec) -> WorkspaceCreateOptions {
         idle_stop_after_secs: lifecycle.idle_stop_after_secs,
         destroy_after_secs: lifecycle.destroy_after_secs,
         network_policy: spec.workspace.network.clone().unwrap_or_default(),
+        cloned_from: None,
     }
 }
 

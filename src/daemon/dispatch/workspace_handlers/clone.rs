@@ -7,6 +7,10 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_clone(
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let source = require_param_str(params, &["workspace", "workspace_id", "source"])?;
     let snapshot = params.get("from_snapshot").and_then(Value::as_str);
+    let keep_partial = params
+        .get("keep_partial")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, source)?;
     let target = crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata);
     if let Some(names) = params.get("names").and_then(Value::as_array) {
@@ -20,7 +24,13 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_clone(
             .collect::<Result<Vec<_>>>()?;
         let extra = json!({ "targets": names });
         crate::plugin::lifecycle::pre(&config.state_dir, "pre_clone", &target, extra.clone())?;
-        let cloned = crate::workspace::clone_count(&config.state_dir, sandbox, source, &names)?;
+        let cloned = crate::workspace::clone_count(
+            &config.state_dir,
+            sandbox,
+            source,
+            &names,
+            keep_partial,
+        )?;
         crate::plugin::lifecycle::post(&config.state_dir, "post_clone", &target, extra);
         return Ok(serde_json::to_value(cloned)?);
     }

@@ -221,7 +221,7 @@ pub use template_spec::{
     TemplateSpec, WorkspaceSpec,
 };
 pub use types::{
-    WorkspaceCpResult, WorkspaceExecResult, WorkspaceLimits, WorkspaceLimitsUpdate,
+    ClonedFrom, WorkspaceCpResult, WorkspaceExecResult, WorkspaceLimits, WorkspaceLimitsUpdate,
     WorkspaceListItem, WorkspaceLogsResult, WorkspaceMetadata, WorkspaceResizeResult,
     WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo, WorkspaceSnapshotInfo,
     WorkspaceSnapshotPolicy, WorkspaceStatsReport, WorkspaceStatus, WorkspaceStatusReport,

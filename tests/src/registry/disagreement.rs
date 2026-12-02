@@ -51,6 +51,7 @@ fn disagreement_workspace(
         limits: crate::workspace::WorkspaceLimits::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     }
 }
 

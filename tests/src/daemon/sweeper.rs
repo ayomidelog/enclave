@@ -151,6 +151,7 @@ fn workspace(id: &str, last_request_at: String) -> WorkspaceMetadata {
         limits: Default::default(),
         assigned_ip: None,
         snapshot_policy: Default::default(),
+        cloned_from: None,
     }
 }
 

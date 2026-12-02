@@ -1,4 +1,6 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use anyhow::{bail, Context, Result};
 
@@ -11,6 +13,33 @@ use super::{
     WorkspaceMetadata,
 };
 
+static CLONE_SOURCES: OnceLock<Mutex<BTreeSet<(String, String)>>> = OnceLock::new();
+
+fn clone_sources() -> &'static Mutex<BTreeSet<(String, String)>> {
+    CLONE_SOURCES.get_or_init(|| Mutex::new(BTreeSet::new()))
+}
+
+pub(crate) fn register_clone_source(sandbox_id: &str, workspace_id: &str) {
+    let mut sources = clone_sources()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    sources.insert((sandbox_id.to_string(), workspace_id.to_string()));
+}
+
+pub(crate) fn unregister_clone_source(sandbox_id: &str, workspace_id: &str) {
+    let mut sources = clone_sources()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    sources.remove(&(sandbox_id.to_string(), workspace_id.to_string()));
+}
+
+pub(crate) fn clone_source_busy(sandbox_id: &str, workspace_id: &str) -> bool {
+    let sources = clone_sources()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    sources.contains(&(sandbox_id.to_string(), workspace_id.to_string()))
+}
+
 pub fn clone_workspace(
     state_dir: &Path,
     sandbox_selector: &str,
@@ -20,17 +49,24 @@ pub fn clone_workspace(
 ) -> Result<WorkspaceMetadata> {
     crate::operation::check_cancelled()?;
     let source = workspace_metadata(state_dir, sandbox_selector, source_selector)?;
+    register_clone_source(&source.sandbox_id, &source.id);
     if new_name.is_empty() {
+        unregister_clone_source(&source.sandbox_id, &source.id);
         bail!("clone target name must not be empty");
     }
     if list_workspaces(state_dir, Some(&source.sandbox_id))?
         .iter()
         .any(|workspace| workspace.name == new_name)
     {
+        unregister_clone_source(&source.sandbox_id, &source.id);
         bail!("workspace '{}' already exists", new_name);
     }
     if let Some(name) = from_snapshot {
-        crate::plugin::storage::ensure_snapshot_local(state_dir, &source, name)?;
+        if let Err(error) = crate::plugin::storage::ensure_snapshot_local(state_dir, &source, name)
+        {
+            unregister_clone_source(&source.sandbox_id, &source.id);
+            return Err(error);
+        }
     }
 
     let generated_snapshot = from_snapshot.is_none();
@@ -69,6 +105,12 @@ pub fn clone_workspace(
             clear_tmp_on_restart: source.clear_tmp_on_restart,
             keep_running: source.keep_running,
             snapshot_policy: source.snapshot_policy.clone(),
+            cloned_from: Some(crate::workspace::ClonedFrom {
+                sandbox_id: source.sandbox_id.clone(),
+                workspace_id: source.id.clone(),
+                snapshot: Some(snapshot_name.clone()),
+                template: None,
+            }),
             idle_stop_after_secs: source.idle_stop_after_secs,
             destroy_after_secs: source.destroy_after_secs,
             network_policy,
@@ -81,6 +123,7 @@ pub fn clone_workspace(
             if let Some(snapshot) = snapshot.as_ref() {
                 let _ = std::fs::remove_dir_all(&snapshot.path);
             }
+            unregister_clone_source(&source.sandbox_id, &source.id);
             return Err(error);
         }
     };
@@ -102,6 +145,7 @@ pub fn clone_workspace(
         if let Some(snapshot) = snapshot.as_ref() {
             let _ = std::fs::remove_dir_all(&snapshot.path);
         }
+        unregister_clone_source(&source.sandbox_id, &source.id);
         return Err(error).context("failed to stage the clone snapshot");
     }
     let restore =
@@ -112,6 +156,7 @@ pub fn clone_workspace(
         if let Some(snapshot) = snapshot.as_ref() {
             let _ = std::fs::remove_dir_all(&snapshot.path);
         }
+        unregister_clone_source(&source.sandbox_id, &source.id);
         return Err(error).context("failed to seed the cloned workspace");
     }
 
@@ -119,6 +164,7 @@ pub fn clone_workspace(
         remove_snapshot_directory(state_dir, &source, &snapshot.path)?;
     }
     target = workspace_metadata(state_dir, &target.sandbox_id, &target.id)?;
+    unregister_clone_source(&source.sandbox_id, &source.id);
     Ok(target)
 }
 
@@ -127,17 +173,27 @@ pub fn clone_count(
     sandbox_selector: &str,
     source_selector: &str,
     names: &[String],
+    keep_partial: bool,
 ) -> Result<Vec<WorkspaceMetadata>> {
     if names.is_empty() {
         bail!("clone requires at least one target name");
     }
-    names
-        .iter()
-        .map(|name| {
-            crate::operation::check_cancelled()?;
-            clone_workspace(state_dir, sandbox_selector, source_selector, name, None)
-        })
-        .collect()
+    let mut created = Vec::new();
+    for name in names {
+        crate::operation::check_cancelled()?;
+        match clone_workspace(state_dir, sandbox_selector, source_selector, name, None) {
+            Ok(metadata) => created.push(metadata),
+            Err(error) => {
+                if !keep_partial {
+                    for metadata in &created {
+                        let _ = destroy_workspace(state_dir, &metadata.sandbox_id, &metadata.id);
+                    }
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(created)
 }
 
 fn remove_snapshot_directory(
