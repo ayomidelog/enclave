@@ -235,6 +235,27 @@ Hooks fire for workspace-scoped API operations, including workspace creation.
 Sandbox-wide start/stop, template instantiation, and automatic sweeper actions
 currently bypass them.
 
+## Configuration schemas
+
+A plugin may declare a JSON Schema for its configuration:
+
+```toml
+[plugin]
+name = "configured"
+kind = "policy"
+command = "./configured"
+config_schema = "schema.json"
+```
+
+The schema file is relative to the plugin artifact and is verified as part of
+the signed tree. Configuration is stored under
+`<state-dir>/plugin-config/<name>.json` and validated before it is saved or
+passed to the plugin. `GET /v1/plugins/{name}/config` reads it and
+`PUT /v1/plugins/{name}/config` validates and stores it. The loaded value is
+delivered to a long-lived plugin in its `plugin.hello` params as `config`, and
+to one-shot plugins as a `config` field in each hook call. A plugin without a
+declared schema accepts any JSON value.
+
 ## Sink plugins
 
 A `sink` plugin receives audit entries and event records out of process:

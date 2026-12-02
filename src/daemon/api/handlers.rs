@@ -193,6 +193,22 @@ pub(super) fn execute(
                 json!({ "name": name, "tail": tail }),
             )
         }
+        Route::PluginConfig(name) => match request.method {
+            enclave_protocol::http::Method::Get => env.call(
+                Target::Daemon,
+                None,
+                None,
+                "plugin.config.get",
+                json!({ "name": name }),
+            ),
+            _ => env.call(
+                Target::Daemon,
+                None,
+                None,
+                "plugin.config.set",
+                json!({ "name": name, "config": body }),
+            ),
+        },
         Route::PluginKeys => env.call(Target::Daemon, None, None, "plugin.key.list", json!({})),
         Route::PluginKey(name) => env.call(
             Target::Daemon,

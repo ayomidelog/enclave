@@ -30,6 +30,7 @@ pub(super) enum Route {
     PluginEnable(String),
     PluginDisable(String),
     PluginLogs(String),
+    PluginConfig(String),
     PluginKeys,
     PluginKey(String),
     Project(String),
@@ -155,6 +156,8 @@ impl Route {
             (Method::Delete, ["plugins", "keys", name]) => Ok(Self::PluginKey(decode(name))),
             (Method::Get, ["plugins", name]) => Ok(Self::Plugin(decode(name))),
             (Method::Get, ["plugins", name, "logs"]) => Ok(Self::PluginLogs(decode(name))),
+            (Method::Get, ["plugins", name, "config"]) => Ok(Self::PluginConfig(decode(name))),
+            (Method::Put, ["plugins", name, "config"]) => Ok(Self::PluginConfig(decode(name))),
             (Method::Post, ["plugins", name, "enable"]) => Ok(Self::PluginEnable(decode(name))),
             (Method::Post, ["plugins", name, "disable"]) => Ok(Self::PluginDisable(decode(name))),
             (Method::Get, ["projects"]) => Ok(Self::Projects),
@@ -376,6 +379,7 @@ impl Route {
             | Self::Plugins
             | Self::Plugin(_)
             | Self::PluginLogs(_)
+            | Self::PluginConfig(_)
             | Self::PluginKeys
             | Self::Events => "plugin.list",
             Self::PluginInstall => "plugin.install",
@@ -635,6 +639,7 @@ impl Route {
             Self::PluginEnable(_) => "plugin.enable",
             Self::PluginDisable(_) => "plugin.disable",
             Self::PluginLogs(_) => "plugin.logs",
+            Self::PluginConfig(_) => "plugin.config",
             Self::PluginKeys => "plugin.key.list",
             Self::PluginKey(_) => "plugin.key.remove",
             Self::Template(_, _) => "template.get",

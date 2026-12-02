@@ -278,7 +278,9 @@ impl LongLivedProcess {
                 "providers": plugin.providers,
                 "stores": plugin.stores,
                 "sinks": plugin.sinks,
+                "config_schema": plugin.config_schema,
                 "hooks": plugin.hooks,
+                "config": crate::plugin::config::config_for(state_dir, plugin),
             }),
             Duration::from_secs(plugin.timeout_secs.unwrap_or(10)),
         )?;

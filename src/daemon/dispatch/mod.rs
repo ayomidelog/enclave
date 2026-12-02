@@ -129,6 +129,7 @@ pub(crate) fn dispatch(
         Action::PluginEnable => plugin_handlers::set_enabled(&request.params, config, true),
         Action::PluginDisable => plugin_handlers::set_enabled(&request.params, config, false),
         Action::PluginLogs => plugin_handlers::logs(&request.params, config),
+        Action::PluginConfig => plugin_handlers::config_dispatch(&request.params, config),
         Action::PluginPermissions => plugin_handlers::permissions(&request.params, config),
         Action::PluginKeyList => Ok(serde_json::to_value(crate::plugin::list_keys(
             &config.state_dir,

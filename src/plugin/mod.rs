@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 
 mod archive;
 pub(crate) mod auth;
+pub(crate) mod config;
 mod download;
 mod install;
 mod keys;

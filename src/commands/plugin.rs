@@ -97,6 +97,35 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
             );
             Ok(())
         }
+        PluginCommands::Config(args) => {
+            if let Some(file) = &args.file {
+                let raw = std::fs::read_to_string(file)
+                    .with_context(|| format!("failed to read {}", file.display()))?;
+                let value: serde_json::Value = serde_json::from_str(&raw)
+                    .with_context(|| format!("invalid JSON in {}", file.display()))?;
+                let response = send_managed(
+                    socket,
+                    "plugin.config.set",
+                    serde_json::json!({ "name": args.name, "config": value }),
+                )?;
+                if is_json() {
+                    return emit_json(response);
+                }
+                println!("configured plugin {}", args.name);
+                Ok(())
+            } else {
+                let response = send_managed(
+                    socket,
+                    "plugin.config.get",
+                    serde_json::json!({ "name": args.name }),
+                )?;
+                if is_json() {
+                    return emit_json(response);
+                }
+                println!("{}", serde_json::to_string_pretty(&response["config"])?);
+                Ok(())
+            }
+        }
         PluginCommands::Key { command } => match command {
             PluginKeyCommands::List => {
                 let response = send_managed(socket, "plugin.key.list", serde_json::json!({}))?;

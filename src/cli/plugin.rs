@@ -10,6 +10,7 @@ pub enum PluginCommands {
     Disable(PluginNameArgs),
     Logs(PluginLogsArgs),
     Permissions(PluginNameArgs),
+    Config(PluginConfigArgs),
     Key {
         #[command(subcommand)]
         command: PluginKeyCommands,
@@ -32,6 +33,13 @@ pub struct PluginInstallArgs {
 #[derive(Args, Debug)]
 pub struct PluginNameArgs {
     pub name: String,
+}
+
+#[derive(Args, Debug)]
+pub struct PluginConfigArgs {
+    pub name: String,
+    #[arg(value_name = "FILE")]
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]

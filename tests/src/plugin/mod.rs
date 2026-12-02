@@ -426,3 +426,62 @@ fn remote_plugin_urls_require_safe_transport_and_a_pinned_digest_format() {
         .expect("local path")
         .is_none());
 }
+
+#[test]
+fn plugin_config_schemas_are_validated() {
+    let state = temp_state("config-schema");
+    let plugin_dir = state.join("plugins/configured");
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    let schema = plugin_dir.join("schema.json");
+    fs::write(
+        &schema,
+        r#"{"type":"object","required":["level"],"properties":{"level":{"type":"string","enum":["info","debug"]}}}"#,
+    )
+    .expect("schema");
+    let script = plugin_dir.join("check.sh");
+    write_script(
+        &script,
+        "#!/bin/sh
+read line
+exit 0
+",
+    );
+    write_manifest(
+        &plugin_dir.join("plugin.toml"),
+        &format!(
+            "[plugin]\nname = \"configured\"\nkind = \"policy\"\ncommand = \"{}\"\nconfig_schema = \"schema.json\"\n",
+            script.display()
+        ),
+    );
+    let plugin = validate_path(&plugin_dir.join("plugin.toml")).expect("valid manifest");
+    assert_eq!(plugin.config_schema.as_deref(), Some("schema.json"));
+
+    let config = serde_json::json!({"level": "info"});
+    crate::plugin::config::validate(&plugin, &state, &config).expect("valid config");
+    let bad = serde_json::json!({"level": "trace"});
+    assert!(crate::plugin::config::validate(&plugin, &state, &bad).is_err());
+
+    let no_schema_dir = state.join("plugins/no-schema");
+    fs::create_dir_all(&no_schema_dir).expect("plugin dir");
+    let script = no_schema_dir.join("check.sh");
+    write_script(
+        &script,
+        "#!/bin/sh
+read line
+exit 0
+",
+    );
+    write_manifest(
+        &no_schema_dir.join("plugin.toml"),
+        &format!(
+            "[plugin]\nname = \"no-schema\"\nkind = \"policy\"\ncommand = \"{}\"\n",
+            script.display()
+        ),
+    );
+    let plugin = validate_path(&no_schema_dir.join("plugin.toml")).expect("valid manifest");
+    assert!(plugin.config_schema.is_none());
+    // Without a schema, any JSON is accepted.
+    crate::plugin::config::validate(&plugin, &state, &serde_json::json!({"anything": 1}))
+        .expect("no schema");
+    let _ = fs::remove_dir_all(state);
+}

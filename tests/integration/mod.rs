@@ -36,6 +36,7 @@ mod pause_commit;
 mod pid_identity;
 mod plugin_auth;
 mod plugin_commands;
+mod plugin_config;
 mod plugin_lifecycle;
 mod plugin_permissions;
 mod plugin_policy;

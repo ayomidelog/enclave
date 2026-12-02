@@ -131,6 +131,7 @@ fn paths() -> Value {
         ("/v1/plugins/keys", "listPluginKeys"),
         ("/v1/plugins/{name}", "getPlugin"),
         ("/v1/plugins/{name}/logs", "pluginLogs"),
+        ("/v1/plugins/{name}/config", "pluginConfig"),
         ("/v1/projects", "listProjects"),
         ("/v1/projects/{name}", "getProject"),
         ("/v1/projects/{name}/usage", "getProjectUsage"),

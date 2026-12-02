@@ -1211,6 +1211,33 @@
         }
       }
     },
+    "/v1/plugins/{name}/config": {
+      "get": {
+        "operationId": "pluginConfig",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
     "/v1/plugins/{name}/disable": {
       "post": {
         "operationId": "disablePlugin",

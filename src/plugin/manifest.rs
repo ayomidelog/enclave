@@ -114,6 +114,8 @@ pub struct PluginInfo {
     #[serde(default)]
     pub hooks: Vec<String>,
     #[serde(default)]
+    pub config_schema: Option<String>,
+    #[serde(default)]
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub mode: PluginMode,
@@ -136,6 +138,7 @@ pub struct PluginView {
     pub stores: Vec<String>,
     pub sinks: Vec<String>,
     pub hooks: Vec<String>,
+    pub config_schema: Option<String>,
     pub timeout_secs: Option<u64>,
     pub mode: PluginMode,
     pub on_failure: PluginFailurePolicy,
@@ -178,6 +181,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
         stores: manifest.plugin.stores,
         sinks: manifest.plugin.sinks,
         hooks: manifest.plugin.hooks,
+        config_schema: manifest.plugin.config_schema,
         timeout_secs: manifest.plugin.timeout_secs,
         mode: manifest.plugin.mode,
         on_failure: manifest.plugin.on_failure,
@@ -212,6 +216,7 @@ pub(super) fn validate(info: &PluginInfo) -> Result<()> {
     validate_storage(info)?;
     validate_sinks(info)?;
     validate_hooks(info)?;
+    validate_config_schema(info)?;
     validate_permissions(&info.permissions)?;
     Ok(())
 }
@@ -303,6 +308,21 @@ fn validate_hooks(info: &PluginInfo) -> Result<()> {
         }
     } else if !info.hooks.is_empty() {
         bail!("only lifecycle plugins may declare hooks");
+    }
+    Ok(())
+}
+
+fn validate_config_schema(info: &PluginInfo) -> Result<()> {
+    if let Some(schema) = info.config_schema.as_deref() {
+        let path = Path::new(schema);
+        if path.as_os_str().is_empty()
+            || path.is_absolute()
+            || path
+                .components()
+                .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+        {
+            bail!("plugin config_schema must be a relative path inside the artifact");
+        }
     }
     Ok(())
 }
