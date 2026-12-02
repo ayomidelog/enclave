@@ -33,6 +33,7 @@ fn workspace() -> WorkspaceMetadata {
         destroy_after_secs: None,
         limits: Default::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     }
 }
 

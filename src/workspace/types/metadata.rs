@@ -12,6 +12,19 @@ pub struct NamespaceRefs {
     pub pid: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceSnapshotPolicy {
+    /// Create a snapshot before the workspace is destroyed.
+    #[serde(default)]
+    pub before_destroy: bool,
+    /// Create a snapshot before an idle runtime is stopped.
+    #[serde(default)]
+    pub before_idle_stop: bool,
+    /// Create a snapshot before a disk resize shrinks the managed image.
+    #[serde(default)]
+    pub before_resize_shrink: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceMetadata {
     pub id: String,
@@ -76,6 +89,9 @@ pub struct WorkspaceMetadata {
     /// daemon default and zero keeps its files indefinitely.
     #[serde(default)]
     pub destroy_after_secs: Option<u64>,
+    /// Automatic snapshot policy for this workspace.
+    #[serde(default)]
+    pub snapshot_policy: WorkspaceSnapshotPolicy,
     #[serde(default)]
     pub limits: WorkspaceLimits,
 

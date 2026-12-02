@@ -49,6 +49,36 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_update(
     if let Some(policy) = &network_policy {
         policy.validate()?;
     }
+    let snapshot_policy = match params.get("snapshot_policy") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            serde_json::from_value(value.clone())
+                .map_err(|error| anyhow::anyhow!("invalid 'snapshot_policy': {error}"))?,
+        ),
+    };
+    let snapshot_policy = snapshot_policy.or_else(|| {
+        if params.get("snapshot_before_destroy").is_some()
+            || params.get("snapshot_before_idle_stop").is_some()
+            || params.get("snapshot_before_resize_shrink").is_some()
+        {
+            Some(workspace::WorkspaceSnapshotPolicy {
+                before_destroy: params
+                    .get("snapshot_before_destroy")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                before_idle_stop: params
+                    .get("snapshot_before_idle_stop")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                before_resize_shrink: params
+                    .get("snapshot_before_resize_shrink")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            })
+        } else {
+            None
+        }
+    });
     // The daemon defaults apply only when the workspace has no declared limit.
     // An explicit resize or update remains authoritative.
     update_workspace_definition_with_runtime(
@@ -61,6 +91,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_update(
             env_tokens,
             published_ports,
             limits_update: limits,
+            snapshot_policy,
         },
         port_publisher,
     )?;

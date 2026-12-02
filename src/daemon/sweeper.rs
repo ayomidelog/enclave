@@ -261,6 +261,23 @@ pub(crate) fn sweep_at(
                 continue;
             }
         }
+        if current.snapshot_policy.before_idle_stop {
+            let snapshot_name = format!(
+                "auto-pre-idle-stop-{}",
+                chrono::Utc::now().format("%Y%m%d%H%M%S")
+            );
+            if let Err(error) = crate::workspace::create_workspace_snapshot(
+                &config.state_dir,
+                &current.sandbox_id,
+                &current.id,
+                Some(&snapshot_name),
+            ) {
+                tracing::warn!(
+                    workspace = %current.id,
+                    "automatic pre-idle-stop snapshot failed: {error:#}"
+                );
+            }
+        }
         tracing::info!(
             workspace = %current.id,
             sandbox = %current.sandbox_id,

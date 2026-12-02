@@ -140,6 +140,7 @@ fn fixture(
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     };
     (workspace, root)
 }

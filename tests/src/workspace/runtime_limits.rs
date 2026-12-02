@@ -46,6 +46,7 @@ fn workspace_with_memory(memory_bytes: Option<u64>) -> WorkspaceMetadata {
             ..WorkspaceLimits::default()
         },
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     }
 }
 

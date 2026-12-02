@@ -279,6 +279,7 @@ pub fn instantiate(
             published_ports: Vec::new(),
             clear_tmp_on_restart: manifest.workspace.clear_tmp_on_restart,
             keep_running: manifest.workspace.keep_running,
+            snapshot_policy: Default::default(),
             idle_stop_after_secs: manifest.workspace.idle_stop_after_secs,
             destroy_after_secs: manifest.workspace.destroy_after_secs,
             network_policy: manifest.workspace.network_policy.clone(),

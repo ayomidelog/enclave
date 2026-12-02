@@ -89,6 +89,7 @@ fn workspace_metadata(
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     }
 }
 
@@ -143,6 +144,7 @@ fn transitional_workspace(
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     };
     (workspace, workspace_dir)
 }

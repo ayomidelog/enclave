@@ -95,6 +95,7 @@ fn reconcile_runtime_state_reports_every_repaired_record() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     };
     with_registry_mut(&state_dir, |registry| {
         registry.sandboxes.insert(
@@ -188,6 +189,7 @@ fn init_storage_does_not_roll_back_an_in_flight_start() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     };
     fs::write(
         std::path::PathBuf::from(&sandbox.sandbox_path).join("sandbox.json"),

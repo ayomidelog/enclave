@@ -50,6 +50,7 @@ fn disagreement_workspace(
         clear_tmp_on_restart: false,
         limits: crate::workspace::WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     }
 }
 

@@ -10,7 +10,7 @@ mod reports;
 mod status;
 
 pub use limits::{WorkspaceLimits, WorkspaceLimitsUpdate};
-pub use metadata::{NamespaceRefs, WorkspaceMetadata};
+pub use metadata::{NamespaceRefs, WorkspaceMetadata, WorkspaceSnapshotPolicy};
 pub use reports::{
     WorkspaceCpResult, WorkspaceExecResult, WorkspaceListItem, WorkspaceLogsResult,
     WorkspaceResizeResult, WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo,

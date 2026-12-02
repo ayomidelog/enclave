@@ -81,6 +81,11 @@ fn create_workspace_definitions_bulk(
             "keep_running": workspace.keep_running,
             "idle_stop_after_secs": workspace.idle_stop_after_secs,
             "destroy_after_secs": workspace.destroy_after_secs,
+            "snapshot_policy": {
+                "before_destroy": workspace.snapshot_before_destroy,
+                "before_idle_stop": workspace.snapshot_before_idle_stop,
+                "before_resize_shrink": workspace.snapshot_before_resize_shrink,
+            },
             "auth": workspace.auth,
             "owner": workspace.owner,
             "env_tokens": workspace.env_tokens,
@@ -122,6 +127,11 @@ pub(super) fn start_workspace_definitions_bulk(
                 "keep_running": workspace.keep_running,
                 "idle_stop_after_secs": workspace.idle_stop_after_secs,
                 "destroy_after_secs": workspace.destroy_after_secs,
+                "snapshot_policy": {
+                    "before_destroy": workspace.snapshot_before_destroy,
+                    "before_idle_stop": workspace.snapshot_before_idle_stop,
+                    "before_resize_shrink": workspace.snapshot_before_resize_shrink,
+                },
                 "run_ttl_secs": workspace.run_ttl_secs,
                 "run_keep_running": workspace.run_keep_running,
                 "auth": workspace.auth,

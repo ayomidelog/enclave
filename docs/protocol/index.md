@@ -266,8 +266,11 @@ paths. A create request accepts `labels` (an object of strings), `keep`, and
 `ttl_secs`; `POST .../snapshots/gc` takes `keep` and `max_age_secs`. Garbage
 collection removes expired snapshots and then trims the oldest unpinned
 snapshots beyond `keep`, while `keep: true` snapshots are never removed by
-either rule. `POST .../clone` copies a workspace from a fresh or named snapshot;
-host-mounted project directories and published ports are not inherited.
+either rule. A workspace carries a `snapshot_policy` (`before_destroy`,
+`before_idle_stop`, `before_resize_shrink`) that creates an `auto-pre-*`
+snapshot before the corresponding operation. `POST .../clone` copies a workspace
+from a fresh or named snapshot; host-mounted project directories and published
+ports are not inherited.
 
 ## Templates
 

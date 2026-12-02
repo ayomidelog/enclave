@@ -224,7 +224,7 @@ pub use types::{
     WorkspaceCpResult, WorkspaceExecResult, WorkspaceLimits, WorkspaceLimitsUpdate,
     WorkspaceListItem, WorkspaceLogsResult, WorkspaceMetadata, WorkspaceResizeResult,
     WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo, WorkspaceSnapshotInfo,
-    WorkspaceStatsReport, WorkspaceStatus, WorkspaceStatusReport,
+    WorkspaceSnapshotPolicy, WorkspaceStatsReport, WorkspaceStatus, WorkspaceStatusReport,
 };
 
 pub fn session_process_matches(pid: u32, expected_starttime_ticks: Option<u64>) -> bool {

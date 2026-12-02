@@ -144,6 +144,7 @@ fn destroy_with_missing_sandbox_path_preserves_live_workspace_runtime_record() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     };
     with_registry_mut(&state_dir, |registry| {
         registry.sandboxes.insert(
@@ -250,6 +251,7 @@ fn destroy_with_live_workspace_retains_sandbox_and_registry() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     };
     with_registry_mut(&state_dir, |registry| {
         registry.sandboxes.insert(

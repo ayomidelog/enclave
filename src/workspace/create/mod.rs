@@ -74,6 +74,7 @@ pub struct WorkspaceCreateOptions {
     pub keep_running: bool,
     pub idle_stop_after_secs: Option<u64>,
     pub destroy_after_secs: Option<u64>,
+    pub snapshot_policy: crate::workspace::WorkspaceSnapshotPolicy,
     pub network_policy: crate::network::policy::WorkspaceNetworkPolicy,
 }
 
@@ -112,6 +113,7 @@ pub fn create_workspace_with_options(
         keep_running,
         idle_stop_after_secs,
         destroy_after_secs,
+        snapshot_policy,
         network_policy,
     } = options;
     limits = limits.with_daemon_defaults();
@@ -270,6 +272,7 @@ pub fn create_workspace_with_options(
             keep_running,
             idle_stop_after_secs,
             destroy_after_secs,
+            snapshot_policy,
             assigned_ip: None,
         };
 

@@ -144,6 +144,7 @@ fn workspace_options(spec: &TemplateSpec) -> WorkspaceCreateOptions {
         published_ports: Vec::new(),
         clear_tmp_on_restart: lifecycle.clear_tmp_on_restart.unwrap_or(false),
         keep_running: lifecycle.keep_running.unwrap_or(false),
+        snapshot_policy: Default::default(),
         idle_stop_after_secs: lifecycle.idle_stop_after_secs,
         destroy_after_secs: lifecycle.destroy_after_secs,
         network_policy: spec.workspace.network.clone().unwrap_or_default(),

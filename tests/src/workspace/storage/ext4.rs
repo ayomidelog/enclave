@@ -110,6 +110,7 @@ fn resize_fixture(temp_dir: &std::path::Path) -> WorkspaceMetadata {
             ..WorkspaceLimits::default()
         },
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     }
 }
 

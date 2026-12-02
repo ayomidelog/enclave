@@ -81,6 +81,7 @@ fn runtime_exec_clears_environment_before_running_wrapper() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     };
     let args = runtime_exec_command_args(
         1234,

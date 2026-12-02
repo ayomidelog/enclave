@@ -60,6 +60,15 @@ pub struct WorkspaceSection {
     pub disk_mb: Option<u64>,
     #[serde(default)]
     pub clear_tmp_on_restart: bool,
+    /// Create a snapshot before destroying the workspace.
+    #[serde(default)]
+    pub snapshot_before_destroy: bool,
+    /// Create a snapshot before an idle runtime is stopped.
+    #[serde(default)]
+    pub snapshot_before_idle_stop: bool,
+    /// Create a snapshot before a disk resize shrinks the managed image.
+    #[serde(default)]
+    pub snapshot_before_resize_shrink: bool,
     /// Keep this workspace through idle sweeps and destroy-after retention.
     #[serde(default)]
     pub keep_running: bool,

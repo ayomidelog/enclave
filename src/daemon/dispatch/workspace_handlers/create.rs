@@ -49,6 +49,25 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
         .unwrap_or(false);
     let idle_stop_after_secs = params.get("idle_stop_after_secs").and_then(Value::as_u64);
     let destroy_after_secs = params.get("destroy_after_secs").and_then(Value::as_u64);
+    let snapshot_policy = match params.get("snapshot_policy") {
+        None | Some(Value::Null) => workspace::WorkspaceSnapshotPolicy::default(),
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|error| anyhow::anyhow!("invalid 'snapshot_policy': {error}"))?,
+    };
+    let snapshot_policy = workspace::WorkspaceSnapshotPolicy {
+        before_destroy: params
+            .get("snapshot_before_destroy")
+            .and_then(Value::as_bool)
+            .unwrap_or(snapshot_policy.before_destroy),
+        before_idle_stop: params
+            .get("snapshot_before_idle_stop")
+            .and_then(Value::as_bool)
+            .unwrap_or(snapshot_policy.before_idle_stop),
+        before_resize_shrink: params
+            .get("snapshot_before_resize_shrink")
+            .and_then(Value::as_bool)
+            .unwrap_or(snapshot_policy.before_resize_shrink),
+    };
     let metadata = workspace::create_workspace_with_options(
         &config.state_dir,
         sandbox_id,
@@ -64,6 +83,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
             keep_running,
             idle_stop_after_secs,
             destroy_after_secs,
+            snapshot_policy,
             network_policy,
         },
     )?;

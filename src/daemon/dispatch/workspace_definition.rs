@@ -73,6 +73,7 @@ pub(super) fn update_workspace_definition_with_runtime(
         env_tokens,
         published_ports,
         limits_update,
+        snapshot_policy,
     } = request;
     let current = workspace::workspace_metadata(state_dir, sandbox, workspace_selector)?;
     let updated = workspace::update_workspace_definition(
@@ -85,6 +86,7 @@ pub(super) fn update_workspace_definition_with_runtime(
             env_tokens,
             published_ports: published_ports.clone(),
             limits: limits_update.clone(),
+            snapshot_policy,
         },
     )?;
 
@@ -152,6 +154,7 @@ pub(super) struct WorkspaceDefinitionUpdateRequest<'a> {
     pub(super) env_tokens: Option<Vec<String>>,
     pub(super) published_ports: Option<Vec<workspace::PublishedPortSpec>>,
     pub(super) limits_update: workspace::WorkspaceLimitsUpdate,
+    pub(super) snapshot_policy: Option<workspace::WorkspaceSnapshotPolicy>,
 }
 
 pub(super) fn rollback_workspace_definition_update(
@@ -184,6 +187,7 @@ pub(super) fn rollback_workspace_definition_update(
                 // with the refusal rather than restore the definition.
                 disk_bytes: None,
             },
+            snapshot_policy: Some(previous.snapshot_policy.clone()),
         },
     ) {
         tracing::warn!(

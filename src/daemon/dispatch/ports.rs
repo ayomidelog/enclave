@@ -28,6 +28,7 @@ pub(super) fn dispatch_workspace_port_publish(
             env_tokens: None,
             published_ports: Some(desired),
             limits_update: workspace::WorkspaceLimitsUpdate::default(),
+            snapshot_policy: None,
         },
         port_publisher,
     )?;
@@ -92,6 +93,7 @@ pub(super) fn dispatch_workspace_port_unpublish(
             env_tokens: None,
             published_ports: Some(desired),
             limits_update: workspace::WorkspaceLimitsUpdate::default(),
+            snapshot_policy: None,
         },
         port_publisher,
     )?;

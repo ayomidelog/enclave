@@ -100,6 +100,28 @@ pub fn resize_workspace_with_security(
                 .limits
                 .check_disk_budget(plan.other_workspace_disk_bytes, new_disk_bytes)?;
         }
+        // Snapshot before a shrink so the smaller image does not silently lose data.
+        if plan
+            .previous_disk_bytes
+            .is_some_and(|current| new_disk_bytes < current)
+            && plan.workspace.snapshot_policy.before_resize_shrink
+        {
+            let snapshot_name = format!(
+                "auto-pre-resize-{}",
+                chrono::Utc::now().format("%Y%m%d%H%M%S")
+            );
+            if let Err(error) = crate::workspace::create_workspace_snapshot(
+                state_dir,
+                sandbox_selector,
+                workspace_selector,
+                Some(&snapshot_name),
+            ) {
+                tracing::warn!(
+                    workspace = %plan.workspace.id,
+                    "automatic pre-resize snapshot failed: {error:#}"
+                );
+            }
+        }
         // This checks the floor, the image, and whether anything still holds it.
         crate::workspace::storage::plan_workspace_disk_resize(&plan.workspace, new_disk_bytes)?;
     }

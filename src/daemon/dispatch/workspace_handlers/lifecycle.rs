@@ -164,6 +164,31 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                 workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
             let previous_state = metadata_before.status.as_str();
             let mode = parse_cleanup_mode(params)?;
+            if metadata_before.snapshot_policy.before_destroy {
+                let snapshot_name = format!(
+                    "auto-pre-destroy-{}",
+                    chrono::Utc::now().format("%Y%m%d%H%M%S")
+                );
+                if let Err(error) = workspace::create_workspace_snapshot_with_options(
+                    &config.state_dir,
+                    sandbox,
+                    workspace_selector,
+                    Some(&snapshot_name),
+                    workspace::SnapshotOptions {
+                        labels: {
+                            let mut labels = std::collections::BTreeMap::new();
+                            labels.insert("auto".to_string(), "pre-destroy".to_string());
+                            labels
+                        },
+                        ..workspace::SnapshotOptions::default()
+                    },
+                ) {
+                    tracing::warn!(
+                        workspace = %metadata_before.id,
+                        "automatic pre-destroy snapshot failed: {error:#}"
+                    );
+                }
+            }
             crate::plugin::lifecycle::pre(
                 &config.state_dir,
                 "pre_destroy",

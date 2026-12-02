@@ -150,6 +150,7 @@ fn workspace(id: &str, last_request_at: String) -> WorkspaceMetadata {
         destroy_after_secs: None,
         limits: Default::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     }
 }
 

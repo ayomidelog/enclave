@@ -98,6 +98,7 @@ fn workspace_fixture() -> super::super::types::WorkspaceMetadata {
         clear_tmp_on_restart: false,
         limits: Default::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     }
 }
 

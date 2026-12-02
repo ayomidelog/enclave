@@ -68,6 +68,7 @@ pub fn clone_workspace(
             published_ports: Vec::new(),
             clear_tmp_on_restart: source.clear_tmp_on_restart,
             keep_running: source.keep_running,
+            snapshot_policy: source.snapshot_policy.clone(),
             idle_stop_after_secs: source.idle_stop_after_secs,
             destroy_after_secs: source.destroy_after_secs,
             network_policy,

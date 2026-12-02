@@ -361,6 +361,21 @@
           "format": "uint64",
           "minimum": 0.0
         },
+        "snapshot_before_destroy": {
+          "description": "Create a snapshot before destroying the workspace.",
+          "default": false,
+          "type": "boolean"
+        },
+        "snapshot_before_idle_stop": {
+          "description": "Create a snapshot before an idle runtime is stopped.",
+          "default": false,
+          "type": "boolean"
+        },
+        "snapshot_before_resize_shrink": {
+          "description": "Create a snapshot before a disk resize shrinks the managed image.",
+          "default": false,
+          "type": "boolean"
+        },
         "workspace_dir": {
           "type": [
             "string",

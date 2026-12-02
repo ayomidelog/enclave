@@ -103,6 +103,7 @@ fn doctor_reports_a_workspace_whose_metadata_copies_disagree() {
         clear_tmp_on_restart: false,
         limits: crate::workspace::WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
     };
 
     // The file claims a running workspace; the registry record says stopped.

@@ -14,6 +14,7 @@ pub struct WorkspaceDefinitionUpdate {
     pub env_tokens: Option<Vec<String>>,
     pub published_ports: Option<Vec<PublishedPortSpec>>,
     pub limits: WorkspaceLimitsUpdate,
+    pub snapshot_policy: Option<crate::workspace::WorkspaceSnapshotPolicy>,
 }
 
 pub fn update_workspace_definition(
@@ -29,6 +30,7 @@ pub fn update_workspace_definition(
         env_tokens,
         published_ports,
         limits: limits_update,
+        snapshot_policy,
     } = update;
     let auth_providers = auth_providers
         .map(crate::workspace::create::normalize_auth_providers)
@@ -110,6 +112,12 @@ pub fn update_workspace_definition(
         if let Some(destroy_after_secs) = &limits_update.destroy_after_secs {
             if workspace.destroy_after_secs != *destroy_after_secs {
                 workspace.destroy_after_secs = *destroy_after_secs;
+                changed = true;
+            }
+        }
+        if let Some(policy) = snapshot_policy {
+            if workspace.snapshot_policy != policy {
+                workspace.snapshot_policy = policy;
                 changed = true;
             }
         }
