@@ -234,9 +234,7 @@ pub fn get(state_dir: &Path, name: &str, version: &str) -> Result<TemplateManife
 }
 
 fn ensure_exact_remote_version(state_dir: &Path, name: &str, selector: &str) {
-    if selector
-        .contains(|character: char| matches!(character, '^' | '~' | '>' | '<' | '=' | '*' | ','))
-    {
+    if selector.contains(['^', '~', '>', '<', '=', '*', ',']) {
         return;
     }
     if current_root(state_dir).join(name).join(selector).is_dir() {
