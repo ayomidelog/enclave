@@ -28,7 +28,10 @@ pub use cancel::{
     cancelled_error, check as check_cancelled, detected as cancellation_detected,
     requested as cancellation_requested, CancellationScope,
 };
-pub use current::{actor, current, is_valid_id, new_id, set_actor, set_current};
+pub use current::{
+    actor, current, is_valid_id, new_id, sandbox, set_actor, set_current, set_sandbox,
+    set_workspace, workspace,
+};
 pub use journal::Journal;
 pub use record::{OperationRecord, OperationStatus, RecordedPhase};
 #[cfg(test)]

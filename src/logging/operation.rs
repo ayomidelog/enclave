@@ -20,6 +20,16 @@ pub(crate) struct LogLine {
     pub level: String,
     pub target: String,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actor_uid: Option<u32>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, String>,
 }
@@ -69,6 +79,11 @@ impl<S: Subscriber> Layer<S> for OperationLogLayer {
                 level: metadata.level().to_string(),
                 target: metadata.target().to_string(),
                 message: fields.message.unwrap_or_default(),
+                operation_id: Some(id.clone()),
+                project: Some(crate::project::current()),
+                sandbox: crate::operation::sandbox(),
+                workspace: crate::operation::workspace(),
+                actor_uid: crate::operation::actor(),
                 fields: fields.fields,
             },
         );

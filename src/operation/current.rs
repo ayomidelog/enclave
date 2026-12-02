@@ -7,6 +7,8 @@ use uuid::Uuid;
 thread_local! {
     static CURRENT_OPERATION: RefCell<Option<String>> = const { RefCell::new(None) };
     static CURRENT_ACTOR: RefCell<Option<u32>> = const { RefCell::new(None) };
+    static CURRENT_SANDBOX: RefCell<Option<String>> = const { RefCell::new(None) };
+    static CURRENT_WORKSPACE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 pub fn set_current(id: Option<String>) {
@@ -23,6 +25,22 @@ pub fn set_actor(uid: Option<u32>) {
 
 pub fn actor() -> Option<u32> {
     CURRENT_ACTOR.with(|current| *current.borrow())
+}
+
+pub fn set_sandbox(id: Option<String>) {
+    CURRENT_SANDBOX.with(|current| *current.borrow_mut() = id);
+}
+
+pub fn sandbox() -> Option<String> {
+    CURRENT_SANDBOX.with(|current| current.borrow().clone())
+}
+
+pub fn set_workspace(id: Option<String>) {
+    CURRENT_WORKSPACE.with(|current| *current.borrow_mut() = id);
+}
+
+pub fn workspace() -> Option<String> {
+    CURRENT_WORKSPACE.with(|current| current.borrow().clone())
 }
 
 pub fn new_id() -> String {

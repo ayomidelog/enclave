@@ -131,6 +131,8 @@ fn process(
         Err(response) => return Processed::Buffered(response),
     };
     operation::set_actor(Some(peer_uid));
+    operation::set_sandbox(route.sandbox().map(str::to_string));
+    operation::set_workspace(route.workspace().map(str::to_string));
     if route.is_mutating()
         && services.draining.load(std::sync::atomic::Ordering::SeqCst)
         && !matches!(&route, routes::Route::CancelOperation(_))
@@ -772,5 +774,7 @@ impl Drop for ClearOperationOnDrop {
     fn drop(&mut self) {
         operation::set_current(None);
         operation::set_actor(None);
+        operation::set_sandbox(None);
+        operation::set_workspace(None);
     }
 }
