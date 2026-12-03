@@ -179,6 +179,34 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # Native packages ship for x86_64 only: the tooling builds for its host,
+      # and cross-building them would need a second toolchain per format. The
+      # binary is the one this leg already built and self-checked, moved where
+      # the packagers expect a native release build.
+      - name: Build the deb and rpm
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          set -euo pipefail
+          mkdir -p target/release
+          cp target/${{ matrix.target }}/release/enclave target/release/enclave
+          cargo +stable install cargo-deb --version 3.8.0 --locked
+          cargo +stable install cargo-generate-rpm --version 0.21.1 --locked
+          cargo deb --no-build
+          cargo generate-rpm --auto-req no
+          dpkg-deb --info target/debian/*.deb
+          ls target/generate-rpm/*.rpm
+
+      - name: Upload the packages
+        if: matrix.name == 'linux-x86_64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-linux-x86_64
+          path: |
+            target/debian/*.deb
+            target/generate-rpm/*.rpm
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: publish
     needs: [build]
@@ -199,6 +227,12 @@ jobs:
         uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
         with:
           pattern: archive-*
+          merge-multiple: true
+
+      - name: Download the packages
+        uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
+        with:
+          pattern: packages-*
           merge-multiple: true
 
       # Syft reads the lockfile rather than the build directory, so the SBOM
@@ -276,6 +310,8 @@ jobs:
             enclave-linux-x86_64-musl.tar.gz.minisig.sha256
             enclave.sbom.cdx.json
             enclave.sbom.cdx.json.sha256
+            enclave_*.deb
+            enclave-*.rpm
             lifecycle-report.md
           generate_release_notes: true
 
@@ -297,3 +333,59 @@ jobs:
             enclave.sbom.cdx.json
             enclave.sbom.cdx.json.sha256
           retention-days: 90
+
+  # The daemon image is the x86_64 binary plus the host tools it shells out
+  # to. It builds with the docker already on the runner rather than with
+  # third-party actions, and pushes only for tags; anything else only proves
+  # the Dockerfile still builds.
+  container:
+    name: container
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the x86_64 archive
+        uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
+        with:
+          name: archive-linux-x86_64
+          path: image-context
+
+      - name: Assemble the build context
+        run: |
+          set -euo pipefail
+          cp packaging/Dockerfile image-context/Dockerfile
+          cp image-context/enclave-linux-x86_64 image-context/enclave
+
+      - name: Log in to ghcr
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Build the image
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            version="${{ github.ref_name }}"
+            version="${version#v}"
+          else
+            version="edge"
+          fi
+          echo "ENCLAVE_IMAGE_TAG=$version" >>"$GITHUB_ENV"
+          docker build -t "ghcr.io/ayomidelog/enclave:$version" image-context
+          docker run --rm "ghcr.io/ayomidelog/enclave:$version" --version
+
+      - name: Push the image
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          docker push "ghcr.io/ayomidelog/enclave:${{ env.ENCLAVE_IMAGE_TAG }}"

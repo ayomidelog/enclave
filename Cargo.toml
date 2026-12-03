@@ -40,3 +40,40 @@ x509-parser = { version = "0.16", default-features = false }
 
 [dev-dependencies]
 blake2 = "0.10"
+
+[package.metadata.deb]
+maintainer = "ayomidelog <raphscript@gmail.com>"
+copyright = "2026, ayomidelog <raphscript@gmail.com>"
+license-file = ["LICENSE", "0"]
+section = "admin"
+priority = "optional"
+depends = "util-linux, iproute2, iptables, e2fsprogs"
+recommends = "debootstrap"
+assets = [
+    ["target/release/enclave", "/usr/bin/", "755"],
+]
+maintainer-scripts = "packaging/debian"
+
+[[package.metadata.deb.systemd-units]]
+unit-scripts = "packaging"
+unit-name = "enclave"
+enable = true
+start = true
+restart-after-upgrade = true
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/enclave", dest = "/usr/bin/enclave", mode = "755" },
+    { source = "packaging/enclave.service", dest = "/usr/lib/systemd/system/enclave.service", mode = "644" },
+    { source = "packaging/enclave.sysusers", dest = "/usr/lib/sysusers.d/enclave.conf", mode = "644" },
+]
+require-sh = true
+pre_install_script = "packaging/rpm/pre-install.sh"
+post_install_script = "packaging/rpm/post-install.sh"
+pre_uninstall_script = "packaging/rpm/pre-uninstall.sh"
+
+[package.metadata.generate-rpm.requires]
+util-linux = "*"
+iproute = "*"
+iptables = "*"
+e2fsprogs = "*"

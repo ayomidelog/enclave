@@ -1,0 +1,22 @@
+[Unit]
+Description=Enclave workspace isolation daemon
+Documentation=https://github.com/ayomidelog/enclave
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/enclave --socket /run/enclave/manager.sock daemon run --state-dir /var/lib/enclave --socket-group enclave
+Restart=on-failure
+RestartSec=2s
+Delegate=yes
+KillMode=mixed
+TimeoutStopSec=120
+RuntimeDirectory=enclave
+RuntimeDirectoryMode=0755
+StateDirectory=enclave
+StateDirectoryMode=0700
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

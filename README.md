@@ -80,6 +80,27 @@ sudo install -m 0755 enclave-linux-x86_64 /usr/local/bin/enclave
 enclave --version
 ```
 
+### Debian and RPM packages
+
+Releases also ship `enclave_<version>_amd64.deb` and `enclave-<version>.x86_64.rpm`.
+They install the binary to `/usr/bin/enclave`, the systemd service and socket
+units, and the `enclave` group for socket access, and enable the service:
+
+```bash
+sudo apt install ./enclave_2.4.2-1_amd64.deb      # Debian/Ubuntu
+sudo dnf install ./enclave-2.4.2-1.x86_64.rpm     # Fedora/RHEL
+```
+
+### Container image
+
+`ghcr.io/ayomidelog/enclave` carries the daemon plus its host tools. Workspaces
+need host namespaces, so run it privileged with a state volume:
+
+```bash
+docker run --privileged -v enclave-state:/var/lib/enclave \
+  ghcr.io/ayomidelog/enclave:2.4.2
+```
+
 ### From source
 
 The host tools listed under [Requirements](#requirements) are needed to build and to
