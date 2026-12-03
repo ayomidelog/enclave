@@ -31,4 +31,6 @@ pub(crate) struct DaemonServices {
     pub(crate) projects: Arc<crate::project::ProjectCatalog>,
     pub(crate) draining: Arc<AtomicBool>,
     pub(crate) started_at: Instant,
+    pub(crate) reconciler: Arc<super::reconciler::ReconcileState>,
+    pub(crate) startup_report: super::reconciler::StartupReport,
 }

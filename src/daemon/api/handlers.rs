@@ -131,6 +131,8 @@ pub(super) fn execute(
             error::unsupported("framed streams must be handled by the upgrade path"),
         ),
         Route::Health => health_report(env),
+        Route::StartupReport => serde_json::to_value(&env.services.startup_report)
+            .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string())),
         Route::WaitReady => wait_ready(request, env),
         Route::HealthLive => Ok(json!({ "status": "pass" })),
         Route::HealthReady => {

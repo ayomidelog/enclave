@@ -79,4 +79,5 @@ export type EventType =
   | "stream_gap"
   | "lease_acquired"
   | "lease_released"
-  | "lease_expired";
+  | "lease_expired"
+  | "startup_repair";

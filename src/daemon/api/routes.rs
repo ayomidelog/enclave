@@ -9,6 +9,7 @@ pub(super) enum Route {
     Drain,
     DaemonStop,
     LogLevel,
+    StartupReport,
     Health,
     WaitReady,
     Preflight,
@@ -135,6 +136,7 @@ impl Route {
             (Method::Post, ["daemon", "stop"]) => Ok(Self::DaemonStop),
             (Method::Post, ["daemon", "log-level"]) => Ok(Self::LogLevel),
             (Method::Get, ["daemon", "wait-ready"]) => Ok(Self::WaitReady),
+            (Method::Get, ["daemon", "startup-report"]) => Ok(Self::StartupReport),
             (Method::Get, ["host", "preflight"]) => Ok(Self::Preflight),
             (Method::Get, ["health", "live"]) => Ok(Self::HealthLive),
             (Method::Get, ["health", "ready"]) => Ok(Self::HealthReady),
@@ -381,7 +383,8 @@ impl Route {
             | Self::PluginLogs(_)
             | Self::PluginConfig(_)
             | Self::PluginKeys
-            | Self::Events => "plugin.list",
+            | Self::Events
+            | Self::StartupReport => "plugin.list",
             Self::PluginInstall => "plugin.install",
             Self::PluginEnable(_) => "plugin.enable",
             Self::PluginDisable(_) => "plugin.disable",
@@ -620,6 +623,7 @@ impl Route {
             Self::Drain => "daemon.drain",
             Self::DaemonStop => "daemon.stop",
             Self::LogLevel => "daemon.log_level",
+            Self::StartupReport => "daemon.startup_report",
             Self::Health => "daemon.health",
             Self::WaitReady => "daemon.wait_ready",
             Self::Preflight => "host.preflight",

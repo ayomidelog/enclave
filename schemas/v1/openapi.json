@@ -345,7 +345,8 @@
           "stream_gap",
           "lease_acquired",
           "lease_released",
-          "lease_expired"
+          "lease_expired",
+          "startup_repair"
         ],
         "type": "string"
       },
@@ -621,6 +622,24 @@
           },
           "required": false
         },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
+    "/v1/daemon/startup-report": {
+      "get": {
+        "operationId": "getDaemonStartupReport",
+        "parameters": [],
         "responses": {
           "200": {
             "content": {

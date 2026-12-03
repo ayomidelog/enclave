@@ -115,6 +115,7 @@ fn paths() -> Value {
     let gets = [
         ("/v1/daemon", "getDaemon"),
         ("/v1/daemon/health", "getDaemonHealth"),
+        ("/v1/daemon/startup-report", "getDaemonStartupReport"),
         ("/v1/daemon/wait-ready", "waitDaemonReady"),
         ("/v1/host/preflight", "hostPreflight"),
         ("/v1/health", "healthDetailed"),

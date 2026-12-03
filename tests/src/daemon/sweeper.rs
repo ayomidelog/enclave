@@ -76,6 +76,13 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         ),
         draining: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
+        reconciler: Arc::new(crate::daemon::reconciler::ReconcileState::default()),
+        startup_report: crate::daemon::reconciler::StartupReport {
+            previous_exit_clean: true,
+            journals_closed: 0,
+            repaired_at: None,
+            repairs: None,
+        },
     };
     (state_dir, config, services)
 }

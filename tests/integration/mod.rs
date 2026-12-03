@@ -52,6 +52,7 @@ mod project;
 mod project_fairness;
 mod project_tenancy;
 mod quota_storage;
+mod reconciler;
 mod repair;
 mod snapshot;
 mod start_intent;

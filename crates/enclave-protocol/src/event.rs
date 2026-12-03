@@ -22,6 +22,7 @@ pub enum EventType {
     LeaseAcquired,
     LeaseReleased,
     LeaseExpired,
+    StartupRepair,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

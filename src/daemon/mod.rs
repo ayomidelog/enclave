@@ -25,6 +25,7 @@ pub(crate) mod policy;
 mod ports;
 mod project_scope;
 mod rate_limiter;
+pub(crate) mod reconciler;
 mod request;
 mod resource_limits;
 mod services;
@@ -112,6 +113,11 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     shutdown::install_signal_handlers()?;
     let _state_lock = state_lock::acquire_state_lock(&config.state_dir, &config.socket_path)?;
     sandbox::init_storage(&config.state_dir)?;
+    // A graceful shutdown leaves the marker behind; anything else (crash,
+    // SIGKILL, power loss) does not. Removing it first means a crash during
+    // this boot still reads as unclean next time.
+    let previous_exit_clean =
+        fs::remove_file(config.state_dir.join(reconciler::SHUTDOWN_MARKER)).is_ok();
     // Resolve transitions the previous daemon left half-done. This is the one
     // place it is safe: the state lock above proved no other daemon is running
     // and this one has not served a request yet, so nothing is in flight to roll
@@ -127,23 +133,28 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     // could, so the records are closed here with that outcome. Without this the
     // journal keeps every interrupted operation open forever, and doctor reports
     // each one as unfinished on every run.
-    match crate::operation::close_unfinished_records(
+    let journals_closed = match crate::operation::close_unfinished_records(
         &config.state_dir,
         "interrupted by a daemon restart; the target state was reconciled at startup",
     ) {
-        Ok(closed) if !closed.is_empty() => {
-            tracing::warn!(
-                "closed {} operation journal record(s) left open by a previous daemon: {}",
-                closed.len(),
-                closed.join(", ")
-            );
+        Ok(closed) => {
+            if !closed.is_empty() {
+                tracing::warn!(
+                    "closed {} operation journal record(s) left open by a previous daemon: {}",
+                    closed.len(),
+                    closed.join(", ")
+                );
+            }
+            closed.len()
         }
-        Ok(_) => {}
         // A journal that cannot be updated is worth reporting but not worth
         // refusing to start over: the daemon can still serve, and doctor will
         // name the records that stayed open.
-        Err(error) => tracing::warn!("failed to close unfinished operation records: {error:#}"),
-    }
+        Err(error) => {
+            tracing::warn!("failed to close unfinished operation records: {error:#}");
+            0
+        }
+    };
     // The journal is one file per lifecycle operation and nothing else trims it, so
     // a host that starts and stops workspaces for months would accumulate them
     // without bound. This runs after the close above, so every record left is
@@ -174,7 +185,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     } else {
         socket::prepare_runtime_paths(&config.socket_path, &config.pid_file)?;
     }
-    let services = services::DaemonServices {
+    let mut services = services::DaemonServices {
         rate_limiter: Arc::new(RateLimiter::with_global_limit(
             RATE_LIMIT_WINDOW,
             RATE_LIMIT_MAX_REQUESTS,
@@ -204,7 +215,36 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         projects: Arc::new(crate::project::ProjectCatalog::load(&config.state_dir)?),
         draining: Arc::new(AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
+        reconciler: Arc::new(reconciler::ReconcileState::default()),
+        startup_report: reconciler::StartupReport {
+            previous_exit_clean,
+            journals_closed,
+            repaired_at: None,
+            repairs: None,
+        },
     };
+    if !previous_exit_clean && reconciler::state_has_content(&config.state_dir) {
+        match reconciler::reconcile_once(&config, &services) {
+            Ok(summary) => {
+                let repaired_at =
+                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                services.startup_report.repaired_at = Some(repaired_at.clone());
+                services.startup_report.repairs = Some(summary.clone());
+                services.events.publish(
+                    enclave_protocol::EventType::StartupRepair,
+                    None,
+                    None,
+                    None,
+                    serde_json::json!({
+                        "previous_exit_clean": false,
+                        "repaired_at": repaired_at,
+                        "repairs": summary,
+                    }),
+                );
+            }
+            Err(error) => tracing::warn!("startup repair failed: {error:#}"),
+        }
+    }
     if let Err(error) = services.activity.load_live_jobs(&config.state_dir) {
         tracing::warn!("failed to load durable job records at startup: {error:#}");
     }
@@ -317,6 +357,11 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
                 config.state_dir.display()
             );
         }
+    } else if let Err(error) = fs::write(
+        config.state_dir.join(reconciler::SHUTDOWN_MARKER),
+        env!("CARGO_PKG_VERSION"),
+    ) {
+        tracing::warn!("failed to write the clean-shutdown marker: {error:#}");
     }
     Ok(())
 }

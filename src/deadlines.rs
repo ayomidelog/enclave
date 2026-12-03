@@ -212,6 +212,17 @@ pub(crate) fn cancel_term_grace() -> Deadline {
     )
 }
 
+/// How often the daemon reconciles the registry against kernel reality.
+pub(crate) fn reconcile_interval() -> Deadline {
+    Deadline::resolve(
+        "reconcile_interval",
+        "ENCLAVE_RECONCILE_INTERVAL_SECS",
+        Unit::Seconds,
+        Duration::from_secs(300),
+        Duration::from_secs(3600),
+    )
+}
+
 /// How long a restarted daemon waits for a lease holder to re-acquire
 /// before a connection-bound lease's `on_release` fires.
 pub(crate) fn lease_handoff() -> Deadline {
@@ -313,6 +324,7 @@ pub(crate) fn describe_all() -> serde_json::Value {
             daemon_shutdown_grace(),
             lease_handoff(),
             cancel_term_grace(),
+            reconcile_interval(),
         ]
         .iter()
         .map(|deadline| deadline.describe())

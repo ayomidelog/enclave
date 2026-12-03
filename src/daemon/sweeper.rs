@@ -115,7 +115,16 @@ fn wait_or_shutdown(interval: Duration, shutdown: &AtomicBool) {
 /// Run one sweep. This is public within the daemon so tests can drive it
 /// without waiting for the background interval.
 pub(crate) fn sweep(config: &DaemonConfig, services: &DaemonServices) -> Result<()> {
-    sweep_at(config, services, chrono::Utc::now())
+    sweep_at(config, services, chrono::Utc::now())?;
+    if services
+        .reconciler
+        .due(crate::deadlines::reconcile_interval().get())
+    {
+        if let Err(error) = super::reconciler::reconcile_once(config, services) {
+            tracing::warn!("periodic reconciliation failed: {error:#}");
+        }
+    }
+    Ok(())
 }
 
 /// Run one sweep against an explicit clock.
@@ -339,6 +348,13 @@ pub(crate) fn sweep_at(
                             "error": certificate.failure_summary(),
                         }),
                     );
+                    crate::workspace::record_incomplete(
+                        &config.state_dir,
+                        &metadata.sandbox_id,
+                        &metadata.id,
+                        "idle_stop",
+                        &certificate.failure_summary(),
+                    );
                     tracing::warn!(
                         workspace = %metadata.id,
                         "idle stop left resources behind: {}",
@@ -437,6 +453,13 @@ pub(crate) fn sweep_at(
                             "phase": "retention_destroy",
                             "error": report.certificate.failure_summary(),
                         }),
+                    );
+                    crate::workspace::record_incomplete(
+                        &config.state_dir,
+                        &current.sandbox_id,
+                        &current.id,
+                        "retention_destroy",
+                        &report.certificate.failure_summary(),
                     );
                 }
             }
