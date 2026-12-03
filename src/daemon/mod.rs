@@ -288,6 +288,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     fs::write(&config.pid_file, std::process::id().to_string())
         .with_context(|| format!("failed to write pid file {}", config.pid_file.display()))?;
     notify::ready();
+    notify::spawn_watchdog();
 
     let shutdown = Arc::new(AtomicBool::new(false));
     // Created before the accept loop and before any worker can request a shutdown,

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const BUCKETS: [f64; 8] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.5, 1.0, 5.0];
 
@@ -43,6 +43,8 @@ pub struct Metrics {
     transfer_depth: AtomicI64,
     exec_depth: AtomicI64,
     project_depths: Mutex<BTreeMap<(String, &'static str), u64>>,
+    queue_oldest: Mutex<BTreeMap<&'static str, Instant>>,
+    last_progress_ms: AtomicU64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -68,6 +70,8 @@ impl Default for Metrics {
             transfer_depth: AtomicI64::new(0),
             exec_depth: AtomicI64::new(0),
             project_depths: Mutex::new(BTreeMap::new()),
+            queue_oldest: Mutex::new(BTreeMap::new()),
+            last_progress_ms: AtomicU64::new(0),
         }
     }
 }
@@ -81,31 +85,108 @@ pub fn plugin_finished(plugin: &str, outcome: &str, duration: Duration) {
 }
 
 pub fn queue_enqueued(class: &'static str) {
-    global().queue(class).fetch_add(1, Ordering::Relaxed);
+    global().record_enqueue(class);
 }
 
 pub fn queue_dequeued(class: &'static str) {
-    let depth = global().queue(class);
-    let mut current = depth.load(Ordering::Relaxed);
-    while current > 0 {
-        match depth.compare_exchange(current, current - 1, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return,
-            Err(actual) => current = actual,
-        }
-    }
+    global().record_dequeue(class);
 }
 
 pub fn queue_removed(class: &'static str, count: usize) {
-    if count == 0 {
-        return;
+    global().record_removed(class, count);
+}
+
+/// How long the oldest queued request per class has waited, if any.
+pub fn queue_oldest_ms() -> [(&'static str, Option<u64>); 3] {
+    global().oldest_ms()
+}
+
+pub fn note_progress() {
+    global().record_progress();
+}
+
+pub fn last_progress_ms() -> Option<u64> {
+    global().last_progress()
+}
+
+impl Metrics {
+    fn record_enqueue(&self, class: &'static str) {
+        if self.queue(class).fetch_add(1, Ordering::Relaxed) == 0 {
+            self.queue_oldest
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(class, Instant::now());
+        }
     }
-    let depth = global().queue(class);
-    let mut current = depth.load(Ordering::Relaxed);
-    loop {
-        let next = current.saturating_sub(count as i64).max(0);
-        match depth.compare_exchange(current, next, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return,
-            Err(actual) => current = actual,
+
+    fn record_dequeue(&self, class: &'static str) {
+        let depth = self.queue(class);
+        let mut current = depth.load(Ordering::Relaxed);
+        while current > 0 {
+            match depth.compare_exchange(current, current - 1, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => {
+                    if current == 1 {
+                        self.queue_oldest
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .remove(&class);
+                    }
+                    return;
+                }
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    fn record_removed(&self, class: &'static str, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let depth = self.queue(class);
+        let mut current = depth.load(Ordering::Relaxed);
+        loop {
+            let next = current.saturating_sub(count as i64).max(0);
+            match depth.compare_exchange(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => {
+                    if next == 0 {
+                        self.queue_oldest
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .remove(&class);
+                    }
+                    return;
+                }
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    fn oldest_ms(&self) -> [(&'static str, Option<u64>); 3] {
+        let oldest = self
+            .queue_oldest
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        ["control", "transfer", "exec"].map(|class| {
+            (
+                class,
+                oldest.get(class).map(|at| at.elapsed().as_millis() as u64),
+            )
+        })
+    }
+
+    fn record_progress(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis() as u64)
+            .unwrap_or(0);
+        self.last_progress_ms.store(now, Ordering::Relaxed);
+    }
+
+    fn last_progress(&self) -> Option<u64> {
+        match self.last_progress_ms.load(Ordering::Relaxed) {
+            0 => None,
+            millis => Some(millis),
         }
     }
 }
@@ -137,6 +218,12 @@ pub fn queue_reset() {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clear();
+    global()
+        .queue_oldest
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
+    global().last_progress_ms.store(0, Ordering::Relaxed);
 }
 
 pub(crate) fn project_queue_enqueued(project: &str, class: &'static str) {

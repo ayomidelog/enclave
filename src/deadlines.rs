@@ -212,6 +212,18 @@ pub(crate) fn cancel_term_grace() -> Deadline {
     )
 }
 
+/// How long queues may sit without a completion before the daemon calls
+/// itself wedged.
+pub(crate) fn wedge_quiet() -> Deadline {
+    Deadline::resolve(
+        "wedge_quiet",
+        "ENCLAVE_WEDGE_QUIET_SECS",
+        Unit::Seconds,
+        Duration::from_secs(30),
+        Duration::from_secs(600),
+    )
+}
+
 /// How often the daemon reconciles the registry against kernel reality.
 pub(crate) fn reconcile_interval() -> Deadline {
     Deadline::resolve(
@@ -325,6 +337,7 @@ pub(crate) fn describe_all() -> serde_json::Value {
             lease_handoff(),
             cancel_term_grace(),
             reconcile_interval(),
+            wedge_quiet(),
         ]
         .iter()
         .map(|deadline| deadline.describe())

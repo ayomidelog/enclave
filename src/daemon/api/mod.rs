@@ -409,6 +409,11 @@ fn process(
             }
             Err(error) => {
                 let code = error.code.as_str().to_string();
+                tracing::error!(
+                    error_code = code.as_str(),
+                    "request failed: {}",
+                    error.message.as_str()
+                );
                 (
                     Envelope::failure(operation_id.clone(), error),
                     None,
@@ -462,6 +467,7 @@ fn process(
     };
 
     publish_outcome(&route, &operation_id, &services.events, &outcome);
+    telemetry::note_progress();
     if route.is_mutating() && !matches!(&outcome, Ok((_, _, replayed)) if *replayed) {
         telemetry::operation_finished(
             route.operation_kind(),
@@ -763,6 +769,11 @@ fn draining_error() -> ApiError {
 
 fn failure(operation_id: String, error: ApiError) -> HttpResponse {
     let status = error.status();
+    tracing::error!(
+        error_code = error.code.as_str(),
+        "request failed: {}",
+        error.message.as_str()
+    );
     match serde_json::to_vec(&Envelope::<Value>::failure(operation_id, error)) {
         Ok(body) => HttpResponse::json(status, body),
         Err(error) => HttpResponse::text(500, error.to_string()),

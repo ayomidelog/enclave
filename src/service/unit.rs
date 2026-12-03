@@ -27,6 +27,7 @@ RestartSec=2s\n\
 Delegate=yes\n\
 KillMode=mixed\n\
 TimeoutStopSec={}\n\
+WatchdogSec=60\n\
 RuntimeDirectory=enclave\n\
 RuntimeDirectoryMode=0755\n\
 StateDirectory=enclave\n\

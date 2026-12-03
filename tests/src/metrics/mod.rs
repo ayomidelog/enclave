@@ -42,6 +42,41 @@ fn escapes_label_values() {
 }
 
 #[test]
+fn oldest_queue_age_tracks_busy_and_idle_classes() {
+    let metrics = Metrics::default();
+    assert!(metrics.oldest_ms().iter().all(|(_, age)| age.is_none()));
+    metrics.record_enqueue("exec");
+    metrics.record_enqueue("exec");
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let exec = metrics
+        .oldest_ms()
+        .into_iter()
+        .find(|(class, _)| *class == "exec")
+        .and_then(|(_, age)| age);
+    assert!(exec.is_some_and(|age| age >= 1));
+    metrics.record_dequeue("exec");
+    assert!(metrics
+        .oldest_ms()
+        .into_iter()
+        .find(|(class, _)| *class == "exec")
+        .and_then(|(_, age)| age)
+        .is_some());
+    metrics.record_dequeue("exec");
+    assert!(metrics
+        .oldest_ms()
+        .into_iter()
+        .all(|(_, age)| age.is_none()));
+}
+
+#[test]
+fn progress_starts_empty_and_records_completions() {
+    let metrics = Metrics::default();
+    assert_eq!(metrics.last_progress(), None);
+    metrics.record_progress();
+    assert!(metrics.last_progress().is_some());
+}
+
+#[test]
 fn renders_per_project_queue_depth_with_escaped_labels() {
     let metrics = Metrics::default();
     metrics.change_project_depth("alpha", "exec", 3);

@@ -627,11 +627,27 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     assert!(health["checks"].is_array());
     assert_eq!(health["state"], "ready");
     assert!(health["wedge_detector"]["stalled"].is_boolean());
+    assert_eq!(health["wedge_detector"]["progress_wedge"], false);
+    assert!(health["last_progress_at"].is_string(), "{health}");
+    for name in ["reconciler", "cgroup_slice", "worker_pool"] {
+        assert!(
+            health["checks"]
+                .as_array()
+                .is_some_and(|checks| checks.iter().any(|check| check["name"] == name)),
+            "missing health check {name}: {health}"
+        );
+    }
+    let pool = health["checks"]
+        .as_array()
+        .and_then(|checks| checks.iter().find(|check| check["name"] == "worker_pool"))
+        .expect("worker_pool check");
     for class in ["control", "transfer", "exec"] {
         assert!(health["queues"][class]["depth"].is_u64());
         assert!(health["queues"][class]["capacity"]
             .as_u64()
             .is_some_and(|capacity| capacity > 0));
+        assert!(health["queues"][class].get("oldest_ms").is_some());
+        assert!(pool["classes"][class]["depth"].is_u64());
     }
 
     let lease = client

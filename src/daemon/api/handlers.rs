@@ -947,20 +947,62 @@ fn health_report(env: &Env<'_>) -> Result<Value, ApiError> {
         "lag_ms": reconcile_lag,
         "last_repairs": env.services.reconciler.last_repairs()
     }));
+    let controllers = crate::sandbox::cgroup::available_controllers();
+    checks.push(json!({
+        "name": "cgroup_slice",
+        "status": if controllers.is_empty() { "warn" } else { "pass" },
+        "controllers": controllers,
+    }));
     let depths = crate::metrics::queue_depths();
+    let oldest_ms = crate::metrics::queue_oldest_ms();
     let capacities = crate::daemon::workers::queue_capacities();
     let queues = capacities
         .iter()
-        .zip(depths)
-        .map(|((class, capacity), (_, depth))| {
+        .zip(depths.iter())
+        .zip(oldest_ms.iter())
+        .map(|(((class, capacity), (_, depth)), (_, oldest))| {
             (
                 (*class).to_string(),
-                json!({ "depth": depth, "capacity": capacity }),
+                json!({ "depth": depth, "capacity": capacity, "oldest_ms": oldest }),
             )
         })
         .collect::<Map<String, Value>>();
+    let quiet = crate::deadlines::wedge_quiet().get();
+    let pool_stuck = oldest_ms
+        .iter()
+        .any(|(_, oldest)| oldest.is_some_and(|age| age >= quiet.as_millis() as u64));
+    checks.push(json!({
+        "name": "worker_pool",
+        "status": if pool_stuck { "warn" } else { "pass" },
+        "classes": queues.clone(),
+    }));
+    let last_progress = crate::metrics::last_progress_ms();
+    let queued: u64 = depths.iter().map(|(_, depth)| depth).sum();
+    let quiet_ms = last_progress.map(|at| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|now| now.as_millis() as u64)
+            .unwrap_or(at)
+            .saturating_sub(at)
+    });
+    let wedged = queued > 0 && quiet_ms.is_some_and(|idle| idle >= quiet.as_millis() as u64);
+    if wedged {
+        tracing::error!(
+            queued = queued,
+            quiet_ms = quiet_ms.unwrap_or(0),
+            "daemon wedged: queued requests with no completions"
+        );
+        if std::env::var("ENCLAVE_WEDGE_ACTION").as_deref() == Ok("restart") {
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(2));
+                std::process::exit(1);
+            });
+        }
+    }
     let state = if draining {
         "draining"
+    } else if wedged {
+        "wedged"
     } else if checks.iter().any(|check| check["status"] == "fail") {
         "degraded"
     } else {
@@ -974,10 +1016,15 @@ fn health_report(env: &Env<'_>) -> Result<Value, ApiError> {
             .iter()
             .map(crate::daemon::active_operations::ActiveOperation::describe)
             .collect::<Vec<_>>(),
+        "last_progress_at": last_progress.and_then(|millis| {
+            chrono::DateTime::from_timestamp_millis(millis as i64)
+                .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        }),
         "wedge_detector": {
             "threshold_ms": wedge_threshold.as_millis() as u64,
             "oldest_operation_age_ms": oldest.map(|age| age.as_millis() as u64),
             "stalled": stalled,
+            "progress_wedge": wedged,
         }
     }))
 }
