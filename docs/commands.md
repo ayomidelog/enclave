@@ -26,8 +26,8 @@ transition line, because it changed nothing.
 ## Daemon
 
 ```bash
-enclave daemon run    [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--metrics-enabled]
-enclave daemon start  [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--wait-secs N] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--metrics-enabled]
+enclave daemon run    [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH --tls-client-ca PATH --tls-principal CN=UID]
+enclave daemon start  [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--wait-secs N] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH --tls-client-ca PATH --tls-principal CN=UID]
 enclave daemon status
 enclave daemon stop
 enclave daemon drain [--timeout-ms N] [--cancel]
@@ -44,6 +44,7 @@ enclave doctor [--repair]
 | `daemon stop` | Stop the daemon. |
 | `daemon drain` | Enter drain mode: reads stay available, new mutations return `DAEMON_DRAINING`, and in-flight lifecycle work is allowed to finish or is cancelled with `--cancel` before the timeout. |
 | `daemon start --metrics-enabled` | Also serve the opt-in Prometheus endpoint on `GET /v1/metrics`; see [Metrics](metrics.md). |
+| `daemon run/start --audit-max-bytes --audit-retain-files` | Rotate the audit chain past BYTES (default 64 MiB) and keep N rotated segments (default 10). |
 | `ping` | Send a ping to the daemon and print the response. |
 | `health` | Print daemon state, typed health checks, active operations, and the operation-age wedge signal. |
 | `doctor` | Run diagnostic checks: registry consistency, orphaned and nested workspace cgroups, orphaned mounts and sandbox rootfs mounts, workspace networking (veth interfaces, NAT rules, and anti-spoofing rules), loop devices backing workspace images, orphan runtimes whose metadata is gone, the operation journal, host capabilities, published host ports no running workspace is using, idle workspaces, task-count pressure, and tracked detached-process pressure. Mounts and interfaces Enclave did not create are reported separately and left in place. |
@@ -297,15 +298,20 @@ are generated from the clap command tree.
 ## Audit
 
 ```bash
-enclave audit list [--since SEQ] [--action ACTION]
+enclave audit list [--since SEQ] [--action ACTION] [--actor UID] [--operation-id ID]
 enclave audit verify
+enclave audit export [--since SEQ] [--action ACTION] [--actor UID] [--operation-id ID] [--output PATH]
 ```
 
 The audit log is a SHA-256 hash chain under `<state-dir>/audit.log` for the
 default project and `<state-dir>/projects/<project>/audit/audit.log` for each
-shared project. Every mutating lifecycle operation appends an entry with its
-operation id, actor, target, result, and error code. `audit list` and
-`audit verify` operate on the selected project's chain.
+shared project. Every mutating operation and every authorization denial appends
+an entry with its sequence number, timestamp, actor (uid, gid, client string,
+connection id), action, target, operation id, result, and error code. `audit
+list`, `audit verify`, and `audit export` operate on the selected project's
+chain; `export` writes the entries as JSONL. Past the configured size the active
+file rotates to a numbered segment and a new file starts with a chain-link
+entry, so verification walks one chain across segments.
 
 ## Enclavefile Lifecycle
 
@@ -348,33 +354,6 @@ Example published asset:
 enclave rootfs fetch --suite bookworm https://github.com/ayomidelog/enclave/releases/download/rootfs-bookworm-2026-06-07/bookworm-rootfs-clean-2026-06-07.tar.gz
 ```
 
-## Leases
-
-```bash
-enclave lease list
-enclave lease revoke <lease-id>
-```
-
-`lease list` shows live leases visible to the current project, including the
-holder, target, and expiry. `lease revoke` releases one lease and applies its
-`on_release` policy immediately.
-
-## Snapshots
-
-```bash
-enclave snapshot create <sandbox> <workspace> [--name NAME]
-enclave snapshot list <sandbox> <workspace>
-enclave snapshot restore <sandbox> <workspace> <snapshot>
-enclave snapshot export <sandbox> <workspace> <snapshot> --output PATH
-enclave snapshot import <sandbox> <workspace> --name NAME ARCHIVE
-enclave snapshot verify <sandbox> <workspace> <snapshot>
-enclave snapshot diff <sandbox> <workspace> <a> <b>
-enclave snapshot delete <sandbox> <workspace> <snapshot>
-```
-
-A snapshot records a tree digest over `fs/` and `home-upper/`; `verify`
-recomputes it, and `diff` lists added, removed, and modified paths.
-
 ## Sandbox
 
 ```bash
@@ -387,7 +366,7 @@ enclave destroy <sandbox>
 enclave list
 enclave stats
 enclave ps [--processes]
-enclave ps --local    # alias: --project
+enclave ps --local
 enclave resize  <sandbox> [--memory-mb N | --no-memory-limit] [--disk-mb N | --no-disk-budget] [--max-procs N] [--max-running-workspaces N | --no-max-running-workspaces]
 enclave status  <sandbox>
 enclave remove  <sandbox-id>
@@ -406,7 +385,7 @@ enclave wipe
 | `list` | List all sandboxes. |
 | `stats` | Show live stats for all running workspaces across all sandboxes. |
 | `ps` | Show live process status for all running workspaces across all sandboxes. `--processes` includes a row for every process in each workspace: PID, PPID, PGID, command, age, CPU sample, RSS, thread count, detached state, and tracked job id. |
-| `ps --local` (`--project`) | Show only workspaces defined by the Enclavefile in the current directory. |
+| `ps --local` | Show only workspaces defined by the Enclavefile in the current directory. |
 | `status` | Show detailed status for a sandbox. |
 | `remove` | Remove a sandbox entry from the registry (does not delete files). |
 | `wipe` | Destroy all sandboxes. Requires confirmation and an already-running daemon unless `--start-daemon` is supplied. |
@@ -490,6 +469,7 @@ Read-only requests such as `workspace status` are not journaled and print no id.
 
 ```bash
 enclave workspace create  <sandbox> <name> [--cpu-seconds N] [--cpu-percent N] [--memory-mb N] [--max-procs N] [--max-open-files N] [--disk-mb N]
+enclave workspace clone   <sandbox> <workspace> --as NAME [--from-snapshot SNAP] [--count N]
 enclave workspace resize  <sandbox> <workspace> [--disk-mb N] [--memory-mb N | --no-memory-limit]
 enclave workspace cp      <sandbox> <workspace> <src> <dst> [--progress] [--gzip]
 enclave workspace start   <sandbox> <workspace>
@@ -519,6 +499,7 @@ enclave workspace stats   <workspace>
 | Command | Description |
 |---------|-------------|
 | `create` | Create a new workspace inside a sandbox with optional CPU, memory, process, open-file, and disk limits. |
+| `clone` | Copy a workspace's files into a new workspace, optionally from a snapshot; `--count N` fans out N clones and rolls back partial failure. The source cannot be destroyed mid-clone. |
 | `resize` | Change a workspace's disk allocation, its memory limit, or both. Each target is an absolute size in MiB and an omitted one is left alone. The disk can be grown or shrunk; shrinking is refused when the filesystem holds more data than the target, and the message names the smallest allocation that would work. A disk change stops and restarts a running workspace; a memory change is applied to the running runtime through its cgroup without interrupting it. Host-backed `workspace_dir`/`path` workspaces have no managed disk to resize. |
 | `cp` | Stream a file or directory between the host and a running workspace. Prefix the workspace side with `ws:/`; the unprefixed side is a host path. Transfers stage data before committing it, reject special files, and require `--overwrite` to replace an existing destination entry. Directory sources require recursion, which is enabled by default and can be disabled with `--no-recursive`; `--no-preserve-mode` applies default file and directory modes instead of the source modes. |
 | `start` | Start a workspace session (namespaces + mounts). |
@@ -807,6 +788,8 @@ enclave snapshot list    <sandbox> <workspace>
 enclave snapshot restore <sandbox> <workspace> <snapshot-name>
 enclave snapshot export  <sandbox> <workspace> <snapshot-name> --output ARCHIVE
 enclave snapshot import  <sandbox> <workspace> [--name snapshot-name] [--replace] ARCHIVE
+enclave snapshot verify  <sandbox> <workspace> <snapshot-name>
+enclave snapshot diff    <sandbox> <workspace> <a> <b>
 enclave snapshot delete  <sandbox> <workspace> <snapshot-name>
 
 # Legacy workspace aliases and maintenance
@@ -816,6 +799,9 @@ enclave workspace restore       <sandbox> <workspace> <snapshot-name>
 enclave workspace snapshot-gc   <sandbox> <workspace> [--keep N]
 ```
 
+A snapshot records a tree digest over `fs/` and `home-upper/`; `verify`
+recomputes it, and `diff` lists added, removed, and modified paths.
+
 | Command | Description |
 |---------|-------------|
 | `snapshot create` | Create a point-in-time copy of a workspace's filesystem. |
@@ -824,6 +810,8 @@ enclave workspace snapshot-gc   <sandbox> <workspace> [--keep N]
 | `snapshot export` | Package an existing workspace snapshot as a portable tar or tar.gz archive. |
 | `snapshot import` | Import a portable snapshot archive into a workspace snapshot slot. |
 | `snapshot delete` | Remove one named snapshot after deleting its storage-backend copy. |
+| `snapshot verify` | Recompute a snapshot's tree digest and report mismatch. |
+| `snapshot diff` | List added, removed, and modified paths between two snapshots. |
 | `workspace snapshot-gc` | Delete old snapshots, keeping the most recent N (default: 5). |
 
 ## Policy

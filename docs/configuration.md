@@ -60,6 +60,10 @@ detached_process_threshold = 32
 
 # Opt-in Prometheus endpoint on GET /v1/metrics
 metrics_enabled = false
+
+# Audit chain rotation: rotate past this size, keep this many segments
+audit_max_bytes = 67108864
+audit_retain_files = 10
 ```
 
 ## Options
@@ -90,6 +94,8 @@ Since Enclave requires root privileges, the defaults below are the values used w
 | `task_count_threshold` | `1024` | Workspace task count at which `doctor` warns. Tasks include threads. |
 | `detached_process_threshold` | `32` | Number of tracked detached processes at which `doctor` warns. |
 | `metrics_enabled` | `false` | Serve the opt-in Prometheus endpoint on `GET /v1/metrics`. See [Metrics](metrics.md). |
+| `audit_max_bytes` | `67108864` | Rotate the audit chain once the active file passes this many bytes. |
+| `audit_retain_files` | `10` | Rotated audit segments kept per chain; older ones are deleted. |
 
 ## Logging
 

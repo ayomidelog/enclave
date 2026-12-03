@@ -281,7 +281,8 @@ the record and logs at most one warning per minute. A failing sink is logged,
 counted in the plugin metrics, and retried by the usual supervisor backoff.
 Sinks are best-effort by design and cannot fail the operation that produced the
 record. Only enabled sink plugins that declare the matching sink receive that
-record.
+record. `examples/plugins/sink-file` is a minimal sink that appends both
+record kinds to a JSONL file.
 
 ## Signed artifacts
 
