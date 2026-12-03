@@ -400,7 +400,7 @@ class Workspace:
         env: dict[str, str] | None = None,
         timeout_ms: int | None = None,
         max_output_bytes: int | None = None,
-        strict_cwd: bool = False,
+        strict_cwd: bool = True,
         scrub: bool = True,
     ) -> ExecResult:
         body = {

@@ -662,36 +662,9 @@ fn workspace_action(
             let strict_cwd = body
                 .get("strict_cwd")
                 .and_then(Value::as_bool)
-                .unwrap_or(false);
+                .unwrap_or(true);
             if strict_cwd {
-                let effective = crate::workspace::sanitize_workspace_cwd(&cwd);
-                if cwd != "/home" && !cwd.starts_with("/home/") {
-                    return Err(ApiError::new(
-                        ErrorCode::InvalidCwd,
-                        format!("cwd {cwd} is outside the workspace /home view"),
-                    )
-                    .with_details(json!({ "requested": cwd, "effective": "/home" })));
-                }
-                if let Ok(metadata) =
-                    crate::workspace::workspace_metadata(&env.config.state_dir, sandbox, workspace)
-                {
-                    if let Some(pid) = metadata.runtime_pid {
-                        let candidate = std::path::Path::new("/proc")
-                            .join(pid.to_string())
-                            .join("root")
-                            .join(effective.trim_start_matches('/'));
-                        if !candidate.is_dir() {
-                            return Err(ApiError::new(
-                                ErrorCode::InvalidCwd,
-                                format!("cwd {cwd} is not reachable in the workspace"),
-                            )
-                            .with_details(json!({
-                                "requested": cwd,
-                                "effective": effective,
-                            })));
-                        }
-                    }
-                }
+                check_exec_cwd(&env.config.state_dir, sandbox, workspace, &cwd)?;
             }
             params["cwd"] = Value::String(cwd.clone());
             let started = Instant::now();
@@ -845,7 +818,7 @@ fn exec_result(
         "stderr_base64": engine.encode(stderr),
         "truncated": truncated,
         "duration_ms": started.elapsed().as_millis() as u64,
-        "effective_cwd": cwd,
+        "effective_cwd": crate::workspace::sanitize_workspace_cwd(&cwd),
         "job_id": result.get("job_id").cloned(),
     }))
 }
@@ -1016,6 +989,42 @@ fn wait_ready(request: &HttpRequest, env: &Env<'_>) -> Result<Value, ApiError> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+pub(super) fn check_exec_cwd(
+    state_dir: &std::path::Path,
+    sandbox: &str,
+    workspace: &str,
+    cwd: &str,
+) -> Result<(), ApiError> {
+    let effective = crate::workspace::strict_cwd_effective(cwd);
+    let reachable = effective.as_deref().is_some_and(|effective| {
+        match crate::workspace::workspace_metadata(state_dir, sandbox, workspace) {
+            Ok(metadata) => metadata.runtime_pid.is_none_or(|pid| {
+                crate::workspace::cwd_reachable_in_runtime(pid, effective)
+            }),
+            Err(_) => true,
+        }
+    });
+    if reachable {
+        return Ok(());
+    }
+    let invalid = match effective {
+        Some(effective) => ApiError::new(
+            ErrorCode::InvalidCwd,
+            format!("cwd {cwd} is not reachable in the workspace"),
+        )
+        .with_details(json!({
+            "requested": cwd,
+            "effective": effective,
+        })),
+        None => ApiError::new(
+            ErrorCode::InvalidCwd,
+            format!("cwd {cwd} is outside the workspace /home view"),
+        )
+        .with_details(json!({ "requested": cwd, "effective": "/home" })),
+    };
+    Err(invalid)
 }
 
 fn wait_sandbox(sandbox: &str, request: &HttpRequest, env: &Env<'_>) -> Result<Value, ApiError> {

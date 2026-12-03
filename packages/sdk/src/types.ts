@@ -121,6 +121,7 @@ export interface ExecOptions {
   env?: Record<string, string>;
   timeoutMs?: number;
   maxOutputBytes?: number;
+  /** Reject an unreachable cwd instead of rewriting it. Defaults to true. */
   strictCwd?: boolean;
   scrub?: boolean;
   signal?: AbortSignal;

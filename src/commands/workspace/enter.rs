@@ -36,7 +36,8 @@ pub(super) fn run_workspace_enter(
         .or_else(|| std::env::var("SHELL").ok())
         .unwrap_or_else(|| "/bin/sh".to_string());
     let shell = choose_shell_in_rootfs(&runtime.sandbox_rootfs_path, &requested_shell)?;
-    let result = run_internal_workspace_command(runtime, &args.cwd, &[shell, "-i".to_string()]);
+    let result =
+        run_internal_workspace_command(runtime, &args.cwd, &[shell, "-i".to_string()], true);
     release_command_lease(ctx, lease.as_deref());
     exit_with_command_status(result)
 }
@@ -61,6 +62,7 @@ pub(super) fn run_workspace_exec_direct(
                 "background": true,
                 "keep_running": args.keep_running,
                 "ttl_secs": args.ttl_secs,
+                "strict_cwd": !args.no_strict_cwd,
             }),
         )?;
         if is_json() {
@@ -87,7 +89,12 @@ pub(super) fn run_workspace_exec_direct(
         );
         let runtime = request_runtime_with_lease(ctx.socket, &args.sandbox_id, &args.workspace_id)?;
         let lease = runtime.command_lease.clone();
-        let result = run_internal_workspace_command(runtime, &args.cwd, &args.command);
+        let result = run_internal_workspace_command(
+            runtime,
+            &args.cwd,
+            &args.command,
+            !args.no_strict_cwd,
+        );
         release_command_lease(ctx, lease.as_deref());
         return exit_with_command_status(result);
     }
@@ -101,6 +108,7 @@ pub(super) fn run_workspace_exec_direct(
             "cwd": args.cwd,
             "command": args.command,
             "scrub": !args.no_scrub,
+            "strict_cwd": !args.no_strict_cwd,
         }),
     )?;
     let result: crate::workspace::WorkspaceExecResult = serde_json::from_value(response)?;
@@ -118,7 +126,7 @@ pub(super) fn run_workspace_exec_direct(
                 result.stderr.as_bytes()
             ),
             "truncated": false,
-            "effective_cwd": args.cwd,
+            "effective_cwd": sanitize_workspace_cwd(&args.cwd),
             "job_id": result.job_id,
         }))?;
         if result.exit_code != 0 {
@@ -246,12 +254,30 @@ fn process_starttime_ticks(pid: u32) -> Result<u64> {
 /// CLI, and an interactive shell that the operator exits non-zero is the shell's
 /// own answer about the session. There is no case where the caller wants this to
 /// swallow the code, which is what the parameter this replaced was for.
+fn check_direct_cwd(runtime_pid: u32, cwd: &str) -> Result<()> {
+    let effective = crate::workspace::strict_cwd_effective(cwd);
+    let reachable = effective.as_deref().is_some_and(|effective| {
+        crate::workspace::cwd_reachable_in_runtime(runtime_pid, effective)
+    });
+    if reachable {
+        return Ok(());
+    }
+    Err(crate::commands::exit::CliExit::error(
+        crate::commands::exit::EXIT_INVALID_INPUT,
+        format!("cwd {cwd} is not reachable in the workspace"),
+    ))
+}
+
 fn run_internal_workspace_command(
     runtime: WorkspaceRuntimeInfo,
     cwd: &str,
     command: &[String],
+    strict_cwd: bool,
 ) -> Result<()> {
     let exe = std::env::current_exe().context("failed to resolve current executable")?;
+    if strict_cwd {
+        check_direct_cwd(runtime.runtime_pid, cwd)?;
+    }
     let effective_cwd = sanitize_workspace_cwd(cwd);
     let status = Command::new(exe)
         .args(internal_workspace_command_args(

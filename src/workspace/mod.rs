@@ -235,7 +235,7 @@ pub fn session_process_matches(pid: u32, expected_starttime_ticks: Option<u64>) 
 #[cfg(test)]
 pub(crate) use session as session_for_tests;
 
-pub(crate) use cwd::sanitize_workspace_cwd;
+pub(crate) use cwd::{cwd_reachable_in_runtime, sanitize_workspace_cwd, strict_cwd_effective};
 pub(crate) use storage::disk_backend_available;
 #[cfg(test)]
 pub(crate) use storage::LEGACY_WORKSPACE_TMP_DIR;

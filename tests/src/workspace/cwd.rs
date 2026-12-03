@@ -1,4 +1,4 @@
-use super::sanitize_workspace_cwd;
+use super::{sanitize_workspace_cwd, strict_cwd_effective};
 
 #[test]
 fn sanitize_cwd_allows_workspace_paths() {
@@ -32,4 +32,25 @@ fn sanitize_cwd_normalizes_redundant_segments() {
     assert_eq!(sanitize_workspace_cwd("/home//src"), "/home/src");
     assert_eq!(sanitize_workspace_cwd("/home/./src"), "/home/src");
     assert_eq!(sanitize_workspace_cwd("/home/"), "/home");
+}
+
+#[test]
+fn strict_cwd_accepts_exact_workspace_paths() {
+    assert_eq!(strict_cwd_effective("/home").as_deref(), Some("/home"));
+    assert_eq!(
+        strict_cwd_effective("/home/src").as_deref(),
+        Some("/home/src")
+    );
+    assert_eq!(strict_cwd_effective("/home/").as_deref(), Some("/home"));
+}
+
+#[test]
+fn strict_cwd_rejects_anything_sanitize_would_rewrite() {
+    assert_eq!(strict_cwd_effective("/etc"), None);
+    assert_eq!(strict_cwd_effective("/"), None);
+    assert_eq!(strict_cwd_effective("/home-old"), None);
+    assert_eq!(strict_cwd_effective("/home/../etc"), None);
+    assert_eq!(strict_cwd_effective("/home//src"), None);
+    assert_eq!(strict_cwd_effective("/home/./src"), None);
+    assert_eq!(strict_cwd_effective(""), None);
 }

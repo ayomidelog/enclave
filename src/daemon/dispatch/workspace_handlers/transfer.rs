@@ -82,6 +82,13 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace_selector = require_param_str(params, &["workspace", "workspace_id", "name"])?;
     let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or("/home");
+    let strict_cwd = params
+        .get("strict_cwd")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if strict_cwd {
+        check_legacy_exec_cwd(&config.state_dir, sandbox, workspace_selector, cwd)?;
+    }
     let command = parse_string_array(params, "command")?;
     // Scrubbing is on unless the caller turns it off, so a caller that says
     // nothing gets the safe behaviour.
@@ -176,6 +183,32 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
         workspace::ActivityKind::Process,
     )?;
     Ok(serde_json::to_value(result)?)
+}
+
+fn check_legacy_exec_cwd(
+    state_dir: &std::path::Path,
+    sandbox: &str,
+    workspace: &str,
+    cwd: &str,
+) -> Result<()> {
+    let invalid = |message: String| {
+        crate::error::coded(crate::error::ErrorCode::InvalidRequest, message)
+    };
+    let Some(effective) = crate::workspace::strict_cwd_effective(cwd) else {
+        return Err(invalid(format!(
+            "cwd {cwd} is outside the workspace /home view"
+        )));
+    };
+    if let Ok(metadata) = crate::workspace::workspace_metadata(state_dir, sandbox, workspace) {
+        if let Some(pid) = metadata.runtime_pid {
+            if !crate::workspace::cwd_reachable_in_runtime(pid, &effective) {
+                return Err(invalid(format!(
+                    "cwd {cwd} is not reachable in the workspace"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn parse_exec_env(params: &Value) -> Result<Vec<(String, String)>> {

@@ -229,6 +229,36 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         Some(ErrorCode::InvalidCwd)
     );
 
+    let default_cwd = client.post(
+        "/v1/sandboxes/api-test/workspaces/app/exec",
+        Some(&json!({
+            "argv": ["/bin/sh", "-c", "true"],
+            "cwd": "/home/does-not-exist",
+        })),
+    );
+    assert_eq!(
+        default_cwd.expect_err("strict is the default").code(),
+        Some(ErrorCode::InvalidCwd)
+    );
+
+    let rewritten = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-c", "pwd"],
+                "cwd": "/etc",
+                "strict_cwd": false,
+            })),
+        )
+        .expect("explicit opt-out rewrites");
+    assert_eq!(rewritten["effective_cwd"], "/home");
+    let elsewhere = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        rewritten["stdout_base64"].as_str().expect("stdout base64"),
+    )
+    .expect("decode opt-out output");
+    assert_eq!(elsewhere, b"/home\n");
+
     let background = client
         .post(
             "/v1/sandboxes/api-test/workspaces/app/exec",

@@ -56,6 +56,19 @@ pub(super) fn upgrade(
         .get("cwd")
         .and_then(Value::as_str)
         .unwrap_or("/home");
+    let strict_cwd = stream_request
+        .body
+        .get("strict_cwd")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if strict_cwd {
+        super::handlers::check_exec_cwd(
+            &stream_request.config.state_dir,
+            stream_request.sandbox,
+            stream_request.workspace,
+            cwd,
+        )?;
+    }
     let pty = stream_request
         .body
         .get("pty")

@@ -164,6 +164,10 @@ pub struct WorkspaceExecArgs {
     pub workspace_id: String,
     #[arg(long, default_value = "/home")]
     pub cwd: String,
+    /// Allow a working directory outside the workspace /home view, rewriting it
+    /// to /home as before. By default an unreachable directory fails the command.
+    #[arg(long)]
+    pub no_strict_cwd: bool,
     /// Print the output exactly as the command wrote it, without removing
     /// injected token values.
     ///
