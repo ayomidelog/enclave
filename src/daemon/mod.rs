@@ -295,6 +295,9 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     if let Some(sweeper) = sweeper {
         let _ = sweeper.join();
     }
+    if config.ephemeral {
+        destroy_all_for_ephemeral_shutdown(&config);
+    }
     crate::plugin::shutdown();
 
     drop(services);
@@ -312,6 +315,31 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Destroy every sandbox so an ephemeral shutdown releases all mounts before
+/// the state directory and the pid file go away. Anything left behind is
+/// warned about rather than failing the shutdown: the directory removal after
+/// this reports what it could not take.
+fn destroy_all_for_ephemeral_shutdown(config: &DaemonConfig) {
+    for sandbox in crate::sandbox::list_all_sandbox_items(&config.state_dir).unwrap_or_default() {
+        match crate::sandbox::destroy_sandbox_with_mode(
+            &config.state_dir,
+            sandbox.id.as_str(),
+            crate::workspace::CleanupMode::Force,
+        ) {
+            Ok(report) if report.retained.is_empty() => {}
+            Ok(report) => tracing::warn!(
+                "ephemeral shutdown retained resources in sandbox {}: {}",
+                sandbox.id,
+                report.retained_summary()
+            ),
+            Err(error) => tracing::warn!(
+                "ephemeral shutdown could not destroy sandbox {}: {error:#}",
+                sandbox.id
+            ),
+        }
+    }
 }
 
 /// Drain the running operations, report what did not finish, and join the workers.

@@ -100,6 +100,7 @@ class SpawnedEnclave:
             env=self._env,
             capture_output=True,
         )
+        _wait_for_exit(os.path.join(self.root, "manager.pid"), 30.0)
         shutil.rmtree(self.root, ignore_errors=True)
 
     def close(self) -> None:
@@ -110,6 +111,28 @@ class SpawnedEnclave:
 
     def __exit__(self, *exc: Any) -> None:
         self.dispose()
+
+
+def _wait_for_exit(pid_file: str, timeout: float) -> None:
+    import time
+
+    started = time.monotonic()
+    while True:
+        try:
+            with open(pid_file, encoding="utf-8") as handle:
+                pid = int(handle.read().strip())
+        except (OSError, ValueError):
+            return
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return
+        if time.monotonic() - started >= timeout:
+            raise EnclaveConnectionError(
+                pid_file,
+                TimeoutError(f"daemon {pid} did not exit within {timeout} s"),
+            )
+        time.sleep(0.1)
 
 
 def _message(error: BaseException) -> str:

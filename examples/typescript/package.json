@@ -1,0 +1,9 @@
+{
+  "name": "enclave-examples",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "@enclave/sdk": "file:../../packages/sdk"
+  }
+}

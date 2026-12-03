@@ -21,6 +21,7 @@ mod disk_lifecycle;
 mod dns_rollback;
 mod drain;
 mod ensure;
+mod ephemeral;
 mod exec_stream;
 mod framed_streams;
 mod interrupted_launch;

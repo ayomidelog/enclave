@@ -126,11 +126,40 @@ export class SpawnedEnclave {
     } catch {
       // A missing daemon is already disposed.
     }
+    // daemon stop only signals; the directory must wait for the shutdown to
+    // release its mounts.
+    await waitForExit(path.join(this.root, "manager.pid"), 30_000);
     await fs.rm(this.root, { recursive: true, force: true });
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
     await this.dispose();
+  }
+}
+
+async function waitForExit(pidFile: string, timeoutMs: number): Promise<void> {
+  const started = Date.now();
+  for (;;) {
+    let pid: number | null = null;
+    try {
+      pid = Number.parseInt(await fs.readFile(pidFile, "utf8"), 10);
+      if (!Number.isInteger(pid)) pid = null;
+    } catch {
+      return;
+    }
+    if (pid === null) return;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    if (Date.now() - started >= timeoutMs) {
+      throw new EnclaveConnectionError(
+        pidFile,
+        `daemon ${pid} did not exit within ${timeoutMs} ms; its directory was kept`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
 

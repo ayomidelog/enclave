@@ -8,3 +8,4 @@ packages/*/dist/
 
 __pycache__/
 *.py[cod]
+examples/typescript/node_modules/
