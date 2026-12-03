@@ -59,6 +59,58 @@ pub struct IngressRule {
     pub protocol: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DnsMode {
+    Proxy,
+    Host,
+    #[serde(rename = "none")]
+    Disabled,
+}
+
+impl Default for DnsMode {
+    fn default() -> Self {
+        Self::Proxy
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct NetworkDnsPolicy {
+    #[serde(default)]
+    pub mode: DnsMode,
+    #[serde(default)]
+    pub servers: Vec<String>,
+    #[serde(default)]
+    pub log_queries: bool,
+}
+
+impl Default for NetworkDnsPolicy {
+    fn default() -> Self {
+        Self {
+            mode: DnsMode::Proxy,
+            servers: Vec::new(),
+            log_queries: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct NetworkLimits {
+    #[serde(default)]
+    pub egress_bps: Option<u64>,
+    #[serde(default)]
+    pub max_connections: Option<u32>,
+}
+
+impl Default for NetworkLimits {
+    fn default() -> Self {
+        Self {
+            egress_bps: None,
+            max_connections: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkspaceNetworkPolicy {
     #[serde(default)]
@@ -69,6 +121,10 @@ pub struct WorkspaceNetworkPolicy {
     pub egress: Vec<EgressRule>,
     #[serde(default)]
     pub ingress: Vec<IngressRule>,
+    #[serde(default)]
+    pub dns: NetworkDnsPolicy,
+    #[serde(default)]
+    pub limits: NetworkLimits,
 }
 
 impl Default for WorkspaceNetworkPolicy {
@@ -78,6 +134,8 @@ impl Default for WorkspaceNetworkPolicy {
             default: PolicyDefault::Allow,
             egress: Vec::new(),
             ingress: Vec::new(),
+            dns: NetworkDnsPolicy::default(),
+            limits: NetworkLimits::default(),
         }
     }
 }
@@ -85,20 +143,42 @@ impl Default for WorkspaceNetworkPolicy {
 impl WorkspaceNetworkPolicy {
     pub fn from_preset(preset: &str) -> Result<Self> {
         let policy = match preset {
-            "internet" | "bridge" => Self::default(),
+            "internet" => Self::default(),
+            "host-bridge" => Self {
+                preset: Some(preset.to_string()),
+                default: PolicyDefault::Allow,
+                egress: Vec::new(),
+                ingress: lan_ingress_rules(),
+                ..Self::default()
+            },
             "none" | "loopback-only" => Self {
                 preset: Some(preset.to_string()),
                 default: PolicyDefault::Deny,
-                egress: Vec::new(),
-                ingress: Vec::new(),
+                dns: NetworkDnsPolicy {
+                    mode: DnsMode::Disabled,
+                    servers: Vec::new(),
+                    log_queries: false,
+                },
+                ..Self::default()
             },
             "internet-no-lan" => Self {
                 preset: Some(preset.to_string()),
                 default: PolicyDefault::Allow,
                 egress: private_deny_rules(),
-                ingress: Vec::new(),
+                ..Self::default()
             },
-            other => bail!("unknown network preset '{other}'"),
+            "package-registries" => Self {
+                preset: Some(preset.to_string()),
+                default: PolicyDefault::Deny,
+                egress: registry_allow_rules(),
+                ..Self::default()
+            },
+            other => {
+                return Err(policy_error(
+                    format!("unknown network preset '{other}'"),
+                    serde_json::json!({ "preset": other }),
+                ));
+            }
         };
         Ok(policy)
     }
@@ -107,24 +187,68 @@ impl WorkspaceNetworkPolicy {
         if let Some(preset) = self.preset.as_deref() {
             if !matches!(
                 preset,
-                "internet" | "bridge" | "none" | "loopback-only" | "internet-no-lan"
+                "internet"
+                    | "host-bridge"
+                    | "none"
+                    | "loopback-only"
+                    | "internet-no-lan"
+                    | "package-registries"
             ) {
-                bail!("unknown network preset '{preset}'");
+                return Err(policy_error(
+                    format!("unknown network preset '{preset}'"),
+                    serde_json::json!({ "preset": preset }),
+                ));
             }
         }
         for (index, rule) in self.egress.iter().enumerate() {
             for target in &rule.to {
-                validate_destination(target)
-                    .with_context(|| format!("network egress rule {index} target"))?;
+                validate_destination(target).map_err(|error| {
+                    rule_error(
+                        "egress",
+                        index,
+                        format!("invalid target '{target}': {error:#}"),
+                    )
+                })?;
             }
             validate_transport(index, &rule.ports, rule.protocol.as_deref(), "egress")?;
         }
         for (index, rule) in self.ingress.iter().enumerate() {
             for source in &rule.from {
-                validate_target(source)
-                    .with_context(|| format!("network ingress rule {index} source"))?;
+                validate_target(source).map_err(|error| {
+                    rule_error(
+                        "ingress",
+                        index,
+                        format!("invalid source '{source}': {error:#}"),
+                    )
+                })?;
             }
             validate_transport(index, &rule.ports, rule.protocol.as_deref(), "ingress")?;
+        }
+        for server in &self.dns.servers {
+            if server.parse::<IpAddr>().is_err() {
+                return Err(policy_error(
+                    format!("invalid dns server '{server}': must be an IP address"),
+                    serde_json::json!({ "section": "dns", "server": server }),
+                ));
+            }
+        }
+        if self.dns.mode == DnsMode::Disabled && self.has_fqdn() {
+            return Err(policy_error(
+                "dns mode 'none' cannot enforce FQDN rules without resolution",
+                serde_json::json!({ "section": "dns" }),
+            ));
+        }
+        if self.limits.egress_bps == Some(0) {
+            return Err(policy_error(
+                "limits.egress_bps must be greater than zero",
+                serde_json::json!({ "section": "limits", "field": "egress_bps" }),
+            ));
+        }
+        if self.limits.max_connections == Some(0) {
+            return Err(policy_error(
+                "limits.max_connections must be greater than zero",
+                serde_json::json!({ "section": "limits", "field": "max_connections" }),
+            ));
         }
         Ok(())
     }
@@ -142,10 +266,10 @@ impl WorkspaceNetworkPolicy {
 
     /// Resolve FQDN destinations into IPv4 rules.
     ///
-    /// The workspace path does not get a DNS proxy in this build, so the
-    /// daemon's host resolver is used when the policy is applied and on each
-    /// refresh. Only IPv4 addresses are installed because the enforcement path
-    /// is the IPv4 iptables tables.
+    /// The iptables backend has no DNS proxy, so the daemon's host resolver is
+    /// used when the policy is applied and on each refresh. Only IPv4
+    /// addresses are installed because the enforcement path is the IPv4
+    /// iptables tables. Wildcards need the proxy, so they need the nft backend.
     pub fn resolved(&self) -> Result<Self> {
         let mut resolved = self.clone();
         for rule in &mut resolved.egress {
@@ -154,6 +278,12 @@ impl WorkspaceNetworkPolicy {
                 if target.contains('/') || IpAddr::from_str(target).is_ok() {
                     destinations.push(target.clone());
                     continue;
+                }
+                if target.starts_with("*.") {
+                    return Err(crate::error::coded(
+                        crate::error::ErrorCode::NetworkPolicyUnsupported,
+                        format!("wildcard FQDN {target} requires the nft backend with DNS proxy"),
+                    ));
                 }
                 let addresses = (target.as_str(), 0)
                     .to_socket_addrs()
@@ -398,14 +528,27 @@ fn validate_destination(value: &str) -> Result<()> {
     validate_domain(value)
 }
 
+fn policy_error(message: impl Into<String>, details: serde_json::Value) -> anyhow::Error {
+    crate::error::coded_detailed(
+        crate::error::ErrorCode::NetworkPolicyInvalid,
+        message,
+        details,
+    )
+}
+
+fn rule_error(direction: &str, index: usize, message: String) -> anyhow::Error {
+    policy_error(
+        format!("network {direction} rule {index}: {message}"),
+        serde_json::json!({ "direction": direction, "rule": index }),
+    )
+}
+
 fn validate_domain(value: &str) -> Result<()> {
-    if value.starts_with("*.") {
-        bail!("wildcard FQDN {value} requires a DNS proxy, which is not available");
-    }
-    if value.is_empty() || value.len() > 253 {
+    let bare = value.strip_prefix("*.").unwrap_or(value);
+    if bare.is_empty() || bare.len() > 253 {
         bail!("invalid FQDN {value}");
     }
-    for label in value.split('.') {
+    for label in bare.split('.') {
         if label.is_empty() || label.len() > 63 {
             bail!("invalid FQDN label in {value}");
         }
@@ -429,17 +572,33 @@ fn validate_transport(
 ) -> Result<()> {
     if let Some(protocol) = protocol {
         if !matches!(protocol, "tcp" | "udp") {
-            bail!("network {direction} rule {index}: protocol must be tcp or udp");
+            return Err(rule_error(
+                direction,
+                index,
+                "protocol must be tcp or udp".to_string(),
+            ));
         }
         if ports.is_empty() {
-            bail!("network {direction} rule {index}: ports are required with a protocol");
+            return Err(rule_error(
+                direction,
+                index,
+                "ports are required with a protocol".to_string(),
+            ));
         }
     }
     if !ports.is_empty() && protocol.is_none() {
-        bail!("network {direction} rule {index}: ports require a protocol");
+        return Err(rule_error(
+            direction,
+            index,
+            "ports require a protocol".to_string(),
+        ));
     }
     if ports.iter().any(|port| *port == 0) {
-        bail!("network {direction} rule {index}: port 0 is not valid");
+        return Err(rule_error(
+            direction,
+            index,
+            "port 0 is not valid".to_string(),
+        ));
     }
     Ok(())
 }
@@ -458,6 +617,50 @@ fn validate_target(value: &str) -> Result<()> {
     }
     IpAddr::from_str(value).with_context(|| format!("invalid address {value}"))?;
     Ok(())
+}
+
+fn lan_ingress_rules() -> Vec<IngressRule> {
+    ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+        .into_iter()
+        .map(|source| IngressRule {
+            from: vec![source.to_string()],
+            ports: Vec::new(),
+            protocol: None,
+        })
+        .collect()
+}
+
+fn registry_allow_rules() -> Vec<EgressRule> {
+    [
+        "registry.npmjs.org",
+        "registry.yarnpkg.com",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "proxy.golang.org",
+        "index.crates.io",
+        "static.crates.io",
+        "crates.io",
+        "rubygems.org",
+        "repo.maven.apache.org",
+        "repo1.maven.org",
+        "registry.nuget.org",
+        "packagist.org",
+        "objects.githubusercontent.com",
+        "codeload.github.com",
+        "*.githubusercontent.com",
+        "deb.debian.org",
+        "security.debian.org",
+        "archive.ubuntu.com",
+        "security.ubuntu.com",
+    ]
+    .into_iter()
+    .map(|target| EgressRule {
+        action: EgressAction::Allow,
+        to: vec![target.to_string()],
+        ports: vec![443],
+        protocol: Some("tcp".to_string()),
+    })
+    .collect()
 }
 
 fn private_deny_rules() -> Vec<EgressRule> {

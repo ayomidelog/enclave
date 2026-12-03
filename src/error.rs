@@ -51,6 +51,10 @@ pub enum ErrorCode {
     CloneSourceBusy,
     /// A runtime archive failed hash or signature verification.
     RuntimeVerificationFailed,
+    /// A workspace network policy failed validation.
+    NetworkPolicyInvalid,
+    /// The host cannot enforce the requested network policy.
+    NetworkPolicyUnsupported,
     /// Anything the raising code did not classify.
     Internal,
 }
@@ -74,6 +78,8 @@ impl ErrorCode {
             Self::PluginUnavailable => "plugin_unavailable",
             Self::CloneSourceBusy => "clone_source_busy",
             Self::RuntimeVerificationFailed => "runtime_verification_failed",
+            Self::NetworkPolicyInvalid => "network_policy_invalid",
+            Self::NetworkPolicyUnsupported => "network_policy_unsupported",
             Self::Internal => "internal",
         }
     }

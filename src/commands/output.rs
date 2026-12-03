@@ -101,6 +101,8 @@ fn resolve_code(error: &Error) -> ErrorCode {
         crate::error::ErrorCode::PluginUnavailable => ErrorCode::PluginUnavailable,
         crate::error::ErrorCode::CloneSourceBusy => ErrorCode::CloneSourceBusy,
         crate::error::ErrorCode::RuntimeVerificationFailed => ErrorCode::RuntimeVerificationFailed,
+        crate::error::ErrorCode::NetworkPolicyInvalid => ErrorCode::NetworkPolicyInvalid,
+        crate::error::ErrorCode::NetworkPolicyUnsupported => ErrorCode::NetworkPolicyUnsupported,
         crate::error::ErrorCode::Internal => ErrorCode::Internal,
     }
 }

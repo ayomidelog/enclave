@@ -54,7 +54,77 @@ fn fqdn_rules_resolve_to_ipv4_destinations() {
         "egress": [{"to": ["*.example.com"]}]
     }))
     .expect("policy");
-    assert!(wildcard.validate().is_err());
+    wildcard
+        .validate()
+        .expect("wildcards validate for the proxy");
+    let refused = wildcard.resolved();
+    assert!(refused.is_err(), "iptables path cannot resolve wildcards");
+    assert!(matches!(
+        crate::error::code_of(&refused.expect_err("checked above")),
+        crate::error::ErrorCode::NetworkPolicyUnsupported
+    ));
+}
+
+#[test]
+fn new_presets_expand_to_their_documented_shapes() {
+    let registries =
+        WorkspaceNetworkPolicy::from_preset("package-registries").expect("registries preset");
+    registries.validate().expect("registries preset validates");
+    assert_eq!(registries.default, PolicyDefault::Deny);
+    assert!(registries.has_fqdn());
+    assert!(registries
+        .egress
+        .iter()
+        .any(|rule| rule.to.iter().any(|to| to == "registry.npmjs.org")));
+    let bridged = WorkspaceNetworkPolicy::from_preset("host-bridge").expect("bridge preset");
+    bridged.validate().expect("bridge preset validates");
+    assert_eq!(bridged.default, PolicyDefault::Allow);
+    assert!(!bridged.ingress.is_empty());
+}
+
+#[test]
+fn dns_and_limits_sections_validate_their_fields() {
+    let policy: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+        "dns": {"mode": "proxy", "servers": ["1.1.1.1"], "log_queries": true},
+        "limits": {"egress_bps": 1_000_000, "max_connections": 64}
+    }))
+    .expect("policy");
+    policy.validate().expect("dns and limits validate");
+
+    let bad_server: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+        "dns": {"servers": ["not-an-ip"]}
+    }))
+    .expect("policy");
+    assert!(bad_server.validate().is_err());
+
+    let no_dns_with_fqdn: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+        "dns": {"mode": "none"},
+        "egress": [{"to": ["example.com"]}]
+    }))
+    .expect("policy");
+    assert!(no_dns_with_fqdn.validate().is_err());
+
+    let zero_limit: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+        "limits": {"max_connections": 0}
+    }))
+    .expect("policy");
+    assert!(zero_limit.validate().is_err());
+}
+
+#[test]
+fn validation_errors_carry_the_wire_code_and_rule_index() {
+    let policy: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+        "egress": [{"to": ["203.0.113.0/24"]}, {"to": ["bad..name"]}]
+    }))
+    .expect("policy");
+    let error = policy.validate().expect_err("second rule is invalid");
+    assert!(matches!(
+        crate::error::code_of(&error),
+        crate::error::ErrorCode::NetworkPolicyInvalid
+    ));
+    let details = crate::error::details_of(&error).expect("details");
+    assert_eq!(details["direction"], "egress");
+    assert_eq!(details["rule"], 1);
 }
 
 #[test]

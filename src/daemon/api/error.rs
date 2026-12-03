@@ -86,6 +86,8 @@ fn error_code(error: &Error, context: &Context<'_>) -> ErrorCode {
         crate::error::ErrorCode::PluginUnavailable => ErrorCode::PluginUnavailable,
         crate::error::ErrorCode::CloneSourceBusy => ErrorCode::CloneSourceBusy,
         crate::error::ErrorCode::RuntimeVerificationFailed => ErrorCode::RuntimeVerificationFailed,
+        crate::error::ErrorCode::NetworkPolicyInvalid => ErrorCode::NetworkPolicyInvalid,
+        crate::error::ErrorCode::NetworkPolicyUnsupported => ErrorCode::NetworkPolicyUnsupported,
         crate::error::ErrorCode::Internal => ErrorCode::Internal,
     }
 }
@@ -134,6 +136,9 @@ fn hint(code: ErrorCode, action: &str) -> Option<String> {
             Some("inspect GET /v1/daemon capabilities before using this feature".into())
         }
         ErrorCode::DaemonAbsent => Some("start the daemon with `enclave daemon start`".into()),
+        ErrorCode::NetworkPolicyInvalid => {
+            Some("the failing rule index is in details.rule; fix that rule and retry".into())
+        }
         ErrorCode::CleanupIncomplete => {
             Some("run the doctor command in details.recovery to retry the release".into())
         }
