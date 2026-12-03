@@ -73,6 +73,25 @@ pub(super) fn run_workspace_clone(
             .map(|index| format!("{}-{index}", args.new_name))
             .collect::<Vec<_>>()
     };
+    let mut limits = serde_json::Map::new();
+    if let Some(value) = args.cpu_seconds {
+        limits.insert("cpu_seconds".to_string(), json!(value));
+    }
+    if let Some(value) = args.cpu_percent {
+        limits.insert("cpu_percent".to_string(), json!(value));
+    }
+    if let Some(value) = args.memory_mb {
+        limits.insert("memory_mb".to_string(), json!(value));
+    }
+    if let Some(value) = args.max_procs {
+        limits.insert("max_procs".to_string(), json!(value));
+    }
+    if let Some(value) = args.max_open_files {
+        limits.insert("max_open_files".to_string(), json!(value));
+    }
+    if let Some(value) = args.disk_mb {
+        limits.insert("disk_mb".to_string(), json!(value));
+    }
     let response = send_managed(
         ctx.socket,
         "workspace.clone",
@@ -82,6 +101,8 @@ pub(super) fn run_workspace_clone(
             "names": names,
             "from_snapshot": args.from_snapshot,
             "quiesce": args.quiesce,
+            "keep_partial": args.keep_partial,
+            "limits": limits,
         }),
     )?;
     if is_json() {

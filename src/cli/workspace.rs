@@ -45,6 +45,21 @@ pub struct WorkspaceCloneArgs {
     /// Run the workspace's /home/.enclave/quiesce hook before snapshotting.
     #[arg(long)]
     pub quiesce: bool,
+    /// Keep successful clones when a fan-out clone fails partway.
+    #[arg(long)]
+    pub keep_partial: bool,
+    #[arg(long)]
+    pub cpu_seconds: Option<u64>,
+    #[arg(long, value_parser = parse_cpu_percent_arg)]
+    pub cpu_percent: Option<f64>,
+    #[arg(long)]
+    pub memory_mb: Option<u64>,
+    #[arg(long)]
+    pub max_procs: Option<u64>,
+    #[arg(long)]
+    pub max_open_files: Option<u64>,
+    #[arg(long)]
+    pub disk_mb: Option<u64>,
 }
 
 /// Change a workspace's disk allocation, its memory limit, or both.

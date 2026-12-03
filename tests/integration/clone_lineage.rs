@@ -168,3 +168,97 @@ fn quiesce_hooks_run_before_clone_and_snapshot_copies() {
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
 }
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn clones_carry_ports_apply_limit_overrides_and_keep_partial_fan_out() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-clone-options");
+    let socket_dir = state_dir("enclave-int-clone-options-socket");
+    prepare_cached_rootfs(&state, "bookworm");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start();
+    let client = Client::new(socket_dir.join("manager.sock"));
+    client
+        .put(
+            "/v1/sandboxes/clone2",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put(
+            "/v1/sandboxes/clone2/workspaces/app",
+            Some(&json!({ "start": true })),
+        )
+        .expect("ensure workspace");
+    client
+        .post(
+            "/v1/sandboxes/clone2/workspaces/app/resize",
+            Some(&json!({ "memory_mb": 256 })),
+        )
+        .expect("set source memory limit");
+    let host_port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
+        listener.local_addr().expect("address").port()
+    };
+    client
+        .post(
+            "/v1/sandboxes/clone2/workspaces/app/ports",
+            Some(&json!({ "spec": format!("127.0.0.1:{host_port}:8080/tcp") })),
+        )
+        .expect("publish port");
+
+    client
+        .post(
+            "/v1/sandboxes/clone2/workspaces/app/clone",
+            Some(&json!({
+                "as": "limited",
+                "limits": { "max_procs": 100 }
+            })),
+        )
+        .expect("clone with limit override");
+    let metadata =
+        enclave::workspace::workspace_metadata(&state, "clone2", "limited").expect("metadata");
+    assert_eq!(metadata.limits.memory_bytes, Some(256 * 1024 * 1024));
+    assert_eq!(metadata.limits.max_processes, Some(100));
+    assert_eq!(metadata.published_ports.len(), 1);
+    assert_eq!(metadata.published_ports[0].host_port, host_port);
+    let conflict = client
+        .post(
+            "/v1/sandboxes/clone2/workspaces/limited/start",
+            Some(&json!({})),
+        )
+        .expect_err("starting alongside the source must report the port conflict");
+    assert!(
+        conflict.to_string().contains("already in use"),
+        "{conflict}"
+    );
+
+    client
+        .put("/v1/sandboxes/clone2/workspaces/base-2", Some(&json!({})))
+        .expect("conflicting workspace");
+    client
+        .post(
+            "/v1/sandboxes/clone2/workspaces/app/clone",
+            Some(&json!({
+                "as": "base",
+                "count": 2,
+                "keep_partial": true
+            })),
+        )
+        .expect_err("fan-out conflict must fail");
+    client
+        .get("/v1/sandboxes/clone2/workspaces/base-1")
+        .expect("keep-partial must keep the successful clone");
+
+    client
+        .delete("/v1/sandboxes/clone2")
+        .expect("destroy sandbox");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}

@@ -57,6 +57,7 @@ pub(crate) fn clone_source_busy(sandbox_id: &str, workspace_id: &str) -> bool {
 pub struct CloneOptions {
     pub from_snapshot: Option<String>,
     pub quiesce: bool,
+    pub limits: super::WorkspaceLimitsUpdate,
 }
 
 pub fn clone_workspace(
@@ -109,17 +110,19 @@ pub fn clone_workspace(
     crate::operation::check_cancelled()?;
     let network_policy =
         crate::network::policy::WorkspaceNetworkPolicy::read(Path::new(&source.workspace_path))?;
+    let mut limits = source.limits.clone();
+    limits.apply_update(&options.limits)?;
     let created = create_workspace_with_options(
         state_dir,
         &source.sandbox_id,
         new_name,
         WorkspaceCreateOptions {
-            limits: source.limits.clone(),
+            limits,
             home_mount_source: None,
             auth_providers: source.auth_providers.clone(),
             owner: source.owner.clone(),
             env_tokens: source.env_tokens.clone(),
-            published_ports: Vec::new(),
+            published_ports: source.published_ports.clone(),
             clear_tmp_on_restart: source.clear_tmp_on_restart,
             keep_running: source.keep_running,
             snapshot_policy: source.snapshot_policy.clone(),

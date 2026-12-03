@@ -19,6 +19,13 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_clone(
             .get("quiesce")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        limits: match params.get("limits") {
+            None | Some(Value::Null) => workspace::WorkspaceLimitsUpdate::default(),
+            Some(Value::Object(_)) => {
+                super::super::params::parse_workspace_limits_update(&params["limits"])?
+            }
+            Some(_) => bail!("clone limits must be an object"),
+        },
     };
     if let Some(names) = params.get("names").and_then(Value::as_array) {
         let names = names
