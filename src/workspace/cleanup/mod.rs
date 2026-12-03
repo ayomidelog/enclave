@@ -82,6 +82,77 @@ pub fn recovery_details(residual: &[RetainedResource]) -> serde_json::Value {
     })
 }
 
+pub(crate) const INCOMPLETE_LOG: &str = "cleanup-incomplete.jsonl";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct IncompleteCleanup {
+    pub at: String,
+    pub sandbox: String,
+    pub workspace: String,
+    pub phase: String,
+    pub detail: String,
+}
+
+/// Persist an unfinished cleanup so `doctor` keeps reporting it until a later
+/// teardown or repair resolves the workspace.
+pub(crate) fn record_incomplete(
+    state_dir: &std::path::Path,
+    sandbox: &str,
+    workspace: &str,
+    phase: &str,
+    detail: &str,
+) {
+    let entry = IncompleteCleanup {
+        at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        sandbox: sandbox.to_string(),
+        workspace: workspace.to_string(),
+        phase: phase.to_string(),
+        detail: detail.to_string(),
+    };
+    let line = match serde_json::to_string(&entry) {
+        Ok(line) => line,
+        Err(error) => {
+            tracing::warn!("failed to encode an incomplete-cleanup entry: {error}");
+            return;
+        }
+    };
+    let log = state_dir.join(INCOMPLETE_LOG);
+    if let Err(error) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .and_then(|mut file| {
+            use std::io::Write;
+            writeln!(file, "{line}")
+        })
+    {
+        tracing::warn!("failed to record an incomplete cleanup: {error:#}");
+    }
+}
+
+pub(crate) fn read_incomplete(state_dir: &std::path::Path) -> Vec<IncompleteCleanup> {
+    let raw = std::fs::read_to_string(state_dir.join(INCOMPLETE_LOG)).unwrap_or_default();
+    raw.lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+pub(crate) fn write_incomplete(
+    state_dir: &std::path::Path,
+    entries: &[IncompleteCleanup],
+) -> std::io::Result<()> {
+    let mut out = String::new();
+    for entry in entries {
+        let line = serde_json::to_string(entry).unwrap_or_default();
+        if line.is_empty() {
+            continue;
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    std::fs::write(state_dir.join(INCOMPLETE_LOG), out)
+}
+
 /// What a teardown released and what it had to leave behind.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CleanupOutcome {

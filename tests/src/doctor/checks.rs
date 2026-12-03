@@ -423,3 +423,26 @@ fn operation_journal_check_does_not_report_a_running_operation() {
     assert!(check.detail.contains(&record.id), "{}", check.detail);
     std::fs::remove_dir_all(state_dir).expect("remove journal fixture");
 }
+
+#[test]
+fn cleanup_incomplete_entries_warn_until_pruned() {
+    let state = std::env::temp_dir().join(format!(
+        "enclave-doctor-incomplete-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let _ = std::fs::remove_dir_all(&state);
+    std::fs::create_dir_all(&state).expect("create fixture");
+    let check = check_cleanup_incomplete(&state);
+    assert_eq!(check.status, "ok", "{}", check.detail);
+
+    crate::workspace::record_incomplete(&state, "box", "app", "workspace.stop", "a mount stayed");
+    let check = check_cleanup_incomplete(&state);
+    assert_eq!(check.status, "warn", "{}", check.detail);
+    assert!(check.detail.contains("box/app"), "{}", check.detail);
+
+    let entries = crate::workspace::read_incomplete(&state);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].phase, "workspace.stop");
+    std::fs::remove_dir_all(&state).expect("remove fixture");
+}

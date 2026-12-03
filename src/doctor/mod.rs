@@ -33,6 +33,7 @@ pub(crate) use preflight::failed;
 pub use preflight::preflight;
 mod cgroups;
 mod firewall;
+mod incomplete;
 mod journal;
 mod mounts;
 mod network;
@@ -91,6 +92,10 @@ pub struct DoctorRepairReport {
     /// Running workspaces repair stopped because their idle policy had expired.
     #[serde(default)]
     pub stopped_idle_workspaces: usize,
+    /// Persisted incomplete-cleanup entries dropped because their workspace
+    /// record is gone, meaning a later teardown finished the job.
+    #[serde(default)]
+    pub pruned_cleanup_entries: usize,
     pub daemon_state_consistent: bool,
 }
 
@@ -151,6 +156,7 @@ pub fn run_doctor(state_dir: &Path, daemon: Option<&DaemonState<'_>>) -> Result<
         runtime::check_workspace_tmp_integrity(state_dir),
         runtime::check_workspace_storage(state_dir),
         orphans::check_orphan_runtimes(state_dir),
+        incomplete::check_cleanup_incomplete(state_dir),
         journal::check_operation_journal(state_dir, &running),
         capabilities::check_host_capabilities(),
         activity::check_workspace_activity(
@@ -292,6 +298,7 @@ pub fn repair_doctor_with_policy(
     // workspace left `starting` by an interrupted launch stays `starting`
     // forever, and the check that reports it names a problem repair cannot fix.
     let reconciled_runtime_records = crate::sandbox::reconcile_runtime_state(state_dir)?;
+    let pruned_cleanup_entries = incomplete::prune_resolved(state_dir)?;
 
     let stopped_idle_workspaces = if let Some(daemon) = daemon {
         let candidates = crate::workspace::activity_service::idle_candidates(
@@ -404,6 +411,7 @@ pub fn repair_doctor_with_policy(
         removed_stale_workspace_cgroups,
         removed_stale_firewall_rules,
         stopped_idle_workspaces,
+        pruned_cleanup_entries,
         daemon_state_consistent,
     })
 }
@@ -419,6 +427,8 @@ pub(crate) use cgroups::check_stale_workspace_cgroups as check_stale_cgroups;
 pub(crate) use firewall::check_stale_firewall_rules;
 #[cfg(test)]
 pub(crate) use firewall::stale_anti_spoof_rules;
+#[cfg(test)]
+pub(crate) use incomplete::check_cleanup_incomplete;
 #[cfg(test)]
 pub(crate) use journal::check_operation_journal;
 #[cfg(test)]

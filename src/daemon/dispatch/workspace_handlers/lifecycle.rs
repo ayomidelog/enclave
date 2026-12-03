@@ -68,11 +68,25 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                 &crate::plugin::lifecycle::Target::for_workspace(sandbox, &before),
                 json!({}),
             )?;
-            let (metadata, certificate) = workspace::stop_workspace_with_certificate(
-                &config.state_dir,
-                sandbox,
-                workspace_selector,
-            )?;
+            let (metadata, certificate) =
+                match workspace::stop_workspace_with_certificate(
+                    &config.state_dir,
+                    sandbox,
+                    workspace_selector,
+                ) {
+                    Ok(done) => done,
+                    Err(error) => {
+                        report_cleanup_failure(
+                            config,
+                            services,
+                            sandbox,
+                            workspace_selector,
+                            "workspace.stop",
+                            &error,
+                        );
+                        return Err(error);
+                    }
+                };
             if let Err(error) = workspace::jobs::cancel_running_for_workspace(
                 &config.state_dir,
                 &metadata.sandbox_id,
@@ -103,6 +117,13 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                         "phase": "workspace.stop",
                         "error": certificate.failure_summary(),
                     }),
+                );
+                crate::workspace::record_incomplete(
+                    &config.state_dir,
+                    &metadata.sandbox_id,
+                    &metadata.id,
+                    "workspace.stop",
+                    &certificate.failure_summary(),
                 );
                 bail!(
                     "workspace '{}' stop left resources behind: {}",
@@ -195,12 +216,25 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                 &crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata_before),
                 json!({}),
             )?;
-            let report = workspace::destroy_workspace_with_mode(
+            let report = match workspace::destroy_workspace_with_mode(
                 &config.state_dir,
                 sandbox,
                 workspace_selector,
                 mode,
-            )?;
+            ) {
+                Ok(report) => report,
+                Err(error) => {
+                    report_cleanup_failure(
+                        config,
+                        services,
+                        sandbox,
+                        workspace_selector,
+                        "workspace.destroy",
+                        &error,
+                    );
+                    return Err(error);
+                }
+            };
             port_publisher.clear_workspace_ports(&metadata_before.sandbox_id, &metadata_before.id);
             // The port publisher lives in the daemon, so its release is verified
             // here and folded into the destroy certificate, exactly as the stop
@@ -222,6 +256,13 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                         "phase": "workspace.destroy",
                         "error": certificate.failure_summary(),
                     }),
+                );
+                crate::workspace::record_incomplete(
+                    &config.state_dir,
+                    &metadata_before.sandbox_id,
+                    &metadata_before.id,
+                    "workspace.destroy",
+                    &certificate.failure_summary(),
                 );
                 tracing::warn!(
                     "workspace '{}' destroy left resources behind: {}",
@@ -294,4 +335,29 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
         }
         _ => bail!("unknown workspace target operation '{}'", operation),
     }
+}
+
+fn report_cleanup_failure(
+    config: &crate::daemon::DaemonConfig,
+    services: &crate::daemon::services::DaemonServices,
+    sandbox: &str,
+    workspace: &str,
+    phase: &str,
+    error: &anyhow::Error,
+) {
+    if crate::error::code_of(error) != crate::error::ErrorCode::CleanupIncomplete {
+        return;
+    }
+    let detail = format!("{error:#}");
+    services.events.publish(
+        enclave_protocol::EventType::CleanupIncomplete,
+        Some(sandbox.to_string()),
+        Some(workspace.to_string()),
+        None,
+        json!({
+            "phase": phase,
+            "error": detail,
+        }),
+    );
+    crate::workspace::record_incomplete(&config.state_dir, sandbox, workspace, phase, &detail);
 }

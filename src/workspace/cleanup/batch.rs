@@ -142,7 +142,13 @@ pub(crate) fn run_workspace_stop_cleanup(
     let sandbox = cleanup.sandbox;
 
     let cgroups = crate::perf::Timer::new("workspace.stop.cgroups");
-    remove_workspace_cgroups(&sandbox, &workspace.id, workspace.runtime_pid)?;
+    if let Err(error) = remove_workspace_cgroups(&sandbox, &workspace.id, workspace.runtime_pid) {
+        return Err(cleanup_incomplete(
+            workspace.id.as_str(),
+            "cgroups",
+            format!("{error:#}"),
+        ));
+    }
     drop(cgroups);
 
     // Network teardown and storage unmount touch independent host resources: the
@@ -185,15 +191,38 @@ pub(crate) fn run_workspace_stop_cleanup(
             // should not have to run the stop again to discover the mount state.
             let network_error = format_network_cleanup_error(report);
             return match storage_result {
-                Ok(()) => Err(anyhow!("{network_error}")),
-                Err(storage_error) => Err(anyhow!(
-                    "{network_error}; storage cleanup also failed: {storage_error:#}"
+                Ok(()) => Err(cleanup_incomplete(
+                    workspace.id.as_str(),
+                    "network",
+                    network_error,
+                )),
+                Err(storage_error) => Err(cleanup_incomplete(
+                    workspace.id.as_str(),
+                    "network",
+                    format!("{network_error}; storage cleanup also failed: {storage_error:#}"),
                 )),
             };
         }
     }
-    storage_result?;
+    if let Err(error) = storage_result {
+        return Err(cleanup_incomplete(
+            workspace.id.as_str(),
+            "storage",
+            format!("{error:#}"),
+        ));
+    }
     Ok(network_report)
+}
+
+fn cleanup_incomplete(workspace: &str, resource: &str, detail: String) -> anyhow::Error {
+    crate::error::coded_detailed(
+        crate::error::ErrorCode::CleanupIncomplete,
+        format!("workspace '{workspace}' stop left {resource} behind: {detail}"),
+        super::recovery_details(&[super::RetainedResource {
+            resource: resource.to_string(),
+            detail,
+        }]),
+    )
 }
 
 /// Clear the workspace tmp directory if asked, then unmount its storage.
