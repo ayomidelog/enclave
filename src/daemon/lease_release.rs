@@ -34,16 +34,20 @@ pub(crate) fn release(
         }
         Some(action) => {
             response["action"] = json!(action);
-            match request_for(action, sandbox, workspace) {
-                Some(request) => {
-                    response["result"] = run(config, services, request, &lease.project);
-                }
-                None => {
-                    response["error"] = json!({
-                        "code": "INVALID_ARGUMENT",
-                        "message": format!("lease release action {action} has no target"),
-                    });
-                    return response;
+            if lease.target.project.is_some() {
+                response["result"] = run_for_project(config, services, action, lease);
+            } else {
+                match request_for(action, sandbox, workspace) {
+                    Some(request) => {
+                        response["result"] = run(config, services, request, &lease.project);
+                    }
+                    None => {
+                        response["error"] = json!({
+                            "code": "INVALID_ARGUMENT",
+                            "message": format!("lease release action {action} has no target"),
+                        });
+                        return response;
+                    }
                 }
             }
         }
@@ -136,6 +140,34 @@ fn run(
             "message": format!("{error:#}"),
         }),
     }
+}
+
+fn run_for_project(
+    config: &DaemonConfig,
+    services: &DaemonServices,
+    action: &str,
+    lease: &LeaseView,
+) -> Value {
+    let workspaces = crate::workspace::list_workspaces(&config.state_dir, None).unwrap_or_default();
+    let results = workspaces
+        .iter()
+        .map(|entry| {
+            let outcome = request_for(action, Some(&entry.sandbox_id), Some(&entry.id))
+                .map(|request| run(config, services, request, &lease.project))
+                .unwrap_or_else(|| {
+                    json!({
+                        "code": "INVALID_ARGUMENT",
+                        "message": format!("lease release action {action} has no target"),
+                    })
+                });
+            json!({
+                "sandbox": entry.sandbox_id,
+                "workspace": entry.id,
+                "result": outcome,
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({ "project": lease.project, "workspaces": results })
 }
 
 fn normalize(action: &str) -> Option<&str> {

@@ -137,14 +137,35 @@ pub(crate) fn sweep_at(
         let release = super::lease_release::release(config, services, &lease);
         services.events.publish_in(
             &lease.project,
-            enclave_protocol::EventType::DaemonStateChanged,
+            enclave_protocol::EventType::LeaseExpired,
             lease.target.sandbox.clone(),
             lease.target.workspace.clone(),
             None,
             serde_json::json!({
                 "lease_id": lease.lease_id,
                 "holder": lease.holder,
-                "state": "expired",
+                "reason": "ttl_expired",
+                "release": release,
+            }),
+        );
+    }
+    for lease in services.lease_manager.expire_handoff() {
+        tracing::info!(
+            lease = %lease.lease_id,
+            holder = %lease.holder,
+            "lease handoff timed out after restart"
+        );
+        let release = super::lease_release::release(config, services, &lease);
+        services.events.publish_in(
+            &lease.project,
+            enclave_protocol::EventType::LeaseExpired,
+            lease.target.sandbox.clone(),
+            lease.target.workspace.clone(),
+            None,
+            serde_json::json!({
+                "lease_id": lease.lease_id,
+                "holder": lease.holder,
+                "reason": "handoff_timeout",
                 "release": release,
             }),
         );

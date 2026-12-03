@@ -39,6 +39,15 @@ impl Env<'_> {
             action,
             "sandbox.stop" | "sandbox.destroy" | "workspace.stop" | "workspace.destroy"
         ) {
+            if let Some(wait_ms) = params.get("wait_for_leases_ms").and_then(Value::as_u64) {
+                let project = crate::project::current();
+                self.services.lease_manager.wait_until_free(
+                    &project,
+                    sandbox,
+                    workspace,
+                    Duration::from_millis(wait_ms),
+                );
+            }
             if let Some(lease) = self
                 .services
                 .lease_manager
@@ -59,7 +68,9 @@ impl Env<'_> {
                     "sandbox": sandbox,
                     "workspace": workspace,
                 }))
-                .with_hint("release the lease or wait for it to expire"));
+                .with_hint(
+                    "release the lease, wait for it to expire, or pass wait_for_leases_ms",
+                ));
             }
         }
         let request = protocol::Request {

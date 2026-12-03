@@ -201,6 +201,29 @@ pub(crate) fn runtime_term_grace() -> Deadline {
     )
 }
 
+/// How long a cancelled exec gets to exit after SIGTERM before SIGKILL.
+pub(crate) fn cancel_term_grace() -> Deadline {
+    Deadline::resolve(
+        "cancel_term_grace",
+        "ENCLAVE_CANCEL_TERM_GRACE_MS",
+        Unit::Milliseconds,
+        Duration::from_millis(5000),
+        Duration::from_secs(30),
+    )
+}
+
+/// How long a restarted daemon waits for a lease holder to re-acquire
+/// before a connection-bound lease's `on_release` fires.
+pub(crate) fn lease_handoff() -> Deadline {
+    Deadline::resolve(
+        "lease_handoff",
+        "ENCLAVE_LEASE_HANDOFF_MS",
+        Unit::Milliseconds,
+        Duration::from_secs(30),
+        Duration::from_secs(600),
+    )
+}
+
 /// How long a killed runtime gets to disappear before the stop reports failure.
 pub(crate) fn runtime_kill_grace() -> Deadline {
     Deadline::resolve(
@@ -288,6 +311,8 @@ pub(crate) fn describe_all() -> serde_json::Value {
             helper_start(),
             host_command(),
             daemon_shutdown_grace(),
+            lease_handoff(),
+            cancel_term_grace(),
         ]
         .iter()
         .map(|deadline| deadline.describe())

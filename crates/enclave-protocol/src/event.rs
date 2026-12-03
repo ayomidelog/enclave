@@ -19,6 +19,9 @@ pub enum EventType {
     CleanupIncomplete,
     NetworkDenied,
     StreamGap,
+    LeaseAcquired,
+    LeaseReleased,
+    LeaseExpired,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

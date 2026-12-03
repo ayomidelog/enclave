@@ -198,7 +198,7 @@ export interface Lease {
 }
 
 export interface LeaseSpec {
-  target?: { sandbox?: string; workspace?: string };
+  target?: { sandbox?: string; workspace?: string; project?: string };
   holder?: string;
   ttlMs?: number;
   onRelease?: Record<string, unknown>;

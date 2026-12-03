@@ -76,4 +76,7 @@ export type EventType =
   | "port_closed"
   | "cleanup_incomplete"
   | "network_denied"
-  | "stream_gap";
+  | "stream_gap"
+  | "lease_acquired"
+  | "lease_released"
+  | "lease_expired";

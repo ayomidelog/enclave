@@ -327,7 +327,7 @@ pub fn cancel_group(pgid: i32) {
     unsafe {
         libc::kill(-pgid, libc::SIGTERM);
     }
-    let deadline = std::time::Instant::now() + crate::deadlines::runtime_term_grace().get();
+    let deadline = std::time::Instant::now() + crate::deadlines::cancel_term_grace().get();
     while std::time::Instant::now() < deadline {
         if !crate::workspace::process_group_has_members(
             pgid,

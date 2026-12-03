@@ -182,7 +182,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         )),
         port_publisher: Arc::new(crate::network::publish::PortPublisher::new()),
         leases: Arc::new(leases::LifecycleLeases::default()),
-        lease_manager: Arc::new(lease_manager::LeaseManager::default()),
+        lease_manager: Arc::new(lease_manager::LeaseManager::open(&config.state_dir)),
         active_operations: Arc::new(active_operations::ActiveOperations::default()),
         activity: Arc::new(crate::workspace::ActivityService::new()),
         policy: Arc::new(policy::IdlePolicy {
