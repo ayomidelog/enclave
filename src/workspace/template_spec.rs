@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::network::policy::WorkspaceNetworkPolicy;
 
+use super::template::params::{placeholders, ParamSpec};
 use super::template::validate_component;
 use super::WorkspaceLimits;
 
@@ -26,6 +27,8 @@ pub struct TemplateSpec {
     pub description: Option<String>,
     #[serde(default)]
     pub extends: Option<String>,
+    #[serde(default)]
+    pub params: BTreeMap<String, ParamSpec>,
     #[serde(default)]
     pub workspace: WorkspaceSpec,
 }
@@ -92,10 +95,54 @@ impl TemplateSpec {
         validate_component(&self.name, "template name")?;
         Version::parse(&self.version)
             .with_context(|| format!("template version '{}' is not semver", self.version))?;
+        for (name, spec) in &self.params {
+            spec.validate(name)?;
+        }
+        for name in self.placeholder_names() {
+            if !self.params.contains_key(&name) {
+                bail!("template uses undeclared variable '{name}'");
+            }
+        }
         if let Some(extends) = &self.extends {
-            parse_template_ref(extends)?;
+            if placeholders(extends).is_empty() {
+                parse_template_ref(extends)?;
+            }
         }
         self.workspace.validate()
+    }
+
+    /// Every variable name referenced anywhere in the spec.
+    fn placeholder_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut texts = Vec::new();
+        if let Some(description) = &self.description {
+            texts.push(description.as_str());
+        }
+        if let Some(extends) = &self.extends {
+            texts.push(extends.as_str());
+        }
+        texts.extend(self.workspace.setup.iter().map(String::as_str));
+        texts.extend(self.workspace.env.keys().map(String::as_str));
+        texts.extend(self.workspace.env.values().map(String::as_str));
+        if let Some(seed) = &self.workspace.seed {
+            texts.push(seed.from_snapshot.as_str());
+        }
+        if let Some(network) = &self.workspace.network {
+            texts.extend(network_texts(network));
+        }
+        for text in texts {
+            names.extend(placeholders(text));
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// Placeholder names surviving in a stored definition. Builds render the
+    /// text before parsing, so a stored definition is always concrete; a
+    /// survivor means the record was hand-edited and instantiate refuses it.
+    pub(crate) fn unresolved_placeholders(&self) -> Vec<String> {
+        self.placeholder_names()
     }
 
     pub fn merge(base: &Self, child: &Self) -> Result<Self> {
@@ -105,6 +152,9 @@ impl TemplateSpec {
             .description
             .clone()
             .or_else(|| base.description.clone());
+        let mut params = base.params.clone();
+        params.extend(child.params.clone());
+        merged.params = params;
         merged.workspace.limits = LimitsSpec {
             memory_mb: child
                 .workspace
@@ -214,7 +264,12 @@ impl WorkspaceSpec {
             }
         }
         if let Some(network) = &self.network {
-            network.validate()?;
+            if network_texts(network)
+                .iter()
+                .all(|text| placeholders(text).is_empty())
+            {
+                network.validate()?;
+            }
         }
         if self.setup.len() > 64 {
             bail!("template workspace setup accepts at most 64 commands");
@@ -225,11 +280,27 @@ impl WorkspaceSpec {
             }
         }
         if let Some(seed) = &self.seed {
-            crate::workspace::template_spec::parse_template_ref(&seed.from_snapshot)
-                .context("template seed must use NAME@VERSION_RANGE")?;
+            if placeholders(&seed.from_snapshot).is_empty() {
+                crate::workspace::template_spec::parse_template_ref(&seed.from_snapshot)
+                    .context("template seed must use NAME@VERSION_RANGE")?;
+            }
         }
         Ok(())
     }
+}
+
+fn network_texts(network: &WorkspaceNetworkPolicy) -> Vec<&str> {
+    let mut texts = Vec::new();
+    texts.extend(network.preset.as_deref());
+    for rule in &network.egress {
+        texts.extend(rule.to.iter().map(String::as_str));
+        texts.extend(rule.protocol.as_deref());
+    }
+    for rule in &network.ingress {
+        texts.extend(rule.from.iter().map(String::as_str));
+        texts.extend(rule.protocol.as_deref());
+    }
+    texts
 }
 
 fn valid_env_name(name: &str) -> bool {

@@ -109,6 +109,51 @@ seed = { from_snapshot = "base@^1" }
     assert_eq!(recorded.version, "1.1.0");
     assert_eq!(recorded.digest, built["digest"].as_str().unwrap());
 
+    let parameterized = r#"
+[template]
+name = "param"
+version = "1.0.0"
+
+[template.params.greeting]
+type = "string"
+
+[template.params.port]
+type = "integer"
+default = 3000
+
+[template.workspace]
+limits = { memory_mb = 256 }
+setup = ["printf '%s' '{{ var.greeting }}:{{ var.port }}' > /home/greeting"]
+"#;
+    client
+        .post(
+            "/v1/templates/build",
+            Some(&json!({
+                "sandbox": "build",
+                "template": parameterized,
+                "params": { "greeting": "hello" }
+            })),
+        )
+        .expect("build parameterized template");
+    client
+        .post(
+            "/v1/templates/param/1.0.0/instantiate",
+            Some(&json!({ "sandbox": "build", "workspace": "from-param" })),
+        )
+        .expect("instantiate parameterized template");
+    assert_eq!(
+        client
+            .read_file("build", "from-param", "/home/greeting")
+            .expect("greeting marker"),
+        b"hello:3000"
+    );
+    client
+        .post(
+            "/v1/templates/build",
+            Some(&json!({ "sandbox": "build", "template": parameterized })),
+        )
+        .expect_err("a missing required variable must fail the build");
+
     client
         .delete("/v1/sandboxes/build")
         .expect("destroy sandbox");

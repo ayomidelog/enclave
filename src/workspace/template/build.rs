@@ -1,5 +1,6 @@
 //! Building a template from a declarative file.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -24,9 +25,12 @@ pub fn build_from_spec(
     state_dir: &Path,
     sandbox_selector: &str,
     text: &str,
+    provided: &BTreeMap<String, serde_json::Value>,
 ) -> Result<TemplateManifest> {
     crate::operation::check_cancelled()?;
-    let spec = TemplateSpec::parse(text)?;
+    let declared = TemplateSpec::parse(text)?;
+    let resolved = super::params::resolve_values(&declared.params, provided)?;
+    let spec = TemplateSpec::parse(&super::params::render_text(text, &resolved)?)?;
     let (spec, bases) = resolve_extends(state_dir, spec)?;
     validate_component(&spec.name, "template name")?;
     validate_component(&spec.version, "template version")?;
@@ -135,6 +139,7 @@ fn spec_from_manifest(manifest: &TemplateManifest) -> TemplateSpec {
         version: manifest.version.clone(),
         description: None,
         extends: None,
+        params: BTreeMap::new(),
         workspace: WorkspaceSpec {
             limits: LimitsSpec {
                 memory_mb: limits.memory_bytes.map(|bytes| bytes.div_ceil(1024 * 1024)),

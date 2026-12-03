@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 
 pub(super) fn dispatch_template_build(params: &Value, config: &DaemonConfig) -> Result<Value> {
@@ -21,7 +23,16 @@ pub(super) fn dispatch_template_build_file(params: &Value, config: &DaemonConfig
         &config.state_dir,
         sandbox,
         text,
+        &param_values(params)?,
     )?)?)
+}
+
+fn param_values(params: &Value) -> Result<BTreeMap<String, Value>> {
+    match params.get("params") {
+        None | Some(Value::Null) => Ok(BTreeMap::new()),
+        Some(Value::Object(map)) => Ok(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+        Some(_) => bail!("template params must be an object"),
+    }
 }
 
 pub(super) fn dispatch_template_get(params: &Value, config: &DaemonConfig) -> Result<Value> {

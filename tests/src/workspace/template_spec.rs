@@ -121,3 +121,54 @@ fn resolves_the_highest_matching_semver() {
     let (_, missing) = parse_template_ref("node-20@^3").expect("missing");
     assert_eq!(resolve_version(&versions, &missing), None);
 }
+
+#[test]
+fn params_declare_typed_variables_with_defaults() {
+    let spec = TemplateSpec::parse(
+        r#"
+[template]
+name = "node"
+version = "1.0.0"
+
+[template.params.node_version]
+type = "integer"
+default = 20
+
+[template.params.registry]
+type = "string"
+
+[template.workspace]
+setup = ["setup-node {{ var.node_version }} {{ var.registry }}"]
+"#,
+    )
+    .expect("template");
+    assert_eq!(spec.params.len(), 2);
+    assert_eq!(
+        spec.params["node_version"].param_type,
+        crate::workspace::template::params::ParamType::Integer
+    );
+}
+
+#[test]
+fn placeholders_without_declarations_are_rejected() {
+    let error = TemplateSpec::parse(
+        "[template]\nname = \"node\"\nversion = \"1.0.0\"\n[template.workspace]\nsetup = [\"x {{ var.missing }}\"]\n",
+    )
+    .expect_err("undeclared variable");
+    assert!(format!("{error:#}").contains("undeclared"), "{error:#}");
+}
+
+#[test]
+fn merge_combines_param_declarations() {
+    let base = TemplateSpec::parse(
+        "[template]\nname = \"b\"\nversion = \"1.0.0\"\n[template.params.shared]\ntype = \"string\"\ndefault = \"base\"\n",
+    )
+    .expect("base");
+    let child = TemplateSpec::parse(
+        "[template]\nname = \"c\"\nversion = \"1.0.0\"\n[template.params.shared]\ntype = \"string\"\ndefault = \"child\"\n[template.params.extra]\ntype = \"boolean\"\n",
+    )
+    .expect("child");
+    let merged = TemplateSpec::merge(&base, &child).expect("merge");
+    assert_eq!(merged.params.len(), 2);
+    assert!(merged.params.contains_key("extra"));
+}

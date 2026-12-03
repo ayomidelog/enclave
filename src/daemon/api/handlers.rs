@@ -281,7 +281,11 @@ pub(super) fn execute(
                 None,
                 None,
                 "template.build_file",
-                json!({ "sandbox": sandbox, "template": template }),
+                json!({
+                    "sandbox": sandbox,
+                    "template": template,
+                    "params": body.get("params").cloned().unwrap_or(Value::Null),
+                }),
             )
         }
         Route::InstantiateTemplate(name, version) => env.call(

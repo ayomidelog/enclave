@@ -21,6 +21,9 @@ pub struct TemplateBuildArgs {
     pub version: Option<String>,
     #[arg(long, value_name = "PATH")]
     pub file: Option<PathBuf>,
+    /// Template variable value as KEY=VALUE; repeatable, file builds only.
+    #[arg(long = "param", value_name = "KEY=VALUE")]
+    pub params: Vec<String>,
 }
 
 #[derive(Args, Debug)]

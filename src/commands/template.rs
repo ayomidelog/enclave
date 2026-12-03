@@ -16,9 +16,16 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
                 send_managed(
                     socket,
                     "template.build_file",
-                    json!({ "sandbox": args.sandbox, "template": template }),
+                    json!({
+                        "sandbox": args.sandbox,
+                        "template": template,
+                        "params": cli_params(&args.params)?,
+                    }),
                 )?
             } else {
+                if !args.params.is_empty() {
+                    anyhow::bail!("--param applies to --file builds only");
+                }
                 let workspace = args
                     .workspace
                     .as_deref()
@@ -105,4 +112,21 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
             Ok(())
         }
     }
+}
+
+fn cli_params(raw: &[String]) -> Result<serde_json::Value> {
+    let mut params = serde_json::Map::new();
+    for entry in raw {
+        let (key, value) = entry
+            .split_once('=')
+            .ok_or_else(|| anyhow!("--param '{entry}' must use KEY=VALUE"))?;
+        if key.trim().is_empty() {
+            anyhow::bail!("--param '{entry}' must use KEY=VALUE");
+        }
+        params.insert(
+            key.to_string(),
+            serde_json::Value::String(value.to_string()),
+        );
+    }
+    Ok(serde_json::Value::Object(params))
 }

@@ -15,6 +15,7 @@ mod build;
 pub use build::build_from_spec;
 mod lockfile;
 pub use lockfile::{read_lockfile, LockedBase, TemplateLockfile};
+pub(crate) mod params;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplateManifest {
@@ -302,6 +303,15 @@ pub fn instantiate(
         &version,
     )?;
     let manifest = get(state_dir, template_name, &version)?;
+    if let Some(definition) = &manifest.definition {
+        let survivors = definition.unresolved_placeholders();
+        if !survivors.is_empty() {
+            bail!(
+                "template {template_name}@{version} still references variables ({}); rebuild it with values",
+                survivors.join(", ")
+            );
+        }
+    }
     let digest = manifest_digest(&manifest);
     let template_dir = current_root(state_dir).join(template_name).join(&version);
     let target = create_workspace_with_options(
