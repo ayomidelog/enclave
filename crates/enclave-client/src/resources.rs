@@ -357,10 +357,37 @@ impl Workspace {
         new_name: &str,
         from_snapshot: Option<&str>,
     ) -> Result<Value, ClientError> {
+        self.clone_with_options(
+            new_name,
+            &CloneOptions {
+                from_snapshot: from_snapshot.map(str::to_string),
+                ..CloneOptions::default()
+            },
+        )
+    }
+
+    pub fn clone_with_options(
+        &self,
+        new_name: &str,
+        options: &CloneOptions,
+    ) -> Result<Value, ClientError> {
         let mut body = serde_json::json!({ "as": new_name });
-        if let Some(snapshot) = from_snapshot {
-            body["from_snapshot"] = Value::String(snapshot.to_string());
-        }
+        options.apply(&mut body);
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/clone", self.base()),
+            Some(&body),
+        )
+    }
+
+    pub fn clone_many(
+        &self,
+        names: &[String],
+        options: &CloneOptions,
+    ) -> Result<Value, ClientError> {
+        let mut body = serde_json::json!({ "names": names });
+        options.apply(&mut body);
         mutating(
             &self.client,
             enclave_protocol::http::Method::Post,
@@ -381,6 +408,26 @@ impl Workspace {
             &format!("{}/network", self.base()),
             Some(&body),
         )
+    }
+
+    pub fn network_summary(&self) -> Result<Value, ClientError> {
+        self.client.get(&format!("{}/network/summary", self.base()))
+    }
+
+    pub fn network_log(
+        &self,
+        verdict: Option<&str>,
+        since_seq: u64,
+        limit: u64,
+    ) -> Result<Value, ClientError> {
+        let mut path = format!(
+            "{}/network/log?since_seq={since_seq}&limit={limit}",
+            self.base()
+        );
+        if let Some(verdict) = verdict {
+            path.push_str(&format!("&verdict={verdict}"));
+        }
+        self.client.get(&path)
     }
 
     pub fn processes(&self, tree: bool) -> Result<Value, ClientError> {
@@ -454,6 +501,32 @@ impl Workspace {
     }
 }
 
+/// Options for [`Workspace::clone_with_options`] and [`Workspace::clone_many`].
+#[derive(Debug, Clone, Default)]
+pub struct CloneOptions {
+    pub from_snapshot: Option<String>,
+    pub quiesce: bool,
+    pub keep_partial: bool,
+    pub limits: Option<Value>,
+}
+
+impl CloneOptions {
+    fn apply(&self, body: &mut Value) {
+        if let Some(snapshot) = &self.from_snapshot {
+            body["from_snapshot"] = Value::String(snapshot.clone());
+        }
+        if self.quiesce {
+            body["quiesce"] = Value::Bool(true);
+        }
+        if self.keep_partial {
+            body["keep_partial"] = Value::Bool(true);
+        }
+        if let Some(limits) = &self.limits {
+            body["limits"] = limits.clone();
+        }
+    }
+}
+
 pub struct Snapshots {
     client: Client,
     sandbox: String,
@@ -517,6 +590,38 @@ impl Snapshots {
             segment(before),
             segment(after)
         ))
+    }
+
+    pub fn download_archive(
+        &self,
+        name: &str,
+        offset: u64,
+    ) -> Result<crate::stream::FrameStream, ClientError> {
+        self.client
+            .stream_snapshot_archive(&self.sandbox, &self.workspace, name, offset)
+    }
+
+    pub fn upload_chunk(
+        &self,
+        session: &str,
+        offset: u64,
+        final_chunk: bool,
+        chunk: &[u8],
+        name: Option<&str>,
+        replace: bool,
+    ) -> Result<Value, ClientError> {
+        self.client.upload_snapshot_chunk(
+            &crate::stream::SnapshotUploadTarget {
+                sandbox: &self.sandbox,
+                workspace: &self.workspace,
+                session,
+                offset,
+                final_chunk,
+                name,
+                replace,
+            },
+            chunk,
+        )
     }
 }
 
@@ -954,6 +1059,24 @@ mod tests {
             request_line(&requests.recv().expect("request")),
             "GET /v1/operations/op-9 HTTP/1.1"
         );
+        client
+            .sandbox("demo")
+            .workspace("app")
+            .network_summary()
+            .expect("network summary");
+        assert_eq!(
+            request_line(&requests.recv().expect("request")),
+            "GET /v1/sandboxes/demo/workspaces/app/network/summary HTTP/1.1"
+        );
+        client
+            .sandbox("demo")
+            .workspace("app")
+            .network_log(Some("deny"), 7, 25)
+            .expect("network log");
+        assert_eq!(
+            request_line(&requests.recv().expect("request")),
+            "GET /v1/sandboxes/demo/workspaces/app/network/log?since_seq=7&limit=25&verdict=deny HTTP/1.1"
+        );
         let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
     }
 
@@ -1003,6 +1126,37 @@ mod tests {
             serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
             serde_json::json!({ "as": "copy", "from_snapshot": "snap-1" })
         );
+
+        workspace
+            .clone_many(
+                &["a".to_string(), "b".to_string()],
+                &crate::CloneOptions {
+                    quiesce: true,
+                    keep_partial: true,
+                    ..crate::CloneOptions::default()
+                },
+            )
+            .expect("clone many");
+        let raw = requests.recv().expect("request");
+        assert_eq!(
+            serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
+            serde_json::json!({
+                "names": ["a", "b"],
+                "quiesce": true,
+                "keep_partial": true,
+            })
+        );
+
+        workspace
+            .snapshots()
+            .upload_chunk("sess", 0, true, b"bytes", Some("snap-9"), false)
+            .expect("upload chunk");
+        let raw = requests.recv().expect("request");
+        assert_eq!(
+            request_line(&raw),
+            "POST /v1/sandboxes/demo/workspaces/app/snapshots/import-stream?session=sess&offset=0&final=true&replace=false&name=snap-9 HTTP/1.1"
+        );
+        assert_eq!(request_body(&raw), "bytes");
 
         workspace.snapshots().create(None).expect("snapshot create");
         let raw = requests.recv().expect("request");

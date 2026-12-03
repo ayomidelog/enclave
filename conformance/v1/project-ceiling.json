@@ -1,0 +1,72 @@
+{
+  "name": "project-ceiling",
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-ceiling",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "bootstrap_method": "cached_rootfs", "suite": "bookworm" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-ceiling/workspaces/app",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "start": true }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/projects/default/ceiling",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "denied_presets": ["internet"], "deny_default_allow": true }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/projects/default/ceiling",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": {
+        "status": 200,
+        "json": { "schema_version": 1, "ok": true, "data.deny_default_allow": true }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-ceiling/workspaces/app/network",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "network": { "preset": "internet", "default": "allow" } }
+      },
+      "expect": {
+        "status": 403,
+        "json": { "schema_version": 1, "ok": false, "error.code": "POLICY_DENIED" }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/projects/default/ceiling",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "denied_presets": [], "deny_default_allow": false }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conf-ceiling",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "name": "network-summary",
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-network",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "bootstrap_method": "cached_rootfs", "suite": "bookworm" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-network/workspaces/app",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "start": true }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/conf-network/workspaces/app/network/summary",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "schema_version": 1,
+          "ok": true,
+          "data.running": true,
+          "data.requires_rules": false
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/conf-network/workspaces/app/network/log?limit=10",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true, "data": [] } }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-network/workspaces/app/network",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "network": { "preset": "none", "default": "deny", "dns": { "mode": "none" } } }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/conf-network/workspaces/app/network/summary",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "schema_version": 1,
+          "ok": true,
+          "data.preset": "none",
+          "data.requires_rules": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conf-network",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    }
+  ]
+}

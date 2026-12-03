@@ -504,6 +504,42 @@ class Workspace:
             + query({"a": before, "b": after}),
         )
 
+    def download_archive(self, name: str, offset: int = 0) -> FrameStream:
+        sock, head, _ = self.transport.upgrade(
+            f"{self.base}/snapshots/{segment(name)}/archive"
+            + query({"offset": offset}),
+            method="GET",
+        )
+        return FrameStream(sock, head, self.transport.socket_path)
+
+    def upload_chunk(
+        self,
+        session: str,
+        offset: int,
+        final_chunk: bool,
+        data: bytes,
+        name: str | None = None,
+        replace: bool = False,
+    ) -> dict[str, Any]:
+        status, payload = self.transport.raw(
+            "POST",
+            f"{self.base}/snapshots/import-stream"
+            + query(
+                {
+                    "session": session,
+                    "offset": offset,
+                    "final": str(final_chunk).lower(),
+                    "replace": str(replace).lower(),
+                    "name": name,
+                }
+            ),
+            data,
+            content_type="application/octet-stream",
+        )
+        if status < 200 or status >= 300:
+            raise _error_from(status, payload)
+        return json.loads(payload).get("data")
+
     def processes(
         self, detached: bool | None = None, tree: bool | None = None
     ) -> list[dict[str, Any]]:
@@ -561,11 +597,66 @@ class Workspace:
             "PUT", f"{self.base}/network", {"network": policy}, _idempotency_key()
         )
 
-    def clone(self, new_name: str, from_snapshot: str | None = None) -> dict[str, Any]:
+    def network_summary(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", f"{self.base}/network/summary")
+
+    def network_log(
+        self,
+        verdict: str | None = None,
+        since_seq: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        if verdict is not None and verdict not in ("allow", "deny"):
+            raise ValueError(
+                f"verdict must be 'allow' or 'deny', got {verdict!r}"
+            )
+        return self.transport.request_json(
+            "GET",
+            f"{self.base}/network/log"
+            + query({"verdict": verdict, "since_seq": since_seq, "limit": limit}),
+        )
+
+    def clone(
+        self,
+        new_name: str,
+        from_snapshot: str | None = None,
+        quiesce: bool = False,
+        limits: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         return self.transport.request_json(
             "POST",
             f"{self.base}/clone",
-            _without_none({"as": new_name, "from_snapshot": from_snapshot}),
+            _without_none(
+                {
+                    "as": new_name,
+                    "from_snapshot": from_snapshot,
+                    "quiesce": quiesce,
+                    "limits": limits,
+                }
+            ),
+            _idempotency_key(),
+        )
+
+    def clone_many(
+        self,
+        names: list[str],
+        from_snapshot: str | None = None,
+        quiesce: bool = False,
+        keep_partial: bool = False,
+        limits: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/clone",
+            _without_none(
+                {
+                    "names": list(names),
+                    "from_snapshot": from_snapshot,
+                    "quiesce": quiesce,
+                    "keep_partial": keep_partial,
+                    "limits": limits,
+                }
+            ),
             _idempotency_key(),
         )
 

@@ -52,6 +52,20 @@ export class Transport {
     return parseEnvelope<T>(response);
   }
 
+  async postBytes<T>(path: string, data: Uint8Array): Promise<T> {
+    const headers: Record<string, string> = {
+      "Enclave-Protocol": "1",
+      "Enclave-Client": this.clientName,
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(data.length),
+    };
+    if (this.project !== undefined) {
+      headers["Enclave-Project"] = this.project;
+    }
+    const response = await this.send("POST", path, headers, Buffer.from(data), undefined);
+    return parseEnvelope<T>(response);
+  }
+
   async raw(
     method: string,
     path: string,

@@ -249,6 +249,38 @@ class Handler(BaseHTTPRequestHandler):
                     }
                 ]
             )
+        elif method == "POST" and self.path.endswith("/workspaces/app/clone"):
+            payload = json.loads(body or b"{}")
+            if "names" in payload:
+                self._envelope(
+                    [{"name": name, "status": "running"} for name in payload["names"]]
+                )
+            else:
+                self._envelope({"name": payload.get("as"), "status": "running"})
+        elif method == "GET" and self.path.endswith("/network/summary"):
+            self._envelope({"allowed": 3, "denied": 1})
+        elif method == "GET" and "/network/log?" in self.path:
+            self._envelope({"entries": [{"seq": 1, "verdict": "deny"}], "next_seq": 2})
+        elif method == "GET" and self.path == "/v1/templates/node/1":
+            self._envelope({"name": "node", "version": "1"})
+        elif method == "GET" and "/archive?" in self.path:
+            self.send_response_only(101)
+            self.send_header("Upgrade", "enclave-stream/1")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Enclave-Operation-Id", "op-archive")
+            self.end_headers()
+            self.wfile.write(
+                _frame(
+                    0x0A,
+                    json.dumps({"stream": "snapshot-archive", "snapshot": "snap-1"}).encode(),
+                )
+            )
+            self.wfile.write(_frame(0x01, b"archive-bytes"))
+            self.wfile.write(_frame(0x04, json.dumps({"exit_code": 0}).encode()))
+            self.wfile.flush()
+            self.close_connection = True
+        elif method == "POST" and "/snapshots/import-stream?" in self.path:
+            self._envelope({"received": len(body), "complete": "final=true" in self.path})
         elif method == "DELETE" and self.path in (
             "/v1/sandboxes/demo",
             "/v1/sandboxes/demo/workspaces/app",
@@ -409,6 +441,116 @@ class SdkTest(unittest.TestCase):
         self.assertEqual(ws.verify_snapshot("snap-1")["valid"], True)
         self.assertEqual(ws.diff_snapshots("snap-0", "snap-1")["changed"], [])
         self.assertEqual(ws.delete_snapshot("snap-1")["deleted"], "snap-1")
+
+    def test_clone_with_full_options(self):
+        enc = Enclave.connect(self.socket_path)
+        ws = enc.sandbox("demo").workspace("app")
+        result = ws.clone(
+            "app-copy",
+            from_snapshot="snap-1",
+            quiesce=True,
+            limits={"memory_mb": 512},
+        )
+        self.assertEqual(result["name"], "app-copy")
+        call = Handler.records[-1]
+        self.assertEqual(call["method"], "POST")
+        self.assertTrue(call["path"].endswith("/workspaces/app/clone"))
+        self.assertEqual(
+            json.loads(call["body"]),
+            {
+                "as": "app-copy",
+                "from_snapshot": "snap-1",
+                "quiesce": True,
+                "limits": {"memory_mb": 512},
+            },
+        )
+
+    def test_clone_defaults_omit_none_values(self):
+        enc = Enclave.connect(self.socket_path)
+        result = enc.sandbox("demo").workspace("app").clone("plain-copy")
+        self.assertEqual(result["name"], "plain-copy")
+        self.assertEqual(
+            json.loads(Handler.records[-1]["body"]),
+            {"as": "plain-copy", "quiesce": False},
+        )
+
+    def test_clone_many_posts_names(self):
+        enc = Enclave.connect(self.socket_path)
+        result = enc.sandbox("demo").workspace("app").clone_many(
+            ["copy-a", "copy-b"], keep_partial=True
+        )
+        self.assertEqual([item["name"] for item in result], ["copy-a", "copy-b"])
+        call = Handler.records[-1]
+        self.assertEqual(call["method"], "POST")
+        self.assertTrue(call["path"].endswith("/workspaces/app/clone"))
+        body = json.loads(call["body"])
+        self.assertEqual(body["names"], ["copy-a", "copy-b"])
+        self.assertEqual(body["keep_partial"], True)
+        self.assertNotIn("from_snapshot", body)
+        self.assertNotIn("limits", body)
+
+    def test_network_summary_and_log(self):
+        enc = Enclave.connect(self.socket_path)
+        ws = enc.sandbox("demo").workspace("app")
+        summary = ws.network_summary()
+        self.assertEqual(summary["denied"], 1)
+        call = Handler.records[-1]
+        self.assertEqual(call["method"], "GET")
+        self.assertTrue(call["path"].endswith("/network/summary"))
+        log = ws.network_log(verdict="deny", since_seq=7, limit=25)
+        self.assertEqual(log["next_seq"], 2)
+        call = Handler.records[-1]
+        self.assertEqual(call["method"], "GET")
+        self.assertIn("/network/log?", call["path"])
+        self.assertIn("verdict=deny", call["path"])
+        self.assertIn("since_seq=7", call["path"])
+        self.assertIn("limit=25", call["path"])
+        ws.network_log()
+        self.assertTrue(Handler.records[-1]["path"].endswith("since_seq=0&limit=100"))
+        with self.assertRaises(ValueError):
+            ws.network_log(verdict="maybe")
+
+    def test_snapshot_archive_download_and_upload(self):
+        enc = Enclave.connect(self.socket_path)
+        ws = enc.sandbox("demo").workspace("app")
+        stream = ws.download_archive("snap-1", offset=16)
+        body = b""
+        meta = None
+        for message in stream:
+            if message.type == "meta":
+                meta = message.value
+            if message.type == "stdout":
+                body += message.data
+        self.assertEqual(meta["snapshot"], "snap-1")
+        self.assertEqual(body, b"archive-bytes")
+        call = next(
+            record
+            for record in Handler.records
+            if "/archive?" in str(record["path"])
+        )
+        self.assertEqual(call["method"], "GET")
+        self.assertTrue(call["path"].endswith("/snapshots/snap-1/archive?offset=16"))
+        result = ws.upload_chunk(
+            "session-1", 0, True, b"chunk-bytes", name="snap-2", replace=True
+        )
+        self.assertEqual(result["received"], len(b"chunk-bytes"))
+        call = Handler.records[-1]
+        self.assertEqual(call["method"], "POST")
+        self.assertIn("/snapshots/import-stream?", call["path"])
+        self.assertIn("session=session-1", call["path"])
+        self.assertIn("offset=0", call["path"])
+        self.assertIn("final=true", call["path"])
+        self.assertIn("name=snap-2", call["path"])
+        self.assertIn("replace=true", call["path"])
+        self.assertEqual(call["body"], b"chunk-bytes")
+
+    def test_template_get(self):
+        enc = Enclave.connect(self.socket_path)
+        template = enc.templates.get("node", "1")
+        self.assertEqual(template["name"], "node")
+        call = Handler.records[-1]
+        self.assertEqual(call["method"], "GET")
+        self.assertEqual(call["path"], "/v1/templates/node/1")
 
     def test_events_stream(self):
         enc = Enclave.connect(self.socket_path)

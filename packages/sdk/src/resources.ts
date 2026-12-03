@@ -302,15 +302,63 @@ export class WorkspaceResource {
     );
   }
 
-  async clone(newName: string, fromSnapshot?: string): Promise<Record<string, unknown>> {
+  async clone(
+    newName: string,
+    options: {
+      fromSnapshot?: string;
+      quiesce?: boolean;
+      limits?: Record<string, unknown>;
+    } = {},
+  ): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
       `${this.base}/clone`,
       {
         as: newName,
-        ...(fromSnapshot === undefined ? {} : { from_snapshot: fromSnapshot }),
+        ...(options.fromSnapshot === undefined ? {} : { from_snapshot: options.fromSnapshot }),
+        ...(options.quiesce === undefined ? {} : { quiesce: options.quiesce }),
+        ...(options.limits === undefined ? {} : { limits: options.limits }),
       },
       newIdempotencyKey(),
+    );
+  }
+
+  async cloneMany(
+    names: string[],
+    options: {
+      fromSnapshot?: string;
+      quiesce?: boolean;
+      keepPartial?: boolean;
+      limits?: Record<string, unknown>;
+    } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/clone`,
+      {
+        names,
+        ...(options.fromSnapshot === undefined ? {} : { from_snapshot: options.fromSnapshot }),
+        ...(options.quiesce === undefined ? {} : { quiesce: options.quiesce }),
+        ...(options.keepPartial === undefined ? {} : { keep_partial: options.keepPartial }),
+        ...(options.limits === undefined ? {} : { limits: options.limits }),
+      },
+      newIdempotencyKey(),
+    );
+  }
+
+  async networkSummary(): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `${this.base}/network/summary`,
+    );
+  }
+
+  async networkLog(
+    options: { verdict?: "allow" | "deny"; sinceSeq?: number; limit?: number } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `${this.base}/network/log${query({ verdict: options.verdict, since_seq: options.sinceSeq, limit: options.limit })}`,
     );
   }
 
@@ -585,6 +633,40 @@ export class SnapshotsResource {
 
   async diff(a: string, b: string): Promise<unknown> {
     return this.transport.request("GET", `${this.base}/diff${query({ a, b })}`);
+  }
+
+  downloadArchive(
+    name: string,
+    options: { offset?: number; signal?: AbortSignal } = {},
+  ): Promise<FrameStream> {
+    const suffix = query({ offset: options.offset ?? 0 });
+    return openFrameStream({
+      socketPath: this.transport.socketPath,
+      clientName: this.transport.clientName,
+      ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
+      path: `${this.base}/${segment(name)}/archive${suffix}`,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+  }
+
+  async uploadChunk(options: {
+    session: string;
+    offset: number;
+    finalChunk: boolean;
+    data: Uint8Array;
+    name?: string;
+    replace?: boolean;
+  }): Promise<unknown> {
+    const path =
+      `${this.base}/import-stream` +
+      query({
+        session: options.session,
+        offset: options.offset,
+        final: options.finalChunk,
+        replace: options.replace ?? false,
+        name: options.name,
+      });
+    return this.transport.postBytes(path, options.data);
   }
 }
 

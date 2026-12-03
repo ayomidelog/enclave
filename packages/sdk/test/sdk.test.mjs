@@ -431,6 +431,10 @@ test("manages leases and templates", async () => {
       envelope({ res: response }, 200, [{ name: "node", version: "1" }]);
       return;
     }
+    if (request.method === "GET" && request.url === "/v1/templates/node/1") {
+      envelope({ res: response }, 200, { name: "node", version: "1" });
+      return;
+    }
     if (request.method === "POST" && request.url === "/v1/templates") {
       envelope({ res: response }, 200, { name: "node", version: "1" });
       return;
@@ -455,6 +459,7 @@ test("manages leases and templates", async () => {
     const template = await enc.templates.build({ sandbox: "demo", workspace: "app", name: "node" });
     assert.equal(template.name, "node");
     assert.equal((await enc.templates.list())[0].version, "1");
+    assert.equal((await enc.templates.get("node", "1")).version, "1");
     await enc.templates.instantiate("node", "1", { sandbox: "demo", workspace: "app-copy" });
     await enc.templates.remove("node", "1");
     assert.ok(seen.some((entry) => entry.url === "/v1/leases" && entry.payload.includes("\"ttl_ms\":5000")));
@@ -510,7 +515,13 @@ test("reads processes and manages jobs", async () => {
   try {
     const enc = await Enclave.connect({ socketPath: daemon.socketPath });
     const ws = enc.sandbox("demo").workspace("app");
-    assert.equal((await ws.clone("copy"))["workspace"]["id"], "copy-1");
+    assert.equal((await ws.clone("copy", { fromSnapshot: "snap-1", quiesce: true }))["workspace"]["id"], "copy-1");
+    const cloneCall = seen.find((entry) => entry.url.endsWith("/workspaces/app/clone"));
+    assert.deepEqual(JSON.parse(cloneCall.payload), {
+      as: "copy",
+      from_snapshot: "snap-1",
+      quiesce: true,
+    });
     assert.equal((await ws.processes({ tree: true }))[0]["state"], "S");
     assert.equal((await ws.process(42))["pid"], 42);
     await ws.signalProcess(42, "TERM");
@@ -679,6 +690,164 @@ test("shutdownProject sends mode, timeout, and wait", async () => {
       wait: true,
       wait_for_leases_ms: 1000,
     });
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("clones many workspaces with partial-keep and limits", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    seen.push({
+      method: request.method,
+      url: request.url,
+      payload: (await body({ req: request })).toString("utf8"),
+    });
+    envelope({ res: response }, 200, { workspaces: [{ id: "a-1", name: "a" }] });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const ws = enc.sandbox("demo").workspace("app");
+    await ws.cloneMany(["a", "b"], {
+      quiesce: true,
+      keepPartial: true,
+      limits: { memory_mb: 128 },
+    });
+    const call = seen.find((entry) => entry.url.endsWith("/workspaces/app/clone"));
+    assert.equal(call.method, "POST");
+    assert.deepEqual(JSON.parse(call.payload), {
+      names: ["a", "b"],
+      quiesce: true,
+      keep_partial: true,
+      limits: { memory_mb: 128 },
+    });
+    await ws.clone("solo");
+    const bare = seen.filter((entry) => entry.url.endsWith("/workspaces/app/clone"))[1];
+    assert.deepEqual(JSON.parse(bare.payload), { as: "solo" });
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("reads the network summary and log", async () => {
+  const seen = [];
+  const daemon = await mockDaemon((request, response) => {
+    seen.push(`${request.method} ${request.url}`);
+    if (request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "test" });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/sandboxes/demo/workspaces/app/network/summary") {
+      envelope({ res: response }, 200, { allowed: 3, denied: 1 });
+      return;
+    }
+    if (
+      request.method === "GET" &&
+      request.url === "/v1/sandboxes/demo/workspaces/app/network/log?verdict=deny&since_seq=7&limit=25"
+    ) {
+      envelope({ res: response }, 200, { entries: [{ seq: 7, verdict: "deny" }], next_seq: 8 });
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: "no", retryable: false });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const ws = enc.sandbox("demo").workspace("app");
+    assert.equal((await ws.networkSummary()).denied, 1);
+    const log = await ws.networkLog({ verdict: "deny", sinceSeq: 7, limit: 25 });
+    assert.equal(log.entries[0].verdict, "deny");
+    assert.ok(seen.includes("GET /v1/sandboxes/demo/workspaces/app/network/summary"));
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("downloads a snapshot archive through the framed upgrade", async () => {
+  const daemon = await mockDaemon(
+    (request, response) => {
+      if (request.url === "/v1/daemon") {
+        envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+        return;
+      }
+      failure({ res: response }, 404, {
+        code: "PATH_NOT_FOUND",
+        message: "no",
+        retryable: false,
+      });
+    },
+    (request, socket) => {
+      assert.equal(
+        request.url,
+        "/v1/sandboxes/demo/workspaces/app/snapshots/snap-1/archive?offset=64",
+      );
+      socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: enclave-stream/1\r\n" +
+          "Connection: Upgrade\r\nEnclave-Operation-Id: op-stream\r\n\r\n",
+      );
+      socket.write(
+        frame(
+          0x0a,
+          Buffer.from(JSON.stringify({ stream: "snapshot-archive", snapshot: "snap-1" })),
+        ),
+      );
+      socket.write(frame(0x01, Buffer.from("archive-bytes")));
+      socket.write(frame(0x04, Buffer.from(JSON.stringify({ exit_code: 0 }))));
+      socket.end();
+    },
+  );
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const stream = await enc
+      .sandbox("demo")
+      .workspace("app")
+      .snapshots.downloadArchive("snap-1", { offset: 64 });
+    let chunkBody = "";
+    let exited = false;
+    for await (const message of stream) {
+      if (message.type === "stdout") chunkBody += Buffer.from(message.data).toString();
+      if (message.type === "exit") exited = true;
+    }
+    assert.equal(chunkBody, "archive-bytes");
+    assert.equal(exited, true);
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("uploads snapshot chunks as raw bytes", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    const payload = await body({ req: request });
+    seen.push({
+      method: request.method,
+      url: request.url,
+      contentType: request.headers["content-type"],
+      payload,
+    });
+    envelope({ res: response }, 200, { received: payload.length });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const result = await enc
+      .sandbox("demo")
+      .workspace("app")
+      .snapshots.uploadChunk({
+        session: "sess-1",
+        offset: 0,
+        finalChunk: true,
+        data: Buffer.from("chunk-bytes"),
+        name: "snap-1",
+        replace: true,
+      });
+    assert.equal(result.received, 11);
+    const call = seen[1];
+    assert.equal(call.method, "POST");
+    assert.equal(
+      call.url,
+      "/v1/sandboxes/demo/workspaces/app/snapshots/import-stream?session=sess-1&offset=0&final=true&replace=true&name=snap-1",
+    );
+    assert.equal(call.contentType, "application/octet-stream");
+    assert.equal(call.payload.toString(), "chunk-bytes");
   } finally {
     await daemon.close();
   }

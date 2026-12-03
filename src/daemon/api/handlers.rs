@@ -672,24 +672,44 @@ fn workspace_action(
             params(body),
         ),
         WorkspaceAction::Clone => {
-            let name = body
-                .get("as")
-                .or_else(|| body.get("name"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    ApiError::new(ErrorCode::InvalidArgument, "missing 'as' clone name")
-                })?;
-            let count = body
-                .get("count")
-                .and_then(Value::as_u64)
-                .unwrap_or(1)
-                .clamp(1, 64);
-            let names = if count == 1 {
-                vec![name.to_string()]
+            let names = if let Some(names) = body.get("names").and_then(Value::as_array) {
+                if names.is_empty() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "clone 'names' must not be empty",
+                    ));
+                }
+                names
+                    .iter()
+                    .map(|name| {
+                        name.as_str().map(str::to_string).ok_or_else(|| {
+                            ApiError::new(
+                                ErrorCode::InvalidArgument,
+                                "clone 'names' must be strings",
+                            )
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
             } else {
-                (1..=count)
-                    .map(|index| format!("{name}-{index}"))
-                    .collect::<Vec<_>>()
+                let name = body
+                    .get("as")
+                    .or_else(|| body.get("name"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ApiError::new(ErrorCode::InvalidArgument, "missing 'as' clone name")
+                    })?;
+                let count = body
+                    .get("count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1)
+                    .clamp(1, 64);
+                if count == 1 {
+                    vec![name.to_string()]
+                } else {
+                    (1..=count)
+                        .map(|index| format!("{name}-{index}"))
+                        .collect::<Vec<_>>()
+                }
             };
             let cloned = env.call(
                 Target::Workspace,
