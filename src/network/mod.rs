@@ -1,9 +1,12 @@
 pub mod bridge;
 mod cleanup;
 pub mod dns;
+pub mod dns_codec;
+pub mod dns_proxy;
 pub(crate) mod fqdn;
 pub mod ipam;
 pub mod nat;
+pub mod nft;
 pub mod policy;
 pub mod publish;
 pub mod teardown;
@@ -62,6 +65,7 @@ pub fn ensure_host_networking() -> Result<()> {
 /// Enclave subnet here because it comes from persisted state rather than from
 /// this call.
 pub fn setup_reserved_workspace_network(
+    state_dir: &Path,
     pid: u32,
     reserved_ip: &str,
     workspace_rootfs: &Path,
@@ -80,11 +84,19 @@ pub fn setup_reserved_workspace_network(
             ipam::SUBNET_CIDR
         );
     }
-    attach_workspace_network(pid, reserved_ip, workspace_rootfs, workspace_id, policy)?;
+    attach_workspace_network(
+        state_dir,
+        pid,
+        reserved_ip,
+        workspace_rootfs,
+        workspace_id,
+        policy,
+    )?;
     Ok(reserved_ip.to_string())
 }
 
 fn attach_workspace_network(
+    state_dir: &Path,
     pid: u32,
     ip: &str,
     workspace_rootfs: &Path,
@@ -104,6 +116,10 @@ fn attach_workspace_network(
         policy
             .apply(pid)
             .with_context(|| format!("failed to apply network policy for workspace (ip={ip})"))?;
+        if nft::available() && nft::requires_proxy(policy) {
+            dns_proxy::ensure_running(state_dir)
+                .with_context(|| "failed to start the DNS proxy for workspace policy")?;
+        }
         drop(policy_timer);
 
         let rules = crate::perf::Timer::new("network.rules");
@@ -112,8 +128,13 @@ fn attach_workspace_network(
         drop(rules);
 
         let dns = crate::perf::Timer::new("network.dns");
-        dns::provision_resolv_conf(workspace_rootfs)
-            .with_context(|| "failed to provision DNS for workspace")?;
+        if nft::available() && nft::requires_proxy(policy) {
+            dns::provision_proxy_resolv_conf(workspace_rootfs, ipam::GATEWAY_IP)
+                .with_context(|| "failed to provision proxy DNS for workspace")?;
+        } else {
+            dns::provision_resolv_conf(workspace_rootfs)
+                .with_context(|| "failed to provision DNS for workspace")?;
+        }
         dns::provision_etc_hosts(workspace_rootfs)
             .with_context(|| "failed to provision /etc/hosts for workspace")?;
         dns::provision_apt_sandbox_override(workspace_rootfs)

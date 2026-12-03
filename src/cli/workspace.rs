@@ -406,6 +406,22 @@ pub struct WorkspaceSnapshotDiffArgs {
 pub enum WorkspaceNetworkCommands {
     Get(WorkspaceTargetArgs),
     Set(WorkspaceNetworkSetArgs),
+    Summary(WorkspaceTargetArgs),
+    Log(WorkspaceNetworkLogArgs),
+}
+
+#[derive(clap::Args, Debug)]
+pub struct WorkspaceNetworkLogArgs {
+    #[arg(value_parser = parse_entity_name)]
+    pub sandbox: String,
+    #[arg(value_parser = parse_entity_name)]
+    pub workspace: String,
+    #[arg(long, value_parser = ["allow", "deny"])]
+    pub verdict: Option<String>,
+    #[arg(long)]
+    pub limit: Option<usize>,
+    #[arg(long)]
+    pub follow: bool,
 }
 
 #[derive(clap::Args, Debug)]
@@ -417,7 +433,7 @@ pub struct WorkspaceNetworkSetArgs {
     pub sandbox: String,
     #[arg(value_parser = parse_entity_name)]
     pub workspace: String,
-    #[arg(long, value_parser = ["internet", "none", "loopback-only", "internet-no-lan"])]
+    #[arg(long, value_parser = ["internet", "host-bridge", "none", "loopback-only", "internet-no-lan", "package-registries"])]
     pub preset: Option<String>,
     #[arg(long, value_name = "PATH")]
     pub policy_file: Option<std::path::PathBuf>,

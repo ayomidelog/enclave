@@ -69,11 +69,12 @@ pub use workspace::{
     WorkspaceCancelArgs, WorkspaceCloneArgs, WorkspaceCpArgs, WorkspaceCreateArgs,
     WorkspaceDestroyArgs, WorkspaceEnterArgs, WorkspaceExecArgs, WorkspaceJobArgs,
     WorkspaceKeepArgs, WorkspaceListArgs, WorkspaceLogsArgs, WorkspaceNetworkCommands,
-    WorkspaceNetworkSetArgs, WorkspacePortPublishArgs, WorkspacePortUnpublishArgs,
-    WorkspaceRemoveArgs, WorkspaceResizeArgs, WorkspaceRestoreArgs, WorkspaceSnapshotArgs,
-    WorkspaceSnapshotDeleteArgs, WorkspaceSnapshotDiffArgs, WorkspaceSnapshotExportArgs,
-    WorkspaceSnapshotGcArgs, WorkspaceSnapshotImportArgs, WorkspaceSnapshotVerifyArgs,
-    WorkspaceTargetArgs, WorkspaceTargetOrLocalArgs, WorkspaceWipeArgs,
+    WorkspaceNetworkLogArgs, WorkspaceNetworkSetArgs, WorkspacePortPublishArgs,
+    WorkspacePortUnpublishArgs, WorkspaceRemoveArgs, WorkspaceResizeArgs, WorkspaceRestoreArgs,
+    WorkspaceSnapshotArgs, WorkspaceSnapshotDeleteArgs, WorkspaceSnapshotDiffArgs,
+    WorkspaceSnapshotExportArgs, WorkspaceSnapshotGcArgs, WorkspaceSnapshotImportArgs,
+    WorkspaceSnapshotVerifyArgs, WorkspaceTargetArgs, WorkspaceTargetOrLocalArgs,
+    WorkspaceWipeArgs,
 };
 
 #[derive(Parser, Debug)]

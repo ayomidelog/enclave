@@ -16,7 +16,7 @@
 pub(crate) mod active_operations;
 mod api;
 mod dispatch;
-mod events;
+pub(crate) mod events;
 pub(crate) mod lease_manager;
 mod lease_release;
 pub(crate) mod leases;
@@ -252,6 +252,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     if let Err(error) = services.activity.load_live_jobs(&config.state_dir) {
         tracing::warn!("failed to load durable job records at startup: {error:#}");
     }
+    crate::network::dns_proxy::set_event_broker(services.events.clone());
     let state_dir_for_ports = config.state_dir.clone();
     services
         .port_publisher

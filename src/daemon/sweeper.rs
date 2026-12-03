@@ -67,6 +67,11 @@ fn refresh_fqdn_policies(config: &DaemonConfig, services: &DaemonServices) {
         if !policy.has_fqdn() {
             continue;
         }
+        // The DNS proxy owns the timeout sets on the nft backend, and a table
+        // replace would flush them. Re-resolution only serves the static paths.
+        if crate::network::nft::available() && crate::network::nft::requires_proxy(&policy) {
+            continue;
+        }
         let resolved = match policy.resolved() {
             Ok(resolved) => resolved,
             Err(error) => {

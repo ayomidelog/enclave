@@ -44,6 +44,34 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_get(
     Ok(serde_json::to_value(policy)?)
 }
 
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_summary(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    workspace::network_summary(&config.state_dir, sandbox, workspace)
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_log(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let verdict = match params.get("verdict").and_then(Value::as_str) {
+        None => None,
+        Some("allow") => Some(crate::network::dns_proxy::Verdict::Allow),
+        Some("deny") => Some(crate::network::dns_proxy::Verdict::Deny),
+        Some(other) => {
+            anyhow::bail!("verdict must be allow or deny, found '{other}'");
+        }
+    };
+    let since = params.get("since_seq").and_then(Value::as_u64).unwrap_or(0);
+    let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+    workspace::network_log(&config.state_dir, sandbox, workspace, verdict, since, limit)
+}
+
 pub(in crate::daemon::dispatch) fn dispatch_workspace_network_set(
     params: &Value,
     config: &DaemonConfig,

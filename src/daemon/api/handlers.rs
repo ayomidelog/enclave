@@ -483,6 +483,39 @@ pub(super) fn execute(
                 json!({ "sandbox": sandbox, "workspace": workspace, "network": network }),
             )
         }
+        Route::WorkspaceNetworkSummary(sandbox, workspace) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.network.summary",
+            json!({ "sandbox": sandbox, "workspace": workspace }),
+        ),
+        Route::WorkspaceNetworkLog(sandbox, workspace) => {
+            let verdict = request.query.get("verdict").map(String::as_str);
+            let since_seq = request
+                .query
+                .get("since_seq")
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(0);
+            let limit = request
+                .query
+                .get("limit")
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(100);
+            env.call(
+                Target::Workspace,
+                Some(sandbox),
+                Some(workspace),
+                "workspace.network.log",
+                json!({
+                    "sandbox": sandbox,
+                    "workspace": workspace,
+                    "verdict": verdict,
+                    "since_seq": since_seq,
+                    "limit": limit,
+                }),
+            )
+        }
         Route::SnapshotDiff(sandbox, workspace) => {
             let from = request
                 .query
@@ -541,6 +574,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.templates = true;
     capabilities.network_policy = crate::doctor::iptables_available();
     capabilities.network_fqdn = capabilities.network_policy;
+    capabilities.nftables_backend = crate::network::nft::available();
     capabilities.remote_mtls = env.config.tls.is_some();
     capabilities.health_detailed = true;
     capabilities.audit_chain = true;

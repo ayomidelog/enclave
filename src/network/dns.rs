@@ -50,6 +50,19 @@ pub fn provision_resolv_conf(rootfs: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Point a proxy-mode workspace at the policy DNS proxy.
+///
+/// Every query goes through the gateway address so the proxy can allow or
+/// refuse it before anything is resolved.
+pub fn provision_proxy_resolv_conf(rootfs: &Path, gateway_ip: &str) -> Result<()> {
+    validate_rootfs_path(rootfs)?;
+    let target_etc = ensure_rootfs_etc(rootfs)?;
+    let target = target_etc.join("resolv.conf");
+    let content = format!("{ENCLAVE_DNS_HEADER} — policy DNS proxy\nnameserver {gateway_ip}\n",);
+    write_if_changed(&target, content.as_bytes())?;
+    Ok(())
+}
+
 pub fn provision_etc_hosts(rootfs: &Path) -> Result<()> {
     validate_rootfs_path(rootfs)?;
     let target_etc = ensure_rootfs_etc(rootfs)?;

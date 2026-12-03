@@ -104,6 +104,7 @@ pub fn launch_workspace_runtime(
     // The address was reserved under the registry lock before the launch began,
     // so a concurrent start cannot hand the same one to another workspace.
     let assigned_ip = network::setup_reserved_workspace_network(
+        state_dir,
         session_info.pid,
         reserved_ip,
         &workspace_rootfs,

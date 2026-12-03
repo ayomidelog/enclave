@@ -84,6 +84,8 @@ pub(super) enum Route {
     SnapshotDiff(String, String),
     WorkspaceNetworkGet(String, String),
     WorkspaceNetworkSet(String, String),
+    WorkspaceNetworkSummary(String, String),
+    WorkspaceNetworkLog(String, String),
     WorkspaceRuntime(String, String),
     Up,
     Down,
@@ -327,6 +329,16 @@ impl Route {
             (Method::Put, ["sandboxes", sandbox, "workspaces", workspace, "network"]) => Ok(
                 Self::WorkspaceNetworkSet(decode(sandbox), decode(workspace)),
             ),
+            (
+                Method::Get,
+                ["sandboxes", sandbox, "workspaces", workspace, "network", "summary"],
+            ) => Ok(Self::WorkspaceNetworkSummary(
+                decode(sandbox),
+                decode(workspace),
+            )),
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "network", "log"]) => Ok(
+                Self::WorkspaceNetworkLog(decode(sandbox), decode(workspace)),
+            ),
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "processes"]) => {
                 Ok(Self::Processes(decode(sandbox), decode(workspace)))
             }
@@ -454,6 +466,9 @@ impl Route {
             Self::StatsStream(_, _) => "workspace.status",
             Self::WorkspaceNetworkGet(_, _) => "workspace.status",
             Self::WorkspaceNetworkSet(_, _) => "workspace.update",
+            Self::WorkspaceNetworkSummary(_, _) | Self::WorkspaceNetworkLog(_, _) => {
+                "workspace.status"
+            }
             Self::WorkspaceRuntime(_, _) => "workspace.status",
             Self::Processes(_, _) | Self::Process(_, _, _) | Self::Jobs(_, _) => "workspace.status",
             Self::ProcessSignal(_, _, _)
@@ -518,6 +533,8 @@ impl Route {
             | Self::SnapshotImportStream(_, _)
             | Self::WorkspaceNetworkGet(_, _)
             | Self::WorkspaceNetworkSet(_, _)
+            | Self::WorkspaceNetworkSummary(_, _)
+            | Self::WorkspaceNetworkLog(_, _)
             | Self::WorkspaceRuntime(_, _) => Target::Workspace,
             Self::Operations
             | Self::Operation(_)
@@ -557,6 +574,8 @@ impl Route {
             | Self::SnapshotImportStream(sandbox, _)
             | Self::WorkspaceNetworkGet(sandbox, _)
             | Self::WorkspaceNetworkSet(sandbox, _)
+            | Self::WorkspaceNetworkSummary(sandbox, _)
+            | Self::WorkspaceNetworkLog(sandbox, _)
             | Self::WorkspaceRuntime(sandbox, _) => Some(sandbox),
             _ => None,
         }
@@ -585,6 +604,8 @@ impl Route {
             | Self::SnapshotImportStream(_, workspace)
             | Self::WorkspaceNetworkGet(_, workspace)
             | Self::WorkspaceNetworkSet(_, workspace)
+            | Self::WorkspaceNetworkSummary(_, workspace)
+            | Self::WorkspaceNetworkLog(_, workspace)
             | Self::WorkspaceRuntime(_, workspace) => Some(workspace),
             _ => None,
         }
@@ -749,6 +770,8 @@ impl Route {
             Self::SnapshotImportStream(_, _) => "workspace.snapshot.import",
             Self::WorkspaceNetworkGet(_, _) => "workspace.network.get",
             Self::WorkspaceNetworkSet(_, _) => "workspace.network.set",
+            Self::WorkspaceNetworkSummary(_, _) => "workspace.network.summary",
+            Self::WorkspaceNetworkLog(_, _) => "workspace.network.log",
             Self::WorkspaceRuntime(_, _) => "workspace.runtime",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",

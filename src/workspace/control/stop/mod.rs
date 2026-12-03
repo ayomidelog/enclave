@@ -51,6 +51,7 @@ pub fn stop_workspace_with_certificate(
             // the lock, so it is captured here rather than read again later.
             Ok((sandbox_id, workspace_id, current, sandbox.metadata.clone()))
         })?;
+    crate::network::dns_proxy::invalidate_workspace(&workspace_id);
 
     // Take the inventory before the runtime is signalled: it is the list of what
     // this workspace owned, and the certificate re-checks it afterwards so a stop

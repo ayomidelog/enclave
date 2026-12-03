@@ -245,7 +245,12 @@ impl WorkspaceNetworkPolicy {
     }
 
     pub fn requires_rules(&self) -> bool {
-        self.default == PolicyDefault::Deny || !self.egress.is_empty() || !self.ingress.is_empty()
+        self.default == PolicyDefault::Deny
+            || !self.egress.is_empty()
+            || !self.ingress.is_empty()
+            || self.limits.egress_bps.is_some()
+            || self.limits.max_connections.is_some()
+            || self.dns.mode == DnsMode::Disabled
     }
 
     pub fn has_fqdn(&self) -> bool {
@@ -266,29 +271,7 @@ impl WorkspaceNetworkPolicy {
         for rule in &mut resolved.egress {
             let mut destinations = Vec::new();
             for target in &rule.to {
-                if target.contains('/') || IpAddr::from_str(target).is_ok() {
-                    destinations.push(target.clone());
-                    continue;
-                }
-                if target.starts_with("*.") {
-                    return Err(crate::error::coded(
-                        crate::error::ErrorCode::NetworkPolicyUnsupported,
-                        format!("wildcard FQDN {target} requires the nft backend with DNS proxy"),
-                    ));
-                }
-                let addresses = (target.as_str(), 0)
-                    .to_socket_addrs()
-                    .with_context(|| format!("failed to resolve FQDN {target}"))?;
-                let mut found = BTreeSet::new();
-                for address in addresses {
-                    if let IpAddr::V4(address) = address.ip() {
-                        found.insert(address.to_string());
-                    }
-                }
-                if found.is_empty() {
-                    bail!("FQDN {target} has no IPv4 address");
-                }
-                destinations.extend(found);
+                destinations.extend(resolve_target(target)?);
             }
             destinations.sort();
             destinations.dedup();
@@ -297,12 +280,47 @@ impl WorkspaceNetworkPolicy {
         Ok(resolved)
     }
 
+    /// Resolve only the deny rules' FQDNs, leaving allow rules for the proxy.
+    ///
+    /// The nft proxy path matches allowed names against timeout sets the DNS
+    /// proxy fills, so resolving them here would only add failure modes (and
+    /// wildcards cannot resolve at all). Denials stay static.
+    pub fn resolved_deny_only(&self) -> Result<Self> {
+        let mut resolved = self.clone();
+        for rule in &mut resolved.egress {
+            if rule.action == EgressAction::Deny {
+                let mut destinations = Vec::new();
+                for target in &rule.to {
+                    destinations.extend(resolve_target(target)?);
+                }
+                destinations.sort();
+                destinations.dedup();
+                rule.to = destinations;
+            }
+        }
+        Ok(resolved)
+    }
+
     pub fn apply(&self, pid: u32) -> Result<()> {
         if !self.requires_rules() {
             return Ok(());
         }
+        if super::nft::available() {
+            let resolved = self.resolved_for_nft()?;
+            return super::nft::apply(self, &resolved, pid);
+        }
         let resolved = self.resolved()?;
         self.apply_resolved(pid, &resolved)
+    }
+
+    /// Resolve what the nft ruleset needs: everything outside proxy mode, or
+    /// only the deny rules when the proxy owns the allows.
+    fn resolved_for_nft(&self) -> Result<Self> {
+        if super::nft::requires_proxy(self) {
+            self.resolved_deny_only()
+        } else {
+            self.resolved()
+        }
     }
 
     pub fn apply_resolved(&self, pid: u32, resolved: &Self) -> Result<()> {
@@ -327,11 +345,38 @@ impl WorkspaceNetworkPolicy {
     }
 
     pub fn apply_replacing(&self, pid: u32) -> Result<()> {
+        if super::nft::available() {
+            if !self.requires_rules() {
+                super::nft::remove(pid)?;
+                return self.clear_iptables_chains(pid);
+            }
+            let resolved = self.resolved_for_nft()?;
+            super::nft::apply(self, &resolved, pid)?;
+            return self.clear_iptables_chains(pid);
+        }
         let resolved = self.resolved()?;
         self.apply_resolved_replacing(pid, &resolved)
     }
 
+    /// Remove stale iptables chains after the nft backend takes over.
+    ///
+    /// A policy change must not leave two generations of enforcement behind,
+    /// whatever installed the old one.
+    fn clear_iptables_chains(&self, pid: u32) -> Result<()> {
+        if super::nat::detect_iptables().is_err() {
+            return Ok(());
+        }
+        let empty = Self {
+            default: PolicyDefault::Allow,
+            ..Self::default()
+        };
+        empty.apply_resolved_replacing(pid, &empty)
+    }
+
     pub fn apply_resolved_replacing(&self, pid: u32, resolved: &Self) -> Result<()> {
+        if super::nft::available() {
+            return super::nft::apply(self, resolved, pid);
+        }
         let saved = HostCommand::new("iptables-save")
             .args(["-t", "filter"])
             .netns(pid)
@@ -464,6 +509,40 @@ impl WorkspaceNetworkPolicy {
         script
     }
 
+    /// Read the allowed/denied packet and byte counters for a running workspace.
+    ///
+    /// The nft backend sums its tagged verdict rules; the iptables backend
+    /// parses the chain counters. A workspace without enforcement reads zeros.
+    pub fn read_counters(pid: u32) -> Result<super::nft::Counters> {
+        if super::nft::available() {
+            return super::nft::read_counters(pid);
+        }
+        let mut counters = super::nft::Counters::default();
+        for chain in ["ENCLAVE_EGRESS", "ENCLAVE_INGRESS"] {
+            let output = HostCommand::new("iptables")
+                .args(["-t", "filter", "-L", chain, "-v", "-x", "-n"])
+                .netns(pid)
+                .output_cap(super::nat::RULE_DUMP_CAP)
+                .run()
+                .with_context(|| format!("failed to read iptables chain {chain}"))?;
+            if !output.success() {
+                if output
+                    .stderr_text()
+                    .contains("No chain/target/match by that name")
+                {
+                    continue;
+                }
+                bail!(
+                    "iptables -L {chain} failed ({}): {}",
+                    output.status,
+                    output.stderr_text().trim()
+                );
+            }
+            add_iptables_counters(&mut counters, &output.stdout_text());
+        }
+        Ok(counters)
+    }
+
     pub fn write(&self, workspace_path: &Path) -> Result<()> {
         let path = policy_path(workspace_path);
         crate::fsutil::write_file_atomic(&path, &serde_json::to_vec_pretty(self)?, 0o600)
@@ -525,6 +604,55 @@ fn policy_error(message: impl Into<String>, details: serde_json::Value) -> anyho
         message,
         details,
     )
+}
+
+fn add_iptables_counters(counters: &mut super::nft::Counters, listing: &str) {
+    for line in listing.lines().skip(2) {
+        let mut fields = line.split_whitespace();
+        let (Some(packets), Some(bytes), Some(target)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let packets: u64 = packets.parse().unwrap_or(0);
+        let bytes: u64 = bytes.parse().unwrap_or(0);
+        match target {
+            "ACCEPT" => {
+                counters.allowed_packets += packets;
+                counters.allowed_bytes += bytes;
+            }
+            "DROP" => {
+                counters.denied_packets += packets;
+                counters.denied_bytes += bytes;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn resolve_target(target: &str) -> Result<Vec<String>> {
+    if target.contains('/') || IpAddr::from_str(target).is_ok() {
+        return Ok(vec![target.to_string()]);
+    }
+    if target.starts_with("*.") {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyUnsupported,
+            format!("wildcard FQDN {target} requires the nft backend with DNS proxy"),
+        ));
+    }
+    let addresses = (target, 0)
+        .to_socket_addrs()
+        .with_context(|| format!("failed to resolve FQDN {target}"))?;
+    let mut found = BTreeSet::new();
+    for address in addresses {
+        if let IpAddr::V4(address) = address.ip() {
+            found.insert(address.to_string());
+        }
+    }
+    if found.is_empty() {
+        bail!("FQDN {target} has no IPv4 address");
+    }
+    Ok(found.into_iter().collect())
 }
 
 fn rule_error(direction: &str, index: usize, message: String) -> anyhow::Error {

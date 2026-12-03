@@ -36,6 +36,7 @@ pub struct Capabilities {
     pub apparmor: bool,
     pub selinux: bool,
     pub iptables_backend: Option<String>,
+    pub nftables_backend: bool,
 }
 
 impl Capabilities {
@@ -74,6 +75,7 @@ impl Capabilities {
             apparmor: false,
             selinux: false,
             iptables_backend: None,
+            nftables_backend: false,
         }
     }
 }

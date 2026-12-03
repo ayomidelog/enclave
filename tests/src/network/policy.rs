@@ -183,6 +183,20 @@ fn an_empty_policy_splice_removes_enclave_chains_only() {
 }
 
 #[test]
+fn iptables_listings_sum_by_verdict() {
+    let listing = "Chain ENCLAVE_EGRESS (0 references)\n\
+         pkts bytes target     prot opt in     out     source               destination\n\
+         10   800 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0\n\
+         3    240 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0\n";
+    let mut counters = crate::network::nft::Counters::default();
+    add_iptables_counters(&mut counters, listing);
+    assert_eq!(counters.allowed_packets, 10);
+    assert_eq!(counters.allowed_bytes, 800);
+    assert_eq!(counters.denied_packets, 3);
+    assert_eq!(counters.denied_bytes, 240);
+}
+
+#[test]
 fn chain_section_is_empty_without_rules() {
     let internet = WorkspaceNetworkPolicy::from_preset("internet").expect("internet");
     assert!(internet.chain_section().is_empty());

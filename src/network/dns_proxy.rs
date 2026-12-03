@@ -1,0 +1,510 @@
+//! Policy-enforcing DNS proxy shared by all workspaces.
+//!
+//! Workspaces whose policy needs the proxy resolve through the gateway
+//! address, where this server answers from one socket with a per-workspace
+//! view keyed by the querier's source IP. Allowed names are forwarded
+//! upstream and their answers relayed, while the returned IPv4 addresses are
+//! installed into the workspace's nft timeout sets with a TTL-bounded
+//! lifetime. Anything else gets REFUSED, logged, and published as a
+//! `network.denied` event.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use super::dns_codec;
+use super::policy::{EgressAction, PolicyDefault, WorkspaceNetworkPolicy};
+use super::{dns, ipam, nft};
+
+const VIEW_TTL: Duration = Duration::from_secs(30);
+const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(5);
+const LOG_CAP: usize = 4096;
+const MAX_TTL_SECS: u64 = 300;
+const MIN_TTL_SECS: u64 = 30;
+const MAX_PACKET: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    Allow,
+    Deny,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogEntry {
+    pub seq: u64,
+    pub at: String,
+    pub sandbox: Option<String>,
+    pub workspace: Option<String>,
+    pub name: String,
+    pub qtype: u16,
+    pub verdict: Verdict,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addresses: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct View {
+    sandbox: String,
+    workspace: String,
+    workspace_id: String,
+    pid: u32,
+    policy: WorkspaceNetworkPolicy,
+    sets: Vec<(String, String)>,
+    deny_patterns: Vec<String>,
+    fetched_at: Instant,
+}
+
+struct ProxyState {
+    running: bool,
+    state_dir: Option<PathBuf>,
+    broker: Option<Arc<crate::daemon::events::EventBroker>>,
+    views: HashMap<IpAddr, View>,
+    log: VecDeque<LogEntry>,
+    next_seq: u64,
+}
+
+impl ProxyState {
+    fn new() -> Self {
+        Self {
+            running: false,
+            state_dir: None,
+            broker: None,
+            views: HashMap::new(),
+            log: VecDeque::new(),
+            next_seq: 1,
+        }
+    }
+}
+
+static STATE: OnceLock<Mutex<ProxyState>> = OnceLock::new();
+
+fn state() -> &'static Mutex<ProxyState> {
+    STATE.get_or_init(|| Mutex::new(ProxyState::new()))
+}
+
+fn lock() -> std::sync::MutexGuard<'static, ProxyState> {
+    state().lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// Hand the proxy the daemon's event broker. Called once at daemon startup.
+///
+/// Without a broker the proxy still enforces and logs, but denials are not
+/// published as events, which is the case for daemon-less local applies.
+pub fn set_event_broker(broker: Arc<crate::daemon::events::EventBroker>) {
+    lock().broker = Some(broker);
+}
+
+/// Start the proxy if it is not running yet.
+///
+/// Binding fails loudly when the gateway address is unavailable: a policy
+/// that needs the proxy cannot be enforced without it, so the apply that led
+/// here must fail rather than run unfiltered.
+pub fn ensure_running(state_dir: &std::path::Path) -> anyhow::Result<()> {
+    {
+        let mut guard = lock();
+        if guard.running {
+            return Ok(());
+        }
+        guard.state_dir = Some(state_dir.to_path_buf());
+    }
+    let address = SocketAddr::new(IpAddr::V4(gateway()), 53);
+    let udp = UdpSocket::bind(address).map_err(|error| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyUnsupported,
+            format!("DNS proxy cannot bind {address}: {error}"),
+        )
+    })?;
+    let tcp = std::net::TcpListener::bind(address).map_err(|error| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyUnsupported,
+            format!("DNS proxy cannot bind {address}: {error}"),
+        )
+    })?;
+    lock().running = true;
+    std::thread::Builder::new()
+        .name("enclave-dns-proxy-udp".to_string())
+        .spawn(move || serve_udp(udp))
+        .expect("spawn DNS proxy");
+    std::thread::Builder::new()
+        .name("enclave-dns-proxy-tcp".to_string())
+        .spawn(move || serve_tcp(tcp))
+        .expect("spawn DNS proxy");
+    Ok(())
+}
+
+/// Whether the proxy sockets are bound and serving.
+pub fn is_running() -> bool {
+    lock().running
+}
+
+/// Drop cached views for one workspace, e.g. after a policy change or stop.
+pub fn invalidate_workspace(workspace_id: &str) {
+    lock()
+        .views
+        .retain(|_, view| view.workspace_id != workspace_id);
+}
+
+/// Read log entries newest-first, filtered by workspace name and verdict.
+pub fn log_entries(
+    workspace: Option<&str>,
+    verdict: Option<Verdict>,
+    since_seq: u64,
+    limit: usize,
+) -> Vec<LogEntry> {
+    lock()
+        .log
+        .iter()
+        .rev()
+        .filter(|entry| entry.seq > since_seq)
+        .filter(|entry| workspace.is_none_or(|name| entry.workspace.as_deref() == Some(name)))
+        .filter(|entry| verdict.is_none_or(|verdict| entry.verdict == verdict))
+        .take(limit.max(1))
+        .cloned()
+        .collect()
+}
+
+fn gateway() -> Ipv4Addr {
+    ipam::GATEWAY_IP
+        .parse()
+        .expect("gateway IP is a valid address")
+}
+
+fn serve_udp(socket: UdpSocket) {
+    let mut buffer = vec![0u8; MAX_PACKET];
+    loop {
+        match socket.recv_from(&mut buffer) {
+            Ok((length, peer)) => {
+                if let Some(response) = handle_query(&buffer[..length], peer.ip(), false) {
+                    if let Err(error) = socket.send_to(&response, peer) {
+                        tracing::warn!("DNS proxy failed to answer {peer}: {error}");
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!("DNS proxy UDP receive failed: {error}");
+            }
+        }
+    }
+}
+
+fn serve_tcp(listener: std::net::TcpListener) {
+    for stream in listener.incoming() {
+        match stream {
+            Ok(stream) => {
+                std::thread::Builder::new()
+                    .name("enclave-dns-proxy-conn".to_string())
+                    .spawn(move || serve_tcp_conn(stream))
+                    .ok();
+            }
+            Err(error) => tracing::warn!("DNS proxy TCP accept failed: {error}"),
+        }
+    }
+}
+
+fn serve_tcp_conn(mut stream: std::net::TcpStream) {
+    let peer = stream.peer_addr().map(|peer| peer.ip()).ok();
+    let mut length = [0u8; 2];
+    while stream.read_exact(&mut length).is_ok() {
+        let length = u16::from_be_bytes(length) as usize;
+        if length == 0 || length > MAX_PACKET {
+            return;
+        }
+        let mut packet = vec![0u8; length];
+        if stream.read_exact(&mut packet).is_err() {
+            return;
+        }
+        let response = peer
+            .and_then(|ip| handle_query(&packet, ip, true))
+            .unwrap_or_default();
+        if response.is_empty() {
+            return;
+        }
+        let prefix = (response.len() as u16).to_be_bytes();
+        if stream.write_all(&prefix).is_err() || stream.write_all(&response).is_err() {
+            return;
+        }
+    }
+}
+
+fn handle_query(packet: &[u8], source: IpAddr, via_tcp: bool) -> Option<Vec<u8>> {
+    let query = dns_codec::parse_query(packet)?;
+    let view = match view_for(source) {
+        Some(view) => view,
+        None => {
+            record(
+                None,
+                None,
+                &query.name,
+                query.qtype,
+                Verdict::Deny,
+                Vec::new(),
+            );
+            return dns_codec::refused_response(packet);
+        }
+    };
+    if matches_pattern(&view.deny_patterns, &query.name) {
+        record(
+            Some(&view.sandbox),
+            Some(&view.workspace),
+            &query.name,
+            query.qtype,
+            Verdict::Deny,
+            Vec::new(),
+        );
+        return dns_codec::refused_response(packet);
+    }
+    let allowed = matches_sets(&view.sets, &query.name)
+        || (view.policy.default == PolicyDefault::Allow && view.sets.is_empty());
+    if !allowed {
+        record(
+            Some(&view.sandbox),
+            Some(&view.workspace),
+            &query.name,
+            query.qtype,
+            Verdict::Deny,
+            Vec::new(),
+        );
+        return dns_codec::refused_response(packet);
+    }
+    let upstreams = upstreams_for(&view.policy);
+    let response = forward(packet, &upstreams, via_tcp)?;
+    let records = dns_codec::sniff_a_records(&response);
+    if !records.is_empty() {
+        let ttl = records
+            .iter()
+            .map(|record| record.ttl_secs as u64)
+            .min()
+            .unwrap_or(MAX_TTL_SECS)
+            .clamp(MIN_TTL_SECS, MAX_TTL_SECS);
+        let ips: Vec<String> = records
+            .iter()
+            .map(|record| record.address.to_string())
+            .collect();
+        for set in sets_for(&view.sets, &query.name) {
+            if let Err(error) = nft::allow_fqdn_ips(view.pid, set, &ips, ttl) {
+                tracing::warn!(
+                    "DNS proxy failed to install {} into {set}: {error:#}",
+                    ips.join(",")
+                );
+            }
+        }
+        if view.policy.dns.log_queries {
+            record(
+                Some(&view.sandbox),
+                Some(&view.workspace),
+                &query.name,
+                query.qtype,
+                Verdict::Allow,
+                ips,
+            );
+        }
+    } else if view.policy.dns.log_queries {
+        record(
+            Some(&view.sandbox),
+            Some(&view.workspace),
+            &query.name,
+            query.qtype,
+            Verdict::Allow,
+            Vec::new(),
+        );
+    }
+    Some(response)
+}
+
+fn view_for(source: IpAddr) -> Option<View> {
+    let state_dir = lock().state_dir.clone()?;
+    if let Some(view) = lock().views.get(&source) {
+        if view.fetched_at.elapsed() < VIEW_TTL {
+            return Some(view.clone());
+        }
+    }
+    let found = lookup_view(&state_dir, source)?;
+    lock().views.insert(source, found.clone());
+    Some(found)
+}
+
+fn lookup_view(state_dir: &std::path::Path, source: IpAddr) -> Option<View> {
+    let found = crate::registry::with_registry(state_dir, |registry| {
+        let mut hit = None;
+        for sandbox in registry.sandboxes.values() {
+            for workspace in sandbox.workspaces.values() {
+                if workspace.assigned_ip.as_deref() == Some(&source.to_string()) {
+                    hit = Some((
+                        sandbox.metadata.name.clone(),
+                        workspace.name.clone(),
+                        workspace.id.clone(),
+                        workspace.workspace_path.clone(),
+                        workspace.runtime_pid,
+                    ));
+                    break;
+                }
+            }
+        }
+        Ok(hit)
+    })
+    .ok()??;
+    let (sandbox, workspace, workspace_id, workspace_path, pid) = found;
+    let pid = pid?;
+    let policy = WorkspaceNetworkPolicy::read(std::path::Path::new(&workspace_path)).ok()?;
+    let sets = nft::fqdn_sets(&policy);
+    let mut deny_patterns = Vec::new();
+    for rule in &policy.egress {
+        if rule.action != EgressAction::Deny {
+            continue;
+        }
+        for target in &rule.to {
+            if target.contains('/') || target.parse::<IpAddr>().is_ok() {
+                continue;
+            }
+            deny_patterns.push(target.clone());
+        }
+    }
+    Some(View {
+        sandbox,
+        workspace,
+        workspace_id,
+        pid,
+        policy,
+        sets,
+        deny_patterns,
+        fetched_at: Instant::now(),
+    })
+}
+
+fn upstreams_for(policy: &WorkspaceNetworkPolicy) -> Vec<IpAddr> {
+    let gateway = IpAddr::V4(gateway());
+    if !policy.dns.servers.is_empty() {
+        return policy
+            .dns
+            .servers
+            .iter()
+            .filter_map(|server| server.parse::<IpAddr>().ok())
+            .filter(|server| *server != gateway)
+            .collect();
+    }
+    dns::resolver_ips()
+        .into_iter()
+        .filter(|server| *server != gateway)
+        .collect()
+}
+
+fn forward(packet: &[u8], upstreams: &[IpAddr], via_tcp: bool) -> Option<Vec<u8>> {
+    for upstream in upstreams {
+        let address = SocketAddr::new(*upstream, 53);
+        let response = if via_tcp {
+            forward_tcp(packet, address)
+        } else {
+            forward_udp(packet, address)
+        };
+        if let Some(response) = response {
+            return Some(response);
+        }
+    }
+    dns_codec::server_failure(packet)
+}
+
+fn forward_udp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
+    socket.send_to(packet, upstream).ok()?;
+    let mut buffer = vec![0u8; MAX_PACKET];
+    let (length, _) = socket.recv_from(&mut buffer).ok()?;
+    Some(buffer[..length].to_vec())
+}
+
+fn forward_tcp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
+    let mut stream = std::net::TcpStream::connect_timeout(&upstream, UPSTREAM_TIMEOUT).ok()?;
+    stream.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
+    stream
+        .write_all(&(packet.len() as u16).to_be_bytes())
+        .ok()?;
+    stream.write_all(packet).ok()?;
+    let mut length = [0u8; 2];
+    stream.read_exact(&mut length).ok()?;
+    let length = u16::from_be_bytes(length) as usize;
+    if length == 0 || length > MAX_PACKET {
+        return None;
+    }
+    let mut response = vec![0u8; length];
+    stream.read_exact(&mut response).ok()?;
+    Some(response)
+}
+
+/// Whether `name` matches any allow pattern, exactly or by wildcard suffix.
+pub fn matches_sets(sets: &[(String, String)], name: &str) -> bool {
+    sets.iter()
+        .any(|(pattern, _)| pattern_matches(pattern, name))
+}
+
+fn matches_pattern(patterns: &[String], name: &str) -> bool {
+    patterns
+        .iter()
+        .any(|pattern| pattern_matches(pattern, name))
+}
+
+fn pattern_matches(pattern: &str, name: &str) -> bool {
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    let pattern = pattern.to_ascii_lowercase();
+    match pattern.strip_prefix("*.") {
+        Some(suffix) => {
+            name.len() > suffix.len()
+                && name.ends_with(suffix)
+                && name[..name.len() - suffix.len()].ends_with('.')
+        }
+        None => pattern == name,
+    }
+}
+
+fn sets_for<'a>(sets: &'a [(String, String)], name: &str) -> Vec<&'a str> {
+    sets.iter()
+        .filter(|(pattern, _)| pattern_matches(pattern, name))
+        .map(|(_, set)| set.as_str())
+        .collect()
+}
+
+fn record(
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+    name: &str,
+    qtype: u16,
+    verdict: Verdict,
+    addresses: Vec<String>,
+) {
+    let mut guard = lock();
+    let seq = guard.next_seq;
+    guard.next_seq += 1;
+    guard.log.push_back(LogEntry {
+        seq,
+        at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        sandbox: sandbox.map(str::to_string),
+        workspace: workspace.map(str::to_string),
+        name: name.to_string(),
+        qtype,
+        verdict,
+        addresses: addresses.clone(),
+    });
+    while guard.log.len() > LOG_CAP {
+        guard.log.pop_front();
+    }
+    if verdict == Verdict::Deny {
+        if let Some(broker) = guard.broker.clone() {
+            broker.publish(
+                enclave_protocol::EventType::NetworkDenied,
+                sandbox.map(str::to_string),
+                workspace.map(str::to_string),
+                None,
+                serde_json::json!({ "name": name, "qtype": qtype }),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/src/network/dns_proxy.rs"]
+mod tests;

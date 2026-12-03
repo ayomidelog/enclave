@@ -55,6 +55,9 @@
     "network_policy": {
       "type": "boolean"
     },
+    "nftables_backend": {
+      "type": "boolean"
+    },
     "operations": {
       "type": "boolean"
     },
@@ -121,6 +124,7 @@
     "leases",
     "network_fqdn",
     "network_policy",
+    "nftables_backend",
     "operations",
     "plugins",
     "process_api",

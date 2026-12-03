@@ -92,9 +92,10 @@ use workspace_handlers::{
     dispatch_workspace_clone, dispatch_workspace_command_begin, dispatch_workspace_command_end,
     dispatch_workspace_cp, dispatch_workspace_create, dispatch_workspace_exec,
     dispatch_workspace_exec_cancel, dispatch_workspace_jobs_list, dispatch_workspace_list,
-    dispatch_workspace_logs, dispatch_workspace_network_get, dispatch_workspace_network_set,
-    dispatch_workspace_resize, dispatch_workspace_start_many, dispatch_workspace_target,
-    dispatch_workspace_update, dispatch_workspace_wipe,
+    dispatch_workspace_logs, dispatch_workspace_network_get, dispatch_workspace_network_log,
+    dispatch_workspace_network_set, dispatch_workspace_network_summary, dispatch_workspace_resize,
+    dispatch_workspace_start_many, dispatch_workspace_target, dispatch_workspace_update,
+    dispatch_workspace_wipe,
 };
 
 /// Route one request to the handler for its action.
@@ -214,6 +215,10 @@ pub(crate) fn dispatch(
         }
         Action::WorkspaceNetworkGet => dispatch_workspace_network_get(&request.params, config),
         Action::WorkspaceNetworkSet => dispatch_workspace_network_set(&request.params, config),
+        Action::WorkspaceNetworkSummary => {
+            dispatch_workspace_network_summary(&request.params, config)
+        }
+        Action::WorkspaceNetworkLog => dispatch_workspace_network_log(&request.params, config),
         Action::WorkspaceResize => {
             dispatch_workspace_resize(&request.params, config, port_publisher)
         }

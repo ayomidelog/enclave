@@ -232,6 +232,7 @@ pub fn destroy_workspace_with_mode(
     })?;
 
     let workspace_id = workspace.id.clone();
+    crate::network::dns_proxy::invalidate_workspace(&workspace_id);
     let mut journal = crate::operation::Journal::begin(
         state_dir,
         "workspace.destroy",
