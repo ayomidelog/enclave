@@ -83,3 +83,88 @@ fn clones_record_lineage_and_roll_back_partial_fan_out() {
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
 }
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn quiesce_hooks_run_before_clone_and_snapshot_copies() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-clone-quiesce");
+    let socket_dir = state_dir("enclave-int-clone-quiesce-socket");
+    prepare_cached_rootfs(&state, "bookworm");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start();
+    let client = Client::new(socket_dir.join("manager.sock"));
+    client
+        .put(
+            "/v1/sandboxes/quiesce",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put(
+            "/v1/sandboxes/quiesce/workspaces/app",
+            Some(&json!({ "start": true })),
+        )
+        .expect("ensure workspace");
+    client
+        .put(
+            "/v1/sandboxes/quiesce/workspaces/plain",
+            Some(&json!({ "start": true })),
+        )
+        .expect("ensure hookless workspace");
+    client
+        .post(
+            "/v1/sandboxes/quiesce/workspaces/app/exec",
+            Some(&json!({
+                "argv": [
+                    "/bin/sh",
+                    "-c",
+                    "mkdir -p /home/.enclave && printf '#!/bin/sh\\nprintf quiesced > /home/quiesce-marker\\n' > /home/.enclave/quiesce && chmod +x /home/.enclave/quiesce"
+                ],
+                "cwd": "/home"
+            })),
+        )
+        .expect("install quiesce hook");
+
+    client
+        .post(
+            "/v1/sandboxes/quiesce/workspaces/app/clone",
+            Some(&json!({ "as": "copy-q", "quiesce": true })),
+        )
+        .expect("clone with quiesce");
+    assert_eq!(
+        client
+            .read_file("quiesce", "copy-q", "/home/quiesce-marker")
+            .expect("quiesce marker"),
+        b"quiesced"
+    );
+    client
+        .post(
+            "/v1/sandboxes/quiesce/workspaces/plain/clone",
+            Some(&json!({ "as": "copy-plain", "quiesce": true })),
+        )
+        .expect_err("a missing hook must fail quiesced clone");
+    client
+        .post(
+            "/v1/sandboxes/quiesce/workspaces/app/snapshots",
+            Some(&json!({ "name": "q1", "quiesce": true })),
+        )
+        .expect("snapshot with quiesce");
+    client
+        .post(
+            "/v1/sandboxes/quiesce/workspaces/plain/snapshots",
+            Some(&json!({ "name": "q2", "quiesce": true })),
+        )
+        .expect_err("a missing hook must fail quiesced snapshot");
+
+    client
+        .delete("/v1/sandboxes/quiesce")
+        .expect("destroy sandbox");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}

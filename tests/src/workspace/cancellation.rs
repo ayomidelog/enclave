@@ -29,7 +29,14 @@ fn definition_and_artifact_operations_stop_before_touching_state() {
             .map(|_| ()),
     );
     assert_cancelled(
-        crate::workspace::clone_workspace(state, "sandbox", "workspace", "clone", None).map(|_| ()),
+        crate::workspace::clone_workspace(
+            state,
+            "sandbox",
+            "workspace",
+            "clone",
+            crate::workspace::CloneOptions::default(),
+        )
+        .map(|_| ()),
     );
     assert_cancelled(
         crate::workspace::build_template(

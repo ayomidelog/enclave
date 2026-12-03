@@ -154,6 +154,7 @@ fn snapshot_labels_keep_and_ttl_drive_garbage_collection() {
             labels: labels.clone(),
             keep: true,
             ttl_secs: Some(1),
+            quiesce: false,
         },
     )
     .expect("pinned snapshot");

@@ -37,13 +37,14 @@ pub(crate) fn create_workspace_snapshot_unmirrored(
     sandbox_selector: &str,
     workspace_selector: &str,
     snapshot_name: Option<&str>,
+    options: SnapshotOptions,
 ) -> Result<WorkspaceSnapshotInfo> {
     create_workspace_snapshot_inner(
         state_dir,
         sandbox_selector,
         workspace_selector,
         snapshot_name,
-        SnapshotOptions::default(),
+        options,
         false,
     )
 }
@@ -94,6 +95,9 @@ fn create_workspace_snapshot_inner(
     fs::create_dir_all(&snapshot_dir)
         .with_context(|| format!("failed to create {}", snapshot_dir.display()))?;
 
+    if options.quiesce {
+        super::consistency::run_quiesce_hook(state_dir, &workspace)?;
+    }
     let snapshot_result = crate::workspace::with_workspace_storage_mounted(&workspace, || {
         let snapshot_fs = snapshot_dir.join("fs");
         let snapshot_home_upper = snapshot_dir.join("home-upper");
@@ -107,8 +111,11 @@ fn create_workspace_snapshot_inner(
             Path::new(&workspace.overlay_home_upper_path),
             "workspace home upper path",
         )?;
-        copy_dir_recursive(&filesystem_path, &snapshot_fs)?;
-        copy_dir_recursive(&overlay_upper_path, &snapshot_home_upper)?;
+        {
+            let _freeze = super::consistency::FreezeGuard::for_workspace(&workspace)?;
+            copy_dir_recursive(&filesystem_path, &snapshot_fs)?;
+            copy_dir_recursive(&overlay_upper_path, &snapshot_home_upper)?;
+        }
 
         let digest = crate::workspace::snapshot::hash::digest_tree(&[
             ("fs", &snapshot_fs),

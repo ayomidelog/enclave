@@ -26,6 +26,7 @@ pub(super) fn run_workspace_snapshot(
             "labels": labels,
             "keep": args.keep,
             "ttl_secs": args.ttl,
+            "quiesce": args.quiesce,
         }),
     )?;
     let snapshot: WorkspaceSnapshotInfo = serde_json::from_value(response)?;

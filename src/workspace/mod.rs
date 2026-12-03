@@ -116,7 +116,7 @@ pub(crate) use certificate::{
 pub(crate) use cleanup::retained_summary;
 pub(crate) use cleanup::{read_incomplete, record_incomplete, write_incomplete};
 pub use cleanup::{recovery_details, CleanupMode, RetainedResource};
-pub use clone::{clone_count, clone_workspace};
+pub use clone::{clone_count, clone_workspace, CloneOptions};
 pub use network_policy::set_workspace_network_policy;
 pub(crate) use network_policy::{
     reapply_workspace_network_policy, set_workspace_network_policy_committed,

@@ -42,6 +42,9 @@ pub struct WorkspaceCloneArgs {
     pub from_snapshot: Option<String>,
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
     pub count: u32,
+    /// Run the workspace's /home/.enclave/quiesce hook before snapshotting.
+    #[arg(long)]
+    pub quiesce: bool,
 }
 
 /// Change a workspace's disk allocation, its memory limit, or both.
@@ -296,6 +299,9 @@ pub struct WorkspaceSnapshotArgs {
     pub keep: bool,
     #[arg(long, value_name = "SECONDS")]
     pub ttl: Option<u64>,
+    /// Run the workspace's /home/.enclave/quiesce hook before snapshotting.
+    #[arg(long)]
+    pub quiesce: bool,
 }
 
 #[derive(Args, Debug)]

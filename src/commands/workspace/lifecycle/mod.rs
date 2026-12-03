@@ -81,6 +81,7 @@ pub(super) fn run_workspace_clone(
             "workspace": args.workspace.clone(),
             "names": names,
             "from_snapshot": args.from_snapshot,
+            "quiesce": args.quiesce,
         }),
     )?;
     if is_json() {

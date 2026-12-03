@@ -125,6 +125,7 @@ pub fn build_from_spec(
             &started.sandbox_id,
             &started.id,
             Some(&format!("template-{}-{}", spec.name, short_id())),
+            crate::workspace::SnapshotOptions::default(),
         )?;
         let mut manifest = manifest_for(&spec, &started.sandbox_id, &started.id, &bases);
         manifest.scope = scope.as_str().to_string();

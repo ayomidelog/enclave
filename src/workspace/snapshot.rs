@@ -36,6 +36,7 @@ pub struct SnapshotOptions {
     pub labels: BTreeMap<String, String>,
     pub keep: bool,
     pub ttl_secs: Option<u64>,
+    pub quiesce: bool,
 }
 
 impl SnapshotOptions {
@@ -78,6 +79,7 @@ struct SnapshotRestorePaths<'a> {
 }
 
 mod archive;
+mod consistency;
 mod create;
 mod delete;
 mod hash;

@@ -659,6 +659,8 @@ fn workspace_action(
                     "workspace": workspace,
                     "names": names,
                     "from_snapshot": body.get("from_snapshot").cloned(),
+                    "quiesce": body.get("quiesce").cloned(),
+                    "keep_partial": body.get("keep_partial").cloned(),
                 }),
             )?;
             Ok(json!({ "cloned": cloned }))

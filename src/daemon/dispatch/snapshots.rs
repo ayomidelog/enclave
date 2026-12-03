@@ -26,6 +26,10 @@ pub(super) fn dispatch_workspace_snapshot(params: &Value, config: &DaemonConfig)
             .get("ttl_secs")
             .or_else(|| params.get("ttl"))
             .and_then(Value::as_u64),
+        quiesce: params
+            .get("quiesce")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
     let target = crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata);

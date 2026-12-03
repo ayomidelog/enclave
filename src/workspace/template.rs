@@ -197,6 +197,7 @@ pub fn build(
         &workspace.sandbox_id,
         &workspace.id,
         Some(&snapshot_name),
+        super::SnapshotOptions::default(),
     )?;
     let staging = destination.with_file_name(format!(
         ".{name}-{version}-{}.staging",
