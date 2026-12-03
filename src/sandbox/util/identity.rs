@@ -155,18 +155,20 @@ pub fn resolve_sandbox_id(registry: &Registry, selector: &str) -> Result<String>
         in_project
     };
     match candidates.len() {
-        0 => Err(crate::error::coded(
+        0 => Err(crate::error::coded_detailed(
             crate::error::ErrorCode::NotFound,
             format!("sandbox '{}' not found (by id or name)", selector),
+            serde_json::json!({ "resource": "sandbox" }),
         )),
         1 => Ok(candidates.remove(0)),
-        _ => Err(crate::error::coded(
+        _ => Err(crate::error::coded_detailed(
             crate::error::ErrorCode::Conflict,
             format!(
                 "sandbox name '{}' is ambiguous; use id instead (matches: {})",
                 selector,
                 candidates.join(", ")
             ),
+            serde_json::json!({ "resource": "sandbox", "conflict": "ambiguous" }),
         )),
     }
 }

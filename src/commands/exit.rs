@@ -10,11 +10,11 @@
 ///
 /// Distinct from a failure because the caller's next step is different: pass
 /// `--force`, or keep the token that is there.
-pub const EXIT_TOKEN_EXISTS: i32 = 2;
+pub const EXIT_TOKEN_EXISTS: i32 = 5;
 /// An argument the command cannot use: an unknown provider, a malformed id.
-pub const EXIT_INVALID_INPUT: i32 = 3;
+pub const EXIT_INVALID_INPUT: i32 = 2;
 /// The command could not read or write what it was asked to.
-pub const EXIT_IO: i32 = 4;
+pub const EXIT_IO: i32 = 1;
 
 /// The status a command exits with when it failed for a reason it did not name.
 pub const EXIT_FAILURE: i32 = 1;

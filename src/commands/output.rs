@@ -48,23 +48,7 @@ pub fn emit_failure(error: &Error) {
     let (code, message, retryable) = match find_api_error(error) {
         Some(api) => (api.code, api.message.clone(), api.retryable),
         None => {
-            let code = match crate::error::code_of(error) {
-                crate::error::ErrorCode::InvalidRequest => ErrorCode::InvalidArgument,
-                crate::error::ErrorCode::NotFound => ErrorCode::PathNotFound,
-                crate::error::ErrorCode::Conflict => ErrorCode::RestartRequired,
-                crate::error::ErrorCode::RateLimited => ErrorCode::RateLimited,
-                crate::error::ErrorCode::QueueFull => ErrorCode::QueueFull,
-                crate::error::ErrorCode::DaemonDraining => ErrorCode::DaemonDraining,
-                crate::error::ErrorCode::PolicyDenied => ErrorCode::PolicyDenied,
-                crate::error::ErrorCode::ProjectForbidden => ErrorCode::ProjectForbidden,
-                crate::error::ErrorCode::Unsupported => ErrorCode::UnsupportedCapability,
-                crate::error::ErrorCode::Timeout => ErrorCode::OperationTimeout,
-                crate::error::ErrorCode::Cancelled => ErrorCode::OperationCancelled,
-                crate::error::ErrorCode::CleanupIncomplete => ErrorCode::CleanupIncomplete,
-                crate::error::ErrorCode::PluginUnavailable => ErrorCode::PluginUnavailable,
-                crate::error::ErrorCode::CloneSourceBusy => ErrorCode::CloneSourceBusy,
-                crate::error::ErrorCode::Internal => ErrorCode::Internal,
-            };
+            let code = resolve_code(error);
             (code, format!("{error:#}"), code.retryable())
         }
     };
@@ -80,10 +64,52 @@ pub fn emit_failure(error: &Error) {
 }
 
 pub fn process_exit_code(error: &Error) -> i32 {
+    resolve_code(error).cli_exit_code()
+}
+
+fn resolve_code(error: &Error) -> ErrorCode {
     if let Some(api) = find_api_error(error) {
-        return api.code.cli_exit_code();
+        return api.code;
     }
-    crate::commands::exit_code_of(error)
+    if let Some(exit) = find_cli_exit(error) {
+        return match exit.code() {
+            super::exit::EXIT_TOKEN_EXISTS => ErrorCode::PathExists,
+            super::exit::EXIT_INVALID_INPUT => ErrorCode::InvalidArgument,
+            _ => ErrorCode::Internal,
+        };
+    }
+    match crate::error::code_of(error) {
+        crate::error::ErrorCode::InvalidRequest => ErrorCode::InvalidArgument,
+        crate::error::ErrorCode::NotFound => match detail(error, "resource").as_deref() {
+            Some("sandbox") => ErrorCode::SandboxNotFound,
+            Some("workspace") => ErrorCode::WorkspaceNotFound,
+            _ => ErrorCode::PathNotFound,
+        },
+        crate::error::ErrorCode::Conflict => match detail(error, "conflict").as_deref() {
+            Some("ambiguous") => ErrorCode::InvalidArgument,
+            _ => ErrorCode::WorkspaceAlreadyExists,
+        },
+        crate::error::ErrorCode::RateLimited => ErrorCode::RateLimited,
+        crate::error::ErrorCode::QueueFull => ErrorCode::QueueFull,
+        crate::error::ErrorCode::DaemonDraining => ErrorCode::DaemonDraining,
+        crate::error::ErrorCode::PolicyDenied => ErrorCode::PolicyDenied,
+        crate::error::ErrorCode::ProjectForbidden => ErrorCode::ProjectForbidden,
+        crate::error::ErrorCode::Unsupported => ErrorCode::UnsupportedCapability,
+        crate::error::ErrorCode::Timeout => ErrorCode::OperationTimeout,
+        crate::error::ErrorCode::Cancelled => ErrorCode::OperationCancelled,
+        crate::error::ErrorCode::CleanupIncomplete => ErrorCode::CleanupIncomplete,
+        crate::error::ErrorCode::PluginUnavailable => ErrorCode::PluginUnavailable,
+        crate::error::ErrorCode::CloneSourceBusy => ErrorCode::CloneSourceBusy,
+        crate::error::ErrorCode::Internal => ErrorCode::Internal,
+    }
+}
+
+fn detail(error: &Error, key: &str) -> Option<String> {
+    crate::error::details_of(error)
+        .as_ref()
+        .and_then(|details| details.get(key))
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 fn find_api_error(error: &Error) -> Option<&ApiError> {
@@ -91,3 +117,13 @@ fn find_api_error(error: &Error) -> Option<&ApiError> {
         .chain()
         .find_map(|cause| cause.downcast_ref::<ApiError>())
 }
+
+fn find_cli_exit(error: &Error) -> Option<&super::exit::CliExit> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<super::exit::CliExit>())
+}
+
+#[cfg(test)]
+#[path = "../../tests/src/commands/output.rs"]
+mod tests;

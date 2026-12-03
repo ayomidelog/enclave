@@ -17,15 +17,16 @@ pub(crate) fn resolve_workspace_id(sandbox: &RegistrySandbox, selector: &str) ->
     }
 
     match matches.len() {
-        0 => Err(crate::error::coded(
+        0 => Err(crate::error::coded_detailed(
             crate::error::ErrorCode::NotFound,
             format!(
                 "workspace '{}' not found in sandbox '{}'",
                 selector, sandbox.metadata.id
             ),
+            serde_json::json!({ "resource": "workspace" }),
         )),
         1 => Ok(matches.remove(0)),
-        _ => Err(crate::error::coded(
+        _ => Err(crate::error::coded_detailed(
             crate::error::ErrorCode::Conflict,
             format!(
                 "workspace name '{}' is ambiguous in sandbox '{}'; use id instead (matches: {})",
@@ -33,6 +34,7 @@ pub(crate) fn resolve_workspace_id(sandbox: &RegistrySandbox, selector: &str) ->
                 sandbox.metadata.id,
                 matches.join(", ")
             ),
+            serde_json::json!({ "resource": "workspace", "conflict": "ambiguous" }),
         )),
     }
 }
