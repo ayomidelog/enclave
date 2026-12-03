@@ -320,21 +320,21 @@ pub(super) fn execute(
                     })
                 })
                 .transpose()?;
-            let entries = crate::audit::list(
-                &env.config.state_dir,
-                since,
-                request.query.get("action").map(String::as_str),
-                actor,
-                &crate::project::current(),
-            )
-            .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
+            let entries = env
+                .services
+                .audit
+                .list(
+                    since,
+                    request.query.get("action").map(String::as_str),
+                    actor,
+                    &crate::project::current(),
+                )
+                .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
             serde_json::to_value(entries).map_err(internal)
         }
-        Route::AuditVerify => {
-            { crate::audit::verify(&env.config.state_dir, &crate::project::current()) }
-                .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))
-                .and_then(|report| serde_json::to_value(report).map_err(internal))
-        }
+        Route::AuditVerify => { env.services.audit.verify(&crate::project::current()) }
+            .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))
+            .and_then(|report| serde_json::to_value(report).map_err(internal)),
         Route::Preflight => {
             let checks = crate::doctor::preflight(&env.config.state_dir, &env.config.socket_path);
             let ok = !crate::doctor::failed(&checks);

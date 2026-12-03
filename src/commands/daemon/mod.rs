@@ -62,6 +62,8 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
                 ephemeral: args.ephemeral,
                 socket_group: args.socket_group,
                 metrics_enabled: args.metrics_enabled,
+                audit_max_bytes: args.audit_max_bytes,
+                audit_retain_files: args.audit_retain_files,
                 tls: tls_config(&args.tls)?,
             })
         }

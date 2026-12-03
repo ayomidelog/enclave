@@ -98,7 +98,10 @@ pub(super) fn dispatch_shutdown(shutdown: &Arc<AtomicBool>) -> Result<Value> {
     Ok(json!({"status": "shutting_down"}))
 }
 
-pub(super) fn dispatch_audit_list(params: &Value, config: &DaemonConfig) -> Result<Value> {
+pub(super) fn dispatch_audit_list(
+    params: &Value,
+    services: &crate::daemon::services::DaemonServices,
+) -> Result<Value> {
     let since = params.get("since").and_then(Value::as_u64);
     let action = params.get("action").and_then(Value::as_str);
     let actor = params
@@ -108,8 +111,7 @@ pub(super) fn dispatch_audit_list(params: &Value, config: &DaemonConfig) -> Resu
             u32::try_from(value).map_err(|_| anyhow::anyhow!("audit actor must be a 32-bit uid"))
         })
         .transpose()?;
-    Ok(serde_json::to_value(crate::audit::list(
-        &config.state_dir,
+    Ok(serde_json::to_value(services.audit.list(
         since,
         action,
         actor,
@@ -117,9 +119,10 @@ pub(super) fn dispatch_audit_list(params: &Value, config: &DaemonConfig) -> Resu
     )?)?)
 }
 
-pub(super) fn dispatch_audit_verify(config: &DaemonConfig) -> Result<Value> {
-    Ok(serde_json::to_value(crate::audit::verify(
-        &config.state_dir,
-        &crate::project::current(),
-    )?)?)
+pub(super) fn dispatch_audit_verify(
+    services: &crate::daemon::services::DaemonServices,
+) -> Result<Value> {
+    Ok(serde_json::to_value(
+        services.audit.verify(&crate::project::current())?,
+    )?)
 }

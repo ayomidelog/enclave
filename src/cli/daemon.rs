@@ -56,6 +56,12 @@ pub struct RunArgs {
     /// Serve opt-in Prometheus metrics on GET /v1/metrics.
     #[arg(long)]
     pub metrics_enabled: bool,
+    /// Rotate the audit log once the active file grows past this many bytes.
+    #[arg(long, default_value_t = crate::audit::DEFAULT_ROTATE_BYTES, value_name = "BYTES")]
+    pub audit_max_bytes: u64,
+    /// How many rotated audit segments to keep per chain.
+    #[arg(long, default_value_t = crate::audit::DEFAULT_RETAIN_FILES, value_name = "COUNT")]
+    pub audit_retain_files: usize,
     #[command(flatten)]
     pub tls: super::TlsServerArgs,
 }
@@ -103,6 +109,12 @@ pub struct StartArgs {
     /// Serve opt-in Prometheus metrics on GET /v1/metrics.
     #[arg(long)]
     pub metrics_enabled: bool,
+    /// Rotate the audit log once the active file grows past this many bytes.
+    #[arg(long, default_value_t = crate::audit::DEFAULT_ROTATE_BYTES, value_name = "BYTES")]
+    pub audit_max_bytes: u64,
+    /// How many rotated audit segments to keep per chain.
+    #[arg(long, default_value_t = crate::audit::DEFAULT_RETAIN_FILES, value_name = "COUNT")]
+    pub audit_retain_files: usize,
     #[command(flatten)]
     pub tls: super::TlsServerArgs,
 }

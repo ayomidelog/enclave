@@ -264,7 +264,7 @@ fn process(
     }
 
     if matches!(route, routes::Route::AuditExport) {
-        return match audit::export(stream, request, config) {
+        return match audit::export(stream, request, services) {
             Ok(()) => Processed::Streamed,
             Err(error) => Processed::Buffered(failure(operation_id, error)),
         };

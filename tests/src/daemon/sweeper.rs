@@ -42,6 +42,8 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         ephemeral: false,
         socket_group: None,
         metrics_enabled: false,
+        audit_max_bytes: 64 * 1024 * 1024,
+        audit_retain_files: 10,
         tls: None,
     };
     let services = DaemonServices {

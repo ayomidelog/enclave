@@ -120,8 +120,8 @@ pub(crate) fn dispatch(
     match action {
         Action::Ping => Ok(json!({"status": "pong"})),
         Action::DaemonHealth => dispatch_daemon_health(config, services),
-        Action::AuditList => dispatch_audit_list(&request.params, config),
-        Action::AuditVerify => dispatch_audit_verify(config),
+        Action::AuditList => dispatch_audit_list(&request.params, services),
+        Action::AuditVerify => dispatch_audit_verify(services),
         Action::PluginList => Ok(serde_json::to_value(crate::plugin::list(
             &config.state_dir,
         )?)?),

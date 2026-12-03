@@ -181,6 +181,10 @@ fn daemon_policy_args(args: &StartArgs) -> Vec<String> {
         args.task_count_threshold.to_string(),
         "--detached-process-threshold".to_string(),
         args.detached_process_threshold.to_string(),
+        "--audit-max-bytes".to_string(),
+        args.audit_max_bytes.to_string(),
+        "--audit-retain-files".to_string(),
+        args.audit_retain_files.to_string(),
     ];
     if let Some(value) = args.idle_stop_after_secs {
         rendered.extend(["--idle-stop-after-secs".to_string(), value.to_string()]);

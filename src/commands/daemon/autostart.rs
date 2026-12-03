@@ -45,6 +45,8 @@ struct AutoStartDefaults {
     evict_idle: bool,
     socket_group: Option<String>,
     metrics_enabled: bool,
+    audit_max_bytes: u64,
+    audit_retain_files: usize,
 }
 
 /// Set once by the CLI entry point from the config file.
@@ -84,6 +86,12 @@ pub(crate) fn configure_automatic_start_defaults(
         evict_idle: file_config.evict_idle.unwrap_or(true),
         socket_group: file_config.socket_group.clone(),
         metrics_enabled: file_config.metrics_enabled.unwrap_or(false),
+        audit_max_bytes: file_config
+            .audit_max_bytes
+            .unwrap_or(crate::audit::DEFAULT_ROTATE_BYTES),
+        audit_retain_files: file_config
+            .audit_retain_files
+            .unwrap_or(crate::audit::DEFAULT_RETAIN_FILES),
     });
     let _ = EXPLICIT_DAEMON_START.set(explicit_daemon_start);
 }
@@ -151,6 +159,8 @@ pub(crate) fn ensure_daemon_running_for_action(socket: &Path, action: &str) -> R
         ephemeral: false,
         socket_group: defaults.socket_group,
         metrics_enabled: defaults.metrics_enabled,
+        audit_max_bytes: defaults.audit_max_bytes,
+        audit_retain_files: defaults.audit_retain_files,
         tls: Default::default(),
     };
     start_daemon(socket, args)
@@ -200,6 +210,8 @@ fn default_auto_start_defaults() -> AutoStartDefaults {
         evict_idle: true,
         socket_group: None,
         metrics_enabled: false,
+        audit_max_bytes: crate::audit::DEFAULT_ROTATE_BYTES,
+        audit_retain_files: crate::audit::DEFAULT_RETAIN_FILES,
     }
 }
 

@@ -39,6 +39,10 @@ pub struct FileConfig {
     pub socket_group: Option<String>,
     /// Serve opt-in Prometheus metrics on GET /v1/metrics.
     pub metrics_enabled: Option<bool>,
+    /// Rotate the audit log once the active file grows past this many bytes.
+    pub audit_max_bytes: Option<u64>,
+    /// How many rotated audit segments to keep per chain.
+    pub audit_retain_files: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

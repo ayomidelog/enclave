@@ -55,6 +55,24 @@ pub struct AuditVerify {
     pub error: Option<String>,
 }
 
+pub const DEFAULT_ROTATE_BYTES: u64 = 64 * 1024 * 1024;
+pub const DEFAULT_RETAIN_FILES: usize = 10;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Rotation {
+    pub max_bytes: u64,
+    pub retain_files: usize,
+}
+
+impl Default for Rotation {
+    fn default() -> Self {
+        Self {
+            max_bytes: DEFAULT_ROTATE_BYTES,
+            retain_files: DEFAULT_RETAIN_FILES,
+        }
+    }
+}
+
 struct ChainState {
     seq: u64,
     last_hash: String,
@@ -72,13 +90,18 @@ impl Default for ChainState {
 pub struct AuditLog {
     state_dir: PathBuf,
     chains: Mutex<BTreeMap<String, ChainState>>,
+    rotation: Rotation,
 }
 
 impl AuditLog {
     pub fn open(state_dir: &Path) -> Result<Self> {
+        Self::open_with(state_dir, Rotation::default())
+    }
+
+    pub fn open_with(state_dir: &Path, rotation: Rotation) -> Result<Self> {
         migrate_legacy_chains(state_dir)?;
         let mut chains = BTreeMap::new();
-        if let Some(entry) = last_entry(&path_for(state_dir, crate::project::DEFAULT_PROJECT))? {
+        if let Some(entry) = chain_tip(state_dir, crate::project::DEFAULT_PROJECT)? {
             chains.insert(
                 crate::project::DEFAULT_PROJECT.to_string(),
                 ChainState {
@@ -88,7 +111,7 @@ impl AuditLog {
             );
         }
         for (project, _) in crate::project::project_dirs(state_dir)? {
-            if let Some(entry) = last_entry(&path_for(state_dir, &project))? {
+            if let Some(entry) = chain_tip(state_dir, &project)? {
                 chains.insert(
                     project,
                     ChainState {
@@ -101,6 +124,7 @@ impl AuditLog {
         Ok(Self {
             state_dir: state_dir.to_path_buf(),
             chains: Mutex::new(chains),
+            rotation,
         })
     }
 
@@ -111,6 +135,59 @@ impl AuditLog {
             .values()
             .map(|state| state.seq)
             .sum()
+    }
+
+    pub fn list(
+        &self,
+        since: Option<u64>,
+        action: Option<&str>,
+        actor: Option<u32>,
+        project: &str,
+    ) -> Result<Vec<AuditEntry>> {
+        let _guard = self
+            .chains
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        Ok(read_chain(&self.state_dir, project)?
+            .into_iter()
+            .filter(|entry| entry.project == project)
+            .filter(|entry| since.is_none_or(|since| entry.seq > since))
+            .filter(|entry| action.is_none_or(|action| entry.action == action))
+            .filter(|entry| actor.is_none_or(|actor| entry.actor_uid == actor))
+            .collect())
+    }
+
+    pub fn verify(&self, project: &str) -> Result<AuditVerify> {
+        let _guard = self
+            .chains
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let entries = read_chain(&self.state_dir, project)?;
+        let mut previous: Option<String> = None;
+        for entry in &entries {
+            if let Some(previous) = &previous {
+                if entry.prev_hash != *previous {
+                    return Ok(AuditVerify {
+                        ok: false,
+                        entries: entries.len(),
+                        error: Some(format!("entry {} has a broken previous hash", entry.seq)),
+                    });
+                }
+            }
+            if hash_entry(entry)? != entry.hash {
+                return Ok(AuditVerify {
+                    ok: false,
+                    entries: entries.len(),
+                    error: Some(format!("entry {} does not match its hash", entry.seq)),
+                });
+            }
+            previous = Some(entry.hash.clone());
+        }
+        Ok(AuditVerify {
+            ok: true,
+            entries: entries.len(),
+            error: None,
+        })
     }
 
     pub fn append(&self, entry: NewEntry<'_>) -> Result<()> {
@@ -154,16 +231,142 @@ impl AuditLog {
         serde_json::to_writer(&mut file, &entry)?;
         file.write_all(b"\n")?;
         file.sync_data()?;
+        let len = file.metadata()?.len();
+        drop(file);
         state.seq = seq;
         state.last_hash = entry.hash.clone();
+        let link = if len > self.rotation.max_bytes {
+            Some(rotate(&path, state, &entry, self.rotation.retain_files)?)
+        } else {
+            None
+        };
         drop(chains);
         crate::plugin::sink::audit(&entry);
+        if let Some(link) = &link {
+            crate::plugin::sink::audit(link);
+        }
         Ok(())
     }
 }
 
 fn path_for(state_dir: &Path, project: &str) -> PathBuf {
     crate::project::audit_file(state_dir, project)
+}
+
+/// Rotated segments of a chain, oldest first. A segment is named
+/// `audit-<end seq, zero padded>.log` so lexicographic order is chain order.
+fn rotated_files(active: &Path) -> Result<Vec<PathBuf>> {
+    let Some(dir) = active.parent() else {
+        return Ok(Vec::new());
+    };
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).context("failed to read audit directory"),
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let is_segment = name.starts_with("audit-")
+            && name.ends_with(".log")
+            && name.len() == "audit-".len() + 20 + ".log".len()
+            && name["audit-".len()..name.len() - ".log".len()]
+                .chars()
+                .all(|char| char.is_ascii_digit());
+        if is_segment && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            files.push(entry.path());
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// The newest entry of a chain, from the active file or, when it is empty,
+/// from the newest retained segment.
+fn chain_tip(state_dir: &Path, project: &str) -> Result<Option<AuditEntry>> {
+    let active = path_for(state_dir, project);
+    if let Some(entry) = last_entry(&active)? {
+        return Ok(Some(entry));
+    }
+    for segment in rotated_files(&active)?.iter().rev() {
+        if let Some(entry) = last_entry(segment)? {
+            return Ok(Some(entry));
+        }
+    }
+    Ok(None)
+}
+
+fn write_entry(path: &Path, entry: &AuditEntry, append: bool) -> Result<()> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(append)
+        .write(!append)
+        .truncate(!append)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("failed to open audit log {}", path.display()))?;
+    serde_json::to_writer(&mut file, entry)?;
+    file.write_all(b"\n")?;
+    file.sync_data()?;
+    Ok(())
+}
+
+/// Move the active file aside and start a new one with a chain-link entry
+/// whose previous hash is the old tip, so verification walks one chain.
+/// Afterwards delete the oldest segments beyond the retention count.
+fn rotate(
+    active: &Path,
+    state: &mut ChainState,
+    trigger: &AuditEntry,
+    retain: usize,
+) -> Result<AuditEntry> {
+    let segment = active.with_file_name(format!("audit-{:020}.log", state.seq));
+    fs::rename(active, &segment).with_context(|| {
+        format!(
+            "failed to rotate {} to {}",
+            active.display(),
+            segment.display()
+        )
+    })?;
+    let mut link = AuditEntry {
+        seq: state.seq + 1,
+        ts: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+        actor_uid: trigger.actor_uid,
+        actor_gid: trigger.actor_gid,
+        project: trigger.project.clone(),
+        action: "audit.rotate".to_string(),
+        target: segment
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("audit.log")
+            .to_string(),
+        operation_id: None,
+        client: trigger.client.clone(),
+        connection: trigger.connection,
+        result: "succeeded".to_string(),
+        error_code: None,
+        prev_hash: state.last_hash.clone(),
+        hash: String::new(),
+    };
+    link.hash = hash_entry(&link)?;
+    write_entry(active, &link, false)?;
+    state.seq = link.seq;
+    state.last_hash = link.hash.clone();
+    let segments = rotated_files(active)?;
+    if segments.len() > retain {
+        for stale in &segments[..segments.len() - retain] {
+            if let Err(error) = fs::remove_file(stale) {
+                tracing::warn!(
+                    "failed to delete retained audit segment {}: {error:#}",
+                    stale.display()
+                );
+            }
+        }
+    }
+    Ok(link)
 }
 
 fn migrate_legacy_chains(state_dir: &Path) -> Result<()> {
@@ -204,64 +407,22 @@ fn migrate_legacy_chains(state_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn list(
-    state_dir: &Path,
-    since: Option<u64>,
-    action: Option<&str>,
-    actor: Option<u32>,
-    project: &str,
-) -> Result<Vec<AuditEntry>> {
-    let path = path_for(state_dir, project);
-    let entries = match fs::File::open(&path) {
-        Ok(file) => read_entries(BufReader::new(file))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(error).context("failed to read audit log"),
-    };
-    Ok(entries
-        .into_iter()
-        .filter(|entry| entry.project == project)
-        .filter(|entry| since.is_none_or(|since| entry.seq > since))
-        .filter(|entry| action.is_none_or(|action| entry.action == action))
-        .filter(|entry| actor.is_none_or(|actor| entry.actor_uid == actor))
-        .collect())
-}
-
-pub fn verify(state_dir: &Path, project: &str) -> Result<AuditVerify> {
-    let path = path_for(state_dir, project);
-    let entries = match fs::File::open(&path) {
-        Ok(file) => read_entries(BufReader::new(file))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(AuditVerify {
-                ok: true,
-                entries: 0,
-                error: None,
-            })
+/// Every retained entry of a chain, oldest first, across rotated segments
+/// and the active file. A segment that retention deletes mid-read is
+/// skipped: the remaining entries still verify against each other.
+fn read_chain(state_dir: &Path, project: &str) -> Result<Vec<AuditEntry>> {
+    let active = path_for(state_dir, project);
+    let mut files = rotated_files(&active)?;
+    files.push(active);
+    let mut entries = Vec::new();
+    for file in files {
+        match fs::File::open(&file) {
+            Ok(handle) => entries.extend(read_entries(BufReader::new(handle))?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("failed to read audit log"),
         }
-        Err(error) => return Err(error).context("failed to read audit log"),
-    };
-    let mut previous = "0".repeat(64);
-    for entry in &entries {
-        if entry.prev_hash != previous {
-            return Ok(AuditVerify {
-                ok: false,
-                entries: entries.len(),
-                error: Some(format!("entry {} has a broken previous hash", entry.seq)),
-            });
-        }
-        if hash_entry(entry)? != entry.hash {
-            return Ok(AuditVerify {
-                ok: false,
-                entries: entries.len(),
-                error: Some(format!("entry {} does not match its hash", entry.seq)),
-            });
-        }
-        previous = entry.hash.clone();
     }
-    Ok(AuditVerify {
-        ok: true,
-        entries: entries.len(),
-        error: None,
-    })
+    Ok(entries)
 }
 
 fn last_entry(path: &Path) -> Result<Option<AuditEntry>> {

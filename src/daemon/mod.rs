@@ -80,6 +80,8 @@ pub struct DaemonConfig {
     pub ephemeral: bool,
     pub socket_group: Option<String>,
     pub metrics_enabled: bool,
+    pub audit_max_bytes: u64,
+    pub audit_retain_files: usize,
     pub tls: Option<tls::TlsConfig>,
 }
 
@@ -204,7 +206,13 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             evict_idle: config.evict_idle,
         }),
         events: events::EventBroker::open(&config.state_dir),
-        audit: Arc::new(crate::audit::AuditLog::open(&config.state_dir)?),
+        audit: Arc::new(crate::audit::AuditLog::open_with(
+            &config.state_dir,
+            crate::audit::Rotation {
+                max_bytes: config.audit_max_bytes,
+                retain_files: config.audit_retain_files,
+            },
+        )?),
         resource_limits: Arc::new(resource_limits::ResourceLimitTracker::default()),
         fqdn_cache: Arc::new(crate::network::fqdn::FqdnCache::default()),
         projects: Arc::new(crate::project::ProjectCatalog::load(&config.state_dir)?),

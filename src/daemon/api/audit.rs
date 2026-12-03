@@ -7,12 +7,12 @@ use anyhow::Context;
 use enclave_protocol::http::HttpRequest;
 use enclave_protocol::{ApiError, ErrorCode};
 
-use crate::daemon::DaemonConfig;
+use crate::daemon::services::DaemonServices;
 
 pub(super) fn export(
     stream: &mut UnixStream,
     request: &HttpRequest,
-    config: &DaemonConfig,
+    services: &DaemonServices,
 ) -> Result<(), ApiError> {
     let since = request.query_u64("since");
     let action = request.query.get("action").map(String::as_str);
@@ -22,14 +22,10 @@ pub(super) fn export(
         })?),
         None => None,
     };
-    let entries = crate::audit::list(
-        &config.state_dir,
-        since,
-        action,
-        actor,
-        &crate::project::current(),
-    )
-    .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
+    let entries = services
+        .audit
+        .list(since, action, actor, &crate::project::current())
+        .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
     let mut body = Vec::new();
     for entry in entries {
         serde_json::to_writer(&mut body, &entry)
