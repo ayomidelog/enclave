@@ -1,4 +1,5 @@
 mod api;
+mod audit_actions;
 mod auth_flow;
 mod auth_streams;
 mod auto_snapshots;
