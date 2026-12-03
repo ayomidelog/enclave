@@ -94,21 +94,12 @@ impl Default for NetworkDnsPolicy {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct NetworkLimits {
     #[serde(default)]
     pub egress_bps: Option<u64>,
     #[serde(default)]
     pub max_connections: Option<u32>,
-}
-
-impl Default for NetworkLimits {
-    fn default() -> Self {
-        Self {
-            egress_bps: None,
-            max_connections: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
