@@ -93,28 +93,24 @@ pub(crate) fn apply_project_defaults(
     cli: &mut Cli,
     matches: &ArgMatches,
     project_config: Option<&ProjectConfig>,
-) {
-    let Some(project_config) = project_config else {
-        return;
-    };
-    if arg_uses_default(matches, "socket") {
-        if let Some(socket) = project_config
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.socket.as_ref())
-        {
-            cli.socket = socket.clone();
-        }
+    file_config: &FileConfig,
+) -> anyhow::Result<()> {
+    let socket_flag = (!arg_uses_default(matches, "socket")).then(|| cli.socket.clone());
+    let start_daemon_flag = matches.value_source("start_daemon") == Some(ValueSource::CommandLine);
+    let resolved = crate::config::resolve_connection(
+        socket_flag,
+        start_daemon_flag,
+        project_config,
+        file_config.socket.as_ref(),
+    )?;
+    cli.socket = resolved.socket;
+    if resolved.autostart {
+        cli.start_daemon = true;
     }
     if cli.project.is_none() {
-        if let Some(name) = project_config
-            .project
-            .as_ref()
-            .and_then(|project| project.name.as_ref())
-        {
-            cli.project = Some(name.clone());
-        }
+        cli.project = resolved.project;
     }
+    Ok(())
 }
 
 fn apply_state_dir_default(

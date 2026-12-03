@@ -45,16 +45,153 @@ pub struct FileConfig {
 pub struct ProjectConfig {
     pub connection: Option<ConnectionSection>,
     pub project: Option<ProjectSection>,
+    pub defaults: Option<DefaultsSection>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ConnectionSection {
     pub socket: Option<PathBuf>,
+    pub mode: Option<String>,
+    pub autostart: Option<bool>,
+    pub runtime: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ProjectSection {
     pub name: Option<String>,
+    pub id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DefaultsSection {
+    pub sandbox: Option<String>,
+    pub template: Option<String>,
+}
+
+/// A connection resolved through every layer, with provenance.
+#[derive(Debug, Clone)]
+pub struct ResolvedConnection {
+    pub socket: PathBuf,
+    pub socket_source: &'static str,
+    pub autostart: bool,
+    pub autostart_source: &'static str,
+    pub project: Option<String>,
+    pub project_source: Option<&'static str>,
+    pub mode: Option<String>,
+    pub runtime: Option<String>,
+    pub default_sandbox: Option<String>,
+    pub default_template: Option<String>,
+}
+
+/// Resolve the connection from flags, environment, project file, and user config.
+///
+/// Precedence is explicit flag, then `ENCLAVE_SOCKET`, then the project file,
+/// then the user config file, then the built-in default. An explicit socket
+/// beats a configured mode; a mode of `ephemeral` or `remote` is refused with
+/// the command that actually provides it, because neither can be a plain
+/// socket path.
+pub fn resolve_connection(
+    socket_flag: Option<PathBuf>,
+    start_daemon_flag: bool,
+    project_config: Option<&ProjectConfig>,
+    user_socket: Option<&PathBuf>,
+) -> Result<ResolvedConnection> {
+    let connection = project_config.and_then(|config| config.connection.as_ref());
+    let mode = connection
+        .and_then(|connection| connection.mode.as_deref())
+        .map(str::trim)
+        .filter(|mode| !mode.is_empty());
+    if let Some(mode) = mode {
+        match mode {
+            "system" | "user" => {}
+            "ephemeral" => anyhow::bail!(
+                "connection.mode 'ephemeral' is a daemon mode, not a connection: start one with `enclave daemon start --ephemeral`"
+            ),
+            "remote" => anyhow::bail!(
+                "connection.mode 'remote' needs TLS flags: connect with `--tls-address` instead"
+            ),
+            _ => anyhow::bail!(
+                "connection.mode must be one of system, user, ephemeral, or remote, got '{mode}'"
+            ),
+        }
+    }
+    if let Some(range) = connection.and_then(|connection| connection.runtime.as_deref()) {
+        let required = semver::VersionReq::parse(range)
+            .with_context(|| format!("connection.runtime '{range}' is not a version range"))?;
+        let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+            .context("release version is not valid semver")?;
+        if !required.matches(&current) {
+            anyhow::bail!(
+                "enclave.toml requires runtime '{range}' but this is {current}; install a matching runtime with `enclave runtime install`"
+            );
+        }
+    }
+    let (socket, socket_source) = match socket_flag {
+        Some(socket) => (socket, "flag --socket"),
+        None => match env::var("ENCLAVE_SOCKET")
+            .ok()
+            .filter(|value| !value.is_empty())
+        {
+            Some(socket) => (PathBuf::from(socket), "env ENCLAVE_SOCKET"),
+            None => match connection.and_then(|connection| connection.socket.clone()) {
+                Some(socket) => (socket, "enclave.toml connection.socket"),
+                None => match mode {
+                    Some("user") => (user_socket_path(), "enclave.toml connection.mode"),
+                    _ => match user_socket {
+                        Some(socket) => (socket.clone(), "user config.toml"),
+                        None => (crate::paths::default_socket_path(), "default"),
+                    },
+                },
+            },
+        },
+    };
+    let autostart = start_daemon_flag
+        || connection
+            .and_then(|connection| connection.autostart)
+            .unwrap_or(false);
+    let autostart_source = if start_daemon_flag {
+        "flag --start-daemon"
+    } else if connection.and_then(|connection| connection.autostart) == Some(true) {
+        "enclave.toml connection.autostart"
+    } else {
+        "default"
+    };
+    let section = project_config.and_then(|config| config.project.as_ref());
+    match (
+        section.and_then(|s| s.id.as_ref()),
+        section.and_then(|s| s.name.as_ref()),
+    ) {
+        (Some(id), Some(name)) if id != name => {
+            anyhow::bail!("project.id '{id}' and project.name '{name}' disagree; keep one")
+        }
+        _ => {}
+    }
+    let project = section.and_then(|section| section.id.clone().or_else(|| section.name.clone()));
+    let project_source = project.as_ref().map(|_| "enclave.toml [project]");
+    let defaults = project_config.and_then(|config| config.defaults.as_ref());
+    Ok(ResolvedConnection {
+        socket,
+        socket_source,
+        autostart,
+        autostart_source,
+        project,
+        project_source,
+        mode: mode.map(str::to_string),
+        runtime: connection.and_then(|connection| connection.runtime.clone()),
+        default_sandbox: defaults.and_then(|defaults| defaults.sandbox.clone()),
+        default_template: defaults.and_then(|defaults| defaults.template.clone()),
+    })
+}
+
+fn user_socket_path() -> PathBuf {
+    if let Ok(runtime) = env::var("XDG_RUNTIME_DIR") {
+        if !runtime.is_empty() {
+            return PathBuf::from(runtime).join("enclave/manager.sock");
+        }
+    }
+    PathBuf::from(format!("/run/user/{}/enclave/manager.sock", unsafe {
+        libc::geteuid()
+    }))
 }
 
 pub const PROJECT_CONFIG_NAME: &str = "enclave.toml";

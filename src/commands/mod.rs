@@ -80,7 +80,12 @@ pub fn run() -> Result<()> {
         .as_deref()
         .map(crate::config::load_project_config)
         .transpose()?;
-    config_defaults::apply_project_defaults(&mut cli, &matches, project_config.as_ref());
+    config_defaults::apply_project_defaults(
+        &mut cli,
+        &matches,
+        project_config.as_ref(),
+        &file_config,
+    )?;
     daemon::configure_automatic_start_defaults(&file_config, cli.start_daemon);
     project::apply_selection(&mut cli, &matches)?;
     ensure_command_permissions(&cli.command)?;

@@ -208,3 +208,133 @@ fn project_config_is_found_by_walking_up_and_parses_connection_and_project() {
     );
     let _ = fs::remove_dir_all(root);
 }
+
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn without_socket_env<R>(run: impl FnOnce() -> R) -> R {
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    let saved = std::env::var("ENCLAVE_SOCKET").ok();
+    std::env::remove_var("ENCLAVE_SOCKET");
+    let result = run();
+    if let Some(value) = saved {
+        std::env::set_var("ENCLAVE_SOCKET", value);
+    }
+    result
+}
+
+fn project_config(toml: &str) -> ProjectConfig {
+    toml::from_str(toml).expect("project config")
+}
+
+#[test]
+fn connection_resolution_follows_flag_env_file_config_default() {
+    without_socket_env(|| {
+        let file = project_config("[connection]\nsocket = \"/tmp/file.sock\"\n");
+        let user = PathBuf::from("/tmp/user.sock");
+        let resolved = resolve_connection(None, false, Some(&file), Some(&user)).expect("resolve");
+        assert_eq!(resolved.socket, PathBuf::from("/tmp/file.sock"));
+        assert_eq!(resolved.socket_source, "enclave.toml connection.socket");
+
+        let resolved = resolve_connection(None, false, None, Some(&user)).expect("resolve");
+        assert_eq!(resolved.socket, user);
+        assert_eq!(resolved.socket_source, "user config.toml");
+
+        let resolved = resolve_connection(
+            Some(PathBuf::from("/tmp/flag.sock")),
+            false,
+            Some(&file),
+            Some(&user),
+        )
+        .expect("resolve");
+        assert_eq!(resolved.socket, PathBuf::from("/tmp/flag.sock"));
+        assert_eq!(resolved.socket_source, "flag --socket");
+
+        let resolved = resolve_connection(None, false, None, None).expect("resolve");
+        assert_eq!(resolved.socket, crate::paths::default_socket_path());
+        assert_eq!(resolved.socket_source, "default");
+    });
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    std::env::set_var("ENCLAVE_SOCKET", "/tmp/env.sock");
+    let file = project_config("[connection]\nsocket = \"/tmp/file.sock\"\n");
+    let resolved = resolve_connection(None, false, Some(&file), None).expect("resolve");
+    assert_eq!(resolved.socket, PathBuf::from("/tmp/env.sock"));
+    assert_eq!(resolved.socket_source, "env ENCLAVE_SOCKET");
+    std::env::remove_var("ENCLAVE_SOCKET");
+}
+
+#[test]
+fn connection_mode_selects_the_user_socket() {
+    without_socket_env(|| {
+        let file = project_config("[connection]\nmode = \"user\"\n");
+        let resolved = resolve_connection(None, false, Some(&file), None).expect("resolve");
+        assert_eq!(resolved.socket_source, "enclave.toml connection.mode");
+        assert!(resolved.socket.ends_with("enclave/manager.sock"));
+        assert_eq!(resolved.mode.as_deref(), Some("user"));
+
+        let explicit =
+            project_config("[connection]\nmode = \"user\"\nsocket = \"/tmp/explicit.sock\"\n");
+        let resolved = resolve_connection(None, false, Some(&explicit), None).expect("resolve");
+        assert_eq!(resolved.socket, PathBuf::from("/tmp/explicit.sock"));
+
+        for mode in ["ephemeral", "remote", "bogus"] {
+            let file = project_config(&format!("[connection]\nmode = \"{mode}\"\n"));
+            assert!(
+                resolve_connection(None, false, Some(&file), None).is_err(),
+                "mode {mode} must be refused or invalid"
+            );
+        }
+    });
+}
+
+#[test]
+fn autostart_and_project_come_from_flag_or_file() {
+    without_socket_env(|| {
+        let file = project_config("[connection]\nautostart = true\n[project]\nid = \"alpha\"\n");
+        let resolved = resolve_connection(None, false, Some(&file), None).expect("resolve");
+        assert!(resolved.autostart);
+        assert_eq!(
+            resolved.autostart_source,
+            "enclave.toml connection.autostart"
+        );
+        assert_eq!(resolved.project.as_deref(), Some("alpha"));
+
+        let resolved = resolve_connection(None, true, Some(&file), None).expect("resolve");
+        assert_eq!(resolved.autostart_source, "flag --start-daemon");
+
+        let named = project_config("[project]\nname = \"beta\"\n");
+        let resolved = resolve_connection(None, false, Some(&named), None).expect("resolve");
+        assert_eq!(resolved.project.as_deref(), Some("beta"));
+
+        let conflicted = project_config("[project]\nid = \"a\"\nname = \"b\"\n");
+        assert!(resolve_connection(None, false, Some(&conflicted), None).is_err());
+    });
+}
+
+#[test]
+fn runtime_range_is_validated_and_enforced() {
+    without_socket_env(|| {
+        let current = env!("CARGO_PKG_VERSION");
+        let major = current.split('.').next().unwrap_or("0");
+        let matching = project_config(&format!("[connection]\nruntime = \"^{major}\"\n"));
+        let resolved = resolve_connection(None, false, Some(&matching), None).expect("resolve");
+        assert_eq!(
+            resolved.runtime.as_deref(),
+            Some(format!("^{major}").as_str())
+        );
+
+        let reject = project_config("[connection]\nruntime = \">=9999\"\n");
+        let error = resolve_connection(None, false, Some(&reject), None).expect_err("range");
+        assert!(error.to_string().contains("requires runtime"), "{error:#}");
+
+        let invalid = project_config("[connection]\nruntime = \"not a range!!!\"\n");
+        assert!(resolve_connection(None, false, Some(&invalid), None).is_err());
+    });
+}
+
+#[test]
+fn defaults_section_parses_sandbox_and_template() {
+    let file = project_config("[defaults]\nsandbox = \"devbox\"\ntemplate = \"node-20\"\n");
+    let resolved = resolve_connection(None, false, Some(&file), None).expect("resolve");
+    assert_eq!(resolved.default_sandbox.as_deref(), Some("devbox"));
+    assert_eq!(resolved.default_template.as_deref(), Some("node-20"));
+}
