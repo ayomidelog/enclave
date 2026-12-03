@@ -5,6 +5,28 @@
 
 use super::*;
 
+fn raise_fd_limit_for_flood() {
+    let mut current = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut current) } != 0 {
+        return;
+    }
+    let want = current
+        .rlim_cur
+        .saturating_mul(8)
+        .max(8192)
+        .min(current.rlim_max);
+    if want > current.rlim_cur {
+        let raised = libc::rlimit {
+            rlim_cur: want,
+            rlim_max: current.rlim_max,
+        };
+        let _ = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) };
+    }
+}
+
 /// A flood of connections is refused past the per-port cap instead of spawning a
 /// thread for each one.
 ///
@@ -17,6 +39,7 @@ use super::*;
 #[test]
 fn a_connection_flood_is_refused_past_the_cap_and_leaves_the_port_serving() {
     let _serial = serialize_heavy_connection_test();
+    raise_fd_limit_for_flood();
     let service = TcpListener::bind("127.0.0.1:0").expect("bind the workspace service");
     let service_port = service.local_addr().expect("service addr").port();
     let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
