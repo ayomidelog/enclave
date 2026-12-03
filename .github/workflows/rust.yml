@@ -256,6 +256,20 @@ jobs:
       - name: Run the privileged lifecycle suite
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/privileged-suite.sh
 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # The same fixtures the Rust runner replays, through each SDK: a daemon
+      # that drifts from the suite fails here even when the Rust suite passes.
+      - name: Replay conformance through the SDK adapters
+        run: |
+          cd packages/sdk && npm ci --ignore-scripts && npm run build && cd ../..
+          sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/sdk-conformance.sh
+
       # The runner is destroyed when the job ends, and a lifecycle failure is a
       # statement about host state. Capture that state before it goes.
       - name: Collect the host state the run left behind
