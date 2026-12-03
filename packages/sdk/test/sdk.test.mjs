@@ -516,3 +516,44 @@ test("reads processes and manages jobs", async () => {
     await daemon.close();
   }
 });
+
+test("waitReady returns once the daemon reports ready", async () => {
+  let calls = 0;
+  const daemon = await mockDaemon((request, response) => {
+    if (request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "test" });
+    } else {
+      calls += 1;
+      envelope({ res: response }, 200, { ready: true });
+    }
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    await enc.waitReady(2000);
+    assert.equal(calls, 1);
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("waitReady surfaces a draining daemon instead of waiting", async () => {
+  const daemon = await mockDaemon((request, response) => {
+    if (request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "test" });
+    } else {
+      failure({ res: response }, 503, {
+        code: "DAEMON_DRAINING",
+        message: "draining",
+        retryable: false,
+      });
+    }
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const error = await enc.waitReady(2000).catch((value) => value);
+    assert.ok(error instanceof EnclaveError, `expected EnclaveError, got ${String(error)}`);
+    assert.equal(error.code, "DAEMON_DRAINING");
+  } finally {
+    await daemon.close();
+  }
+});

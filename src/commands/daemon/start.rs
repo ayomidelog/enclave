@@ -20,15 +20,12 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
 use crate::cli::StartArgs;
-
-use super::super::send;
 
 /// Rotate the daemon log once it passes this size.
 const MAX_DAEMON_LOG_BYTES: u64 = 10 * 1024 * 1024;
@@ -41,7 +38,8 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
         args.state_dir =
             std::env::temp_dir().join(format!("enclave-ephemeral-{}", uuid::Uuid::new_v4()));
     }
-    if send(socket, "ping", json!({})).is_ok() {
+    let client = enclave_client::Client::new(socket.to_path_buf());
+    if client.get("/v1/daemon").is_ok() {
         if crate::commands::is_json() {
             return crate::commands::emit_json(json!({
                 "state": "running",
@@ -122,7 +120,7 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
     let timeout = Duration::from_secs(args.wait_secs);
 
     while started_at.elapsed() < timeout {
-        if send(socket, "ping", json!({})).is_ok() {
+        if client.wait_ready(READY_POLL_INTERVAL).is_ok() {
             if crate::commands::is_json() {
                 return crate::commands::emit_json(json!({
                     "state": "running",
@@ -145,8 +143,6 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
         if let Some(status) = child.try_wait()? {
             bail!("daemon exited early with status {status}");
         }
-
-        thread::sleep(READY_POLL_INTERVAL);
     }
 
     bail!(

@@ -94,6 +94,30 @@ impl Client {
         self.request(Method::Get, path, None, None)
     }
 
+    pub fn wait_ready(&self, timeout: Duration) -> Result<(), ClientError> {
+        let started = std::time::Instant::now();
+        loop {
+            match self.get("/v1/daemon/wait-ready?timeout_ms=1000") {
+                Ok(_) => return Ok(()),
+                Err(error)
+                    if error.code() == Some(enclave_protocol::ErrorCode::DaemonDraining) =>
+                {
+                    return Err(error)
+                }
+                Err(error) if error.is_unreachable() => {}
+                Err(error) => return Err(error),
+            }
+            if started.elapsed() >= timeout {
+                return Err(ClientError::Protocol(format!(
+                    "daemon at {} did not become ready within {} ms",
+                    self.config.socket_path.display(),
+                    timeout.as_millis()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     pub fn post(&self, path: &str, body: Option<&Value>) -> Result<Value, ClientError> {
         self.request(Method::Post, path, body, None)
     }

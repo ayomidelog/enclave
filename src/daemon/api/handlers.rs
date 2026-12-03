@@ -120,13 +120,7 @@ pub(super) fn execute(
             error::unsupported("framed streams must be handled by the upgrade path"),
         ),
         Route::Health => health_report(env),
-        Route::WaitReady => {
-            if draining(env) {
-                return Err(draining_error());
-            }
-            env.call(Target::Daemon, None, None, "ping", json!({}))?;
-            Ok(json!({ "ready": true }))
-        }
+        Route::WaitReady => wait_ready(request, env),
         Route::HealthLive => Ok(json!({ "status": "pass" })),
         Route::HealthReady => {
             if draining(env) {
@@ -995,6 +989,33 @@ fn draining_error() -> ApiError {
         "daemon is draining; retry after it restarts",
     )
     .with_retry_after_ms(1000)
+}
+
+fn wait_ready(request: &HttpRequest, env: &Env<'_>) -> Result<Value, ApiError> {
+    let timeout_ms = request.query_u64("timeout_ms").unwrap_or(30_000);
+    let timeout = Duration::from_millis(timeout_ms.clamp(1, 300_000));
+    let started = Instant::now();
+    loop {
+        if draining(env) {
+            return Err(draining_error());
+        }
+        if env
+            .call(Target::Daemon, None, None, "ping", json!({}))
+            .is_ok()
+        {
+            return Ok(json!({ "ready": true }));
+        }
+        if started.elapsed() >= timeout {
+            return Err(ApiError::new(
+                ErrorCode::OperationTimeout,
+                format!(
+                    "daemon did not become ready within {} ms",
+                    timeout.as_millis()
+                ),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn wait_sandbox(sandbox: &str, request: &HttpRequest, env: &Env<'_>) -> Result<Value, ApiError> {

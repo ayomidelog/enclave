@@ -69,6 +69,8 @@ class Handler(BaseHTTPRequestHandler):
         )
         if method == "GET" and self.path == "/v1/daemon":
             self._envelope({"daemon_version": "2.5.0", "capabilities": {}})
+        elif method == "GET" and self.path.startswith("/v1/daemon/wait-ready"):
+            self._envelope({"ready": True})
         elif method == "PUT" and self.path == "/v1/sandboxes/demo":
             self._envelope(
                 {
@@ -388,6 +390,10 @@ class SdkTest(unittest.TestCase):
         events = list(enc.events(since=0))
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].type, "operation_started")
+
+    def test_wait_ready(self):
+        enc = Enclave.connect(self.socket_path)
+        self.assertIsNone(enc.wait_ready(timeout=5.0))
 
 
 if __name__ == "__main__":

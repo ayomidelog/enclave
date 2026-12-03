@@ -17,6 +17,15 @@ fn a_drained_daemon_refuses_mutations_but_serves_reads() {
     let mut daemon = TestDaemon::new(&state, &socket_dir);
     daemon.start();
     let client = Client::new(socket_dir.join("manager.sock"));
+    client
+        .wait_ready(std::time::Duration::from_secs(10))
+        .expect("wait for readiness");
+    assert_eq!(
+        client
+            .get("/v1/daemon/wait-ready?timeout_ms=100")
+            .expect("wait-ready")["ready"],
+        true
+    );
 
     let drained = client
         .post("/v1/daemon/drain", Some(&json!({ "timeout_ms": 1000 })))
@@ -32,6 +41,10 @@ fn a_drained_daemon_refuses_mutations_but_serves_reads() {
         client.get("/v1/daemon/health").expect("health")["state"],
         "draining"
     );
+    let waiting = client
+        .get("/v1/daemon/wait-ready?timeout_ms=100")
+        .expect_err("wait-ready must report a draining daemon");
+    assert_eq!(waiting.code(), Some(ErrorCode::DaemonDraining));
 
     client
         .post("/v1/daemon/stop", None)

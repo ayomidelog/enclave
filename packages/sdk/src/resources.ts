@@ -1,4 +1,4 @@
-import { EnclaveError } from "./errors.js";
+import { EnclaveConnectionError, EnclaveError } from "./errors.js";
 import { openExecStream } from "./exec-stream.js";
 import { openFrameStream, workspaceStreamPath } from "./frame-stream.js";
 import type { FrameStream } from "./frame-stream.js";
@@ -733,6 +733,26 @@ export class Enclave {
 
   async info(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/daemon");
+  }
+
+  async waitReady(timeoutMs = 30_000): Promise<void> {
+    const started = Date.now();
+    for (;;) {
+      try {
+        await this.transport.request("GET", "/v1/daemon/wait-ready?timeout_ms=1000");
+        return;
+      } catch (error) {
+        if (error instanceof EnclaveError && error.code === "DAEMON_DRAINING") throw error;
+        if (!(error instanceof EnclaveConnectionError)) throw error;
+      }
+      if (Date.now() - started >= timeoutMs) {
+        throw new EnclaveConnectionError(
+          this.transport.socketPath,
+          `daemon did not become ready within ${timeoutMs} ms`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   }
 
   async health(): Promise<Record<string, unknown>> {

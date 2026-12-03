@@ -5,7 +5,7 @@ import json
 import uuid
 from typing import Any, Iterator
 
-from .errors import EnclaveError
+from .errors import EnclaveConnectionError, EnclaveError
 from .exec_stream import ExecStream
 from .frame_stream import FrameStream
 from .models import (
@@ -96,6 +96,24 @@ class Enclave:
 
     def info(self) -> dict[str, Any]:
         return self.transport.request_json("GET", "/v1/daemon")
+
+    def wait_ready(self, timeout: float = 30.0) -> None:
+        import time
+
+        started = time.monotonic()
+        while True:
+            try:
+                self.transport.request_json("GET", "/v1/daemon/wait-ready?timeout_ms=1000")
+                return
+            except EnclaveError:
+                raise
+            except EnclaveConnectionError:
+                pass
+            if time.monotonic() - started >= timeout:
+                raise EnclaveConnectionError(
+                    f"daemon did not become ready within {timeout} s"
+                )
+            time.sleep(0.1)
 
     def health(self) -> dict[str, Any]:
         return self.transport.request_json("GET", "/v1/daemon/health")
