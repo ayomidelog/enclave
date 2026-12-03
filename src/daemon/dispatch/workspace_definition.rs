@@ -172,8 +172,8 @@ pub(super) fn rollback_workspace_definition_update(
             env_tokens: Some(previous.env_tokens.clone()),
             published_ports: Some(previous.published_ports.clone()),
             limits: workspace::WorkspaceLimitsUpdate {
-                clear_tmp_on_restart: Some(previous.clear_tmp_on_restart),
-                keep_running: Some(previous.keep_running),
+                clear_tmp_on_restart: Some(Some(previous.clear_tmp_on_restart)),
+                keep_running: Some(Some(previous.keep_running)),
                 idle_stop_after_secs: Some(previous.idle_stop_after_secs),
                 destroy_after_secs: Some(previous.destroy_after_secs),
                 cpu_seconds: Some(previous.limits.cpu_seconds),

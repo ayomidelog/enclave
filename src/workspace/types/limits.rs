@@ -17,8 +17,8 @@ pub struct WorkspaceLimits {
 
 #[derive(Debug, Clone, Default)]
 pub struct WorkspaceLimitsUpdate {
-    pub clear_tmp_on_restart: Option<bool>,
-    pub keep_running: Option<bool>,
+    pub clear_tmp_on_restart: Option<Option<bool>>,
+    pub keep_running: Option<Option<bool>>,
     pub idle_stop_after_secs: Option<Option<u64>>,
     pub destroy_after_secs: Option<Option<u64>>,
     pub cpu_seconds: Option<Option<u64>>,

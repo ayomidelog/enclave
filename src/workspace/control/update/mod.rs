@@ -92,12 +92,14 @@ pub fn update_workspace_definition(
             }
         }
         if let Some(clear_tmp_on_restart) = limits_update.clear_tmp_on_restart {
+            let clear_tmp_on_restart = clear_tmp_on_restart.unwrap_or(false);
             if workspace.clear_tmp_on_restart != clear_tmp_on_restart {
                 workspace.clear_tmp_on_restart = clear_tmp_on_restart;
                 changed = true;
             }
         }
         if let Some(keep_running) = limits_update.keep_running {
+            let keep_running = keep_running.unwrap_or(false);
             if workspace.keep_running != keep_running {
                 workspace.keep_running = keep_running;
                 changed = true;

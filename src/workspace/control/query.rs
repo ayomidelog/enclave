@@ -128,6 +128,7 @@ pub fn workspace_status(
             last_process_activity_at: workspace.last_process_activity_at.clone(),
             last_stopped_at: workspace.last_stopped_at.clone(),
             keep_running: workspace.keep_running,
+            clear_tmp_on_restart: workspace.clear_tmp_on_restart,
             idle_stop_after_secs: workspace.idle_stop_after_secs,
             destroy_after_secs: workspace.destroy_after_secs,
             limits: workspace.limits.clone(),

@@ -80,6 +80,8 @@ pub struct WorkspaceStatusReport {
     #[serde(default)]
     pub keep_running: bool,
     #[serde(default)]
+    pub clear_tmp_on_restart: bool,
+    #[serde(default)]
     pub idle_stop_after_secs: Option<u64>,
     #[serde(default)]
     pub destroy_after_secs: Option<u64>,

@@ -157,12 +157,16 @@ pub(super) fn checked_optional_megabytes(
     value.map(|value| checked_megabytes(value, key)).transpose()
 }
 
-pub(super) fn parse_optional_bool_field(params: &Value, key: &str) -> Result<Option<bool>> {
+pub(super) fn parse_optional_bool_field(
+    params: &Value,
+    key: &str,
+) -> Result<Option<Option<bool>>> {
     match params.get(key) {
         None => Ok(None),
+        Some(value) if value.is_null() => Ok(Some(None)),
         Some(value) => value
             .as_bool()
-            .map(Some)
+            .map(|parsed| Some(Some(parsed)))
             .ok_or_else(|| invalid(format!("'{key}' must be a boolean"))),
     }
 }
@@ -174,7 +178,7 @@ pub(super) fn parse_optional_bool_field(params: &Value, key: &str) -> Result<Opt
 /// mode, where a retained resource fails the request.
 pub(super) fn parse_cleanup_mode(params: &Value) -> Result<workspace::CleanupMode> {
     match parse_optional_bool_field(params, "force")? {
-        Some(true) => Ok(workspace::CleanupMode::Force),
+        Some(Some(true)) => Ok(workspace::CleanupMode::Force),
         _ => Ok(workspace::CleanupMode::Normal),
     }
 }

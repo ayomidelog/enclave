@@ -209,7 +209,19 @@ fn clear_tmp_on_restart_accepts_boolean_values() {
             "clear_tmp_on_restart"
         )
         .unwrap(),
-        Some(true)
+        Some(Some(true))
+    );
+    assert_eq!(
+        parse_optional_bool_field(
+            &serde_json::json!({"clear_tmp_on_restart": null}),
+            "clear_tmp_on_restart"
+        )
+        .unwrap(),
+        Some(None)
+    );
+    assert_eq!(
+        parse_optional_bool_field(&serde_json::json!({}), "clear_tmp_on_restart").unwrap(),
+        None
     );
 }
 

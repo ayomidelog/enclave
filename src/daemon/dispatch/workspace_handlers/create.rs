@@ -42,6 +42,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
         .map(|_| parse_optional_bool_field(params, "clear_tmp_on_restart"))
         .transpose()?
         .flatten()
+        .flatten()
         .unwrap_or(false);
     let keep_running = params
         .get("keep_running")

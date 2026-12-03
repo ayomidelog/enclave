@@ -9,6 +9,7 @@ use super::handlers::{body_object, with_identity, Env};
 use super::routes::Route;
 
 const ENSURE_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
+const MIB: u64 = 1024 * 1024;
 
 pub(super) fn sandbox(
     route: &Route,
@@ -31,25 +32,37 @@ pub(super) fn sandbox(
         ) {
             Ok(current) => {
                 let mut changes = Vec::new();
-                let resize = has_any(
-                    &Value::Object(flattened.clone()),
+                let pending = scalar_diffs(
+                    &flattened,
+                    &current,
                     &[
-                        "memory_mb",
-                        "disk_mb",
-                        "max_procs",
-                        "max_running_workspaces",
-                        "cpu_percent",
+                        ("memory_mb", "memory_bytes", Unit::Megabytes),
+                        ("disk_mb", "disk_bytes", Unit::Megabytes),
+                        ("max_procs", "max_processes", Unit::Raw),
+                        ("max_running_workspaces", "max_running_workspaces", Unit::Raw),
+                        ("cpu_percent", "cpu_percent", Unit::Raw),
                     ],
                 );
-                if resize {
+                if !pending.is_empty() {
+                    let mut resize = Map::new();
+                    for (field, _, to) in &pending {
+                        resize.insert((*field).to_string(), to.clone());
+                    }
                     env.call(
                         route.target(),
                         Some(sandbox),
                         None,
                         "sandbox.resize",
-                        with_identity(&Value::Object(flattened.clone()), "sandbox", sandbox, &[]),
+                        with_identity(&Value::Object(resize), "sandbox", sandbox, &[]),
                     )?;
-                    changes.push(json!({ "field": "limits", "applied": "live" }));
+                    for (field, from, to) in pending {
+                        changes.push(json!({
+                            "field": field,
+                            "from": from,
+                            "to": to,
+                            "applied": "live",
+                        }));
+                    }
                 }
                 let state = current
                     .get("status")
@@ -200,89 +213,150 @@ fn update_existing(
     env: &Env<'_>,
 ) -> Result<Value, ApiError> {
     let mut changes = Vec::new();
-    let disk_change = flattened.get("disk_mb").is_some();
-    if disk_change {
-        let state = current
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let allow_restart = body
-            .get("allow_restart")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if state == "running" && !allow_restart {
+    let mut disk_resized = false;
+    match flattened.get("disk_mb") {
+        Some(value) if value.is_null() => {
             return Err(ApiError::new(
-                ErrorCode::RestartRequired,
-                "changing disk allocation requires a workspace restart",
+                ErrorCode::InvalidArgument,
+                "disk_mb cannot be cleared: a disk allocation is storage, not a limit; \
+                 destroy and recreate the workspace to drop it",
             )
             .with_details(json!({
                 "sandbox": sandbox,
                 "workspace": workspace,
                 "field": "disk_mb",
-            }))
-            .with_hint("retry with allow_restart=true"));
+            })));
         }
-        env.call(
-            Target::Workspace,
-            Some(sandbox),
-            Some(workspace),
-            "workspace.resize",
-            with_identity(
-                &Value::Object(flattened.clone()),
-                "sandbox",
-                sandbox,
-                &[("workspace", workspace)],
-            ),
-        )?;
-        changes.push(json!({
-            "field": "disk_mb",
-            "applied": if state == "running" { "restart" } else { "live" }
-        }));
+        Some(value) => {
+            let want_mb = value.as_u64().ok_or_else(|| {
+                ApiError::new(ErrorCode::InvalidArgument, "disk_mb must be an integer")
+            })?;
+            let from = megabytes(current.pointer("/limits/disk_bytes"));
+            if from != Value::from(want_mb) {
+                let state = current
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let allow_restart = body
+                    .get("allow_restart")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if state == "running" && !allow_restart {
+                    return Err(ApiError::new(
+                        ErrorCode::RestartRequired,
+                        "changing disk allocation requires a workspace restart",
+                    )
+                    .with_details(json!({
+                        "sandbox": sandbox,
+                        "workspace": workspace,
+                        "field": "disk_mb",
+                    }))
+                    .with_hint("retry with allow_restart=true"));
+                }
+                let resized = env.call(
+                    Target::Workspace,
+                    Some(sandbox),
+                    Some(workspace),
+                    "workspace.resize",
+                    with_identity(
+                        &Value::Object(flattened.clone()),
+                        "sandbox",
+                        sandbox,
+                        &[("workspace", workspace)],
+                    ),
+                )?;
+                disk_resized = true;
+                let applied = if state == "running" { "restart" } else { "live" };
+                changes.push(json!({
+                    "field": "disk_mb",
+                    "from": from,
+                    "to": megabytes(resized.get("new_disk_bytes")),
+                    "applied": applied,
+                }));
+                if flattened.get("memory_mb").is_some() {
+                    let memory_from = megabytes(resized.get("previous_memory_bytes"));
+                    let memory_to = megabytes(resized.get("new_memory_bytes"));
+                    if memory_from != memory_to {
+                        changes.push(json!({
+                            "field": "memory_mb",
+                            "from": memory_from,
+                            "to": memory_to,
+                            "applied": "live",
+                        }));
+                    }
+                }
+            }
+        }
+        None => {}
     }
 
     let mut update = update_params(flattened);
-    if disk_change {
-        update.remove("disk_mb");
+    update.remove("disk_mb");
+    if disk_resized {
         update.remove("memory_mb");
     }
-    let update_body = Value::Object(update);
-    let update_fields = has_any(
-        &update_body,
-        &[
-            "memory_mb",
-            "max_procs",
-            "max_open_files",
-            "cpu_percent",
-            "cpu_seconds",
-            "keep_running",
-            "idle_stop_after_secs",
-            "destroy_after_secs",
+    let scalars = [
+        ("memory_mb", "memory_bytes", Unit::Megabytes),
+        ("max_procs", "max_processes", Unit::Raw),
+        ("max_open_files", "max_open_files", Unit::Raw),
+        ("cpu_percent", "cpu_percent", Unit::Raw),
+        ("cpu_seconds", "cpu_seconds", Unit::Raw),
+        ("keep_running", "keep_running", Unit::Bool),
+        ("idle_stop_after_secs", "idle_stop_after_secs", Unit::Raw),
+        ("destroy_after_secs", "destroy_after_secs", Unit::Raw),
+        (
             "clear_tmp_on_restart",
-            "snapshot_policy",
-            "snapshot_before_destroy",
-            "snapshot_before_idle_stop",
-            "snapshot_before_resize_shrink",
-            "auth",
-            "owner",
-            "env_tokens",
-            "ports",
-            "network",
-        ],
-    );
-    if update_fields {
+            "clear_tmp_on_restart",
+            Unit::Bool,
+        ),
+    ];
+    let pending = scalar_diffs(&update, current, &scalars);
+    for (field, _, _) in &scalars {
+        if !pending.iter().any(|(name, _, _)| name == field) {
+            update.remove(*field);
+        }
+    }
+    let complex: Vec<&str> = [
+        "auth",
+        "owner",
+        "env_tokens",
+        "ports",
+        "network",
+        "snapshot_policy",
+        "snapshot_before_destroy",
+        "snapshot_before_idle_stop",
+        "snapshot_before_resize_shrink",
+    ]
+    .into_iter()
+    .filter(|field| update.get(*field).is_some())
+    .collect();
+    if pending.is_empty() && complex.is_empty() {
+        // Nothing differs; skip the update call so a no-op ensure reports
+        // changed=false instead of churning the registry and the runtime.
+    } else {
         env.call(
             Target::Workspace,
             Some(sandbox),
             Some(workspace),
             "workspace.update",
             with_identity(
-                &update_body,
+                &Value::Object(update),
                 "sandbox",
                 sandbox,
                 &[("workspace", workspace)],
             ),
         )?;
-        changes.push(json!({ "field": "definition", "applied": "live" }));
+        for (field, from, to) in pending {
+            changes.push(json!({
+                "field": field,
+                "from": from,
+                "to": to,
+                "applied": "live",
+            }));
+        }
+        for field in complex {
+            changes.push(json!({ "field": field, "applied": "live" }));
+        }
     }
 
     let state = current
@@ -324,6 +398,54 @@ fn update_existing(
         "changed": !changes.is_empty(),
         "changes": changes,
     }))
+}
+
+#[derive(Clone, Copy)]
+enum Unit {
+    Raw,
+    Megabytes,
+    Bool,
+}
+
+fn scalar_diffs<'a>(
+    requested: &Map<String, Value>,
+    current: &Value,
+    fields: &'a [(&'a str, &'a str, Unit)],
+) -> Vec<(&'a str, Value, Value)> {
+    let mut pending = Vec::new();
+    for (field, status_key, unit) in fields {
+        let Some(want) = requested.get(*field) else {
+            continue;
+        };
+        let from = match unit {
+            Unit::Raw => current
+                .pointer(&format!("/limits/{status_key}"))
+                .or_else(|| current.get(*status_key))
+                .cloned()
+                .unwrap_or(Value::Null),
+            Unit::Megabytes => megabytes(
+                current
+                    .pointer(&format!("/limits/{status_key}"))
+                    .or_else(|| current.get(*status_key)),
+            ),
+            Unit::Bool => current.get(*status_key).cloned().unwrap_or(Value::Null),
+        };
+        let to = match (unit, want.is_null()) {
+            (Unit::Bool, true) => Value::Bool(false),
+            _ => want.clone(),
+        };
+        if from != to {
+            pending.push((*field, from, to));
+        }
+    }
+    pending
+}
+
+fn megabytes(value: Option<&Value>) -> Value {
+    match value.and_then(Value::as_u64) {
+        Some(bytes) => Value::from(bytes / MIB),
+        None => Value::Null,
+    }
 }
 
 fn status(env: &Env<'_>, sandbox: &str, workspace: &str) -> Result<Value, ApiError> {
@@ -412,6 +534,6 @@ fn flattened_map(body: &Value) -> Map<String, Value> {
     params
 }
 
-fn has_any(body: &Value, names: &[&str]) -> bool {
-    names.iter().any(|name| body.get(*name).is_some())
-}
+#[cfg(test)]
+#[path = "../../../tests/src/daemon/api/ensure.rs"]
+mod tests;

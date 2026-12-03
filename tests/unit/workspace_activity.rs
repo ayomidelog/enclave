@@ -118,6 +118,7 @@ fn status_report_carries_policy_and_activity_fields() {
         last_process_activity_at: Some("2026-08-06T00:00:02Z".to_string()),
         last_stopped_at: Some("2026-08-06T00:00:03Z".to_string()),
         keep_running: true,
+        clear_tmp_on_restart: false,
         idle_stop_after_secs: Some(60),
         destroy_after_secs: Some(600),
         limits: Default::default(),
