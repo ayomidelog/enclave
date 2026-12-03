@@ -32,6 +32,8 @@ pub struct WorkspaceProcess {
     pub threads: Option<u64>,
     pub detached: bool,
     pub job_id: Option<String>,
+    #[serde(default)]
+    pub exec_operation_id: Option<String>,
 }
 
 /// The host PIDs in one workspace PID namespace.
@@ -83,6 +85,7 @@ pub fn job_process_count(runtime_pid: u32, job_pids: &BTreeMap<u32, String>) -> 
 pub fn list_workspace_processes(
     runtime_pid: u32,
     job_pids: &BTreeMap<u32, String>,
+    exec_operations: &BTreeMap<u32, String>,
 ) -> Result<Vec<WorkspaceProcess>> {
     let pids = pids_in_namespace(runtime_pid)?;
     let mut processes = Vec::with_capacity(pids.len());
@@ -93,6 +96,7 @@ pub fn list_workspace_processes(
         let command = read_command(pid).unwrap_or_else(|| "<unknown>".to_string());
         let rss_bytes = read_rss_bytes(pid);
         let job_id = job_pids.get(&identity.process_group).cloned();
+        let exec_operation_id = exec_operations.get(&identity.process_group).cloned();
         processes.push(WorkspaceProcess {
             pid,
             ppid: identity.ppid,
@@ -108,6 +112,7 @@ pub fn list_workspace_processes(
             threads: identity.threads,
             detached: job_id.is_some(),
             job_id,
+            exec_operation_id,
         });
     }
     Ok(processes)

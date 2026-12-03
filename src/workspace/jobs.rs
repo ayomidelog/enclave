@@ -87,6 +87,9 @@ pub struct JobRecord {
     pub keep_running: bool,
     #[serde(default)]
     pub error: Option<String>,
+    /// The operation that started this command, when it came from a request.
+    #[serde(default)]
+    pub exec_operation_id: Option<String>,
 }
 
 impl JobRecord {
@@ -107,6 +110,7 @@ impl JobRecord {
             ttl_secs: None,
             keep_running: false,
             error: None,
+            exec_operation_id: crate::operation::current(),
         }
     }
 

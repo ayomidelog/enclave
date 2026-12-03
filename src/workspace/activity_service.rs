@@ -378,6 +378,24 @@ pub fn job_processes_from_disk(
     )
 }
 
+pub fn exec_operations_from_disk(
+    state_dir: &Path,
+    sandbox_id: &str,
+    workspace_id: &str,
+) -> Result<BTreeMap<u32, String>> {
+    Ok(
+        jobs::list_for_workspace(state_dir, sandbox_id, workspace_id)?
+            .into_iter()
+            .filter(|job| job.status == JobStatus::Running)
+            .filter_map(|job| {
+                job.process_group
+                    .and_then(|pgid| u32::try_from(pgid).ok())
+                    .and_then(|pgid| job.exec_operation_id.clone().map(|id| (pgid, id)))
+            })
+            .collect(),
+    )
+}
+
 /// The workspaces eligible for an idle stop, in least-recently-used order.
 pub fn idle_candidates(
     state_dir: &std::path::Path,

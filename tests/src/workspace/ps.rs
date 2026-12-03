@@ -53,6 +53,7 @@ fn process_rows_expose_identity_and_tracked_job() {
         threads: Some(1),
         detached: true,
         job_id: Some("job-1".to_string()),
+        exec_operation_id: Some("op-1".to_string()),
     };
     let json = serde_json::to_value(&process).expect("serialize");
     assert_eq!(json["pid"], 42);
@@ -78,6 +79,7 @@ fn a_process_outside_a_tracked_group_is_not_detached() {
         threads: Some(4),
         detached: false,
         job_id: None,
+        exec_operation_id: None,
     };
     assert_eq!(detached_count(&[process], 1), 0);
 }

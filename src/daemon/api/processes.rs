@@ -119,6 +119,7 @@ fn collect_process_values(
                 "threads": process.threads,
                 "detached": process.detached,
                 "job_id": process.job_id,
+                "exec_operation_id": process.exec_operation_id,
             }));
         }
     }

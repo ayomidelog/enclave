@@ -59,15 +59,25 @@ pub fn list_process_status(state_dir: &std::path::Path) -> Result<Vec<ProcessEnt
                     .ok()
                     .flatten();
                     let job_pids =
+                        jobs.clone()
+                            .map_or_else(Default::default, |(sandbox_id, workspace_id)| {
+                                super::activity_service::job_processes_from_disk(
+                                    state_dir,
+                                    &sandbox_id,
+                                    &workspace_id,
+                                )
+                                .unwrap_or_default()
+                            });
+                    let exec_operations =
                         jobs.map_or_else(Default::default, |(sandbox_id, workspace_id)| {
-                            super::activity_service::job_processes_from_disk(
+                            super::activity_service::exec_operations_from_disk(
                                 state_dir,
                                 &sandbox_id,
                                 &workspace_id,
                             )
                             .unwrap_or_default()
                         });
-                    super::list_workspace_processes(pid, &job_pids).ok()
+                    super::list_workspace_processes(pid, &job_pids, &exec_operations).ok()
                 })
                 .unwrap_or_default(),
         }

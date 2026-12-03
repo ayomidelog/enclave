@@ -387,6 +387,78 @@ fn unary_sleep_is_listed(client: &Client) -> bool {
         .unwrap_or(false)
 }
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn listed_processes_carry_their_exec_operation_id() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-exec-operation-link");
+    let socket_dir = state_dir("enclave-int-exec-operation-link-socket");
+    prepare_cached_rootfs(&state, "bookworm");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start();
+    let client = Client::new(socket_dir.join("manager.sock"));
+    client
+        .put(
+            "/v1/sandboxes/linked",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put("/v1/sandboxes/linked/workspaces/app", Some(&json!({})))
+        .expect("ensure workspace");
+
+    let mut stream = client
+        .exec_stream(
+            "linked",
+            "app",
+            &["sleep".to_string(), "30".to_string()],
+            "/home",
+        )
+        .expect("stream");
+    let meta = stream.read_frame().expect("frame").expect("meta frame");
+    assert_eq!(meta.frame_type, FrameType::Meta);
+    let operation_id = serde_json::from_slice::<serde_json::Value>(&meta.payload)
+        .expect("meta json")["operation_id"]
+        .as_str()
+        .expect("operation id")
+        .to_string();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let linked = loop {
+        let processes = client
+            .get("/v1/sandboxes/linked/workspaces/app/processes")
+            .expect("processes");
+        let found = processes.as_array().and_then(|items| {
+            items.iter().find(|process| {
+                process["command"]
+                    .as_str()
+                    .is_some_and(|command| command.contains("sleep"))
+                    && process["exec_operation_id"].as_str() == Some(operation_id.as_str())
+            })
+        });
+        if found.is_some() {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(linked, "no sleep process carried operation {operation_id}");
+
+    drop(stream);
+    client
+        .delete("/v1/sandboxes/linked")
+        .expect("destroy sandbox");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
 fn sleep_is_listed(client: &Client) -> bool {
     let processes = client
         .get("/v1/sandboxes/killed/workspaces/app/processes")
