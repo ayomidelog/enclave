@@ -6,9 +6,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use enclave_protocol::http::HttpRequest;
+use enclave_protocol::version::CLIENT_HEADER;
 use enclave_protocol::{ApiError, Envelope, ErrorCode};
 use serde_json::Value;
 
+use crate::audit::NewEntry;
 use crate::daemon::events;
 use crate::daemon::services::DaemonServices;
 use crate::daemon::DaemonConfig;
@@ -26,6 +28,8 @@ pub(super) struct Request {
     pub(super) operation_id: String,
     pub(super) target: String,
     pub(super) peer_uid: u32,
+    pub(super) peer: Option<(u32, i32)>,
+    pub(super) connection: Option<u64>,
 }
 
 /// Persist the queued record, start the worker, and return the operation.
@@ -92,6 +96,8 @@ fn run(
     let _project = crate::project::ProjectScope::enter(Some(&request.project));
     operation::set_current(Some(request.operation_id.clone()));
     operation::set_actor(Some(request.peer_uid));
+    operation::set_peer(request.peer);
+    operation::set_connection(request.connection);
     let _clear = super::ClearOperationOnDrop;
     let _cancellation = operation::CancellationScope::enter(Some(cancellation));
     let started = Instant::now();
@@ -183,14 +189,17 @@ fn run(
         Ok(_) => None,
         Err(error) => Some(error.code.as_str()),
     };
-    if let Err(error) = services.audit.append(
-        request.peer_uid,
-        request.route.operation_kind(),
-        &request.target,
-        Some(&request.operation_id),
+    if let Err(error) = services.audit.append(NewEntry {
+        actor_uid: request.peer_uid,
+        actor_gid: request.peer.map(|(gid, _)| gid),
+        client: request.http.header(CLIENT_HEADER),
+        connection: request.connection,
+        action: request.route.operation_kind(),
+        target: &request.target,
+        operation_id: Some(&request.operation_id),
         result,
-        code,
-    ) {
+        error_code: code,
+    }) {
         tracing::warn!("failed to append audit entry: {error:#}");
     }
     drop(guard);

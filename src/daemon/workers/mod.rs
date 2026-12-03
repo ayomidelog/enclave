@@ -1,5 +1,5 @@
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -31,6 +31,7 @@ pub(super) struct RequestWorkerPool {
     transfer_queue: Arc<FairQueue>,
     exec_queue: Arc<FairQueue>,
     workers: Vec<thread::JoinHandle<()>>,
+    next_connection: AtomicU64,
 }
 
 impl RequestWorkerPool {
@@ -94,6 +95,7 @@ impl RequestWorkerPool {
             transfer_queue,
             exec_queue,
             workers,
+            next_connection: AtomicU64::new(1),
         })
     }
 
@@ -111,6 +113,7 @@ impl RequestWorkerPool {
                 .filter(|project| !project.is_empty())
                 .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string()),
             peer_uid: None,
+            connection: self.next_connection.fetch_add(1, Ordering::Relaxed),
         };
         self.submit_job(job, class)
     }
@@ -131,6 +134,7 @@ impl RequestWorkerPool {
                 .filter(|project| !project.is_empty())
                 .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string()),
             peer_uid: Some(peer_uid),
+            connection: self.next_connection.fetch_add(1, Ordering::Relaxed),
         };
         self.submit_job(job, class)
     }
@@ -167,6 +171,7 @@ impl RequestWorkerPool {
             transfer_queue,
             exec_queue,
             workers,
+            ..
         } = self;
         control_queue.close();
         transfer_queue.close();
@@ -232,7 +237,14 @@ fn spawn_workers(
                 let workspace_key = job.workspace_key.clone();
                 let project = job.project.clone();
                 let outcome = run_request(|| {
-                    handle_client(job.stream, &config, &shutdown, &services, job.peer_uid)
+                    handle_client(
+                        job.stream,
+                        &config,
+                        &shutdown,
+                        &services,
+                        job.peer_uid,
+                        job.connection,
+                    )
                 });
                 queue.finish(&project, workspace_key.as_deref());
                 match outcome {

@@ -7,6 +7,8 @@ use uuid::Uuid;
 thread_local! {
     static CURRENT_OPERATION: RefCell<Option<String>> = const { RefCell::new(None) };
     static CURRENT_ACTOR: RefCell<Option<u32>> = const { RefCell::new(None) };
+    static CURRENT_PEER: RefCell<Option<(u32, i32)>> = const { RefCell::new(None) };
+    static CURRENT_CONNECTION: RefCell<Option<u64>> = const { RefCell::new(None) };
     static CURRENT_SANDBOX: RefCell<Option<String>> = const { RefCell::new(None) };
     static CURRENT_WORKSPACE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -19,6 +21,8 @@ pub fn set_current(id: Option<String>) {
             if let Some(previous) = previous {
                 super::untrack_progress(&previous);
             }
+            CURRENT_PEER.with(|peer| *peer.borrow_mut() = None);
+            CURRENT_CONNECTION.with(|connection| *connection.borrow_mut() = None);
         }
     }
     CURRENT_OPERATION.with(|current| *current.borrow_mut() = id);
@@ -34,6 +38,25 @@ pub fn set_actor(uid: Option<u32>) {
 
 pub fn actor() -> Option<u32> {
     CURRENT_ACTOR.with(|current| *current.borrow())
+}
+
+/// The peer's gid and pid alongside the actor uid, when the transport
+/// resolved credentials for this request.
+pub fn set_peer(peer: Option<(u32, i32)>) {
+    CURRENT_PEER.with(|current| *current.borrow_mut() = peer);
+}
+
+pub fn peer() -> Option<(u32, i32)> {
+    CURRENT_PEER.with(|current| *current.borrow())
+}
+
+/// The daemon-assigned id of the connection that started this request.
+pub fn set_connection(connection: Option<u64>) {
+    CURRENT_CONNECTION.with(|current| *current.borrow_mut() = connection);
+}
+
+pub fn connection() -> Option<u64> {
+    CURRENT_CONNECTION.with(|current| *current.borrow())
 }
 
 pub fn set_sandbox(id: Option<String>) {

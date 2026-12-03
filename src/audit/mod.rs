@@ -15,17 +15,36 @@ pub struct AuditEntry {
     pub seq: u64,
     pub ts: String,
     pub actor_uid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_gid: Option<u32>,
     #[serde(default = "default_project")]
     pub project: String,
     pub action: String,
     pub target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<u64>,
     pub result: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
     pub prev_hash: String,
     pub hash: String,
+}
+
+#[derive(Debug, Default)]
+pub struct NewEntry<'a> {
+    pub actor_uid: u32,
+    pub actor_gid: Option<u32>,
+    pub client: Option<&'a str>,
+    pub connection: Option<u64>,
+    pub action: &'a str,
+    pub target: &'a str,
+    pub operation_id: Option<&'a str>,
+    pub result: &'a str,
+    pub error_code: Option<&'a str>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -94,15 +113,7 @@ impl AuditLog {
             .sum()
     }
 
-    pub fn append(
-        &self,
-        actor_uid: u32,
-        action: &str,
-        target: &str,
-        operation_id: Option<&str>,
-        result: &str,
-        error_code: Option<&str>,
-    ) -> Result<()> {
+    pub fn append(&self, entry: NewEntry<'_>) -> Result<()> {
         let project = crate::project::current();
         let path = path_for(&self.state_dir, &project);
         if project != crate::project::DEFAULT_PROJECT {
@@ -120,13 +131,16 @@ impl AuditLog {
         let mut entry = AuditEntry {
             seq,
             ts: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-            actor_uid,
+            actor_uid: entry.actor_uid,
+            actor_gid: entry.actor_gid,
             project,
-            action: action.to_string(),
-            target: target.to_string(),
-            operation_id: operation_id.map(str::to_string),
-            result: result.to_string(),
-            error_code: error_code.map(str::to_string),
+            action: entry.action.to_string(),
+            target: entry.target.to_string(),
+            operation_id: entry.operation_id.map(str::to_string),
+            client: entry.client.map(str::to_string),
+            connection: entry.connection,
+            result: entry.result.to_string(),
+            error_code: entry.error_code.map(str::to_string),
             prev_hash: state.last_hash.clone(),
             hash: String::new(),
         };
@@ -289,6 +303,12 @@ fn hash_entry(entry: &AuditEntry) -> Result<String> {
         seq: u64,
         ts: &'a str,
         actor_uid: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        actor_gid: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        client: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connection: Option<u64>,
         action: &'a str,
         target: &'a str,
         operation_id: Option<&'a str>,
@@ -302,6 +322,9 @@ fn hash_entry(entry: &AuditEntry) -> Result<String> {
         seq: entry.seq,
         ts: &entry.ts,
         actor_uid: entry.actor_uid,
+        actor_gid: entry.actor_gid,
+        client: entry.client.as_deref(),
+        connection: entry.connection,
         action: &entry.action,
         target: &entry.target,
         operation_id: entry.operation_id.as_deref(),

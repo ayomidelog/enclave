@@ -22,6 +22,7 @@ use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::{json, Value};
 
 use super::frame_stream::{parse_window, write_headers, FlowControl, FrameWriter};
+use crate::audit::NewEntry;
 use crate::daemon::services::DaemonServices;
 use crate::daemon::{events, DaemonConfig};
 use crate::workspace::{spawn_streaming, RotatingScrubber, StreamInput, StreamingOptions};
@@ -36,6 +37,9 @@ pub(super) struct StreamRequest<'a> {
     pub(super) body: &'a Value,
     pub(super) operation_id: &'a str,
     pub(super) peer_uid: u32,
+    pub(super) peer: Option<(u32, i32)>,
+    pub(super) connection: Option<u64>,
+    pub(super) client: Option<String>,
 }
 
 pub(super) fn upgrade(
@@ -244,14 +248,17 @@ fn record_finished(stream_request: &StreamRequest<'_>, state: &str, detail: Opti
         detail.as_deref(),
     );
     let target = format!("{}/{}", stream_request.sandbox, stream_request.workspace);
-    if let Err(error) = stream_request.services.audit.append(
-        stream_request.peer_uid,
-        "workspace.exec.stream",
-        &target,
-        Some(stream_request.operation_id),
-        state,
-        None,
-    ) {
+    if let Err(error) = stream_request.services.audit.append(NewEntry {
+        actor_uid: stream_request.peer_uid,
+        actor_gid: stream_request.peer.map(|(gid, _)| gid),
+        client: stream_request.client.as_deref(),
+        connection: stream_request.connection,
+        action: "workspace.exec.stream",
+        target: &target,
+        operation_id: Some(stream_request.operation_id),
+        result: state,
+        error_code: None,
+    }) {
         tracing::warn!("failed to append audit entry: {error:#}");
     }
 }

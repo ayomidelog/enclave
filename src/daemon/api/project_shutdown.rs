@@ -45,6 +45,8 @@ pub(super) fn shutdown(
                 })?,
                 target: format!("project:{project}"),
                 peer_uid: crate::operation::actor().unwrap_or(0),
+                peer: crate::operation::peer(),
+                connection: crate::operation::connection(),
             },
             env.config,
             env.services,

@@ -5,16 +5,25 @@ fn the_hash_chain_detects_tampering() {
     let state = std::env::temp_dir().join(format!("enclave-audit-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&state).expect("state");
     let log = AuditLog::open(&state).expect("open");
-    log.append(0, "workspace.start", "s/w", Some("op-1"), "succeeded", None)
-        .expect("append");
-    log.append(
-        0,
-        "workspace.stop",
-        "s/w",
-        Some("op-2"),
-        "failed",
-        Some("INTERNAL"),
-    )
+    log.append(NewEntry {
+        actor_uid: 0,
+        action: "workspace.start",
+        target: "s/w",
+        operation_id: Some("op-1"),
+        result: "succeeded",
+        error_code: None,
+        ..Default::default()
+    })
+    .expect("append");
+    log.append(NewEntry {
+        actor_uid: 0,
+        action: "workspace.stop",
+        target: "s/w",
+        operation_id: Some("op-2"),
+        result: "failed",
+        error_code: Some("INTERNAL"),
+        ..Default::default()
+    })
     .expect("append");
     assert!(
         verify(&state, crate::project::DEFAULT_PROJECT)
@@ -38,15 +47,39 @@ fn project_audit_chains_are_separate() {
     fs::create_dir_all(&state).expect("state");
     let log = AuditLog::open(&state).expect("open");
 
-    log.append(0, "sandbox.list", "-", None, "succeeded", None)
-        .expect("default append");
+    log.append(NewEntry {
+        actor_uid: 0,
+        action: "sandbox.list",
+        target: "-",
+        operation_id: None,
+        result: "succeeded",
+        error_code: None,
+        ..Default::default()
+    })
+    .expect("default append");
     let alpha_scope = crate::project::ProjectScope::enter(Some("alpha"));
-    log.append(1, "workspace.start", "s/w", None, "succeeded", None)
-        .expect("alpha append");
+    log.append(NewEntry {
+        actor_uid: 1,
+        action: "workspace.start",
+        target: "s/w",
+        operation_id: None,
+        result: "succeeded",
+        error_code: None,
+        ..Default::default()
+    })
+    .expect("alpha append");
     drop(alpha_scope);
     let beta_scope = crate::project::ProjectScope::enter(Some("beta"));
-    log.append(2, "workspace.stop", "s/w", None, "succeeded", None)
-        .expect("beta append");
+    log.append(NewEntry {
+        actor_uid: 2,
+        action: "workspace.stop",
+        target: "s/w",
+        operation_id: None,
+        result: "succeeded",
+        error_code: None,
+        ..Default::default()
+    })
+    .expect("beta append");
     drop(beta_scope);
 
     assert_eq!(
@@ -97,8 +130,16 @@ fn legacy_project_chains_move_under_the_project_root() {
     fs::create_dir_all(&state).expect("state");
     let log = AuditLog::open(&state).expect("open");
     let alpha = crate::project::ProjectScope::enter(Some("alpha"));
-    log.append(1, "workspace.start", "s/w", None, "succeeded", None)
-        .expect("alpha append");
+    log.append(NewEntry {
+        actor_uid: 1,
+        action: "workspace.start",
+        target: "s/w",
+        operation_id: None,
+        result: "succeeded",
+        error_code: None,
+        ..Default::default()
+    })
+    .expect("alpha append");
     drop(alpha);
 
     let project_path = state
@@ -112,8 +153,16 @@ fn legacy_project_chains_move_under_the_project_root() {
 
     let log = AuditLog::open(&state).expect("reopen");
     let alpha = crate::project::ProjectScope::enter(Some("alpha"));
-    log.append(2, "workspace.stop", "s/w", None, "succeeded", None)
-        .expect("alpha append after migration");
+    log.append(NewEntry {
+        actor_uid: 2,
+        action: "workspace.stop",
+        target: "s/w",
+        operation_id: None,
+        result: "succeeded",
+        error_code: None,
+        ..Default::default()
+    })
+    .expect("alpha append after migration");
     drop(alpha);
 
     assert!(project_path.is_file());
@@ -130,10 +179,26 @@ fn audit_lists_can_filter_by_actor() {
     let state = std::env::temp_dir().join(format!("enclave-audit-actor-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&state).expect("state");
     let log = AuditLog::open(&state).expect("open");
-    log.append(11, "workspace.start", "s/w", None, "succeeded", None)
-        .expect("first");
-    log.append(22, "workspace.stop", "s/w", None, "succeeded", None)
-        .expect("second");
+    log.append(NewEntry {
+        actor_uid: 11,
+        action: "workspace.start",
+        target: "s/w",
+        operation_id: None,
+        result: "succeeded",
+        error_code: None,
+        ..Default::default()
+    })
+    .expect("first");
+    log.append(NewEntry {
+        actor_uid: 22,
+        action: "workspace.stop",
+        target: "s/w",
+        operation_id: None,
+        result: "succeeded",
+        error_code: None,
+        ..Default::default()
+    })
+    .expect("second");
 
     let entries = list(
         &state,

@@ -11,6 +11,7 @@ pub(super) struct RequestJob {
     pub(super) workspace_key: Option<String>,
     pub(super) project: String,
     pub(super) peer_uid: Option<u32>,
+    pub(super) connection: u64,
 }
 
 pub(super) enum QueueError {

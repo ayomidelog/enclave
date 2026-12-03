@@ -15,6 +15,7 @@ use std::time::Instant;
 use anyhow::{bail, Context, Result};
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 
+use crate::audit::NewEntry;
 use crate::error::ErrorCode;
 use crate::metrics;
 use crate::operation;
@@ -34,8 +35,11 @@ pub(super) fn handle_client(
     shutdown: &Arc<AtomicBool>,
     services: &services::DaemonServices,
     peer_uid_override: Option<u32>,
+    connection: u64,
 ) -> Result<()> {
     crate::perf::record_request();
+    operation::set_peer(None);
+    operation::set_connection(Some(connection));
     let request_raw = match read_request_line(&stream) {
         Ok(Some(request_raw)) => request_raw,
         Ok(None) => return Ok(()),
@@ -55,7 +59,12 @@ pub(super) fn handle_client(
     if is_http_request(&request_raw) {
         let peer_uid = match peer_uid_override {
             Some(uid) => uid,
-            None => super::request::peer_uid(&stream).context("failed to resolve peer uid")?,
+            None => {
+                let (uid, gid, pid) =
+                    super::request::peer_creds(&stream).context("failed to resolve peer uid")?;
+                operation::set_peer(Some((gid, pid)));
+                uid
+            }
         };
         return super::api::handle_http(
             &mut stream,
@@ -117,7 +126,11 @@ pub(super) fn handle_client(
 
     let peer_uid = match peer_uid_override {
         Some(uid) => uid,
-        None => peer_uid(&stream).context("failed to resolve peer uid")?,
+        None => {
+            let (uid, gid, pid) = peer_creds(&stream).context("failed to resolve peer uid")?;
+            operation::set_peer(Some((gid, pid)));
+            uid
+        }
     };
     operation::set_actor(Some(peer_uid));
     if !services.rate_limiter.allow(peer_uid) {
@@ -329,14 +342,17 @@ pub(super) fn handle_client(
             response.ok,
             response.error.as_deref(),
         );
-        if let Err(error) = services.audit.append(
-            peer_uid,
-            &request_action,
-            &request_target,
-            Some(&operation_id),
-            if response.ok { "succeeded" } else { "failed" },
-            response.code.map(|code| code.as_str()),
-        ) {
+        if let Err(error) = services.audit.append(NewEntry {
+            actor_uid: peer_uid,
+            actor_gid: operation::peer().map(|(gid, _)| gid),
+            client: None,
+            connection: operation::connection(),
+            action: &request_action,
+            target: &request_target,
+            operation_id: Some(&operation_id),
+            result: if response.ok { "succeeded" } else { "failed" },
+            error_code: response.code.map(|code| code.as_str()),
+        }) {
             tracing::warn!("failed to append audit entry: {error:#}");
         }
     }
@@ -353,14 +369,17 @@ fn audit_denial(
     operation_id: &str,
     code: ErrorCode,
 ) {
-    if let Err(error) = services.audit.append(
-        peer_uid,
+    if let Err(error) = services.audit.append(NewEntry {
+        actor_uid: peer_uid,
+        actor_gid: operation::peer().map(|(gid, _)| gid),
+        client: None,
+        connection: operation::connection(),
         action,
         target,
-        Some(operation_id),
-        "denied",
-        Some(code.as_str()),
-    ) {
+        operation_id: Some(operation_id),
+        result: "denied",
+        error_code: Some(code.as_str()),
+    }) {
         tracing::warn!("failed to append authorization-denial audit entry: {error:#}");
     }
 }
@@ -420,10 +439,10 @@ fn write_response(stream: &mut UnixStream, response: &Response) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn peer_uid(stream: &UnixStream) -> Result<u32> {
+pub(super) fn peer_creds(stream: &UnixStream) -> Result<(u32, u32, i32)> {
     let creds =
         getsockopt(stream, PeerCredentials).context("getsockopt(PeerCredentials) failed")?;
-    Ok(creds.uid())
+    Ok((creds.uid(), creds.gid(), creds.pid()))
 }
 
 fn read_request_line(stream: &UnixStream) -> Result<Option<String>> {

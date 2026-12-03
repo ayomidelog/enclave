@@ -34,12 +34,13 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use enclave_protocol::http::{HttpRequest, HttpResponse, Method};
 use enclave_protocol::version::{
-    DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_HEADER_BYTES, PROJECT_HEADER, PROTOCOL_HEADER,
-    PROTOCOL_VERSION,
+    CLIENT_HEADER, DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_HEADER_BYTES, PROJECT_HEADER,
+    PROTOCOL_HEADER, PROTOCOL_VERSION,
 };
 use enclave_protocol::{ApiError, Envelope, ErrorCode};
 use serde_json::Value;
 
+use crate::audit::NewEntry;
 use crate::metrics as telemetry;
 use crate::operation;
 
@@ -127,7 +128,16 @@ fn process(
         Err(error) => return Processed::Buffered(failure(operation_id, error)),
     };
 
-    let peer_uid = match authorize(&route, config, services, &operation_id, &project, peer_uid) {
+    let client = request.header(CLIENT_HEADER);
+    let peer_uid = match authorize(
+        &route,
+        config,
+        services,
+        &operation_id,
+        &project,
+        peer_uid,
+        client,
+    ) {
         Ok(uid) => uid,
         Err(response) => return Processed::Buffered(response),
     };
@@ -178,6 +188,8 @@ fn process(
             operation_id: operation_id.clone(),
             target: target_label,
             peer_uid,
+            peer: operation::peer(),
+            connection: operation::connection(),
         };
         let spawn = || -> Result<(u16, Value), ApiError> {
             let operation = background::spawn(request_for_background, config, services, shutdown)?;
@@ -314,6 +326,9 @@ fn process(
             body: &body,
             operation_id: &operation_id,
             peer_uid,
+            peer: operation::peer(),
+            connection: operation::connection(),
+            client: request.header(CLIENT_HEADER).map(str::to_string),
         };
         return match exec_stream::upgrade(stream, request, stream_request) {
             Ok(()) => Processed::Streamed,
@@ -487,14 +502,17 @@ fn process(
                 } else {
                     "succeeded"
                 };
-                if let Err(error) = services.audit.append(
-                    peer_uid,
-                    route.operation_kind(),
-                    &target_label,
-                    Some(&operation_id),
+                if let Err(error) = services.audit.append(NewEntry {
+                    actor_uid: peer_uid,
+                    actor_gid: operation::peer().map(|(gid, _)| gid),
+                    client: request.header(CLIENT_HEADER),
+                    connection: operation::connection(),
+                    action: route.operation_kind(),
+                    target: &target_label,
+                    operation_id: Some(&operation_id),
                     result,
-                    code,
-                ) {
+                    error_code: code,
+                }) {
                     tracing::warn!("failed to append audit entry: {error:#}");
                 }
             }
@@ -562,6 +580,7 @@ fn audit_denial(
     peer_uid: u32,
     route: &routes::Route,
     operation_id: &str,
+    client: Option<&str>,
     code: ErrorCode,
 ) {
     let target = match (route.sandbox(), route.workspace()) {
@@ -569,14 +588,17 @@ fn audit_denial(
         (Some(sandbox), None) => sandbox.to_string(),
         _ => "-".to_string(),
     };
-    if let Err(error) = services.audit.append(
-        peer_uid,
-        route.policy_action(),
-        &target,
-        Some(operation_id),
-        "denied",
-        Some(code.as_str()),
-    ) {
+    if let Err(error) = services.audit.append(NewEntry {
+        actor_uid: peer_uid,
+        actor_gid: operation::peer().map(|(gid, _)| gid),
+        client,
+        connection: operation::connection(),
+        action: route.policy_action(),
+        target: &target,
+        operation_id: Some(operation_id),
+        result: "denied",
+        error_code: Some(code.as_str()),
+    }) {
         tracing::warn!("failed to append authorization-denial audit entry: {error:#}");
     }
 }
@@ -588,6 +610,7 @@ fn authorize(
     operation_id: &str,
     project: &str,
     peer_uid: u32,
+    client: Option<&str>,
 ) -> Result<u32, HttpResponse> {
     if !services.rate_limiter.allow(peer_uid) {
         return Err(failure(
@@ -608,7 +631,7 @@ fn authorize(
             "required_capability": route.policy_action(),
             "required_project": crate::project::DEFAULT_PROJECT,
         }));
-        audit_denial(services, peer_uid, route, operation_id, api.code);
+        audit_denial(services, peer_uid, route, operation_id, client, api.code);
         return Err(failure(operation_id.to_string(), api));
     }
     if let Err(error) = super::project_scope::authorize(
@@ -626,7 +649,7 @@ fn authorize(
                 action: route.policy_action(),
             },
         );
-        audit_denial(services, peer_uid, route, operation_id, api.code);
+        audit_denial(services, peer_uid, route, operation_id, client, api.code);
         return Err(failure(operation_id.to_string(), api));
     }
     if let Err(error) = super::project_scope::check_request(&services.projects, project) {
@@ -649,7 +672,7 @@ fn authorize(
         let api = ApiError::new(ErrorCode::PolicyDenied, error.to_string()).with_details(
             serde_json::json!({ "required_capability": route.policy_action(), "uid": peer_uid }),
         );
-        audit_denial(services, peer_uid, route, operation_id, api.code);
+        audit_denial(services, peer_uid, route, operation_id, client, api.code);
         return Err(failure(operation_id.to_string(), api));
     }
     if let Some(sandbox) = route.sandbox() {
@@ -666,7 +689,7 @@ fn authorize(
                     action: route.policy_action(),
                 },
             );
-            audit_denial(services, peer_uid, route, operation_id, api.code);
+            audit_denial(services, peer_uid, route, operation_id, client, api.code);
             return Err(failure(operation_id.to_string(), api));
         }
     }
