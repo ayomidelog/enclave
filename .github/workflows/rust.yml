@@ -172,6 +172,13 @@ jobs:
         working-directory: packages/mcp
         run: npm test
 
+      - name: Install the runtime package
+        working-directory: packages/runtime
+        run: npm ci --ignore-scripts
+      - name: Build and test the runtime package
+        working-directory: packages/runtime
+        run: npm test
+
   python-sdk:
     name: python-sdk
     runs-on: ubuntu-latest
