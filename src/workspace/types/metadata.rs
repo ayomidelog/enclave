@@ -110,6 +110,18 @@ pub struct WorkspaceMetadata {
     /// Lineage for a workspace created by cloning another.
     #[serde(default)]
     pub cloned_from: Option<ClonedFrom>,
+    /// The template version this workspace was instantiated from, if any.
+    #[serde(default)]
+    pub template: Option<TemplateRef>,
+}
+
+/// A template version recorded on the workspace it created.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TemplateRef {
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub digest: String,
 }
 
 impl Default for NamespaceRefs {

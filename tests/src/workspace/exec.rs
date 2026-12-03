@@ -83,6 +83,7 @@ fn runtime_exec_clears_environment_before_running_wrapper() {
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
     let args = runtime_exec_command_args(
         1234,

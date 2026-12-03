@@ -16,7 +16,7 @@ use crate::workspace::{
 };
 
 use super::{
-    current_root, get, project_root, resolve_template_version, validate_component,
+    current_root, get, project_root, resolve_template_version, validate_component, LockedBase,
     TemplateManifest, TemplateProvenance, TemplateWorkspace,
 };
 
@@ -61,7 +61,7 @@ pub fn build_from_spec(
             &started.id,
             Some(&format!("template-{}-{}", spec.name, short_id())),
         )?;
-        let manifest = manifest_for(&spec, &started, &bases);
+        let mut manifest = manifest_for(&spec, &started, &bases);
         let staging = destination.with_file_name(format!(
             ".{}-{}-{}.staging",
             spec.name,
@@ -71,7 +71,8 @@ pub fn build_from_spec(
         let stored = store(
             state_dir,
             &project,
-            &manifest,
+            &mut manifest,
+            &bases,
             Path::new(&snapshot.path),
             &destination,
             &staging,
@@ -85,23 +86,46 @@ pub fn build_from_spec(
     result
 }
 
-fn resolve_extends(
+pub(crate) fn resolve_extends(
     state_dir: &Path,
-    mut spec: TemplateSpec,
-) -> Result<(TemplateSpec, Vec<String>)> {
+    spec: TemplateSpec,
+) -> Result<(TemplateSpec, Vec<LockedBase>)> {
+    let mut layers = vec![spec];
     let mut bases = Vec::new();
-    while let Some(extends) = spec.extends.clone() {
+    let mut seen = std::collections::BTreeSet::new();
+    seen.insert(layers[0].name.clone());
+    loop {
+        let Some(extends) = layers.last().and_then(|layer| layer.extends.clone()) else {
+            break;
+        };
         let (name, requirement) = parse_template_ref(&extends)?;
+        if !seen.insert(name.clone()) {
+            bail!("template extends cycle reaches '{name}' twice");
+        }
+        if layers.len() > 32 {
+            bail!("template extends chain is deeper than 32 levels");
+        }
         let version = resolve_template_version(state_dir, &name, &requirement.to_string())?;
         let manifest = get(state_dir, &name, &version)?;
-        let base = manifest
-            .definition
-            .clone()
-            .unwrap_or_else(|| spec_from_manifest(&manifest));
-        bases.push(format!("{name}@{version}"));
-        spec = TemplateSpec::merge(&base, &spec)?;
+        bases.push(LockedBase {
+            name: name.clone(),
+            version: version.clone(),
+            requirement: extends.clone(),
+            digest: super::manifest_digest(&manifest),
+        });
+        layers.push(
+            manifest
+                .definition
+                .clone()
+                .unwrap_or_else(|| spec_from_manifest(&manifest)),
+        );
     }
-    Ok((spec, bases))
+    let mut merged = layers.pop().expect("extends chain holds the top spec");
+    while let Some(layer) = layers.pop() {
+        merged = TemplateSpec::merge(&merged, &layer)?;
+    }
+    merged.extends = None;
+    Ok((merged, bases))
 }
 
 fn spec_from_manifest(manifest: &TemplateManifest) -> TemplateSpec {
@@ -149,6 +173,7 @@ fn workspace_options(spec: &TemplateSpec) -> WorkspaceCreateOptions {
         destroy_after_secs: lifecycle.destroy_after_secs,
         network_policy: spec.workspace.network.clone().unwrap_or_default(),
         cloned_from: None,
+        template: None,
     }
 }
 
@@ -209,7 +234,7 @@ fn run_setup(state_dir: &Path, workspace: &WorkspaceMetadata, spec: &WorkspaceSp
 fn manifest_for(
     spec: &TemplateSpec,
     workspace: &WorkspaceMetadata,
-    bases: &[String],
+    bases: &[LockedBase],
 ) -> TemplateManifest {
     let now = timestamp();
     TemplateManifest {
@@ -224,9 +249,14 @@ fn manifest_for(
             created_at: now,
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),
             kernel: kernel_release(),
-            bases: bases.to_vec(),
+            bases: bases
+                .iter()
+                .map(|base| format!("{}@{}", base.name, base.version))
+                .collect(),
             setup: spec.workspace.setup.clone(),
         }),
+        snapshot_digest: String::new(),
+        digest: String::new(),
         workspace: TemplateWorkspace {
             limits: spec.to_limits(),
             auth_providers: Vec::new(),
@@ -248,7 +278,8 @@ fn manifest_for(
 fn store(
     state_dir: &Path,
     project: &str,
-    manifest: &TemplateManifest,
+    manifest: &mut TemplateManifest,
+    bases: &[LockedBase],
     snapshot_path: &Path,
     destination: &Path,
     staging: &Path,
@@ -261,11 +292,7 @@ fn store(
     std::fs::rename(staging, destination)
         .with_context(|| format!("failed to install {}", destination.display()))?;
     let result = (|| {
-        crate::fsutil::write_file_atomic(
-            &destination.join("manifest.json"),
-            &serde_json::to_vec_pretty(manifest)?,
-            0o600,
-        )?;
+        super::install_manifest(destination, manifest, bases)?;
         crate::plugin::storage::put_template(
             state_dir,
             project,

@@ -52,6 +52,7 @@ fn disagreement_workspace(
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     }
 }
 

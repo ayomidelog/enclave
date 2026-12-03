@@ -39,6 +39,7 @@ fn workspace_fixture() -> super::super::types::WorkspaceMetadata {
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     }
 }
 

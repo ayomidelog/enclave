@@ -97,6 +97,7 @@ fn reconcile_runtime_state_reports_every_repaired_record() {
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
     with_registry_mut(&state_dir, |registry| {
         registry.sandboxes.insert(
@@ -192,6 +193,7 @@ fn init_storage_does_not_roll_back_an_in_flight_start() {
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
     fs::write(
         std::path::PathBuf::from(&sandbox.sandbox_path).join("sandbox.json"),

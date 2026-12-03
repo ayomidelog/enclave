@@ -10,7 +10,9 @@ mod reports;
 mod status;
 
 pub use limits::{WorkspaceLimits, WorkspaceLimitsUpdate};
-pub use metadata::{ClonedFrom, NamespaceRefs, WorkspaceMetadata, WorkspaceSnapshotPolicy};
+pub use metadata::{
+    ClonedFrom, NamespaceRefs, TemplateRef, WorkspaceMetadata, WorkspaceSnapshotPolicy,
+};
 pub use reports::{
     CpuStats, DiskStats, IoStats, LifecycleStats, MemoryStats, MissingStats, NetworkStats,
     PidsStats, StatsCollection, WorkspaceCpResult, WorkspaceExecResult, WorkspaceListItem,

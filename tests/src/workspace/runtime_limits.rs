@@ -48,6 +48,7 @@ fn workspace_with_memory(memory_bytes: Option<u64>) -> WorkspaceMetadata {
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     }
 }
 
@@ -61,6 +62,7 @@ fn the_cgroup_config_carries_the_effective_workspace_limits() {
             ..WorkspaceLimits::default()
         },
         cloned_from: None,
+        template: None,
         ..workspace_with_memory(None)
     };
     let config = crate::sandbox::cgroup::CgroupConfig::from_limits(

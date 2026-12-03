@@ -89,6 +89,7 @@ pub use archive::{export_workspace_snapshot_archive, import_workspace_snapshot_a
 pub(crate) use create::create_workspace_snapshot_unmirrored;
 pub use create::{create_workspace_snapshot, create_workspace_snapshot_with_options};
 pub use delete::delete_workspace_snapshot;
+pub(crate) use hash::digest_tree;
 pub use hash::{SnapshotDiffEntry, SnapshotVerification};
 pub use list::{count_project_snapshots, gc_workspace_snapshots, list_workspace_snapshots};
 pub use restore::restore_workspace_snapshot;

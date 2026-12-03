@@ -111,6 +111,7 @@ pub fn clone_workspace(
                 snapshot: Some(snapshot_name.clone()),
                 template: None,
             }),
+            template: source.template.clone(),
             idle_stop_after_secs: source.idle_stop_after_secs,
             destroy_after_secs: source.destroy_after_secs,
             network_policy,

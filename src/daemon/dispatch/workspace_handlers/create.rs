@@ -87,6 +87,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
             snapshot_policy,
             network_policy,
             cloned_from: None,
+            template: None,
         },
     )?;
     let start = params.get("start").and_then(Value::as_bool).unwrap_or(true);

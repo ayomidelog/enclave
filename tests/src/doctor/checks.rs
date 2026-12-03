@@ -70,6 +70,7 @@ fn running_workspace_fixture(name: &str, runtime_pid: u32) -> std::path::PathBuf
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
     crate::registry::with_registry_mut(&state, |registry| {
         registry.sandboxes.insert(
@@ -175,6 +176,7 @@ fn workspace_activity_reports_idle_but_skips_live_ports_and_pins() {
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
     let mut workspaces = BTreeMap::new();
     for id in ["idle", "pinned", "serving"] {

@@ -105,6 +105,7 @@ fn doctor_reports_a_workspace_whose_metadata_copies_disagree() {
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
 
     // The file claims a running workspace; the registry record says stopped.

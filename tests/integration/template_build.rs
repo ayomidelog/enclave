@@ -69,13 +69,26 @@ seed = { from_snapshot = "base@^1" }
         )
         .expect("build child template");
     assert_eq!(built["provenance"]["bases"][0], "base@1.0.0");
+    assert!(
+        built["digest"]
+            .as_str()
+            .is_some_and(|digest| !digest.is_empty()),
+        "builds must seal a content digest: {built}"
+    );
+    let lockfile = std::fs::read_to_string(state.join("templates/child/1.1.0/lockfile.json"))
+        .expect("lockfile");
+    let lockfile: serde_json::Value = serde_json::from_str(&lockfile).expect("lockfile json");
+    assert_eq!(lockfile["template"], "child@1.1.0");
+    assert_eq!(lockfile["bases"][0]["name"], "base");
 
-    client
+    let instantiated = client
         .post(
             "/v1/templates/child/1.1.0/instantiate",
             Some(&json!({ "sandbox": "build", "workspace": "from-child" })),
         )
         .expect("instantiate child");
+    assert_eq!(instantiated["template"], "child");
+    assert_eq!(instantiated["digest"], built["digest"], "{instantiated}");
     assert_eq!(
         client
             .read_file("build", "from-child", "/home/base-marker")
@@ -91,6 +104,10 @@ seed = { from_snapshot = "base@^1" }
     let metadata =
         enclave::workspace::workspace_metadata(&state, "build", "from-child").expect("metadata");
     assert_eq!(metadata.limits.memory_bytes, Some(384 * 1024 * 1024));
+    let recorded = metadata.template.expect("instantiate records its template");
+    assert_eq!(recorded.name, "child");
+    assert_eq!(recorded.version, "1.1.0");
+    assert_eq!(recorded.digest, built["digest"].as_str().unwrap());
 
     client
         .delete("/v1/sandboxes/build")

@@ -127,7 +127,8 @@ pub use snapshot::{
 pub(crate) use template::project_root as template_project_root;
 pub use template::{
     build as build_template, build_from_spec, count as count_templates, get as get_template,
-    instantiate as instantiate_template, list as list_templates, remove as remove_template,
+    instantiate as instantiate_template, list as list_templates, manifest_digest, read_lockfile,
+    remove as remove_template, InstantiatedTemplate, LockedBase, TemplateLockfile,
     TemplateManifest, TemplateProvenance, TemplateWorkspace,
 };
 
@@ -222,7 +223,7 @@ pub use template_spec::{
     TemplateSpec, WorkspaceSpec,
 };
 pub use types::{
-    ClonedFrom, MissingStats, StatsCollection, WorkspaceCpResult, WorkspaceExecResult,
+    ClonedFrom, MissingStats, StatsCollection, TemplateRef, WorkspaceCpResult, WorkspaceExecResult,
     WorkspaceLimits, WorkspaceLimitsUpdate, WorkspaceListItem, WorkspaceLogsResult,
     WorkspaceMetadata, WorkspaceResizeResult, WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo,
     WorkspaceSnapshotInfo, WorkspaceSnapshotPolicy, WorkspaceStatsReport, WorkspaceStatus,

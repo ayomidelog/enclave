@@ -86,6 +86,7 @@ fn cleanup_workspace_artifacts_removes_stale_workspace_resources() {
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
 
     cleanup_workspace_artifacts(&sandbox, &workspace, CleanupMode::Normal).unwrap();
@@ -166,6 +167,7 @@ fn cleanup_workspace_artifacts_accepts_missing_workspace_root() {
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
 
     cleanup_workspace_artifacts(&sandbox, &workspace, CleanupMode::Normal).unwrap();

@@ -91,6 +91,7 @@ fn workspace_metadata(
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     }
 }
 
@@ -147,6 +148,7 @@ fn transitional_workspace(
         assigned_ip: None,
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
     (workspace, workspace_dir)
 }

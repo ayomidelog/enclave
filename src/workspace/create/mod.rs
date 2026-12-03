@@ -76,6 +76,7 @@ pub struct WorkspaceCreateOptions {
     pub destroy_after_secs: Option<u64>,
     pub snapshot_policy: crate::workspace::WorkspaceSnapshotPolicy,
     pub cloned_from: Option<crate::workspace::ClonedFrom>,
+    pub template: Option<crate::workspace::TemplateRef>,
     pub network_policy: crate::network::policy::WorkspaceNetworkPolicy,
 }
 
@@ -116,6 +117,7 @@ pub fn create_workspace_with_options(
         destroy_after_secs,
         snapshot_policy,
         cloned_from,
+        template,
         network_policy,
     } = options;
     limits = limits.with_daemon_defaults();
@@ -276,6 +278,7 @@ pub fn create_workspace_with_options(
             destroy_after_secs,
             snapshot_policy,
             cloned_from,
+            template,
             assigned_ip: None,
         };
 

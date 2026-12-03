@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 
 use super::template_spec::TemplateSpec;
 use super::{
@@ -12,6 +13,8 @@ use super::{
 
 mod build;
 pub use build::build_from_spec;
+mod lockfile;
+pub use lockfile::{read_lockfile, LockedBase, TemplateLockfile};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplateManifest {
@@ -27,6 +30,34 @@ pub struct TemplateManifest {
     pub definition: Option<TemplateSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<TemplateProvenance>,
+    #[serde(default)]
+    pub snapshot_digest: String,
+    #[serde(default)]
+    pub digest: String,
+}
+
+/// The content digest of a template version: its definition, workspace
+/// settings, and the digest of the stored snapshot tree. Manifests written
+/// before digests existed load with empty strings and hash to the digest
+/// they would have carried.
+pub fn manifest_digest(manifest: &TemplateManifest) -> String {
+    #[derive(Serialize)]
+    struct DigestInput<'a> {
+        name: &'a str,
+        version: &'a str,
+        definition: Option<&'a TemplateSpec>,
+        workspace: &'a TemplateWorkspace,
+        snapshot_digest: &'a str,
+    }
+    let input = DigestInput {
+        name: &manifest.name,
+        version: &manifest.version,
+        definition: manifest.definition.as_ref(),
+        workspace: &manifest.workspace,
+        snapshot_digest: &manifest.snapshot_digest,
+    };
+    let encoded = serde_json::to_vec(&input).unwrap_or_default();
+    format!("{:x}", sha2::Sha256::digest(&encoded))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,7 +142,7 @@ pub fn build(
         crate::operation::check_cancelled()?;
         std::fs::rename(&staging, &destination)
             .with_context(|| format!("failed to install {}", destination.display()))?;
-        let manifest = TemplateManifest {
+        let mut manifest = TemplateManifest {
             name: name.to_string(),
             version: version.to_string(),
             project: project.clone(),
@@ -120,6 +151,8 @@ pub fn build(
             source_workspace: workspace.id.clone(),
             definition: None,
             provenance: None,
+            snapshot_digest: String::new(),
+            digest: String::new(),
             workspace: TemplateWorkspace {
                 limits: workspace.limits.clone(),
                 auth_providers: workspace.auth_providers.clone(),
@@ -132,11 +165,7 @@ pub fn build(
                 network_policy,
             },
         };
-        crate::fsutil::write_file_atomic(
-            &destination.join("manifest.json"),
-            &serde_json::to_vec_pretty(&manifest)?,
-            0o600,
-        )?;
+        install_manifest(&destination, &mut manifest, &[])?;
         crate::plugin::storage::put_template(state_dir, &project, name, version, &destination)?;
         Ok(manifest)
     })();
@@ -248,13 +277,21 @@ fn ensure_exact_remote_version(state_dir: &Path, name: &str, selector: &str) {
     );
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstantiatedTemplate {
+    pub workspace: WorkspaceMetadata,
+    pub template: String,
+    pub version: String,
+    pub digest: String,
+}
+
 pub fn instantiate(
     state_dir: &Path,
     sandbox_selector: &str,
     template_name: &str,
     version: &str,
     new_name: &str,
-) -> Result<WorkspaceMetadata> {
+) -> Result<InstantiatedTemplate> {
     crate::operation::check_cancelled()?;
     ensure_exact_remote_version(state_dir, template_name, version);
     let version = resolve_template_version(state_dir, template_name, version)?;
@@ -265,6 +302,7 @@ pub fn instantiate(
         &version,
     )?;
     let manifest = get(state_dir, template_name, &version)?;
+    let digest = manifest_digest(&manifest);
     let template_dir = current_root(state_dir).join(template_name).join(&version);
     let target = create_workspace_with_options(
         state_dir,
@@ -284,6 +322,11 @@ pub fn instantiate(
             destroy_after_secs: manifest.workspace.destroy_after_secs,
             network_policy: manifest.workspace.network_policy.clone(),
             cloned_from: None,
+            template: Some(super::TemplateRef {
+                name: template_name.to_string(),
+                version: version.clone(),
+                digest: digest.clone(),
+            }),
         },
     )?;
     let seed_name = format!(
@@ -302,7 +345,12 @@ pub fn instantiate(
         let _ = super::destroy_workspace(state_dir, &target.sandbox_id, &target.id);
         return Err(error).context("failed to seed workspace from template");
     }
-    workspace_metadata(state_dir, &target.sandbox_id, &target.id)
+    Ok(InstantiatedTemplate {
+        workspace: workspace_metadata(state_dir, &target.sandbox_id, &target.id)?,
+        template: template_name.to_string(),
+        version,
+        digest,
+    })
 }
 
 pub fn remove(state_dir: &Path, name: &str, version: &str) -> Result<()> {
@@ -359,6 +407,32 @@ pub(crate) fn validate_component(value: &str, label: &str) -> Result<()> {
 
 fn default_project() -> String {
     crate::project::DEFAULT_PROJECT.to_string()
+}
+
+/// Hash the stored snapshot tree, seal the manifest digest, and write the
+/// manifest together with the lockfile recording the build's bases.
+fn install_manifest(
+    destination: &Path,
+    manifest: &mut TemplateManifest,
+    bases: &[LockedBase],
+) -> Result<()> {
+    manifest.snapshot_digest = super::snapshot::digest_tree(&[
+        ("fs", &destination.join("fs")),
+        ("home-upper", &destination.join("home-upper")),
+    ])?;
+    manifest.digest = manifest_digest(manifest);
+    crate::fsutil::write_file_atomic(
+        &destination.join("manifest.json"),
+        &serde_json::to_vec_pretty(&manifest)?,
+        0o600,
+    )?;
+    lockfile::write_lockfile(
+        destination,
+        &manifest.name,
+        &manifest.version,
+        &manifest.digest,
+        bases,
+    )
 }
 
 #[cfg(test)]

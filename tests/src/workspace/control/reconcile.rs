@@ -134,6 +134,7 @@ fn reconcile_clears_dead_runtime_and_namespace_references() {
         assigned_ip: Some("10.88.0.99".to_string()),
         snapshot_policy: Default::default(),
         cloned_from: None,
+        template: None,
     };
 
     assert!(
