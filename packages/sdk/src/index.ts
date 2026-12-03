@@ -12,6 +12,7 @@ export {
   SnapshotsResource,
   OperationsResource,
   LeasesResource,
+  BoundLease,
   TemplatesResource,
 } from "./resources.js";
 export {

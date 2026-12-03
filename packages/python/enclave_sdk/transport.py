@@ -87,6 +87,28 @@ class Transport:
         finally:
             connection.close()
 
+    def request_held(
+        self, method: str, path: str, body: Any | None = None
+    ) -> tuple[Any, UnixHTTPConnection]:
+        payload = None if body is None else json.dumps(body).encode()
+        headers = {
+            "Enclave-Protocol": "1",
+            "Enclave-Client": self.client_name,
+            "Content-Type": "application/json",
+            "Content-Length": str(len(payload or b"")),
+        }
+        if self.project is not None:
+            headers["Enclave-Project"] = self.project
+        connection = UnixHTTPConnection(self.socket_path, timeout=self.timeout)
+        try:
+            connection.request(method, path, body=payload, headers=headers)
+            response = connection.getresponse()
+            data = self._parse(response.status, response.read())
+        except BaseException:
+            connection.close()
+            raise
+        return data, connection
+
     def upgrade(
         self,
         path: str,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import Any
 
 
@@ -27,3 +28,19 @@ class EnclaveProtocolError(Exception):
 
 def is_retryable(error: BaseException) -> bool:
     return isinstance(error, EnclaveError) and error.retryable
+
+
+def with_retry(action, attempts: int = 3):
+    """Run the action, retrying retryable failures with the hinted delay."""
+    last_error: BaseException | None = None
+    for attempt in range(attempts):
+        try:
+            return action()
+        except EnclaveError as error:
+            last_error = error
+            if not error.retryable or attempt + 1 >= attempts:
+                raise
+            delay_ms = error.retry_after_ms
+            time.sleep((delay_ms if delay_ms is not None else 100 * 2**attempt) / 1000)
+    assert last_error is not None
+    raise last_error

@@ -278,6 +278,22 @@ export class WorkspaceResource {
     return this.action("keep", lifecycleBody(lifecycle));
   }
 
+  async network(): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `${this.base}/network`,
+    );
+  }
+
+  async setNetwork(policy: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "PUT",
+      `${this.base}/network`,
+      { network: policy },
+      newIdempotencyKey(),
+    );
+  }
+
   async clone(newName: string, fromSnapshot?: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -543,6 +559,15 @@ export class SnapshotsResource {
     );
   }
 
+  async delete(name: string): Promise<unknown> {
+    return this.transport.request(
+      "DELETE",
+      `${this.base}/${segment(name)}`,
+      undefined,
+      newIdempotencyKey(),
+    );
+  }
+
   async verify(name: string): Promise<unknown> {
     return this.transport.request(
       "GET",
@@ -630,6 +655,55 @@ export class LeasesResource {
       undefined,
       newIdempotencyKey(),
     );
+  }
+
+  async acquireBound(spec: LeaseSpec = {}): Promise<BoundLease> {
+    const body: Record<string, unknown> = { bind: true };
+    if (spec.target !== undefined) body["target"] = spec.target;
+    if (spec.holder !== undefined) body["holder"] = spec.holder;
+    if (spec.ttlMs !== undefined) body["ttl_ms"] = spec.ttlMs;
+    if (spec.onRelease !== undefined) body["on_release"] = spec.onRelease;
+    const held = await this.transport.requestHeld<Lease>("POST", "/v1/leases", body);
+    return new BoundLease(this.transport, held.value, held.drop);
+  }
+}
+
+export class BoundLease {
+  readonly lease: Lease;
+  private readonly transport: Transport;
+  private readonly drop: () => void;
+  private released = false;
+
+  constructor(transport: Transport, lease: Lease, drop: () => void) {
+    this.transport = transport;
+    this.lease = lease;
+    this.drop = drop;
+  }
+
+  get leaseId(): string {
+    return this.lease.lease_id;
+  }
+
+  async release(): Promise<Lease> {
+    if (this.released) return this.lease;
+    this.released = true;
+    try {
+      return await this.transport.request<Lease>(
+        "DELETE",
+        `/v1/leases/${segment(this.lease.lease_id)}`,
+        undefined,
+        newIdempotencyKey(),
+      );
+    } finally {
+      this.drop();
+    }
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    if (!this.released) {
+      this.released = true;
+      this.drop();
+    }
   }
 }
 

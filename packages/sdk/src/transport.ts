@@ -75,6 +75,65 @@ export class Transport {
     return response;
   }
 
+  async requestHeld<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ value: T; drop(): void }> {
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+    const headers: Record<string, string> = {
+      "Enclave-Protocol": "1",
+      "Enclave-Client": this.clientName,
+      "Content-Type": "application/json",
+      "Content-Length": String(payload?.length ?? 0),
+    };
+    if (this.project !== undefined) {
+      headers["Enclave-Project"] = this.project;
+    }
+    return new Promise((resolve, reject) => {
+      const request = http.request(
+        { socketPath: this.socketPath, path, method, agent, headers },
+        (response) => {
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(chunk));
+          response.on("end", () => {
+            try {
+              const value = parseEnvelope<T>({
+                status: response.statusCode ?? 0,
+                headers: response.headers,
+                body: Buffer.concat(chunks),
+              });
+              resolve({
+                value,
+                drop: () => {
+                  agent.destroy();
+                },
+              });
+            } catch (error) {
+              agent.destroy();
+              reject(error);
+            }
+          });
+          response.on("error", (error) => {
+            agent.destroy();
+            reject(new EnclaveConnectionError(this.socketPath, error));
+          });
+        },
+      );
+      request.setTimeout(this.timeoutMs, () => {
+        agent.destroy();
+        request.destroy(new Error(`request timed out after ${this.timeoutMs} ms`));
+      });
+      request.on("error", (error) => {
+        agent.destroy();
+        reject(new EnclaveConnectionError(this.socketPath, error));
+      });
+      if (payload !== undefined) request.write(payload);
+      request.end();
+    });
+  }
+
   async stream(
     method: string,
     path: string,

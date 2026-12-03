@@ -588,3 +588,42 @@ test("spawn fails cleanly when the daemon exits early", async () => {
     `expected EnclaveConnectionError, got ${String(error)}`,
   );
 });
+
+test("manages snapshots, network policy, and bound leases", async () => {
+  const seen = [];
+  const daemon = await mockDaemon((request, response) => {
+    seen.push(`${request.method} ${request.url}`);
+    if (request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "test" });
+    } else if (request.method === "DELETE" && request.url === "/v1/sandboxes/demo/workspaces/app/snapshots/snap-1") {
+      envelope({ res: response }, 200, { deleted: true });
+    } else if (request.method === "GET" && request.url === "/v1/sandboxes/demo/workspaces/app/network") {
+      envelope({ res: response }, 200, { default: "allow" });
+    } else if (request.method === "PUT" && request.url === "/v1/sandboxes/demo/workspaces/app/network") {
+      envelope({ res: response }, 200, { default: "deny" });
+    } else if (request.method === "POST" && request.url === "/v1/leases") {
+      envelope({ res: response }, 200, { lease_id: "lease-1" });
+    } else if (request.method === "DELETE" && request.url === "/v1/leases/lease-1") {
+      envelope({ res: response }, 200, { lease_id: "lease-1", released: true });
+    } else {
+      failure({ res: response }, 404, { code: "NOT_FOUND", message: "no", retryable: false });
+    }
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const ws = enc.sandbox("demo").workspace("app");
+    await ws.snapshots.delete("snap-1");
+    assert.equal((await ws.network())["default"], "allow");
+    assert.equal((await ws.setNetwork({ default: "deny" }))["default"], "deny");
+    const lease = await enc.leases.acquireBound({ target: { sandbox: "demo" } });
+    assert.equal(lease.leaseId, "lease-1");
+    assert.equal((await lease.release())["released"], true);
+    assert.ok(seen.includes("DELETE /v1/sandboxes/demo/workspaces/app/snapshots/snap-1"));
+    assert.ok(seen.includes("GET /v1/sandboxes/demo/workspaces/app/network"));
+    assert.ok(seen.includes("PUT /v1/sandboxes/demo/workspaces/app/network"));
+    assert.ok(seen.includes("POST /v1/leases"));
+    assert.ok(seen.includes("DELETE /v1/leases/lease-1"));
+  } finally {
+    await daemon.close();
+  }
+});

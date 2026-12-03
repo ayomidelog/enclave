@@ -626,6 +626,64 @@ class Leases:
             _idempotency_key(),
         )
 
+    def acquire_bound(
+        self,
+        target: dict[str, str] | None = None,
+        holder: str | None = None,
+        ttl_ms: int | None = None,
+        on_release: dict[str, Any] | None = None,
+    ) -> "BoundLease":
+        body = _without_none(
+            {
+                "target": target,
+                "holder": holder,
+                "ttl_ms": ttl_ms,
+                "on_release": on_release,
+                "bind": True,
+            }
+        )
+        lease, connection = self.transport.request_held("POST", "/v1/leases", body)
+        return BoundLease(self.transport, lease, connection)
+
+
+class BoundLease:
+    """A lease held by an open connection; closing releases it."""
+
+    def __init__(self, transport, lease: dict[str, Any], connection) -> None:
+        self.transport = transport
+        self.lease = lease
+        self._connection = connection
+        self._released = False
+
+    @property
+    def lease_id(self) -> str:
+        return self.lease["lease_id"]
+
+    def release(self) -> dict[str, Any]:
+        if self._released:
+            return self.lease
+        self._released = True
+        try:
+            return self.transport.request_json(
+                "DELETE",
+                f"/v1/leases/{segment(self.lease_id)}",
+                None,
+                _idempotency_key(),
+            )
+        finally:
+            self._connection.close()
+
+    def close(self) -> None:
+        if not self._released:
+            self._released = True
+            self._connection.close()
+
+    def __enter__(self) -> "BoundLease":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
 
 class Templates:
     def __init__(self, transport: Transport):

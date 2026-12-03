@@ -1,5 +1,5 @@
-from .client import Enclave
-from .errors import EnclaveError, EnclaveConnectionError, EnclaveProtocolError, is_retryable
+from .client import BoundLease, Enclave
+from .errors import EnclaveError, EnclaveConnectionError, EnclaveProtocolError, is_retryable, with_retry
 from .exec_stream import ExecStream, ExecStreamResult, StreamChunk
 from .frame_stream import FrameStream, FramedMessage
 from .spawn import SpawnedEnclave
@@ -16,11 +16,13 @@ from .models import (
 from .transport import UnixHTTPConnection
 
 __all__ = [
+    "BoundLease",
     "Enclave",
     "EnclaveError",
     "EnclaveConnectionError",
     "EnclaveProtocolError",
     "is_retryable",
+    "with_retry",
     "UnixHTTPConnection",
     "ExecStream",
     "ExecStreamResult",

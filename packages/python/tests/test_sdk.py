@@ -192,6 +192,10 @@ class Handler(BaseHTTPRequestHandler):
             self._envelope({"workspace": {"id": "app-1", "name": "app"}})
         elif method == "DELETE" and self.path == "/v1/templates/node/1":
             self._envelope({"removed": True})
+        elif method == "POST" and self.path == "/v1/leases":
+            self._envelope({"lease_id": "lease-1"})
+        elif method == "DELETE" and self.path == "/v1/leases/lease-1":
+            self._envelope({"lease_id": "lease-1", "released": True})
         elif method == "POST" and self.path == "/v1/operations/op-1/cancel":
             self._envelope(
                 {
@@ -394,6 +398,38 @@ class SdkTest(unittest.TestCase):
     def test_wait_ready(self):
         enc = Enclave.connect(self.socket_path)
         self.assertIsNone(enc.wait_ready(timeout=5.0))
+
+    def test_bound_lease_acquires_and_releases(self):
+        from enclave_sdk import BoundLease
+
+        enc = Enclave.connect(self.socket_path)
+        lease = enc.leases.acquire_bound(target={"sandbox": "demo"})
+        self.assertIsInstance(lease, BoundLease)
+        self.assertEqual(lease.lease_id, "lease-1")
+        self.assertTrue(lease.release()["released"])
+
+    def test_with_retry_retries_retryable_errors(self):
+        from enclave_sdk import EnclaveError, with_retry
+
+        calls = []
+
+        def flaky():
+            calls.append(1)
+            if len(calls) < 3:
+                raise EnclaveError(
+                    {"code": "QUEUE_FULL", "message": "busy", "retryable": True,
+                     "retry_after_ms": 1}
+                )
+            return "done"
+
+        self.assertEqual(with_retry(flaky), "done")
+        self.assertEqual(len(calls), 3)
+
+        def fatal():
+            raise EnclaveError({"code": "INVALID_ARGUMENT", "message": "bad"})
+
+        with self.assertRaises(EnclaveError):
+            with_retry(fatal)
 
 
 class SpawnTest(unittest.TestCase):
