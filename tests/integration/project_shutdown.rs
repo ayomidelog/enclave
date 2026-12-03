@@ -273,6 +273,27 @@ fn shutdown_down_stops_the_daemon() {
         "mode down must stop the daemon"
     );
 
+    // Down stops the daemon but leaves the sandbox mounted: it is live state a
+    // restart reuses, not a leak. Release it before removing the tree so the
+    // run leaves no mount behind.
+    unmount_tree(&state);
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+fn unmount_tree(state: &std::path::Path) {
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    let prefix = state.to_string_lossy().into_owned();
+    let mut points: Vec<&str> = mounts
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .filter(|point| point.starts_with(&prefix))
+        .collect();
+    points.sort_by_key(|point| std::cmp::Reverse(point.len()));
+    for point in points {
+        let raw = std::ffi::CString::new(point).expect("mountpoint");
+        unsafe {
+            libc::umount2(raw.as_ptr(), 0);
+        }
+    }
 }
