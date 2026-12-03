@@ -271,6 +271,11 @@ jobs:
           cd packages/sdk && npm ci --ignore-scripts && npm run build && cd ../..
           sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/sdk-conformance.sh
 
+      # The runner is fresh, so anything Enclave owns that is still on the host
+      # is a test that did not clean up or a daemon path that leaks.
+      - name: Fail on leaked host resources
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/check-no-leaks.sh
+
       # The runner is destroyed when the job ends, and a lifecycle failure is a
       # statement about host state. Capture that state before it goes.
       - name: Collect the host state the run left behind
@@ -312,6 +317,9 @@ jobs:
         run: |
           sudo -E env "PATH=$PATH" "HOME=$HOME" ENCLAVE_SUITE=stress_suite \
             bash tools/ci/privileged-suite.sh
+
+      - name: Fail on leaked host resources
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/check-no-leaks.sh
 
       - name: Collect the host state the run left behind
         if: failure()

@@ -100,6 +100,9 @@ for line in sys.stdin:
         std::thread::sleep(Duration::from_millis(100));
     };
     assert!(!records.is_empty());
+    client
+        .delete("/v1/sandboxes/sink-test")
+        .expect("destroy sandbox");
     let _ = fs::remove_dir_all(state);
     let _ = fs::remove_dir_all(socket_dir);
 }

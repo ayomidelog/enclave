@@ -152,6 +152,9 @@ print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {"decision": 
     client
         .delete("/v1/sandboxes/lifecycle/workspaces/copy")
         .expect("destroy clone");
+    client
+        .delete("/v1/sandboxes/lifecycle")
+        .expect("destroy sandbox");
 
     let calls = recorder_data.join("calls.jsonl");
     let deadline = Instant::now() + Duration::from_secs(10);

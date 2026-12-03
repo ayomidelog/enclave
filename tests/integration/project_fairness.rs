@@ -97,7 +97,10 @@ fn a_busy_project_does_not_starve_another_projects_exec() {
     }
 
     for project in ["alpha", "beta"] {
-        admin.delete(&format!("/v1/sandboxes/{project}-box")).ok();
+        Client::new(&socket)
+            .with_project(project)
+            .delete(&format!("/v1/sandboxes/{project}-box"))
+            .expect("destroy project sandbox");
     }
     drop(daemon);
     let _ = std::fs::remove_dir_all(socket_dir);
