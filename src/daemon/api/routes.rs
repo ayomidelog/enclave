@@ -32,6 +32,7 @@ pub(super) enum Route {
     PluginDisable(String),
     PluginLogs(String),
     PluginConfig(String),
+    PluginConfigSet(String),
     PluginKeys,
     PluginKey(String),
     Project(String),
@@ -46,6 +47,7 @@ pub(super) enum Route {
     Leases,
     AcquireLease,
     Lease(String),
+    ReleaseLease(String),
     RenewLease(String),
     Operations,
     Operation(String),
@@ -150,7 +152,7 @@ impl Route {
             (Method::Get, ["leases"]) => Ok(Self::Leases),
             (Method::Post, ["leases"]) => Ok(Self::AcquireLease),
             (Method::Get, ["leases", id]) => Ok(Self::Lease(decode(id))),
-            (Method::Delete, ["leases", id]) => Ok(Self::Lease(decode(id))),
+            (Method::Delete, ["leases", id]) => Ok(Self::ReleaseLease(decode(id))),
             (Method::Post, ["leases", id, "renew"]) => Ok(Self::RenewLease(decode(id))),
             (Method::Get, ["templates"]) => Ok(Self::Templates),
             (Method::Get, ["plugins"]) => Ok(Self::Plugins),
@@ -160,7 +162,7 @@ impl Route {
             (Method::Get, ["plugins", name]) => Ok(Self::Plugin(decode(name))),
             (Method::Get, ["plugins", name, "logs"]) => Ok(Self::PluginLogs(decode(name))),
             (Method::Get, ["plugins", name, "config"]) => Ok(Self::PluginConfig(decode(name))),
-            (Method::Put, ["plugins", name, "config"]) => Ok(Self::PluginConfig(decode(name))),
+            (Method::Put, ["plugins", name, "config"]) => Ok(Self::PluginConfigSet(decode(name))),
             (Method::Post, ["plugins", name, "enable"]) => Ok(Self::PluginEnable(decode(name))),
             (Method::Post, ["plugins", name, "disable"]) => Ok(Self::PluginDisable(decode(name))),
             (Method::Get, ["projects"]) => Ok(Self::Projects),
@@ -388,6 +390,7 @@ impl Route {
             | Self::Events
             | Self::StartupReport => "plugin.list",
             Self::PluginInstall => "plugin.install",
+            Self::PluginConfigSet(_) => "plugin.config.set",
             Self::PluginEnable(_) => "plugin.enable",
             Self::PluginDisable(_) => "plugin.disable",
             Self::PluginKey(_) => "plugin.key.remove",
@@ -402,7 +405,9 @@ impl Route {
             | Self::OperationLogs(_)
             | Self::OperationWait(_) => "daemon.health",
             Self::CancelOperation(_) => "daemon.doctor",
-            Self::AcquireLease | Self::Lease(_) | Self::RenewLease(_) => "daemon.health",
+            Self::AcquireLease | Self::Lease(_) | Self::ReleaseLease(_) | Self::RenewLease(_) => {
+                "daemon.health"
+            }
             Self::BuildTemplate | Self::BuildTemplateFile => "workspace.snapshot",
             Self::InstantiateTemplate(_, _) => "workspace.create",
             Self::RemoveTemplate(_, _) => "workspace.snapshot",
@@ -576,9 +581,13 @@ impl Route {
                     _,
                     WorkspaceAction::Start
                         | WorkspaceAction::Stop
+                        | WorkspaceAction::Pause
+                        | WorkspaceAction::Resume
                         | WorkspaceAction::Resize
                         | WorkspaceAction::Update
                         | WorkspaceAction::Clone
+                        | WorkspaceAction::Exec
+                        | WorkspaceAction::Cp
                         | WorkspaceAction::PortPublish
                         | WorkspaceAction::PortUnpublish
                         | WorkspaceAction::SnapshotCreate
@@ -586,12 +595,16 @@ impl Route {
                         | WorkspaceAction::SnapshotDelete(_)
                         | WorkspaceAction::Keep
                 )
+                | Self::WorkspaceNetworkSet(_, _)
                 | Self::Up
                 | Self::Down
                 | Self::Doctor
+                | Self::Drain
+                | Self::DaemonStop
+                | Self::LogLevel
                 | Self::CancelOperation(_)
                 | Self::AcquireLease
-                | Self::Lease(_)
+                | Self::ReleaseLease(_)
                 | Self::RenewLease(_)
                 | Self::ExecStream(_, _)
                 | Self::BuildTemplate
@@ -599,6 +612,7 @@ impl Route {
                 | Self::InstantiateTemplate(_, _)
                 | Self::RemoveTemplate(_, _)
                 | Self::PluginInstall
+                | Self::PluginConfigSet(_)
                 | Self::PluginEnable(_)
                 | Self::PluginDisable(_)
                 | Self::PluginKey(_)
@@ -647,7 +661,7 @@ impl Route {
             Self::PluginEnable(_) => "plugin.enable",
             Self::PluginDisable(_) => "plugin.disable",
             Self::PluginLogs(_) => "plugin.logs",
-            Self::PluginConfig(_) => "plugin.config",
+            Self::PluginConfig(_) | Self::PluginConfigSet(_) => "plugin.config",
             Self::PluginKeys => "plugin.key.list",
             Self::PluginKey(_) => "plugin.key.remove",
             Self::Template(_, _) => "template.get",
@@ -663,6 +677,7 @@ impl Route {
             Self::RemoveTemplate(_, _) => "template.remove",
             Self::AcquireLease => "lease.acquire",
             Self::Lease(_) => "lease.get",
+            Self::ReleaseLease(_) => "lease.release",
             Self::RenewLease(_) => "lease.renew",
             Self::Operations | Self::Operation(_) => "operation.read",
             Self::OperationLogs(_) => "operation.logs",

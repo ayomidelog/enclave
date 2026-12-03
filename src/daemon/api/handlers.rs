@@ -145,10 +145,8 @@ pub(super) fn execute(
         Route::DetailedHealth => health_report(env),
         Route::Leases => super::leases::list(env),
         Route::AcquireLease => super::leases::acquire(body, env),
-        Route::Lease(id) => match request.method {
-            enclave_protocol::http::Method::Delete => super::leases::release(id, env),
-            _ => super::leases::get(id, env),
-        },
+        Route::Lease(id) => super::leases::get(id, env),
+        Route::ReleaseLease(id) => super::leases::release(id, env),
         Route::RenewLease(id) => super::leases::renew(id, env),
         Route::Plugins => env.call(Target::Daemon, None, None, "plugin.list", json!({})),
         Route::PluginInstall => {
@@ -200,22 +198,20 @@ pub(super) fn execute(
                 json!({ "name": name, "tail": tail }),
             )
         }
-        Route::PluginConfig(name) => match request.method {
-            enclave_protocol::http::Method::Get => env.call(
-                Target::Daemon,
-                None,
-                None,
-                "plugin.config.get",
-                json!({ "name": name }),
-            ),
-            _ => env.call(
-                Target::Daemon,
-                None,
-                None,
-                "plugin.config.set",
-                json!({ "name": name, "config": body }),
-            ),
-        },
+        Route::PluginConfig(name) => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "plugin.config.get",
+            json!({ "name": name }),
+        ),
+        Route::PluginConfigSet(name) => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "plugin.config.set",
+            json!({ "name": name, "config": body }),
+        ),
         Route::PluginKeys => env.call(Target::Daemon, None, None, "plugin.key.list", json!({})),
         Route::PluginKey(name) => env.call(
             Target::Daemon,
