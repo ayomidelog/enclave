@@ -346,6 +346,16 @@ fn audit_records_carry_no_secret_values() {
         "the auth audit log must never contain a secret value: {auth_log}"
     );
 
+    client
+        .post(
+            "/v1/sandboxes/audit-secret/workspaces/app/stop",
+            Some(&json!({})),
+        )
+        .expect("stop workspace");
+    client
+        .delete("/v1/sandboxes/audit-secret")
+        .expect("destroy sandbox");
+
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
 }
@@ -441,6 +451,16 @@ fn a_full_exec_queue_rejects_with_queue_full_and_keeps_a_valid_chain() {
         3 + completed,
         "every completed exec must append exactly one entry"
     );
+
+    client
+        .post(
+            "/v1/sandboxes/audit-flood/workspaces/app/stop",
+            Some(&json!({})),
+        )
+        .expect("stop workspace");
+    client
+        .delete("/v1/sandboxes/audit-flood")
+        .expect("destroy sandbox");
 
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
