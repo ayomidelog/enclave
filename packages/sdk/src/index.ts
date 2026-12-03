@@ -1,5 +1,7 @@
 export { Enclave, defaultSocketPath } from "./resources.js";
 export type { ConnectOptions } from "./resources.js";
+export { SpawnedEnclave } from "./spawn.js";
+export type { SpawnOptions } from "./spawn.js";
 export {
   SandboxResource,
   SandboxesResource,

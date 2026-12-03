@@ -2,6 +2,7 @@ from .client import Enclave
 from .errors import EnclaveError, EnclaveConnectionError, EnclaveProtocolError, is_retryable
 from .exec_stream import ExecStream, ExecStreamResult, StreamChunk
 from .frame_stream import FrameStream, FramedMessage
+from .spawn import SpawnedEnclave
 from .models import (
     Change,
     Event,
@@ -34,4 +35,5 @@ __all__ = [
     "PreflightCheck",
     "SandboxInfo",
     "WorkspaceInfo",
+    "SpawnedEnclave",
 ]

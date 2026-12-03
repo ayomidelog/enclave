@@ -5,7 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { Enclave, EnclaveError, isRetryable, withRetry } from "../dist/index.js";
+import {
+  Enclave,
+  EnclaveConnectionError,
+  EnclaveError,
+  isRetryable,
+  SpawnedEnclave,
+  withRetry,
+} from "../dist/index.js";
 
 async function mockDaemon(handler, upgrade) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-sdk-"));
@@ -556,4 +563,28 @@ test("waitReady surfaces a draining daemon instead of waiting", async () => {
   } finally {
     await daemon.close();
   }
+});
+
+test("spawn fails cleanly when the binary is missing", async () => {
+  const error = await SpawnedEnclave.spawn({
+    binary: "/nonexistent/enclave-binary",
+    sudo: false,
+    timeoutMs: 2000,
+  }).catch((value) => value);
+  assert.ok(
+    error instanceof EnclaveConnectionError,
+    `expected EnclaveConnectionError, got ${String(error)}`,
+  );
+});
+
+test("spawn fails cleanly when the daemon exits early", async () => {
+  const error = await SpawnedEnclave.spawn({
+    binary: "/bin/false",
+    sudo: false,
+    timeoutMs: 2000,
+  }).catch((value) => value);
+  assert.ok(
+    error instanceof EnclaveConnectionError,
+    `expected EnclaveConnectionError, got ${String(error)}`,
+  );
 });

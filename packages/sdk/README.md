@@ -3,9 +3,13 @@
 TypeScript client for the Enclave v1 control API.
 
 ```ts
-import { Enclave } from "@enclave/sdk";
+import { Enclave, SpawnedEnclave } from "@enclave/sdk";
 
 const enc = await Enclave.connect({ socketPath: "/run/enclave/manager.sock" });
+
+// Or start an ephemeral daemon that is stopped and removed on dispose:
+await using spawned = await SpawnedEnclave.spawn();
+const tmp = spawned.enclave;
 const sandbox = await enc.sandbox("devbox").ensure({ suite: "bookworm" });
 const ws = await sandbox.workspace("app").ensure({
   limits: { memoryMb: 1024 },

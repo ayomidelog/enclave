@@ -3,9 +3,13 @@
 Python client for the Enclave v1 control API.
 
 ```python
-from enclave_sdk import Enclave
+from enclave_sdk import Enclave, SpawnedEnclave
 
 enc = Enclave.connect("/run/enclave/manager.sock")
+
+# Or start an ephemeral daemon that is stopped and removed on close:
+with SpawnedEnclave.spawn() as spawned:
+    tmp = spawned.enclave
 sandbox = enc.sandbox("devbox")
 sandbox.ensure(suite="bookworm")
 workspace = sandbox.workspace("app").ensure(memory_mb=1024)

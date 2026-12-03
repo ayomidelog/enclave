@@ -1,12 +1,4 @@
-import { execFile, spawn } from "node:child_process";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { promisify } from "node:util";
-
-import { Enclave } from "@enclave/sdk";
-
-const run = promisify(execFile);
+import { Enclave, SpawnedEnclave } from "@enclave/sdk";
 
 export interface EnclaveFixtureOptions {
   binary?: string;
@@ -27,50 +19,20 @@ export interface EnclaveHarness {
 export async function startEnclave(
   options: EnclaveFixtureOptions = {},
 ): Promise<EnclaveHarness> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-fixture-"));
-  const stateDir = path.join(root, "state");
-  const socketPath = path.join(root, "manager.sock");
-  const pidFile = path.join(root, "manager.pid");
-  const binary = options.binary ?? process.env["ENCLAVE_BIN"] ?? "enclave";
-  const environment = { ...process.env, ...options.env };
-  const command = options.sudo === false ? binary : "sudo";
-  const prefixArgs = options.sudo === false ? [] : ["-E", binary];
-  await run(
-    command,
-    [
-      ...prefixArgs,
-      "--socket",
-      socketPath,
-      "daemon",
-      "start",
-      "--state-dir",
-      stateDir,
-      "--pid-file",
-      pidFile,
-      "--ephemeral",
-      "--wait-secs",
-      "30",
-    ],
-    { env: environment },
-  );
-
-  const client = await Enclave.connect({ socketPath });
-  const dispose = async () => {
-    try {
-      await run(
-        command,
-        [...prefixArgs, "--socket", socketPath, "daemon", "stop"],
-        { env: environment },
-      );
-    } catch {
-      // A missing daemon is already disposed.
-    }
-    if (!options.keepOnFailure) {
-      await fs.rm(root, { recursive: true, force: true });
-    }
+  const spawned = await SpawnedEnclave.spawn({
+    ...(options.binary !== undefined ? { binary: options.binary } : {}),
+    ...(options.sudo !== undefined ? { sudo: options.sudo } : {}),
+    prefix: options.prefix ?? "enclave-fixture-",
+    timeoutMs: 30_000,
+    ...(options.env !== undefined ? { env: options.env } : {}),
+  });
+  return {
+    client: spawned.enclave,
+    socketPath: spawned.socketPath,
+    stateDir: spawned.stateDir,
+    root: spawned.root,
+    dispose: () => spawned.dispose(),
   };
-
-  return { client, socketPath, stateDir, root, dispose };
 }
 
 export async function withEnclave<T>(
