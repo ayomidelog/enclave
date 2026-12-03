@@ -1,0 +1,7 @@
+[template]
+name = "node"
+version = "1.3.0"
+extends = "base@^1"
+[template.workspace]
+env = { NODE_ENV = "dev" }
+setup = ["pnpm i"]

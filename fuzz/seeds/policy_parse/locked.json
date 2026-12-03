@@ -1,0 +1,1 @@
+{"default":"deny","egress":[{"to":["example.com"],"ports":[443],"protocol":"tcp"}],"dns":{"mode":"proxy","log_queries":true},"limits":{"max_connections":16}}

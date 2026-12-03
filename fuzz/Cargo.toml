@@ -1,0 +1,30 @@
+[package]
+name = "enclave-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1.0"
+enclave = { path = ".." }
+enclave-protocol = { path = "../crates/enclave-protocol" }
+
+[[bin]]
+name = "fuzz-frame-decode"
+path = "fuzz_targets/frame_decode.rs"
+
+[[bin]]
+name = "fuzz-http-parse"
+path = "fuzz_targets/http_parse.rs"
+
+[[bin]]
+name = "fuzz-template-parse"
+path = "fuzz_targets/template_parse.rs"
+
+[[bin]]
+name = "fuzz-policy-parse"
+path = "fuzz_targets/policy_parse.rs"

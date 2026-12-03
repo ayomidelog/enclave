@@ -1,0 +1,5 @@
+GET /v1/sandboxes/s/workspaces/w/files/stream?path=/x HTTP/1.1
+Host: enclave
+Upgrade: enclave-stream/1
+Connection: Upgrade
+
