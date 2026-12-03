@@ -11,13 +11,16 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::sync::Barrier;
+use std::time::{Duration, Instant};
 
 use enclave::auth::{AuthManager, TokenScope};
 use enclave_client::Client;
 use serde_json::json;
 
-use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
+use super::support::{enclave_binary, prepare_cached_rootfs, root_only, state_dir, TestDaemon};
 
 fn audit_entries(client: &Client, filter: &str) -> Vec<serde_json::Value> {
     client
@@ -30,16 +33,42 @@ fn audit_entries(client: &Client, filter: &str) -> Vec<serde_json::Value> {
 
 fn assert_audited(client: &Client, action: &str, result: &str) {
     let entries = audit_entries(client, &format!("?action={action}"));
-    assert!(
-        !entries.is_empty(),
-        "expected an audit entry for {action}, found none"
-    );
-    for entry in &entries {
-        assert_eq!(entry["action"], action);
-        assert_eq!(entry["result"], result, "{entry}");
-        assert!(entry["actor_uid"].is_number(), "{entry}");
-        assert!(entry.get("connection").is_some(), "{entry}");
-        assert!(entry["operation_id"].is_string(), "{entry}");
+    let entry = entries
+        .iter()
+        .find(|entry| entry["result"] == result)
+        .unwrap_or_else(|| panic!("expected a {result} audit entry for {action}: {entries:?}"));
+    assert_eq!(entry["action"], action);
+    assert!(entry["actor_uid"].is_number(), "{entry}");
+    assert!(entry.get("connection").is_some(), "{entry}");
+    assert!(entry["operation_id"].is_string(), "{entry}");
+}
+
+const VIEWER_UID: u32 = 61_234;
+
+fn grant_socket_group(socket: &Path) {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let path = CString::new(socket.as_os_str().as_bytes()).expect("socket path");
+    let result = unsafe { libc::chown(path.as_ptr(), 0, VIEWER_UID) };
+    assert_eq!(result, 0, "chgrp the test socket");
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
+        .expect("make the test socket reachable by the viewer uid");
+}
+
+fn wait_for_daemon_exit(daemon: &TestDaemon, socket: &Path) {
+    let pid = daemon.pid();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let proc_gone = !Path::new(&format!("/proc/{pid}")).exists();
+        let socket_dead = UnixStream::connect(socket).is_err();
+        if proc_gone && socket_dead {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "daemon pid {pid} did not exit after stop"
+        );
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -73,7 +102,14 @@ fn every_mutating_action_is_audited_and_reads_are_not() {
 
     let mut daemon = TestDaemon::new(&state, &socket_dir);
     daemon.start();
-    let client = Client::new(socket_dir.join("manager.sock"));
+    let socket = socket_dir.join("manager.sock");
+    let client = Client::new(socket.clone());
+    daemon.cli_ok(&["project", "shared", "create", "alpha"]);
+    grant_socket_group(&socket);
+    let viewer_binary = socket_dir.join("enclave-viewer");
+    std::fs::copy(enclave_binary(), &viewer_binary).expect("copy the CLI for the viewer uid");
+    std::fs::set_permissions(&viewer_binary, std::fs::Permissions::from_mode(0o755))
+        .expect("make the copied CLI executable");
     client
         .put(
             "/v1/sandboxes/audit-sb",
@@ -141,9 +177,6 @@ fn every_mutating_action_is_audited_and_reads_are_not() {
         .delete(&format!("/v1/leases/{lease_id}"))
         .expect("release lease");
     client
-        .post("/v1/daemon/drain", Some(&json!({ "timeout_ms": 1000 })))
-        .expect("drain");
-    client
         .post("/v1/daemon/log-level", Some(&json!({ "filter": "info" })))
         .expect("set log level");
     client
@@ -152,14 +185,34 @@ fn every_mutating_action_is_audited_and_reads_are_not() {
             Some(&json!({})),
         )
         .expect("stop workspace");
+    let denied_stop = std::process::Command::new(&viewer_binary)
+        .uid(VIEWER_UID)
+        .gid(VIEWER_UID)
+        .env("HOME", "/tmp")
+        .env_remove("ENCLAVE_PROJECT")
+        .arg("--socket")
+        .arg(&socket)
+        .arg("--project")
+        .arg("default")
+        .args(["workspace", "stop", "audit-sb", "app"])
+        .output()
+        .expect("run the viewer stop");
+    assert!(
+        !denied_stop.status.success(),
+        "a uid outside the project must be denied"
+    );
     client
         .delete("/v1/sandboxes/audit-sb")
         .expect("destroy sandbox");
     client
         .post("/v1/daemon/stop", Some(&json!({})))
         .expect("stop daemon");
+    wait_for_daemon_exit(&daemon, &socket_dir.join("manager.sock"));
 
     daemon.start();
+    client
+        .post("/v1/daemon/drain", Some(&json!({ "timeout_ms": 1000 })))
+        .expect("drain");
     for action in [
         "sandbox.ensure",
         "workspace.ensure",
@@ -178,12 +231,19 @@ fn every_mutating_action_is_audited_and_reads_are_not() {
     ] {
         assert_audited(&client, action, "succeeded");
     }
-    let denied = audit_entries(&client, "?action=workspace.create");
+    let ensures = audit_entries(&client, "?action=workspace.ensure");
     assert!(
-        denied
+        ensures
             .iter()
-            .any(|entry| entry["result"] == "denied" && entry["error_code"] == "POLICY_DENIED"),
-        "expected a denied workspace.create entry, found {denied:?}"
+            .any(|entry| entry["result"] == "failed" && entry["error_code"] == "POLICY_DENIED"),
+        "expected a policy-denied workspace.ensure entry, found {ensures:?}"
+    );
+    let pings = audit_entries(&client, "?action=ping");
+    assert!(
+        pings.iter().any(|entry| entry["result"] == "denied"
+            && entry["error_code"] == "project_forbidden"
+            && entry["actor_uid"] == VIEWER_UID),
+        "expected a project-denied ping entry, found {pings:?}"
     );
     let reads = audit_entries(&client, "?action=lease.get");
     assert!(
