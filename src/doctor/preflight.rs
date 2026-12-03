@@ -211,16 +211,74 @@ fn loop_devices() -> PreflightCheck {
     }
 }
 
+const MIN_STATE_FREE_BYTES: u64 = 1024 * 1024 * 1024;
+const WARN_STATE_FREE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+
+fn human_bytes(value: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut size = value as f64;
+    let mut unit = 0usize;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{value} {}", UNITS[unit])
+    } else {
+        format!("{size:.1} {}", UNITS[unit])
+    }
+}
+
 fn state_dir_check(state_dir: &Path) -> PreflightCheck {
     match std::fs::create_dir_all(state_dir) {
         Ok(()) => match tempfile_check(state_dir) {
-            Ok(()) => PreflightCheck::new(
-                "state_dir",
-                "pass",
-                format!("{} is writable", state_dir.display()),
-                None,
-                None,
-            ),
+            Ok(()) => match crate::fsutil::free_bytes(state_dir) {
+                Ok(free) if free < MIN_STATE_FREE_BYTES => PreflightCheck::new(
+                    "state_dir",
+                    "fail",
+                    format!(
+                        "{} has {} free, below the required {}",
+                        state_dir.display(),
+                        human_bytes(free),
+                        human_bytes(MIN_STATE_FREE_BYTES)
+                    ),
+                    Some("free disk space on the state filesystem"),
+                    Some("a rootfs bootstrap cannot fit"),
+                ),
+                Ok(free) if free < WARN_STATE_FREE_BYTES => PreflightCheck::new(
+                    "state_dir",
+                    "warn",
+                    format!(
+                        "{} is writable with {} free of {} recommended",
+                        state_dir.display(),
+                        human_bytes(free),
+                        human_bytes(WARN_STATE_FREE_BYTES)
+                    ),
+                    Some("free disk space on the state filesystem"),
+                    None,
+                ),
+                Ok(free) => PreflightCheck::new(
+                    "state_dir",
+                    "pass",
+                    format!(
+                        "{} is writable with {} free",
+                        state_dir.display(),
+                        human_bytes(free)
+                    ),
+                    None,
+                    None,
+                ),
+                Err(error) => PreflightCheck::new(
+                    "state_dir",
+                    "warn",
+                    format!(
+                        "{} is writable but free space is unknown: {error:#}",
+                        state_dir.display()
+                    ),
+                    None,
+                    None,
+                ),
+            },
             Err(error) => PreflightCheck::new(
                 "state_dir",
                 "fail",
@@ -337,3 +395,7 @@ fn parse_kernel(release: &str) -> Option<(u64, u64)> {
     let minor = parts.next()?.parse().ok()?;
     Some((major, minor))
 }
+
+#[cfg(test)]
+#[path = "../../tests/src/doctor/preflight.rs"]
+mod tests;
