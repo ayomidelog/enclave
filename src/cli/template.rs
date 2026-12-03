@@ -5,7 +5,7 @@ use clap::{Args, Subcommand};
 #[derive(Subcommand, Debug)]
 pub enum TemplateCommands {
     Build(TemplateBuildArgs),
-    List,
+    List(TemplateListArgs),
     Show(TemplateShowArgs),
     Instantiate(TemplateInstantiateArgs),
     Remove(TemplateRemoveArgs),
@@ -24,6 +24,16 @@ pub struct TemplateBuildArgs {
     /// Template variable value as KEY=VALUE; repeatable, file builds only.
     #[arg(long = "param", value_name = "KEY=VALUE")]
     pub params: Vec<String>,
+    /// Template scope: project, user, or system.
+    #[arg(long, value_name = "SCOPE")]
+    pub scope: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TemplateListArgs {
+    /// Template scope: project, user, or system.
+    #[arg(long, value_name = "SCOPE")]
+    pub scope: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -31,6 +41,9 @@ pub struct TemplateShowArgs {
     pub name: String,
     #[arg(long, default_value = "1")]
     pub version: String,
+    /// Template scope: project, user, or system.
+    #[arg(long, value_name = "SCOPE")]
+    pub scope: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -41,6 +54,9 @@ pub struct TemplateInstantiateArgs {
     pub version: String,
     #[arg(long = "as")]
     pub new_name: String,
+    /// Template scope: project, user, or system.
+    #[arg(long, value_name = "SCOPE")]
+    pub scope: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -48,4 +64,7 @@ pub struct TemplateRemoveArgs {
     pub name: String,
     #[arg(long, default_value = "1")]
     pub version: String,
+    /// Template scope: project, user, or system.
+    #[arg(long, value_name = "SCOPE")]
+    pub scope: Option<String>,
 }

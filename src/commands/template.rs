@@ -20,6 +20,7 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
                         "sandbox": args.sandbox,
                         "template": template,
                         "params": cli_params(&args.params)?,
+                        "scope": args.scope,
                     }),
                 )?
             } else {
@@ -42,6 +43,7 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
                         "workspace": workspace,
                         "name": name,
                         "version": args.version.as_deref().unwrap_or("1"),
+                        "scope": args.scope,
                     }),
                 )?
             };
@@ -52,8 +54,8 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
             println!("built template {}@{}", template.name, template.version);
             Ok(())
         }
-        TemplateCommands::List => {
-            let response = send_managed(socket, "template.list", json!({}))?;
+        TemplateCommands::List(args) => {
+            let response = send_managed(socket, "template.list", json!({ "scope": args.scope }))?;
             if is_json() {
                 return emit_json(response);
             }
@@ -63,7 +65,10 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
                 println!("no templates");
             }
             for template in templates {
-                println!("{}@{}", template.name, template.version);
+                println!(
+                    "{}@{} ({})",
+                    template.name, template.version, template.scope
+                );
             }
             Ok(())
         }
@@ -71,7 +76,11 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
             let response = send_managed(
                 socket,
                 "template.get",
-                json!({ "name": args.name, "version": args.version }),
+                json!({
+                    "name": args.name,
+                    "version": args.version,
+                    "scope": args.scope,
+                }),
             )?;
             if is_json() {
                 return emit_json(response);
@@ -88,6 +97,7 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
                     "name": args.name,
                     "version": args.version,
                     "workspace": args.new_name,
+                    "scope": args.scope,
                 }),
             )?;
             if is_json() {
@@ -103,7 +113,11 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
             let response = send_managed(
                 socket,
                 "template.remove",
-                json!({ "name": args.name, "version": args.version }),
+                json!({
+                    "name": args.name,
+                    "version": args.version,
+                    "scope": args.scope,
+                }),
             )?;
             if is_json() {
                 return emit_json(response);

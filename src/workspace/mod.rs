@@ -129,7 +129,7 @@ pub use template::{
     build as build_template, build_from_spec, count as count_templates, get as get_template,
     instantiate as instantiate_template, list as list_templates, manifest_digest, read_lockfile,
     remove as remove_template, InstantiatedTemplate, LockedBase, TemplateLockfile,
-    TemplateManifest, TemplateProvenance, TemplateWorkspace,
+    TemplateManifest, TemplateProvenance, TemplateScope, TemplateWorkspace,
 };
 
 /// Resolve a sandbox and workspace selector to the workspace's host directory.

@@ -35,6 +35,8 @@ pub struct TemplateManifest {
     pub snapshot_digest: String,
     #[serde(default)]
     pub digest: String,
+    #[serde(default)]
+    pub scope: String,
 }
 
 /// The content digest of a template version: its definition, workspace
@@ -102,12 +104,74 @@ fn current_root(state_dir: &Path) -> PathBuf {
     project_root(state_dir, &crate::project::current())
 }
 
+/// Where a template lives. Reads search project, then user, then system, and
+/// the first scope holding a match wins; writes target one scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemplateScope {
+    Project,
+    User,
+    System,
+}
+
+impl TemplateScope {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw {
+            "project" => Ok(Self::Project),
+            "user" => Ok(Self::User),
+            "system" => Ok(Self::System),
+            _ => bail!("template scope must be project, user, or system"),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::User => "user",
+            Self::System => "system",
+        }
+    }
+}
+
+fn user_root(state_dir: &Path) -> PathBuf {
+    let uid = crate::operation::actor().unwrap_or_else(|| unsafe { libc::geteuid() as u32 });
+    state_dir
+        .join("users")
+        .join(uid.to_string())
+        .join("templates")
+}
+
+fn system_root() -> PathBuf {
+    if let Ok(dir) = std::env::var("ENCLAVE_SYSTEM_TEMPLATES") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    PathBuf::from("/etc/enclave/templates.d")
+}
+
+fn scope_root(state_dir: &Path, scope: TemplateScope) -> PathBuf {
+    match scope {
+        TemplateScope::Project => current_root(state_dir),
+        TemplateScope::User => user_root(state_dir),
+        TemplateScope::System => system_root(),
+    }
+}
+
+fn search_roots(state_dir: &Path) -> [(TemplateScope, PathBuf); 3] {
+    [
+        (TemplateScope::Project, current_root(state_dir)),
+        (TemplateScope::User, user_root(state_dir)),
+        (TemplateScope::System, system_root()),
+    ]
+}
+
 pub fn build(
     state_dir: &Path,
     sandbox_selector: &str,
     workspace_selector: &str,
     name: &str,
     version: &str,
+    scope: TemplateScope,
 ) -> Result<TemplateManifest> {
     crate::operation::check_cancelled()?;
     validate_component(name, "template name")?;
@@ -116,7 +180,7 @@ pub fn build(
     let network_policy =
         crate::network::policy::WorkspaceNetworkPolicy::read(Path::new(&workspace.workspace_path))?;
     let project = crate::project::current();
-    let destination = project_root(state_dir, &project).join(name).join(version);
+    let destination = scope_root(state_dir, scope).join(name).join(version);
     if destination.exists() {
         bail!("template {name}@{version} already exists");
     }
@@ -154,6 +218,7 @@ pub fn build(
             provenance: None,
             snapshot_digest: String::new(),
             digest: String::new(),
+            scope: String::new(),
             workspace: TemplateWorkspace {
                 limits: workspace.limits.clone(),
                 auth_providers: workspace.auth_providers.clone(),
@@ -166,6 +231,7 @@ pub fn build(
                 network_policy,
             },
         };
+        manifest.scope = scope.as_str().to_string();
         install_manifest(&destination, &mut manifest, &[])?;
         crate::plugin::storage::put_template(state_dir, &project, name, version, &destination)?;
         Ok(manifest)
@@ -179,8 +245,23 @@ pub fn build(
     result
 }
 
-pub fn list(state_dir: &Path) -> Result<Vec<TemplateManifest>> {
-    list_in(&current_root(state_dir))
+pub fn list(state_dir: &Path, scope: Option<TemplateScope>) -> Result<Vec<TemplateManifest>> {
+    let mut manifests = Vec::new();
+    for (candidate, root) in search_roots(state_dir) {
+        if scope.is_some_and(|scope| scope != candidate) {
+            continue;
+        }
+        for mut manifest in list_in(&root)? {
+            manifest.scope = candidate.as_str().to_string();
+            manifests.push(manifest);
+        }
+    }
+    manifests.sort_by(|left, right| {
+        left.name
+            .cmp(&right.name)
+            .then_with(|| left.version.cmp(&right.version))
+    });
+    Ok(manifests)
 }
 
 pub fn count(state_dir: &Path, project: &str) -> Result<usize> {
@@ -208,59 +289,82 @@ fn list_in(root: &Path) -> Result<Vec<TemplateManifest>> {
             }
         }
     }
-    manifests.sort_by(|left, right| {
-        left.name
-            .cmp(&right.name)
-            .then_with(|| left.version.cmp(&right.version))
-    });
     Ok(manifests)
 }
 
-/// Resolve an exact version or the highest stored semver version matching a range.
-pub fn resolve_template_version(state_dir: &Path, name: &str, selector: &str) -> Result<String> {
+/// Resolve an exact version or the highest stored semver version matching a
+/// range. Without a pinned scope the first scope holding a match wins.
+pub fn resolve_template_version(
+    state_dir: &Path,
+    name: &str,
+    selector: &str,
+    scope: Option<TemplateScope>,
+) -> Result<(TemplateScope, String)> {
     validate_component(name, "template name")?;
     if selector.is_empty() {
         bail!("template version selector must not be empty");
     }
-    let root = current_root(state_dir).join(name);
-    if root.join(selector).is_dir() {
-        return Ok(selector.to_string());
-    }
-    let requirement = semver::VersionReq::parse(selector)
-        .with_context(|| format!("invalid template version or semver range '{selector}'"))?;
-    let entries =
-        std::fs::read_dir(&root).with_context(|| format!("template {name} was not found"))?;
-    let mut matched = Vec::new();
-    for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+    let requirement = semver::VersionReq::parse(selector).ok();
+    let mut missing = true;
+    for (candidate, root) in search_roots(state_dir) {
+        if scope.is_some_and(|scope| scope != candidate) {
             continue;
         }
-        let Some(version) = entry.file_name().to_str().map(str::to_string) else {
+        let root = root.join(name);
+        if root.join(selector).is_dir() {
+            return Ok((candidate, selector.to_string()));
+        }
+        let Ok(entries) = std::fs::read_dir(&root) else {
             continue;
         };
-        if let Ok(parsed) = semver::Version::parse(&version) {
-            if requirement.matches(&parsed) {
-                matched.push((parsed, version));
+        missing = false;
+        let Some(requirement) = &requirement else {
+            continue;
+        };
+        let mut matched = Vec::new();
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let Some(version) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if let Ok(parsed) = semver::Version::parse(&version) {
+                if requirement.matches(&parsed) {
+                    matched.push((parsed, version));
+                }
             }
         }
+        matched.sort_by(|left, right| left.0.cmp(&right.0));
+        if let Some((_, version)) = matched.pop() {
+            return Ok((candidate, version));
+        }
     }
-    matched.sort_by(|left, right| left.0.cmp(&right.0));
-    matched
-        .pop()
-        .map(|(_, version)| version)
-        .ok_or_else(|| anyhow::anyhow!("no template {name} matches version range '{selector}'"))
+    if missing {
+        bail!("template {name} was not found");
+    }
+    Err(anyhow::anyhow!(
+        "no template {name} matches version range '{selector}'"
+    ))
 }
 
-pub fn get(state_dir: &Path, name: &str, version: &str) -> Result<TemplateManifest> {
+pub fn get(
+    state_dir: &Path,
+    name: &str,
+    version: &str,
+    scope: Option<TemplateScope>,
+) -> Result<TemplateManifest> {
     ensure_exact_remote_version(state_dir, name, version);
-    let version = resolve_template_version(state_dir, name, version)?;
-    let path = current_root(state_dir)
+    let (found, version) = resolve_template_version(state_dir, name, version, scope)?;
+    let path = scope_root(state_dir, found)
         .join(name)
         .join(&version)
         .join("manifest.json");
     let raw =
         std::fs::read(&path).with_context(|| format!("template {name}@{version} was not found"))?;
-    Ok(serde_json::from_slice(&raw)?)
+    let mut manifest: TemplateManifest = serde_json::from_slice(&raw)?;
+    manifest.scope = found.as_str().to_string();
+    Ok(manifest)
 }
 
 fn ensure_exact_remote_version(state_dir: &Path, name: &str, selector: &str) {
@@ -292,17 +396,18 @@ pub fn instantiate(
     template_name: &str,
     version: &str,
     new_name: &str,
+    scope: Option<TemplateScope>,
 ) -> Result<InstantiatedTemplate> {
     crate::operation::check_cancelled()?;
-    ensure_exact_remote_version(state_dir, template_name, version);
-    let version = resolve_template_version(state_dir, template_name, version)?;
-    crate::plugin::storage::ensure_template_local(
-        state_dir,
-        &crate::project::current(),
-        template_name,
-        &version,
-    )?;
-    let manifest = get(state_dir, template_name, &version)?;
+    let (found, version) = match resolve_template_version(state_dir, template_name, version, scope)
+    {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            ensure_exact_remote_version(state_dir, template_name, version);
+            resolve_template_version(state_dir, template_name, version, scope).map_err(|_| error)?
+        }
+    };
+    let manifest = get(state_dir, template_name, &version, scope)?;
     if let Some(definition) = &manifest.definition {
         let survivors = definition.unresolved_placeholders();
         if !survivors.is_empty() {
@@ -313,7 +418,9 @@ pub fn instantiate(
         }
     }
     let digest = manifest_digest(&manifest);
-    let template_dir = current_root(state_dir).join(template_name).join(&version);
+    let template_dir = scope_root(state_dir, found)
+        .join(template_name)
+        .join(&version);
     let target = create_workspace_with_options(
         state_dir,
         sandbox_selector,
@@ -363,11 +470,11 @@ pub fn instantiate(
     })
 }
 
-pub fn remove(state_dir: &Path, name: &str, version: &str) -> Result<()> {
+pub fn remove(state_dir: &Path, name: &str, version: &str, scope: TemplateScope) -> Result<()> {
     crate::operation::check_cancelled()?;
     validate_component(name, "template name")?;
     validate_component(version, "template version")?;
-    let root = current_root(state_dir);
+    let root = scope_root(state_dir, scope);
     let path = root.join(name).join(version);
     if !path.is_dir() {
         if crate::plugin::storage::has_store(state_dir, "templates")? {

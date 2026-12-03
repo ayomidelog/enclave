@@ -13,6 +13,7 @@ pub(super) fn dispatch_template_build(params: &Value, config: &DaemonConfig) -> 
         workspace,
         name,
         version,
+        write_scope(params)?,
     )?)?)
 }
 
@@ -24,6 +25,7 @@ pub(super) fn dispatch_template_build_file(params: &Value, config: &DaemonConfig
         sandbox,
         text,
         &param_values(params)?,
+        write_scope(params)?,
     )?)?)
 }
 
@@ -35,6 +37,29 @@ fn param_values(params: &Value) -> Result<BTreeMap<String, Value>> {
     }
 }
 
+fn write_scope(params: &Value) -> Result<workspace::TemplateScope> {
+    match params.get("scope") {
+        None | Some(Value::Null) => Ok(workspace::TemplateScope::Project),
+        Some(Value::String(raw)) => workspace::TemplateScope::parse(raw),
+        Some(_) => bail!("template scope must be project, user, or system"),
+    }
+}
+
+fn read_scope(params: &Value) -> Result<Option<workspace::TemplateScope>> {
+    match params.get("scope") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => Ok(Some(workspace::TemplateScope::parse(raw)?)),
+        Some(_) => bail!("template scope must be project, user, or system"),
+    }
+}
+
+pub(super) fn dispatch_template_list(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    Ok(serde_json::to_value(workspace::list_templates(
+        &config.state_dir,
+        read_scope(params)?,
+    )?)?)
+}
+
 pub(super) fn dispatch_template_get(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let name = require_param_str(params, &["name"])?;
     let version = require_param_str(params, &["version"])?;
@@ -42,6 +67,7 @@ pub(super) fn dispatch_template_get(params: &Value, config: &DaemonConfig) -> Re
         &config.state_dir,
         name,
         version,
+        read_scope(params)?,
     )?)?)
 }
 
@@ -59,12 +85,13 @@ pub(super) fn dispatch_template_instantiate(
         name,
         version,
         workspace,
+        read_scope(params)?,
     )?)?)
 }
 
 pub(super) fn dispatch_template_remove(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let name = require_param_str(params, &["name"])?;
     let version = require_param_str(params, &["version"])?;
-    workspace::remove_template(&config.state_dir, name, version)?;
+    workspace::remove_template(&config.state_dir, name, version, write_scope(params)?)?;
     Ok(serde_json::json!({ "removed": true, "name": name, "version": version }))
 }

@@ -13,9 +13,16 @@ fn builds_a_declarative_template_and_instantiates_it() {
     }
     let state = state_dir("enclave-int-template-build");
     let socket_dir = state_dir("enclave-int-template-build-socket");
+    let system_templates = state_dir("enclave-int-template-build-system");
     prepare_cached_rootfs(&state, "bookworm");
     let mut daemon = TestDaemon::new(&state, &socket_dir);
-    daemon.start();
+    daemon.start_with_env(
+        &[(
+            "ENCLAVE_SYSTEM_TEMPLATES",
+            system_templates.to_str().expect("system dir"),
+        )],
+        &[],
+    );
     let client = Client::new(socket_dir.join("manager.sock"));
     client
         .put(
@@ -154,9 +161,92 @@ setup = ["printf '%s' '{{ var.greeting }}:{{ var.port }}' > /home/greeting"]
         )
         .expect_err("a missing required variable must fail the build");
 
+    let scoped = r#"
+[template]
+name = "scoped"
+version = "1.0.0"
+
+[template.workspace]
+limits = { memory_mb = 256 }
+setup = ["printf scoped > /home/scoped-marker"]
+"#;
+    for scope in ["user", "system"] {
+        let built = client
+            .post(
+                "/v1/templates/build",
+                Some(&json!({
+                    "sandbox": "build",
+                    "template": scoped,
+                    "scope": scope
+                })),
+            )
+            .expect("build into scope");
+        assert_eq!(built["scope"], scope);
+    }
+    let user_only = client
+        .get("/v1/templates?scope=user")
+        .expect("list user scope");
+    assert!(
+        user_only
+            .as_array()
+            .expect("user list")
+            .iter()
+            .any(|entry| entry["name"] == "scoped" && entry["scope"] == "user"),
+        "{user_only}"
+    );
+    let merged = client.get("/v1/templates").expect("merged list");
+    assert!(
+        merged
+            .as_array()
+            .expect("merged")
+            .iter()
+            .any(|entry| entry["name"] == "scoped" && entry["scope"] == "system")
+            && merged
+                .as_array()
+                .expect("merged")
+                .iter()
+                .any(|entry| entry["name"] == "child" && entry["scope"] == "project"),
+        "{merged}"
+    );
+    client
+        .post(
+            "/v1/templates/scoped/1.0.0/instantiate",
+            Some(&json!({ "sandbox": "build", "workspace": "from-scoped" })),
+        )
+        .expect("instantiate resolves user scope by precedence");
+    assert_eq!(
+        client
+            .read_file("build", "from-scoped", "/home/scoped-marker")
+            .expect("scoped marker"),
+        b"scoped"
+    );
+    daemon.cli_ok(&[
+        "template",
+        "remove",
+        "scoped",
+        "--version",
+        "1.0.0",
+        "--scope",
+        "user",
+    ]);
+    daemon.cli_ok(&[
+        "template",
+        "remove",
+        "scoped",
+        "--version",
+        "1.0.0",
+        "--scope",
+        "system",
+    ]);
+    assert!(
+        !system_templates.join("scoped").exists(),
+        "system scope removal must clean its directory"
+    );
+
     client
         .delete("/v1/sandboxes/build")
         .expect("destroy sandbox");
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
+    let _ = std::fs::remove_dir_all(system_templates);
 }

@@ -231,24 +231,25 @@ pub(super) fn execute(
         },
         Route::ProjectUsage(name) => super::projects::usage(name, env),
         Route::Templates => {
-            let scope = request
-                .query
-                .get("scope")
-                .map(String::as_str)
-                .unwrap_or("project");
-            if scope != "project" {
-                return Err(error::unsupported(&format!(
-                    "template scope '{scope}' is not implemented; only the project scope is available"
-                )));
-            }
-            env.call(Target::Daemon, None, None, "template.list", json!({}))
+            let scope = request.query.get("scope").map(String::as_str);
+            env.call(
+                Target::Daemon,
+                None,
+                None,
+                "template.list",
+                json!({ "scope": scope }),
+            )
         }
         Route::Template(name, version) => env.call(
             Target::Daemon,
             None,
             None,
             "template.get",
-            json!({ "name": name, "version": version }),
+            json!({
+                "name": name,
+                "version": version,
+                "scope": request.query.get("scope").map(String::as_str),
+            }),
         ),
         Route::BuildTemplate => {
             let params = body_object(body);
@@ -285,6 +286,7 @@ pub(super) fn execute(
                     "sandbox": sandbox,
                     "template": template,
                     "params": body.get("params").cloned().unwrap_or(Value::Null),
+                    "scope": body.get("scope"),
                 }),
             )
         }
@@ -298,6 +300,7 @@ pub(super) fn execute(
                 "name": name,
                 "version": version,
                 "workspace": body.get("workspace"),
+                "scope": body.get("scope"),
             }),
         ),
         Route::RemoveTemplate(name, version) => env.call(
@@ -305,7 +308,11 @@ pub(super) fn execute(
             None,
             None,
             "template.remove",
-            json!({ "name": name, "version": version }),
+            json!({
+                "name": name,
+                "version": version,
+                "scope": request.query.get("scope").map(String::as_str),
+            }),
         ),
         Route::Audit => {
             let since = request.query_u64("since");

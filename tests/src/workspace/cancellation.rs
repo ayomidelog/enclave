@@ -32,13 +32,26 @@ fn definition_and_artifact_operations_stop_before_touching_state() {
         crate::workspace::clone_workspace(state, "sandbox", "workspace", "clone", None).map(|_| ()),
     );
     assert_cancelled(
-        crate::workspace::build_template(state, "sandbox", "workspace", "name", "1").map(|_| ()),
+        crate::workspace::build_template(
+            state,
+            "sandbox",
+            "workspace",
+            "name",
+            "1",
+            crate::workspace::TemplateScope::Project,
+        )
+        .map(|_| ()),
     );
     assert_cancelled(
-        crate::workspace::instantiate_template(state, "sandbox", "name", "1", "workspace")
+        crate::workspace::instantiate_template(state, "sandbox", "name", "1", "workspace", None)
             .map(|_| ()),
     );
-    assert_cancelled(crate::workspace::remove_template(state, "name", "1"));
+    assert_cancelled(crate::workspace::remove_template(
+        state,
+        "name",
+        "1",
+        crate::workspace::TemplateScope::Project,
+    ));
     assert_cancelled(
         crate::workspace::update_workspace_definition(
             state,

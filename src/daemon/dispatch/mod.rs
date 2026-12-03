@@ -76,7 +76,7 @@ use snapshots::{
 };
 use template_handlers::{
     dispatch_template_build, dispatch_template_build_file, dispatch_template_get,
-    dispatch_template_instantiate, dispatch_template_remove,
+    dispatch_template_instantiate, dispatch_template_list, dispatch_template_remove,
 };
 use transition::{sandbox_state_before, with_transition, workspace_state_before, ABSENT};
 use workspace_definition::{
@@ -264,9 +264,7 @@ pub(crate) fn dispatch(
         }
         Action::TemplateBuild => dispatch_template_build(&request.params, config),
         Action::TemplateBuildFile => dispatch_template_build_file(&request.params, config),
-        Action::TemplateList => Ok(serde_json::to_value(workspace::list_templates(
-            &config.state_dir,
-        )?)?),
+        Action::TemplateList => dispatch_template_list(&request.params, config),
         Action::TemplateGet => dispatch_template_get(&request.params, config),
         Action::TemplateInstantiate => dispatch_template_instantiate(&request.params, config),
         Action::TemplateRemove => dispatch_template_remove(&request.params, config),

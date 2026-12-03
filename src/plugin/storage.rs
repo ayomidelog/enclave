@@ -92,6 +92,7 @@ pub(crate) fn ensure_template_local(
 ) -> Result<()> {
     let root = crate::workspace::template_project_root(state_dir, project);
     fs::create_dir_all(&root).with_context(|| format!("failed to create {}", root.display()))?;
+    let _ = fs::create_dir_all(root.join(name));
     let destination = crate::fsutil::ensure_path_within(
         &root,
         &root.join(name).join(version),

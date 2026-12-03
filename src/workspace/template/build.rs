@@ -17,8 +17,8 @@ use crate::workspace::{
 };
 
 use super::{
-    current_root, get, project_root, resolve_template_version, validate_component, LockedBase,
-    TemplateManifest, TemplateProvenance, TemplateWorkspace,
+    get, resolve_template_version, validate_component, LockedBase, TemplateManifest,
+    TemplateProvenance, TemplateWorkspace,
 };
 
 pub fn build_from_spec(
@@ -26,6 +26,7 @@ pub fn build_from_spec(
     sandbox_selector: &str,
     text: &str,
     provided: &BTreeMap<String, serde_json::Value>,
+    scope: super::TemplateScope,
 ) -> Result<TemplateManifest> {
     crate::operation::check_cancelled()?;
     let declared = TemplateSpec::parse(text)?;
@@ -35,7 +36,7 @@ pub fn build_from_spec(
     validate_component(&spec.name, "template name")?;
     validate_component(&spec.version, "template version")?;
     let project = crate::project::current();
-    let destination = project_root(state_dir, &project)
+    let destination = super::scope_root(state_dir, scope)
         .join(&spec.name)
         .join(&spec.version);
     if destination.exists() {
@@ -66,6 +67,7 @@ pub fn build_from_spec(
             Some(&format!("template-{}-{}", spec.name, short_id())),
         )?;
         let mut manifest = manifest_for(&spec, &started, &bases);
+        manifest.scope = scope.as_str().to_string();
         let staging = destination.with_file_name(format!(
             ".{}-{}-{}.staging",
             spec.name,
@@ -109,8 +111,9 @@ pub(crate) fn resolve_extends(
         if layers.len() > 32 {
             bail!("template extends chain is deeper than 32 levels");
         }
-        let version = resolve_template_version(state_dir, &name, &requirement.to_string())?;
-        let manifest = get(state_dir, &name, &version)?;
+        let (_, version) =
+            resolve_template_version(state_dir, &name, &requirement.to_string(), None)?;
+        let manifest = get(state_dir, &name, &version, None)?;
         bases.push(LockedBase {
             name: name.clone(),
             version: version.clone(),
@@ -184,14 +187,17 @@ fn workspace_options(spec: &TemplateSpec) -> WorkspaceCreateOptions {
 
 fn restore_seed(state_dir: &Path, workspace: &WorkspaceMetadata, seed: &SeedSpec) -> Result<()> {
     let (name, requirement) = parse_template_ref(&seed.from_snapshot)?;
-    let version = resolve_template_version(state_dir, &name, &requirement.to_string())?;
-    crate::plugin::storage::ensure_template_local(
-        state_dir,
-        &crate::project::current(),
-        &name,
-        &version,
-    )?;
-    let template_dir = current_root(state_dir).join(&name).join(&version);
+    let requirement = requirement.to_string();
+    let (found, version) = match resolve_template_version(state_dir, &name, &requirement, None) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            super::ensure_exact_remote_version(state_dir, &name, &requirement);
+            resolve_template_version(state_dir, &name, &requirement, None).map_err(|_| error)?
+        }
+    };
+    let template_dir = super::scope_root(state_dir, found)
+        .join(&name)
+        .join(&version);
     let seed_name = format!("template-seed-{}", short_id());
     let target = crate::workspace::snapshot::snapshot_path(workspace, &seed_name);
     let result = (|| {
@@ -262,6 +268,7 @@ fn manifest_for(
         }),
         snapshot_digest: String::new(),
         digest: String::new(),
+        scope: String::new(),
         workspace: TemplateWorkspace {
             limits: spec.to_limits(),
             auth_providers: Vec::new(),

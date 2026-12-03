@@ -10,23 +10,85 @@ fn resolves_exact_versions_and_semver_ranges() {
         std::fs::create_dir_all(root.join(version)).expect("version dir");
     }
     assert_eq!(
-        resolve_template_version(&state, "node", "1.3.0").expect("exact"),
+        resolve_template_version(&state, "node", "1.3.0", None)
+            .expect("exact")
+            .1,
         "1.3.0"
     );
     assert_eq!(
-        resolve_template_version(&state, "node", "^1").expect("caret"),
+        resolve_template_version(&state, "node", "^1", None)
+            .expect("caret")
+            .1,
         "1.10.0"
     );
     assert_eq!(
-        resolve_template_version(&state, "node", "~1.3").expect("tilde"),
+        resolve_template_version(&state, "node", "~1.3", None)
+            .expect("tilde")
+            .1,
         "1.3.0"
     );
     assert_eq!(
-        resolve_template_version(&state, "node", "custom").expect("non-semver exact"),
+        resolve_template_version(&state, "node", "custom", None)
+            .expect("non-semver exact")
+            .1,
         "custom"
     );
-    assert!(resolve_template_version(&state, "node", "^3").is_err());
-    assert!(resolve_template_version(&state, "missing", "^1").is_err());
+    assert!(resolve_template_version(&state, "node", "^3", None).is_err());
+    assert!(resolve_template_version(&state, "missing", "^1", None).is_err());
+    let _ = std::fs::remove_dir_all(state);
+}
+
+#[test]
+fn scope_precedence_prefers_project_over_user_over_system() {
+    let state =
+        std::env::temp_dir().join(format!("enclave-template-scope-{}", uuid::Uuid::new_v4()));
+    let uid = unsafe { libc::geteuid() as u32 };
+    for (root, version) in [
+        (state.join("templates"), "1.0.0"),
+        (
+            state.join("users").join(uid.to_string()).join("templates"),
+            "2.0.0",
+        ),
+    ] {
+        let dir = root.join("node").join(version);
+        std::fs::create_dir_all(&dir).expect("version dir");
+        let manifest = serde_json::json!({
+            "name": "node",
+            "version": version,
+            "project": "default",
+            "created_at": "2026-01-01T00:00:00.000Z",
+            "source_sandbox": "sandbox",
+            "source_workspace": "workspace",
+            "workspace": {
+                "limits": {},
+                "auth_providers": [],
+                "owner": null,
+                "env_tokens": [],
+                "clear_tmp_on_restart": false,
+                "keep_running": false,
+                "idle_stop_after_secs": null,
+                "destroy_after_secs": null,
+                "network_policy": {}
+            }
+        });
+        std::fs::write(
+            dir.join("manifest.json"),
+            serde_json::to_vec(&manifest).expect("manifest json"),
+        )
+        .expect("manifest");
+    }
+    let (scope, version) = resolve_template_version(&state, "node", "^1", None).expect("project");
+    assert_eq!(scope, TemplateScope::Project);
+    assert_eq!(version, "1.0.0");
+    let (scope, version) =
+        resolve_template_version(&state, "node", "^2", None).expect("user fallback");
+    assert_eq!(scope, TemplateScope::User);
+    assert_eq!(version, "2.0.0");
+    assert!(resolve_template_version(&state, "node", "^1", Some(TemplateScope::User)).is_err());
+    let entries = list(&state, None).expect("merged list");
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().any(|entry| entry.scope == "project"));
+    assert!(entries.iter().any(|entry| entry.scope == "user"));
     let _ = std::fs::remove_dir_all(state);
 }
 
@@ -53,6 +115,7 @@ fn stored_manifest(name: &str, version: &str, definition: TemplateSpec) -> Templ
         provenance: None,
         snapshot_digest: format!("snapshot-{name}"),
         digest: String::new(),
+        scope: String::new(),
     }
 }
 
