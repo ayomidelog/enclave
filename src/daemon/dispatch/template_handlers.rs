@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::*;
 
@@ -94,4 +95,52 @@ pub(super) fn dispatch_template_remove(params: &Value, config: &DaemonConfig) ->
     let version = require_param_str(params, &["version"])?;
     workspace::remove_template(&config.state_dir, name, version, write_scope(params)?)?;
     Ok(serde_json::json!({ "removed": true, "name": name, "version": version }))
+}
+
+pub(super) fn dispatch_template_export(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let name = require_param_str(params, &["name"])?;
+    let version = require_param_str(params, &["version"])?;
+    let output = require_param_str(params, &["output", "path"])?;
+    let manifest = workspace::export_template(
+        &config.state_dir,
+        name,
+        version,
+        read_scope(params)?,
+        Path::new(output),
+    )?;
+    Ok(serde_json::json!({
+        "name": manifest.name,
+        "version": manifest.version,
+        "digest": manifest.digest,
+        "archive": output,
+    }))
+}
+
+pub(super) fn dispatch_template_import(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let archive = require_param_str(params, &["archive", "path"])?;
+    let manifest =
+        workspace::import_template(&config.state_dir, Path::new(archive), write_scope(params)?)?;
+    Ok(serde_json::to_value(manifest)?)
+}
+
+pub(super) fn dispatch_template_fetch(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let source = match (
+        params.get("url").and_then(Value::as_str),
+        params.get("git").and_then(Value::as_str),
+    ) {
+        (Some(url), None) => workspace::FetchSource::Url(url),
+        (None, Some(url)) => workspace::FetchSource::Git {
+            url,
+            rev: params.get("rev").and_then(Value::as_str),
+            path: params.get("path").and_then(Value::as_str),
+        },
+        _ => bail!("template fetch requires exactly one of 'url' or 'git'"),
+    };
+    let manifest = workspace::fetch_template(
+        &config.state_dir,
+        source,
+        params.get("digest").and_then(Value::as_str),
+        write_scope(params)?,
+    )?;
+    Ok(serde_json::to_value(manifest)?)
 }

@@ -125,6 +125,61 @@ pub(crate) fn run_template_command(socket: &Path, command: TemplateCommands) -> 
             println!("removed template {}@{}", args.name, args.version);
             Ok(())
         }
+        TemplateCommands::Export(args) => {
+            let response = send_managed(
+                socket,
+                "template.export",
+                json!({
+                    "name": args.name,
+                    "version": args.version,
+                    "output": args.output,
+                    "scope": args.scope,
+                }),
+            )?;
+            if is_json() {
+                return emit_json(response);
+            }
+            println!(
+                "exported template {}@{} to {}",
+                response["name"].as_str().unwrap_or("?"),
+                response["version"].as_str().unwrap_or("?"),
+                response["archive"].as_str().unwrap_or("?"),
+            );
+            Ok(())
+        }
+        TemplateCommands::Import(args) => {
+            let response = send_managed(
+                socket,
+                "template.import",
+                json!({ "archive": args.archive, "scope": args.scope }),
+            )?;
+            if is_json() {
+                return emit_json(response);
+            }
+            let template: crate::workspace::TemplateManifest = serde_json::from_value(response)?;
+            println!("imported template {}@{}", template.name, template.version);
+            Ok(())
+        }
+        TemplateCommands::Fetch(args) => {
+            let response = send_managed(
+                socket,
+                "template.fetch",
+                json!({
+                    "url": args.url,
+                    "git": args.git,
+                    "rev": args.rev,
+                    "path": args.path,
+                    "digest": args.digest,
+                    "scope": args.scope,
+                }),
+            )?;
+            if is_json() {
+                return emit_json(response);
+            }
+            let template: crate::workspace::TemplateManifest = serde_json::from_value(response)?;
+            println!("fetched template {}@{}", template.name, template.version);
+            Ok(())
+        }
     }
 }
 

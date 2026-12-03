@@ -79,6 +79,9 @@ pub(super) enum Action {
     TemplateGet,
     TemplateInstantiate,
     TemplateRemove,
+    TemplateExport,
+    TemplateImport,
+    TemplateFetch,
     WorkspaceSnapshotExport,
     WorkspaceSnapshotImport,
     RegistryRepair,
@@ -141,6 +144,9 @@ impl Action {
                 | Self::TemplateBuild
                 | Self::TemplateBuildFile
                 | Self::TemplateInstantiate
+                | Self::TemplateExport
+                | Self::TemplateImport
+                | Self::TemplateFetch
                 | Self::WorkspacePortPublish
                 | Self::WorkspacePortUnpublish
         )
@@ -257,6 +263,9 @@ impl Action {
             "template.get" => Self::TemplateGet,
             "template.instantiate" => Self::TemplateInstantiate,
             "template.remove" => Self::TemplateRemove,
+            "template.export" => Self::TemplateExport,
+            "template.import" => Self::TemplateImport,
+            "template.fetch" => Self::TemplateFetch,
             "workspace.snapshot.diff" => Self::WorkspaceSnapshotDiff,
             "workspace.snapshot.export" => Self::WorkspaceSnapshotExport,
             "workspace.snapshot.import" => Self::WorkspaceSnapshotImport,

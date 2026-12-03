@@ -131,6 +131,7 @@ pub use template::{
     remove as remove_template, InstantiatedTemplate, LockedBase, TemplateLockfile,
     TemplateManifest, TemplateProvenance, TemplateScope, TemplateWorkspace,
 };
+pub use template::{export_template, fetch_template, import_template, FetchSource};
 
 /// Resolve a sandbox and workspace selector to the workspace's host directory.
 pub(crate) fn resolve_workspace_path(

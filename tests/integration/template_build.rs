@@ -243,10 +243,143 @@ setup = ["printf scoped > /home/scoped-marker"]
         "system scope removal must clean its directory"
     );
 
+    let archive = socket_dir.join("child.tar.gz");
+    daemon.cli_ok(&[
+        "template",
+        "export",
+        "child",
+        "--version",
+        "1.1.0",
+        "--output",
+        archive.to_str().expect("archive path"),
+    ]);
+    daemon.cli_ok(&["template", "remove", "child", "--version", "1.1.0"]);
+    daemon.cli_ok(&[
+        "template",
+        "import",
+        archive.to_str().expect("archive path"),
+    ]);
+    client
+        .post(
+            "/v1/templates/child/1.1.0/instantiate",
+            Some(&json!({ "sandbox": "build", "workspace": "from-import" })),
+        )
+        .expect("instantiate the imported template");
+    assert_eq!(
+        client
+            .read_file("build", "from-import", "/home/child-marker")
+            .expect("imported marker"),
+        b"child"
+    );
+
+    let bytes = std::fs::read(&archive).expect("read archive");
+    let digest = format!("sha256:{}", sha256_hex(&bytes));
+    daemon.cli_ok(&["template", "remove", "child", "--version", "1.1.0"]);
+    daemon.cli_ok(&[
+        "template",
+        "fetch",
+        "--url",
+        &format!("file://{}", archive.display()),
+        "--digest",
+        &digest,
+    ]);
+    let fetched = client
+        .get("/v1/templates/child/1.1.0")
+        .expect("fetched template");
+    assert_eq!(fetched["name"], "child");
+    let bad_pin = daemon.cli(&[
+        "template",
+        "fetch",
+        "--url",
+        &format!("file://{}", archive.display()),
+        "--digest",
+        "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    ]);
+    assert!(
+        !bad_pin.status.success(),
+        "a wrong digest pin must fail the fetch"
+    );
+
+    let repo = socket_dir.join("repo");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    std::fs::copy(&archive, repo.join("child.tar.gz")).expect("stage archive");
+    for args in [
+        vec!["init"],
+        vec!["add", "child.tar.gz"],
+        vec![
+            "-c",
+            "user.email=test@example.test",
+            "-c",
+            "user.name=test",
+            "commit",
+            "-m",
+            "template",
+        ],
+    ] {
+        let output = std::process::Command::new("git")
+            .args(&args)
+            .current_dir(&repo)
+            .output()
+            .expect("git");
+        assert!(output.status.success(), "git {args:?} failed");
+    }
+    daemon.cli_ok(&["template", "remove", "child", "--version", "1.1.0"]);
+    daemon.cli_ok(&[
+        "template",
+        "fetch",
+        "--git",
+        repo.to_str().expect("repo path"),
+    ]);
+    client
+        .get("/v1/templates/child/1.1.0")
+        .expect("git-fetched template");
+
+    let trust = state.join("template-trust");
+    std::fs::create_dir_all(&trust).expect("trust dir");
+    let keys = socket_dir.join("keys");
+    std::fs::create_dir_all(&keys).expect("keys dir");
+    let output = std::process::Command::new("minisign")
+        .args(["-G", "-W"])
+        .arg("-p")
+        .arg(keys.join("test.pub"))
+        .arg("-s")
+        .arg(keys.join("test.key"))
+        .output()
+        .expect("minisign keygen");
+    assert!(output.status.success(), "minisign -G failed");
+    std::fs::copy(keys.join("test.pub"), trust.join("test.pub")).expect("trust key");
+    let denied = daemon.cli(&[
+        "template",
+        "import",
+        archive.to_str().expect("archive path"),
+    ]);
+    assert!(
+        !denied.status.success(),
+        "a trust store must require a signature"
+    );
+    let output = std::process::Command::new("minisign")
+        .args(["-S", "-m"])
+        .arg(&archive)
+        .arg("-s")
+        .arg(keys.join("test.key"))
+        .arg("-x")
+        .arg(format!("{}.minisig", archive.display()))
+        .output()
+        .expect("minisign sign");
+    assert!(output.status.success(), "minisign -S failed");
+    daemon.cli_ok(&["template", "import", archive.to_str().expect("archive")]);
+
     client
         .delete("/v1/sandboxes/build")
         .expect("destroy sandbox");
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
     let _ = std::fs::remove_dir_all(system_templates);
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let mut digest = sha2::Sha256::new();
+    digest.update(bytes);
+    format!("{:x}", digest.finalize())
 }

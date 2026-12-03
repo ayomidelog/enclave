@@ -75,7 +75,8 @@ use snapshots::{
     dispatch_workspace_snapshot_verify,
 };
 use template_handlers::{
-    dispatch_template_build, dispatch_template_build_file, dispatch_template_get,
+    dispatch_template_build, dispatch_template_build_file, dispatch_template_export,
+    dispatch_template_fetch, dispatch_template_get, dispatch_template_import,
     dispatch_template_instantiate, dispatch_template_list, dispatch_template_remove,
 };
 use transition::{sandbox_state_before, with_transition, workspace_state_before, ABSENT};
@@ -268,6 +269,9 @@ pub(crate) fn dispatch(
         Action::TemplateGet => dispatch_template_get(&request.params, config),
         Action::TemplateInstantiate => dispatch_template_instantiate(&request.params, config),
         Action::TemplateRemove => dispatch_template_remove(&request.params, config),
+        Action::TemplateExport => dispatch_template_export(&request.params, config),
+        Action::TemplateImport => dispatch_template_import(&request.params, config),
+        Action::TemplateFetch => dispatch_template_fetch(&request.params, config),
         Action::RegistryRepair => dispatch_registry_repair(&request.params, config),
         Action::PolicyGet => dispatch_policy_get(config),
         Action::PolicySetDefault => dispatch_policy_set_default(&request.params, config),
