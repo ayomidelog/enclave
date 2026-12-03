@@ -627,3 +627,37 @@ test("manages snapshots, network policy, and bound leases", async () => {
     await daemon.close();
   }
 });
+
+test("waitFor reports progress until the operation finishes", async () => {
+  let calls = 0;
+  const daemon = await mockDaemon((request, response) => {
+    if (request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "test" });
+    } else {
+      calls += 1;
+      const done = calls >= 3;
+      envelope({ res: response }, 200, {
+        operation_id: "op-1",
+        kind: "workspace.start",
+        state: done ? "succeeded" : "running",
+        project: "default",
+        target: {},
+        actor: { uid: 0 },
+        started_at: "2026-01-01T00:00:00Z",
+        phases: done ? [{ name: "a", ms: 1 }, { name: "b", ms: 1 }] : [{ name: "a", ms: 1 }],
+      });
+    }
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const seen = [];
+    const operation = await enc.operations.waitFor("op-1", {
+      pollMs: 5,
+      onProgress: (op) => seen.push(op.phases.length),
+    });
+    assert.equal(operation.state, "succeeded");
+    assert.deepEqual(seen, [1, 2]);
+  } finally {
+    await daemon.close();
+  }
+});

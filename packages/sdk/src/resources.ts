@@ -612,6 +612,41 @@ export class OperationsResource {
       newIdempotencyKey(),
     );
   }
+
+  async waitFor(
+    id: string,
+    options: {
+      timeoutMs?: number;
+      pollMs?: number;
+      onProgress?: (operation: Operation) => void;
+    } = {},
+  ): Promise<Operation> {
+    const timeoutMs = options.timeoutMs ?? 30_000;
+    const pollMs = options.pollMs ?? 250;
+    const started = Date.now();
+    let seen = -1;
+    for (;;) {
+      const operation = await this.get(id);
+      if (operation.phases.length !== seen) {
+        seen = operation.phases.length;
+        options.onProgress?.(operation);
+      }
+      if (operation.state !== "queued" && operation.state !== "running") {
+        return operation;
+      }
+      if (Date.now() - started >= timeoutMs) {
+        throw new EnclaveError(
+          {
+            code: "OPERATION_TIMEOUT",
+            message: `operation ${id} did not finish within ${timeoutMs} ms`,
+            retryable: true,
+          },
+          id,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
 }
 
 export class LeasesResource {
