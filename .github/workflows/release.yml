@@ -119,6 +119,36 @@ jobs:
           set -euo pipefail
           sha256sum enclave-linux-x86_64.sbom.cdx.json >enclave-linux-x86_64.sbom.cdx.json.sha256
 
+      # The signature is what proves the archive came from this repository; the
+      # checksum beside it only proves the download was intact. The secret key
+      # lives in the ENCLAVE_MINISIGN_KEY repository secret and never in the
+      # tree; its public half is pinned at packaging/release.pub. A release
+      # without a signature is refused rather than shipped unsigned.
+      - name: Install minisign
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+
+      - name: Sign the archive
+        env:
+          MINISIGN_KEY: ${{ secrets.ENCLAVE_MINISIGN_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${MINISIGN_KEY:-}" ]]; then
+            echo '::error::ENCLAVE_MINISIGN_KEY is not set; releases must be signed'
+            exit 1
+          fi
+          key=$(mktemp)
+          trap 'shred -u "$key"' EXIT
+          printf '%s' "$MINISIGN_KEY" >"$key"
+          minisign -S -m enclave-linux-x86_64.tar.gz -s "$key" \
+            -x enclave-linux-x86_64.tar.gz.minisig \
+            -t "timestamp:$(date -u +%s) enclave-linux-x86_64.tar.gz"
+          sha256sum enclave-linux-x86_64.tar.gz.minisig >enclave-linux-x86_64.tar.gz.minisig.sha256
+          minisign -V -m enclave-linux-x86_64.tar.gz -p packaging/release.pub \
+            -x enclave-linux-x86_64.tar.gz.minisig
+
       # The archive is what a user downloads, so it is unpacked, checked against the
       # checksum published beside it, and executed here rather than assumed to work
       # because the binary inside the build directory did.
@@ -136,6 +166,7 @@ jobs:
           subject-path: |
             enclave-linux-x86_64.tar.gz
             enclave-linux-x86_64.sbom.cdx.json
+            enclave-linux-x86_64.tar.gz.minisig
 
       - name: Attest the SBOM contents
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -165,6 +196,8 @@ jobs:
           files: |
             enclave-linux-x86_64.tar.gz
             enclave-linux-x86_64.tar.gz.sha256
+            enclave-linux-x86_64.tar.gz.minisig
+            enclave-linux-x86_64.tar.gz.minisig.sha256
             enclave-linux-x86_64.sbom.cdx.json
             enclave-linux-x86_64.sbom.cdx.json.sha256
             lifecycle-report.md

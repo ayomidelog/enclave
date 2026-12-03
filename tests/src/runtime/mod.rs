@@ -2,8 +2,8 @@ use std::fs;
 use std::io::Write;
 
 use base64::Engine;
+use blake2::{Blake2b512, Digest};
 use ring::signature::{Ed25519KeyPair, KeyPair};
-use sha2::{Digest, Sha256};
 
 use crate::cli::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,
@@ -105,25 +105,45 @@ fn a_damaged_binary_fails_verification() {
     let _ = fs::remove_dir_all(root);
 }
 
-fn write_trust_key(prefix_path: &std::path::Path) -> Ed25519KeyPair {
+fn write_trust_key(prefix_path: &std::path::Path) -> (Ed25519KeyPair, [u8; 8]) {
     let trust = prefix_path.join("trust");
     fs::create_dir_all(&trust).expect("trust directory");
     let keypair = Ed25519KeyPair::from_seed_unchecked(&[17_u8; 32]).expect("keypair");
+    let key_id = [17_u8; 8];
+    let mut raw = b"Ed".to_vec();
+    raw.extend_from_slice(&key_id);
+    raw.extend_from_slice(keypair.public_key().as_ref());
     fs::write(
         trust.join("release.pub"),
-        base64::engine::general_purpose::STANDARD.encode(keypair.public_key().as_ref()),
+        format!(
+            "untrusted comment: test key\n{}\n",
+            base64::engine::general_purpose::STANDARD.encode(&raw)
+        ),
     )
     .expect("trust key");
-    keypair
+    (keypair, key_id)
 }
 
-fn sign_archive(archive: &std::path::Path, keypair: &Ed25519KeyPair) {
+fn sign_archive(archive: &std::path::Path, keypair: &Ed25519KeyPair, key_id: &[u8; 8]) {
     let bytes = fs::read(archive).expect("archive bytes");
-    let digest = Sha256::digest(&bytes);
+    let digest = Blake2b512::digest(&bytes);
     let signature = keypair.sign(&digest);
+    let trusted = "timestamp:1\ttest archive";
+    let mut global_message = signature.as_ref().to_vec();
+    global_message.extend_from_slice(trusted.as_bytes());
+    let global = keypair.sign(&global_message);
+    let mut first = b"ED".to_vec();
+    first.extend_from_slice(key_id);
+    first.extend_from_slice(signature.as_ref());
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
     fs::write(
-        format!("{}.sig", archive.display()),
-        base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+        format!("{}.minisig", archive.display()),
+        format!(
+            "untrusted comment: test signature\n{}\ntrusted comment: {}\n{}\n",
+            encode(&first),
+            trusted,
+            encode(global.as_ref())
+        ),
     )
     .expect("signature");
 }
@@ -132,8 +152,8 @@ fn sign_archive(archive: &std::path::Path, keypair: &Ed25519KeyPair) {
 fn installs_a_signed_local_runtime_and_rejects_a_missing_signature() {
     let (root, prefix_path) = fixture("signed");
     let archive = root.join("enclave-test.tar.gz");
-    let keypair = write_trust_key(&prefix_path);
-    sign_archive(&archive, &keypair);
+    let (keypair, key_id) = write_trust_key(&prefix_path);
+    sign_archive(&archive, &keypair, &key_id);
     run(RuntimeCommands::Install(RuntimeInstallArgs {
         version: Some("2.0.0".into()),
         channel: "stable".into(),

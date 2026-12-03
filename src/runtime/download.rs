@@ -72,7 +72,7 @@ pub(crate) fn download_release(
     }
     curl_to_file(&url, destination)?;
     if let Some(signature_destination) = signature_destination {
-        curl_to_file(&format!("{url}.sig"), signature_destination)?;
+        curl_to_file(&format!("{url}.minisig"), signature_destination)?;
     }
     Ok(Downloaded {
         archive: destination.to_path_buf(),

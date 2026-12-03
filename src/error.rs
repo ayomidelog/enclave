@@ -49,6 +49,8 @@ pub enum ErrorCode {
     PluginUnavailable,
     /// The workspace is the source of an in-progress clone.
     CloneSourceBusy,
+    /// A runtime archive failed hash or signature verification.
+    RuntimeVerificationFailed,
     /// Anything the raising code did not classify.
     Internal,
 }
@@ -71,6 +73,7 @@ impl ErrorCode {
             Self::CleanupIncomplete => "cleanup_incomplete",
             Self::PluginUnavailable => "plugin_unavailable",
             Self::CloneSourceBusy => "clone_source_busy",
+            Self::RuntimeVerificationFailed => "runtime_verification_failed",
             Self::Internal => "internal",
         }
     }

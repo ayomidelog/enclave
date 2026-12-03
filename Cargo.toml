@@ -17,6 +17,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 clap = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"
 libc = "0.2"
+minisign-verify = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 tracing-log = "0.2"
@@ -36,3 +37,6 @@ enclave-client = { path = "crates/enclave-client", version = "0.1.0" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 ring = "0.17"
 x509-parser = { version = "0.16", default-features = false }
+
+[dev-dependencies]
+blake2 = "0.10"

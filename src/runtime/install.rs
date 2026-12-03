@@ -54,7 +54,7 @@ fn install_into(
                         &manifest::hash_file(&path).unwrap_or_default()[..12]
                     )
                 });
-            let signature = PathBuf::from(format!("{}.sig", path.display()));
+            let signature = PathBuf::from(format!("{}.minisig", path.display()));
             (
                 path,
                 checksum,
@@ -70,7 +70,7 @@ fn install_into(
             };
             let destination = staging.join("enclave.tar.gz");
             let signature_destination =
-                require_signature.then(|| staging.join("enclave.tar.gz.sig"));
+                require_signature.then(|| staging.join("enclave.tar.gz.minisig"));
             let release = download::download_release(
                 &version,
                 &channel,

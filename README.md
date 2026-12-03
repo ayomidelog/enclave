@@ -72,7 +72,9 @@ of Ubuntu 22.04 and Debian 12:
 ```bash
 curl -fL https://github.com/ayomidelog/enclave/releases/latest/download/enclave-linux-x86_64.tar.gz -o enclave-linux-x86_64.tar.gz
 curl -fL https://github.com/ayomidelog/enclave/releases/latest/download/enclave-linux-x86_64.tar.gz.sha256 -o enclave-linux-x86_64.tar.gz.sha256
+curl -fL https://github.com/ayomidelog/enclave/releases/latest/download/enclave-linux-x86_64.tar.gz.minisig -o enclave-linux-x86_64.tar.gz.minisig
 sha256sum -c enclave-linux-x86_64.tar.gz.sha256
+minisign -V -m enclave-linux-x86_64.tar.gz -P RWSbLseYFMT1htDAIURO6RAKBCfHpe5G5SpcrUzK/bB+qIBG2xkHvHKT
 tar -xzf enclave-linux-x86_64.tar.gz
 sudo install -m 0755 enclave-linux-x86_64 /usr/local/bin/enclave
 enclave --version

@@ -100,6 +100,7 @@ fn resolve_code(error: &Error) -> ErrorCode {
         crate::error::ErrorCode::CleanupIncomplete => ErrorCode::CleanupIncomplete,
         crate::error::ErrorCode::PluginUnavailable => ErrorCode::PluginUnavailable,
         crate::error::ErrorCode::CloneSourceBusy => ErrorCode::CloneSourceBusy,
+        crate::error::ErrorCode::RuntimeVerificationFailed => ErrorCode::RuntimeVerificationFailed,
         crate::error::ErrorCode::Internal => ErrorCode::Internal,
     }
 }

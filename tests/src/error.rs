@@ -39,6 +39,10 @@ fn every_code_has_a_stable_name() {
         (ErrorCode::Unsupported, "unsupported"),
         (ErrorCode::Timeout, "timeout"),
         (ErrorCode::CleanupIncomplete, "cleanup_incomplete"),
+        (
+            ErrorCode::RuntimeVerificationFailed,
+            "runtime_verification_failed",
+        ),
         (ErrorCode::Internal, "internal"),
     ] {
         assert_eq!(code.as_str(), name);
