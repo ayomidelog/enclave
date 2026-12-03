@@ -157,6 +157,32 @@ impl Action {
         )
     }
 
+    /// Actions recorded in the audit chain: every lifecycle action plus the
+    /// mutations lifecycle deliberately excludes, mirroring the v1 mutating
+    /// set. Reads stay out.
+    pub(super) fn is_audited(self) -> bool {
+        self.is_lifecycle()
+            || matches!(
+                self,
+                Self::WorkspaceExec
+                    | Self::WorkspaceExecCancel
+                    | Self::WorkspaceCommandBegin
+                    | Self::WorkspaceCommandEnd
+                    | Self::WorkspaceCp
+                    | Self::TemplateRemove
+                    | Self::PolicySetDefault
+                    | Self::PolicyAllow
+                    | Self::PolicyDeny
+                    | Self::PolicyClear
+                    | Self::Shutdown
+                    | Self::DaemonDoctor
+                    | Self::PluginInstall
+                    | Self::PluginEnable
+                    | Self::PluginDisable
+                    | Self::PluginKeyRemove
+            )
+    }
+
     pub(super) fn parse(raw: &str) -> Result<Self> {
         let action = match raw {
             "ping" => Self::Ping,

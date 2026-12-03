@@ -342,6 +342,9 @@ pub(super) fn handle_client(
             response.ok,
             response.error.as_deref(),
         );
+    }
+
+    if dispatch::action_is_audited(&request_action) {
         if let Err(error) = services.audit.append(NewEntry {
             actor_uid: peer_uid,
             actor_gid: operation::peer().map(|(gid, _)| gid),

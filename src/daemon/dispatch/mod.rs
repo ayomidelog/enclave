@@ -37,6 +37,12 @@ use action::Action;
 pub(super) fn action_is_lifecycle(action: &str) -> bool {
     Action::parse(action).is_ok_and(Action::is_lifecycle)
 }
+
+pub(super) fn action_is_audited(action: &str) -> bool {
+    // `plugin.config.set` shares its variant with the read, so it is matched
+    // before parsing.
+    action == "plugin.config.set" || Action::parse(action).is_ok_and(Action::is_audited)
+}
 use daemon_handlers::{
     dispatch_audit_list, dispatch_audit_verify, dispatch_daemon_doctor,
     dispatch_daemon_doctor_repair, dispatch_daemon_health, dispatch_init, dispatch_shutdown,
