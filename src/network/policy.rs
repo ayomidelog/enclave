@@ -358,10 +358,19 @@ impl WorkspaceNetworkPolicy {
         self.apply_resolved_replacing(pid, &resolved)
     }
 
+    pub fn apply_resolved_replacing(&self, pid: u32, resolved: &Self) -> Result<()> {
+        if super::nft::available() {
+            return super::nft::apply(self, resolved, pid);
+        }
+        apply_iptables_splice(resolved, pid)
+    }
+
     /// Remove stale iptables chains after the nft backend takes over.
     ///
     /// A policy change must not leave two generations of enforcement behind,
-    /// whatever installed the old one.
+    /// whatever installed the old one. This calls the iptables splice
+    /// directly: routing through the backend dispatch would apply the empty
+    /// cleanup policy over nft and wipe the ruleset it just installed.
     fn clear_iptables_chains(&self, pid: u32) -> Result<()> {
         if super::nat::detect_iptables().is_err() {
             return Ok(());
@@ -370,33 +379,7 @@ impl WorkspaceNetworkPolicy {
             default: PolicyDefault::Allow,
             ..Self::default()
         };
-        empty.apply_resolved_replacing(pid, &empty)
-    }
-
-    pub fn apply_resolved_replacing(&self, pid: u32, resolved: &Self) -> Result<()> {
-        if super::nft::available() {
-            return super::nft::apply(self, resolved, pid);
-        }
-        let saved = HostCommand::new("iptables-save")
-            .args(["-t", "filter"])
-            .netns(pid)
-            .output_cap(super::nat::RULE_DUMP_CAP)
-            .run_checked()
-            .context("failed to read the workspace filter table")?;
-        let script = splice_ruleset(&saved.stdout_text(), &resolved.chain_section());
-        let output = HostCommand::new("iptables-restore")
-            .netns(pid)
-            .stdin(script.into_bytes())
-            .run()
-            .context("failed to replace the workspace network policy")?;
-        if !output.success() {
-            bail!(
-                "iptables-restore failed for workspace network policy ({}): {}",
-                output.status,
-                output.stderr_text().trim()
-            );
-        }
-        Ok(())
+        apply_iptables_splice(&empty, pid)
     }
 
     pub fn restore_script(&self) -> String {
@@ -566,6 +549,29 @@ impl WorkspaceNetworkPolicy {
 
 pub fn policy_path(workspace_path: &Path) -> std::path::PathBuf {
     workspace_path.join("network-policy.json")
+}
+
+fn apply_iptables_splice(resolved: &WorkspaceNetworkPolicy, pid: u32) -> Result<()> {
+    let saved = HostCommand::new("iptables-save")
+        .args(["-t", "filter"])
+        .netns(pid)
+        .output_cap(super::nat::RULE_DUMP_CAP)
+        .run_checked()
+        .context("failed to read the workspace filter table")?;
+    let script = splice_ruleset(&saved.stdout_text(), &resolved.chain_section());
+    let output = HostCommand::new("iptables-restore")
+        .netns(pid)
+        .stdin(script.into_bytes())
+        .run()
+        .context("failed to replace the workspace network policy")?;
+    if !output.success() {
+        bail!(
+            "iptables-restore failed for workspace network policy ({}): {}",
+            output.status,
+            output.stderr_text().trim()
+        );
+    }
+    Ok(())
 }
 
 fn splice_ruleset(saved: &str, section: &str) -> String {

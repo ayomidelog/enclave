@@ -5,6 +5,7 @@ use anyhow::{bail, Result};
 
 pub const SUBNET_PREFIX: [u8; 3] = [10, 200, 0];
 pub const GATEWAY_IP: &str = "10.200.0.1";
+pub const GATEWAY_CIDR: &str = "10.200.0.1/32";
 pub const SUBNET_CIDR: &str = "10.200.0.0/24";
 
 const POOL_START: u8 = 10;

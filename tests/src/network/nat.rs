@@ -255,6 +255,7 @@ fn bridge_rules_keep_the_match_each_shared_rule_needs() {
         })
     };
     assert!(has("filter", "INPUT", "addrtype"));
+    assert!(has("filter", "INPUT", "--dport"));
     assert!(has("filter", "FORWARD", "conntrack"));
     assert!(has("filter", "FORWARD", METADATA_IPV4_CIDR));
     assert!(has("nat", "POSTROUTING", "MASQUERADE"));

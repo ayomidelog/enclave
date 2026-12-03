@@ -1,4 +1,8 @@
-//! Live egress policy enforcement inside a workspace network namespace.
+//! Live policy replacement inside a workspace network namespace.
+//!
+//! The nft backend owns one table per workspace netns. Replacing the policy
+//! swaps that table atomically: the new rules appear whole, rules in tables
+//! Enclave does not own survive, and opening the policy removes enforcement.
 
 use std::process::Command;
 
@@ -8,7 +12,7 @@ use serde_json::json;
 use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
 
 #[test]
-#[ignore = "requires root privileges, namespaces, and iptables"]
+#[ignore = "requires root privileges, namespaces, and nftables"]
 fn workspace_network_policy_denies_then_allows_egress() {
     if !root_only() {
         return;
@@ -42,16 +46,20 @@ fn workspace_network_policy_denies_then_allows_egress() {
         .expect("runtime");
     let pid = runtime["runtime_pid"].as_u64().expect("runtime pid");
 
-    let denied = nsenter_iptables(pid, &["-S", "ENCLAVE_EGRESS"]);
+    let denied = nsenter_nft(pid, &["list", "table", "inet", "enclave_ws"]);
     assert!(
-        denied.contains("-j DROP"),
-        "the deny policy must install a DROP rule: {denied}"
+        denied.contains("drop comment \"enclave-deny\""),
+        "the deny policy must install a drop rule: {denied}"
     );
 
-    nsenter_iptables(
-        pid,
-        &["-A", "OUTPUT", "-p", "tcp", "--dport", "9", "-j", "DROP"],
-    );
+    Command::new("nsenter")
+        .arg("-t")
+        .arg(pid.to_string())
+        .arg("-n")
+        .arg("iptables")
+        .args(["-A", "OUTPUT", "-p", "tcp", "--dport", "9", "-j", "DROP"])
+        .output()
+        .expect("run nsenter iptables");
     client
         .put(
             "/v1/sandboxes/policy-test/workspaces/app/network",
@@ -61,20 +69,15 @@ fn workspace_network_policy_denies_then_allows_egress() {
             } })),
         )
         .expect("replace policy");
-    let replaced = nsenter_iptables(pid, &["-S", "ENCLAVE_EGRESS"]);
+    let replaced = nsenter_nft(pid, &["list", "table", "inet", "enclave_ws"]);
     assert!(
-        replaced.contains("-d 203.0.113.0/24 -p tcp -m tcp --dport 443 -j ACCEPT"),
+        replaced.contains("203.0.113.0/24") && replaced.contains("tcp dport 443"),
         "the replaced policy must install the new rule: {replaced}"
     );
-    let output = nsenter_iptables(pid, &["-S", "OUTPUT"]);
+    let output = nsenter_stdout(pid, "iptables", &["-S", "OUTPUT"]);
     assert!(
         output.contains("--dport 9 -j DROP"),
         "replacing the policy must keep foreign rules: {output}"
-    );
-    assert_eq!(
-        output.matches("-j ENCLAVE_EGRESS").count(),
-        1,
-        "replacing the policy must leave exactly one jump: {output}"
     );
 
     client
@@ -83,10 +86,10 @@ fn workspace_network_policy_denies_then_allows_egress() {
             Some(&json!({ "network": { "default": "allow" } })),
         )
         .expect("allow policy");
-    let allowed = nsenter_iptables(pid, &["-S", "ENCLAVE_EGRESS"]);
+    let allowed = nsenter_nft(pid, &["list", "tables"]);
     assert!(
-        !allowed.contains("-j DROP"),
-        "the allow policy must remove the deny rule: {allowed}"
+        !allowed.contains("enclave_ws"),
+        "the allow policy must remove the workspace table: {allowed}"
     );
 
     client
@@ -96,15 +99,19 @@ fn workspace_network_policy_denies_then_allows_egress() {
     let _ = std::fs::remove_dir_all(socket_dir);
 }
 
-fn nsenter_iptables(pid: u64, args: &[&str]) -> String {
+fn nsenter_nft(pid: u64, args: &[&str]) -> String {
+    nsenter_stdout(pid, "nft", args)
+}
+
+fn nsenter_stdout(pid: u64, program: &str, args: &[&str]) -> String {
     let output = Command::new("nsenter")
         .arg("-t")
         .arg(pid.to_string())
         .arg("-n")
-        .arg("iptables")
+        .arg(program)
         .args(args)
         .output()
-        .expect("run nsenter iptables");
+        .expect("run nsenter tool");
     format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
