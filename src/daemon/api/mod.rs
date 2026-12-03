@@ -291,6 +291,7 @@ fn process(
             stream,
             request,
             config,
+            services,
             &operation_id,
             sandbox,
             workspace,

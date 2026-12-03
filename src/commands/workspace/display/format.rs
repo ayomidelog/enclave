@@ -34,14 +34,10 @@ pub(super) fn format_percent(value: f64) -> String {
     format!("{value:.2}%")
 }
 
-pub(super) fn format_cpu_limit(workspace_limit: Option<f64>, sandbox_limit: Option<f64>) -> String {
-    let workspace = workspace_limit
+pub(super) fn format_cpu_limit(limit: Option<f64>) -> String {
+    limit
         .map(crate::resource_limits::format_cpu_percent)
-        .unwrap_or_else(|| "unlimited".to_string());
-    let sandbox = sandbox_limit
-        .map(crate::resource_limits::format_cpu_percent)
-        .unwrap_or_else(|| "unlimited".to_string());
-    format!("workspace={} sandbox={}", workspace, sandbox)
+        .unwrap_or_else(|| "unlimited".to_string())
 }
 
 pub(super) fn format_optional_bytes(value: Option<u64>) -> String {

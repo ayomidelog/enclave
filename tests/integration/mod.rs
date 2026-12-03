@@ -57,6 +57,7 @@ mod reconciler;
 mod repair;
 mod snapshot;
 mod start_intent;
+mod stats_sampling;
 mod stop_intent;
 mod support;
 mod template_build;

@@ -5,6 +5,7 @@ use enclave_protocol::frame::FrameType;
 use enclave_protocol::http::HttpRequest;
 use enclave_protocol::{ApiError, ErrorCode};
 
+use crate::daemon::services::DaemonServices;
 use crate::daemon::DaemonConfig;
 use crate::workspace;
 
@@ -14,6 +15,7 @@ pub(super) fn run(
     stream: &mut UnixStream,
     request: &HttpRequest,
     config: &DaemonConfig,
+    services: &DaemonServices,
     operation_id: &str,
     sandbox: &str,
     workspace_selector: &str,
@@ -48,7 +50,13 @@ pub(super) fn run(
         if upgrade.cancelled() {
             break;
         }
-        match workspace::workspace_stats(&config.state_dir, sandbox, workspace_selector) {
+        match workspace::workspace_stats(
+            &config.state_dir,
+            sandbox,
+            workspace_selector,
+            &services.activity,
+            services.policy.idle_stop_after_secs,
+        ) {
             Ok(report) => {
                 let payload = match serde_json::to_vec(&report) {
                     Ok(payload) => payload,

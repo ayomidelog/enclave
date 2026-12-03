@@ -94,36 +94,96 @@ pub struct WorkspaceStatusReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CpuStats {
+    pub usage_usec: Option<u64>,
+    /// Percent of one CPU from usage deltas; absent until a second sample.
+    pub percent: Option<f64>,
+    pub limit_percent: Option<f64>,
+    pub throttled_usec: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryStats {
+    pub current_bytes: Option<u64>,
+    pub peak_bytes: Option<u64>,
+    pub limit_bytes: Option<u64>,
+    pub oom_kills: Option<u64>,
+    pub swap_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskStats {
+    /// Bytes used on the workspace filesystem; for directory-backed
+    /// workspaces this is the host filesystem, not just the workspace.
+    pub used_bytes: Option<u64>,
+    pub limit_bytes: Option<u64>,
+    pub inodes_used: Option<u64>,
+    pub quota_backed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PidsStats {
+    /// Distinct processes in the workspace cgroup.
+    pub process_count: usize,
+    /// Tasks, including threads, as counted by cgroup `pids.current`.
+    pub task_count: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IoStats {
+    pub read_bytes: Option<u64>,
+    pub write_bytes: Option<u64>,
+    /// Operation counts exist only on the cgroup path, never the proc fallback.
+    pub read_iops: Option<u64>,
+    pub write_iops: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkStats {
+    pub rx_bytes: Option<u64>,
+    pub tx_bytes: Option<u64>,
+    pub connections: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LifecycleStats {
+    pub state: String,
+    pub last_activity_at: Option<String>,
+    pub idle_for_ms: Option<u64>,
+    pub idle_stop_in_ms: Option<u64>,
+    pub keep_running: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceStatsReport {
     pub id: String,
     pub sandbox_id: String,
     pub name: String,
     pub status: WorkspaceStatus,
     pub pid: Option<u32>,
-    /// Distinct processes in the workspace PID namespace.
-    pub process_count: usize,
-    /// Tasks, including threads, as counted by cgroup `pids.current`.
-    pub task_count: Option<u64>,
-    /// Runtime-leader thread count, kept for compatibility with older readers.
+    pub cpu: CpuStats,
+    pub memory: MemoryStats,
+    pub disk: DiskStats,
+    pub pids: PidsStats,
+    pub io: IoStats,
+    pub network: NetworkStats,
+    pub lifecycle: LifecycleStats,
+}
+
+/// A workspace whose stats could not be collected, and why.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissingStats {
+    pub sandbox_id: String,
+    pub workspace_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatsCollection {
+    pub reports: Vec<WorkspaceStatsReport>,
     #[serde(default)]
-    pub threads: Option<u64>,
-    pub cpu_percent: Option<f64>,
-    pub cpu_limit_percent: Option<f64>,
-    pub sandbox_cpu_limit_percent: Option<f64>,
-    pub memory_usage_bytes: Option<u64>,
-    pub memory_limit_bytes: Option<u64>,
-    pub sandbox_memory_limit_bytes: Option<u64>,
-    pub memory_percent: Option<f64>,
-    pub net_rx_bytes: Option<u64>,
-    pub net_tx_bytes: Option<u64>,
-    pub block_read_bytes: Option<u64>,
-    pub block_write_bytes: Option<u64>,
-    /// Cgroup `pids.current`; kept as the raw kernel value for compatibility.
-    #[serde(default)]
-    pub pids_current: Option<u64>,
-    /// Cgroup `pids.max`; kept as the raw kernel value for compatibility.
-    #[serde(default)]
-    pub pids_limit: Option<u64>,
+    pub missing: Vec<MissingStats>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

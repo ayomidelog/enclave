@@ -40,11 +40,20 @@ pub(super) fn stats(
     stream: &mut UnixStream,
     request: &HttpRequest,
     config: &DaemonConfig,
+    services: &crate::daemon::services::DaemonServices,
     operation_id: &str,
     sandbox: &str,
     workspace: &str,
 ) -> Result<(), ApiError> {
-    stats::run(stream, request, config, operation_id, sandbox, workspace)
+    stats::run(
+        stream,
+        request,
+        config,
+        services,
+        operation_id,
+        sandbox,
+        workspace,
+    )
 }
 
 pub(super) fn begin(stream: &mut UnixStream, operation_id: &str) -> Result<Upgrade, ApiError> {

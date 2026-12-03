@@ -299,8 +299,13 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
             Ok(serde_json::to_value(report)?)
         }
         "stats" => {
-            let report =
-                workspace::workspace_stats(&config.state_dir, sandbox, workspace_selector)?;
+            let report = workspace::workspace_stats(
+                &config.state_dir,
+                sandbox,
+                workspace_selector,
+                &services.activity,
+                services.policy.idle_stop_after_secs,
+            )?;
             Ok(serde_json::to_value(report)?)
         }
         "remove" => {

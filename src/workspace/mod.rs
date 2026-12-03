@@ -222,10 +222,11 @@ pub use template_spec::{
     TemplateSpec, WorkspaceSpec,
 };
 pub use types::{
-    ClonedFrom, WorkspaceCpResult, WorkspaceExecResult, WorkspaceLimits, WorkspaceLimitsUpdate,
-    WorkspaceListItem, WorkspaceLogsResult, WorkspaceMetadata, WorkspaceResizeResult,
-    WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo, WorkspaceSnapshotInfo,
-    WorkspaceSnapshotPolicy, WorkspaceStatsReport, WorkspaceStatus, WorkspaceStatusReport,
+    ClonedFrom, MissingStats, StatsCollection, WorkspaceCpResult, WorkspaceExecResult,
+    WorkspaceLimits, WorkspaceLimitsUpdate, WorkspaceListItem, WorkspaceLogsResult,
+    WorkspaceMetadata, WorkspaceResizeResult, WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo,
+    WorkspaceSnapshotInfo, WorkspaceSnapshotPolicy, WorkspaceStatsReport, WorkspaceStatus,
+    WorkspaceStatusReport,
 };
 
 pub fn session_process_matches(pid: u32, expected_starttime_ticks: Option<u64>) -> bool {

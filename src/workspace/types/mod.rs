@@ -12,8 +12,9 @@ mod status;
 pub use limits::{WorkspaceLimits, WorkspaceLimitsUpdate};
 pub use metadata::{ClonedFrom, NamespaceRefs, WorkspaceMetadata, WorkspaceSnapshotPolicy};
 pub use reports::{
-    WorkspaceCpResult, WorkspaceExecResult, WorkspaceListItem, WorkspaceLogsResult,
-    WorkspaceResizeResult, WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo,
+    CpuStats, DiskStats, IoStats, LifecycleStats, MemoryStats, MissingStats, NetworkStats,
+    PidsStats, StatsCollection, WorkspaceCpResult, WorkspaceExecResult, WorkspaceListItem,
+    WorkspaceLogsResult, WorkspaceResizeResult, WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo,
     WorkspaceSnapshotInfo, WorkspaceStatsReport, WorkspaceStatusReport,
 };
 pub use status::WorkspaceStatus;

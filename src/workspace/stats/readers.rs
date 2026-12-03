@@ -5,31 +5,18 @@
 //! process that exited between the registry read and the read here is a normal
 //! race, not a failure, so callers take `Ok` values and ignore errors.
 //!
-//! Two of them are worth explaining.
-//!
-//! CPU percentage is a delta, not a gauge: `/proc/<pid>/stat` holds accumulated
-//! jiffies, so a sample is two reads separated by a short sleep. The percentage
-//! is the process's share of the whole host's jiffies in that window, scaled by
-//! the CPU count, which is what makes it comparable across hosts.
-//!
+//! Nothing here sleeps. CPU percentage is a delta over cgroup usage between
+//! calls, with the baseline kept beside the other live daemon state, because a
+//! sleep on the sampling path would put request latency in the stats budget.
 //! The I/O numbers come from the cgroup when one exists, because the cgroup holds
 //! every process in the workspace tree while `/proc/<pid>/io` holds only the
 //! runtime leader. The process file is the fallback for a workspace whose runtime
 //! is outside a cgroup.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::thread;
-use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
-
-/// How long the CPU sample waits between its two reads.
-///
-/// Long enough that the jiffy counters have moved and the result is not noise,
-/// short enough that a stats call stays interactive.
-const CPU_SAMPLE_INTERVAL: Duration = Duration::from_millis(200);
+use anyhow::{Context, Result};
 
 /// The resident size and thread count of one process.
 #[derive(Debug, Clone, Default)]
@@ -45,63 +32,29 @@ pub(super) struct NetworkStats {
     pub(super) tx_bytes: u64,
 }
 
-/// Bytes read and written by the workspace's processes.
+/// Bytes and operations of the workspace's processes.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct IoStats {
     pub(super) read_bytes: u64,
     pub(super) write_bytes: u64,
+    pub(super) read_iops: u64,
+    pub(super) write_iops: u64,
+    pub(super) has_iops: bool,
 }
 
-/// Sample each pid's share of the host CPU over a short window.
-pub(super) fn sample_cpu_percent(pids: &[u32]) -> Result<BTreeMap<u32, f64>> {
-    if pids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
+/// Accumulated and throttled CPU time of a cgroup.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct CpuStat {
+    pub(super) usage_usec: Option<u64>,
+    pub(super) throttled_usec: Option<u64>,
+}
 
-    let first_total = read_total_cpu_jiffies()?;
-    let first_pid: BTreeMap<u32, u64> = pids
-        .iter()
-        .filter_map(|pid| {
-            read_process_cpu_jiffies(*pid)
-                .ok()
-                .map(|value| (*pid, value))
-        })
-        .collect();
-    thread::sleep(CPU_SAMPLE_INTERVAL);
-    let second_total = read_total_cpu_jiffies()?;
-    let second_pid: BTreeMap<u32, u64> = pids
-        .iter()
-        .filter_map(|pid| {
-            read_process_cpu_jiffies(*pid)
-                .ok()
-                .map(|value| (*pid, value))
-        })
-        .collect();
-    let total_delta = second_total.saturating_sub(first_total);
-    // A host that recorded no jiffies at all is not busy; dividing by that would
-    // report every process as infinitely hot.
-    if total_delta == 0 {
-        return Ok(BTreeMap::new());
-    }
-
-    let cpu_count = std::thread::available_parallelism()
-        .map(|count| count.get() as f64)
-        .unwrap_or(1.0);
-    let mut usage = BTreeMap::new();
-    for pid in pids {
-        // A pid that disappeared between the two reads has no delta and is left
-        // out rather than reported as zero.
-        let Some(start) = first_pid.get(pid) else {
-            continue;
-        };
-        let Some(end) = second_pid.get(pid) else {
-            continue;
-        };
-        let pid_delta = end.saturating_sub(*start);
-        let percent = (pid_delta as f64 / total_delta as f64) * cpu_count * 100.0;
-        usage.insert(*pid, percent);
-    }
-    Ok(usage)
+/// The memory details beyond the current charge.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct MemoryDetails {
+    pub(super) peak_bytes: Option<u64>,
+    pub(super) swap_bytes: Option<u64>,
+    pub(super) oom_kills: Option<u64>,
 }
 
 pub(super) fn read_proc_status(pid: u32) -> Result<ProcStatusMetrics> {
@@ -155,7 +108,10 @@ pub(super) fn read_network_stats(pid: u32) -> Result<NetworkStats> {
 pub(super) fn read_cgroup_io_stats(path: &Path) -> Result<IoStats> {
     let raw = fs::read_to_string(path.join("io.stat"))
         .with_context(|| format!("failed to read {}", path.join("io.stat").display()))?;
-    let mut stats = IoStats::default();
+    let mut stats = IoStats {
+        has_iops: true,
+        ..IoStats::default()
+    };
     for line in raw.lines() {
         // Each line starts with the device numbers, which are not what is
         // summed here.
@@ -164,10 +120,97 @@ pub(super) fn read_cgroup_io_stats(path: &Path) -> Result<IoStats> {
                 stats.read_bytes = stats.read_bytes.saturating_add(value.parse::<u64>()?);
             } else if let Some(value) = field.strip_prefix("wbytes=") {
                 stats.write_bytes = stats.write_bytes.saturating_add(value.parse::<u64>()?);
+            } else if let Some(value) = field.strip_prefix("rios=") {
+                stats.read_iops = stats.read_iops.saturating_add(value.parse::<u64>()?);
+            } else if let Some(value) = field.strip_prefix("wios=") {
+                stats.write_iops = stats.write_iops.saturating_add(value.parse::<u64>()?);
             }
         }
     }
     Ok(stats)
+}
+
+/// Accumulated and throttled CPU time from a cgroup's cpu.stat.
+pub(super) fn read_cpu_stat(path: &Path) -> CpuStat {
+    let mut stat = CpuStat::default();
+    let Ok(raw) = fs::read_to_string(path.join("cpu.stat")) else {
+        return stat;
+    };
+    for line in raw.lines() {
+        let mut words = line.split_whitespace();
+        let (Some(name), Some(value)) = (words.next(), words.next()) else {
+            continue;
+        };
+        let Ok(value) = value.parse::<u64>() else {
+            continue;
+        };
+        match name {
+            "usage_usec" => stat.usage_usec = Some(value),
+            "throttled_usec" => stat.throttled_usec = Some(value),
+            _ => {}
+        }
+    }
+    stat
+}
+
+/// Peak charge, swap charge, and OOM kills from a cgroup.
+pub(super) fn read_memory_details(path: &Path) -> MemoryDetails {
+    let mut details = MemoryDetails::default();
+    if let Ok(raw) = fs::read_to_string(path.join("memory.peak")) {
+        details.peak_bytes = raw.trim().parse::<u64>().ok();
+    }
+    if let Ok(raw) = fs::read_to_string(path.join("memory.swap.current")) {
+        details.swap_bytes = raw.trim().parse::<u64>().ok();
+    }
+    if let Ok(raw) = fs::read_to_string(path.join("memory.events")) {
+        details.oom_kills = raw.lines().find_map(|line| {
+            let mut words = line.split_whitespace();
+            match (words.next(), words.next()) {
+                (Some("oom_kill"), Some(value)) => value.parse::<u64>().ok(),
+                _ => None,
+            }
+        });
+    }
+    details
+}
+
+/// Count this pid's network-namespace TCP sockets from its socket tables.
+pub(super) fn count_connections(pid: u32) -> Option<u64> {
+    let mut connections = 0;
+    let mut found = false;
+    for file in ["tcp", "tcp6"] {
+        let Ok(raw) = fs::read_to_string(format!("/proc/{pid}/net/{file}")) else {
+            continue;
+        };
+        // The first line is the header; every line after it is one socket.
+        if raw.lines().next().is_none() {
+            continue;
+        }
+        found = true;
+        connections += raw.lines().count().saturating_sub(1) as u64;
+    }
+    found.then_some(connections)
+}
+
+/// Count distinct processes in a cgroup from its thread list.
+///
+/// Reading cgroup.procs keeps the walk proportional to this workspace's own
+/// threads instead of every process on the host, which is what keeps sampling
+/// cost per workspace instead of per host.
+pub(super) fn count_cgroup_processes(path: &Path) -> Option<usize> {
+    let raw = fs::read_to_string(path.join("cgroup.procs")).ok()?;
+    let mut groups = std::collections::BTreeSet::new();
+    for tid in raw.split_whitespace() {
+        let status = fs::read_to_string(format!("/proc/{tid}/status")).unwrap_or_default();
+        let tgid = status
+            .lines()
+            .find_map(|line| line.strip_prefix("Tgid:"))
+            .and_then(|value| value.trim().parse::<u32>().ok());
+        // A thread that exited mid-walk still proves its process was here a
+        // moment ago, so it counts under its own id rather than vanishing.
+        groups.insert(tgid.unwrap_or_else(|| tid.parse::<u32>().unwrap_or(0)));
+    }
+    Some(groups.len())
 }
 
 /// The I/O of one process, used when the workspace has no cgroup.
@@ -192,41 +235,4 @@ pub(super) fn parse_limit_value(raw: Option<&str>) -> Option<u64> {
         return None;
     }
     raw.parse::<u64>().ok()
-}
-
-fn read_total_cpu_jiffies() -> Result<u64> {
-    let raw = fs::read_to_string("/proc/stat").context("failed to read /proc/stat")?;
-    let first_line = raw
-        .lines()
-        .next()
-        .ok_or_else(|| anyhow!("missing aggregate cpu line in /proc/stat"))?;
-    let total = first_line
-        .split_whitespace()
-        .skip(1)
-        .try_fold(0u64, |acc, part| {
-            let value = part.parse::<u64>()?;
-            Ok::<u64, anyhow::Error>(acc.saturating_add(value))
-        })?;
-    Ok(total)
-}
-
-fn read_process_cpu_jiffies(pid: u32) -> Result<u64> {
-    let stat_path = format!("/proc/{pid}/stat");
-    let raw =
-        fs::read_to_string(&stat_path).with_context(|| format!("failed to read {}", stat_path))?;
-    // The command name is parenthesised and can itself contain spaces, so the
-    // fields are counted from the last closing parenthesis rather than the start.
-    let right_paren = raw
-        .rfind(')')
-        .ok_or_else(|| anyhow!("failed to parse {}", stat_path))?;
-    let rest = raw
-        .get((right_paren + 2)..)
-        .ok_or_else(|| anyhow!("failed to parse fields in {}", stat_path))?;
-    let fields: Vec<&str> = rest.split_whitespace().collect();
-    if fields.len() < 15 {
-        return Err(anyhow!("unexpected field count in {}", stat_path));
-    }
-    let utime = fields[11].parse::<u64>()?;
-    let stime = fields[12].parse::<u64>()?;
-    Ok(utime.saturating_add(stime))
 }

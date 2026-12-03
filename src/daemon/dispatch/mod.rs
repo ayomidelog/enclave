@@ -187,7 +187,11 @@ pub(crate) fn dispatch(
             dispatch_workspace_target(&request.params, config, "stats", port_publisher, services)
         }
         Action::WorkspaceStatsList => {
-            let stats = workspace::list_running_workspace_stats(&config.state_dir)?;
+            let stats = workspace::list_running_workspace_stats(
+                &config.state_dir,
+                &services.activity,
+                services.policy.idle_stop_after_secs,
+            )?;
             Ok(serde_json::to_value(stats)?)
         }
         Action::WorkspaceList => dispatch_workspace_list(&request.params, config),
