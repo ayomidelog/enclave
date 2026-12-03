@@ -67,6 +67,37 @@ fn with_file_lock_propagates_errors() {
 }
 
 #[test]
+fn with_file_lock_timeout_reports_a_typed_timeout() {
+    let dir = std::env::temp_dir().join(format!(
+        "enclave-fsutil-locktimeout-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let lock_path = dir.join("test.lock");
+    let held = lock_path.clone();
+
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            with_file_lock(&held, || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                Ok::<_, anyhow::Error>(())
+            })
+            .expect("holder");
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let result: Result<()> = with_file_lock_timeout(
+            &lock_path,
+            std::time::Duration::from_millis(100),
+            || Ok(()),
+        );
+        let error = result.expect_err("the held lock must time out");
+        assert!(error.downcast_ref::<LockTimeout>().is_some(), "{error:#}");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn ensure_secure_dir_creates_and_validates_directory() {
     let dir = std::env::temp_dir().join(format!("enclave-fsutil-secure-{}", std::process::id()));
     if dir.exists() {

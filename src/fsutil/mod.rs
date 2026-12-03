@@ -39,7 +39,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -48,7 +48,37 @@ use anyhow::{anyhow, Context, Result};
 const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 
+#[derive(Debug)]
+pub struct LockTimeout {
+    pub path: PathBuf,
+    pub waited: Duration,
+}
+
+impl std::fmt::Display for LockTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "timed out after {:?} waiting for the lock at {}",
+            self.waited,
+            self.path.display()
+        )
+    }
+}
+
+impl std::error::Error for LockTimeout {}
+
 pub fn with_file_lock<T, F>(lock_path: &Path, operation: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T>,
+{
+    with_file_lock_timeout(lock_path, LOCK_TIMEOUT, operation)
+}
+
+pub fn with_file_lock_timeout<T, F>(
+    lock_path: &Path,
+    timeout: Duration,
+    operation: F,
+) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
 {
@@ -77,9 +107,15 @@ where
         let err = std::io::Error::last_os_error();
         let err_no = err.raw_os_error().unwrap_or_default();
         let would_block = err_no == libc::EWOULDBLOCK || err_no == libc::EAGAIN;
-        if would_block && started.elapsed() < LOCK_TIMEOUT {
+        if would_block && started.elapsed() < timeout {
             thread::sleep(LOCK_RETRY_INTERVAL);
             continue;
+        }
+        if would_block {
+            return Err(anyhow::Error::new(LockTimeout {
+                path: lock_path.to_path_buf(),
+                waited: timeout,
+            }));
         }
         return Err(anyhow!("failed to lock {}: {}", lock_path.display(), err));
     }

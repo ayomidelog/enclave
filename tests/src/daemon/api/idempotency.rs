@@ -98,3 +98,59 @@ fn an_expired_record_is_replaced() {
     assert!(stored.created_at > 1);
     let _ = fs::remove_dir_all(state);
 }
+
+#[test]
+fn a_replay_waits_on_the_in_flight_request_and_replays_it() {
+    let state = state("join");
+    let fingerprint = fingerprint("default", "PUT", "/v1/sandboxes/demo", b"{}");
+    let calls = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            execute(
+                &state,
+                &Request {
+                    uid: 0,
+                    project: "default",
+                    method: "PUT",
+                    path: "/v1/sandboxes/demo",
+                    key: "join-key",
+                    fingerprint: &fingerprint,
+                },
+                || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    Ok((200, json!({ "created": true })))
+                },
+            )
+            .expect("first")
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let replay = execute(
+            &state,
+            &Request {
+                uid: 0,
+                project: "default",
+                method: "PUT",
+                path: "/v1/sandboxes/demo",
+                key: "join-key",
+                fingerprint: &fingerprint,
+            },
+            || Ok((200, json!({ "created": false }))),
+        )
+        .expect("replay");
+        let original = first.join().expect("join");
+        assert!(!original.replayed);
+        assert!(replay.replayed);
+        assert_eq!(replay.body, original.body);
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn a_join_timeout_reports_in_progress_with_a_retry_hint() {
+    let error = in_flight("join-key");
+    assert_eq!(error.code, ErrorCode::OperationInProgress);
+    assert!(error.retryable);
+    assert_eq!(error.retry_after_ms, Some(JOIN_RETRY_AFTER_MS));
+}

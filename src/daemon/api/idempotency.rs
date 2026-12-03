@@ -12,6 +12,8 @@ use crate::fsutil;
 
 const RETENTION_SECS: u64 = 24 * 60 * 60;
 const PRUNE_INTERVAL_SECS: u64 = 60 * 60;
+const JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+const JOIN_RETRY_AFTER_MS: u64 = 5_000;
 static LAST_PRUNE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -61,7 +63,7 @@ where
     let request_path = path.to_string();
     let file = record_path(state_dir, uid, project, method, path, key);
     let lock = file.with_extension("lock");
-    fsutil::with_file_lock(&lock, || {
+    fsutil::with_file_lock_timeout(&lock, JOIN_TIMEOUT, || {
         if file.exists() {
             let raw = fs::read(&file).map_err(|error| {
                 ApiError::new(
@@ -129,6 +131,9 @@ where
         })
     })
     .map_err(|error| {
+        if error.downcast_ref::<fsutil::LockTimeout>().is_some() {
+            return in_flight(key);
+        }
         error.downcast::<ApiError>().unwrap_or_else(|error| {
             ApiError::new(
                 ErrorCode::Internal,
@@ -136,6 +141,15 @@ where
             )
         })
     })
+}
+
+fn in_flight(key: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::OperationInProgress,
+        "the first request with this idempotency key is still running; retry the same key",
+    )
+    .with_details(serde_json::json!({ "idempotency_key": key }))
+    .with_retry_after_ms(JOIN_RETRY_AFTER_MS)
 }
 
 pub(super) fn fingerprint(project: &str, method: &str, path: &str, body: &[u8]) -> String {
