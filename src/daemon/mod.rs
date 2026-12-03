@@ -197,7 +197,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             sweep_enabled: config.sweep_enabled,
             evict_idle: config.evict_idle,
         }),
-        events: events::EventBroker::new(),
+        events: events::EventBroker::open(&config.state_dir),
         audit: Arc::new(crate::audit::AuditLog::open(&config.state_dir)?),
         resource_limits: Arc::new(resource_limits::ResourceLimitTracker::default()),
         fqdn_cache: Arc::new(crate::network::fqdn::FqdnCache::default()),

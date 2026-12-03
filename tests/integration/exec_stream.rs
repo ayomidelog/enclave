@@ -249,3 +249,78 @@ fn exec_streams_output_stdin_pty_resize_and_cancel() {
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
 }
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn a_killed_client_leaves_no_running_exec() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-exec-killed-client");
+    let socket_dir = state_dir("enclave-int-exec-killed-client-socket");
+    prepare_cached_rootfs(&state, "bookworm");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start();
+    let client = Client::new(socket_dir.join("manager.sock"));
+    client
+        .put(
+            "/v1/sandboxes/killed",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put("/v1/sandboxes/killed/workspaces/app", Some(&json!({})))
+        .expect("ensure workspace");
+
+    let mut stream = client
+        .exec_stream(
+            "killed",
+            "app",
+            &["sleep".to_string(), "30".to_string()],
+            "/home",
+        )
+        .expect("stream");
+    let meta = stream.read_frame().expect("frame").expect("meta frame");
+    assert_eq!(meta.frame_type, FrameType::Meta);
+
+    let appeared = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < appeared && !sleep_is_listed(&client) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(sleep_is_listed(&client), "the exec never started");
+
+    drop(stream);
+    let gone = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < gone && sleep_is_listed(&client) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        !sleep_is_listed(&client),
+        "the exec outlived its dead client"
+    );
+
+    client
+        .delete("/v1/sandboxes/killed")
+        .expect("destroy sandbox");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+fn sleep_is_listed(client: &Client) -> bool {
+    let processes = client
+        .get("/v1/sandboxes/killed/workspaces/app/processes")
+        .expect("processes");
+    processes
+        .as_array()
+        .map(|items| {
+            items.iter().any(|process| {
+                process["command"]
+                    .as_str()
+                    .is_some_and(|command| command.contains("sleep"))
+            })
+        })
+        .unwrap_or(false)
+}

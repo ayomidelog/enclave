@@ -1,4 +1,7 @@
 use std::collections::VecDeque;
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -7,6 +10,7 @@ use enclave_protocol::{Event, EventType};
 use serde_json::Value;
 
 const EVENT_BUFFER_LIMIT: usize = 10_000;
+const EVENT_LOG_NAME: &str = "events.jsonl";
 
 struct State {
     events: VecDeque<Event>,
@@ -16,6 +20,8 @@ struct State {
 pub(crate) struct EventBroker {
     state: Mutex<State>,
     ready: Condvar,
+    log: Option<PathBuf>,
+    persisted: Mutex<u64>,
 }
 
 pub(crate) struct Batch {
@@ -24,6 +30,7 @@ pub(crate) struct Batch {
 }
 
 impl EventBroker {
+    #[cfg(test)]
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
@@ -31,6 +38,30 @@ impl EventBroker {
                 next_seq: 1,
             }),
             ready: Condvar::new(),
+            log: None,
+            persisted: Mutex::new(0),
+        })
+    }
+
+    pub(crate) fn open(state_dir: &Path) -> Arc<Self> {
+        let log = state_dir.join(EVENT_LOG_NAME);
+        let mut kept = replay(&log);
+        if kept.len() > EVENT_BUFFER_LIMIT {
+            kept.drain(..kept.len() - EVENT_BUFFER_LIMIT);
+            if let Err(error) = rewrite(&log, &kept) {
+                tracing::warn!("failed to trim the event log: {error:#}");
+            }
+        }
+        let next_seq = kept.back().map(|event| event.seq + 1).unwrap_or(1);
+        let persisted = kept.len() as u64;
+        Arc::new(Self {
+            state: Mutex::new(State {
+                events: kept,
+                next_seq,
+            }),
+            ready: Condvar::new(),
+            log: Some(log),
+            persisted: Mutex::new(persisted),
         })
     }
 
@@ -61,6 +92,10 @@ impl EventBroker {
         operation_id: Option<String>,
         data: Value,
     ) {
+        let mut persisted = self
+            .persisted
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut state = self.lock();
         let seq = state.next_seq;
         state.next_seq += 1;
@@ -78,7 +113,24 @@ impl EventBroker {
         while state.events.len() > EVENT_BUFFER_LIMIT {
             state.events.pop_front();
         }
+        if let Some(log) = &self.log {
+            match append(log, &event) {
+                Ok(()) => {
+                    *persisted += 1;
+                    if *persisted > 2 * EVENT_BUFFER_LIMIT as u64 {
+                        match rewrite(log, &state.events) {
+                            Ok(()) => *persisted = state.events.len() as u64,
+                            Err(error) => {
+                                tracing::warn!("failed to trim the event log: {error:#}");
+                            }
+                        }
+                    }
+                }
+                Err(error) => tracing::warn!("failed to append to the event log: {error:#}"),
+            }
+        }
         drop(state);
+        drop(persisted);
         crate::plugin::sink::event(&event);
         self.ready.notify_all();
     }
@@ -125,6 +177,38 @@ fn snapshot(state: &State, since: u64) -> Batch {
             .collect(),
         gap_from,
     }
+}
+
+fn replay(log: &Path) -> VecDeque<Event> {
+    let file = match std::fs::File::open(log) {
+        Ok(file) => file,
+        Err(_) => return VecDeque::new(),
+    };
+    BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| serde_json::from_str::<Event>(&line).ok())
+        .collect()
+}
+
+fn append(log: &Path, event: &Event) -> anyhow::Result<()> {
+    let mut file = OpenOptions::new().create(true).append(true).open(log)?;
+    writeln!(file, "{}", serde_json::to_string(event)?)?;
+    file.flush()?;
+    Ok(())
+}
+
+fn rewrite(log: &Path, events: &VecDeque<Event>) -> anyhow::Result<()> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(log)?;
+    for event in events {
+        writeln!(file, "{}", serde_json::to_string(event)?)?;
+    }
+    file.flush()?;
+    Ok(())
 }
 
 pub(crate) fn operation_started(

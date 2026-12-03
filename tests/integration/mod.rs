@@ -22,6 +22,7 @@ mod dns_rollback;
 mod drain;
 mod ensure;
 mod ephemeral;
+mod event_resume;
 mod exec_stream;
 mod framed_streams;
 mod interrupted_launch;
