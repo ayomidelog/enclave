@@ -111,10 +111,12 @@ pub(super) fn dispatch_audit_list(
             u32::try_from(value).map_err(|_| anyhow::anyhow!("audit actor must be a 32-bit uid"))
         })
         .transpose()?;
+    let operation_id = params.get("operation_id").and_then(Value::as_str);
     Ok(serde_json::to_value(services.audit.list(
         since,
         action,
         actor,
+        operation_id,
         &crate::project::current(),
     )?)?)
 }

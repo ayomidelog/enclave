@@ -83,19 +83,21 @@ fn project_audit_chains_are_separate() {
     drop(beta_scope);
 
     assert_eq!(
-        log.list(None, None, None, crate::project::DEFAULT_PROJECT)
+        log.list(None, None, None, None, crate::project::DEFAULT_PROJECT)
             .expect("default list")
             .len(),
         1
     );
     assert_eq!(
-        log.list(None, None, None, "alpha")
+        log.list(None, None, None, None, "alpha")
             .expect("alpha list")
             .len(),
         1
     );
     assert_eq!(
-        log.list(None, None, None, "beta").expect("beta list").len(),
+        log.list(None, None, None, None, "beta")
+            .expect("beta list")
+            .len(),
         1
     );
     assert!(
@@ -165,7 +167,9 @@ fn legacy_project_chains_move_under_the_project_root() {
 
     assert!(project_path.is_file());
     assert!(!legacy.join("alpha.log").exists());
-    let entries = log.list(None, None, None, "alpha").expect("alpha list");
+    let entries = log
+        .list(None, None, None, None, "alpha")
+        .expect("alpha list");
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[1].seq, 2);
     assert!(log.verify("alpha").expect("alpha verify").ok);
@@ -199,10 +203,50 @@ fn audit_lists_can_filter_by_actor() {
     .expect("second");
 
     let entries = log
-        .list(None, None, Some(11), crate::project::DEFAULT_PROJECT)
+        .list(None, None, Some(11), None, crate::project::DEFAULT_PROJECT)
         .expect("filtered list");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].actor_uid, 11);
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn audit_lists_can_filter_by_operation_id() {
+    let state =
+        std::env::temp_dir().join(format!("enclave-audit-operation-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&state).expect("state");
+    let log = AuditLog::open(&state).expect("open");
+    for (action, operation_id) in [
+        ("workspace.start", Some("op-1")),
+        ("workspace.stop", Some("op-2")),
+        ("audit.rotate", None),
+    ] {
+        log.append(NewEntry {
+            actor_uid: 3,
+            action,
+            target: "s/w",
+            operation_id,
+            result: "succeeded",
+            ..Default::default()
+        })
+        .expect("append");
+    }
+
+    let entries = log
+        .list(
+            None,
+            None,
+            None,
+            Some("op-2"),
+            crate::project::DEFAULT_PROJECT,
+        )
+        .expect("filtered list");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].action, "workspace.stop");
+    let entries = log
+        .list(None, None, None, None, crate::project::DEFAULT_PROJECT)
+        .expect("unfiltered list");
+    assert_eq!(entries.len(), 3);
     let _ = fs::remove_dir_all(state);
 }
 
@@ -257,7 +301,7 @@ fn rotation_links_segments_and_enforces_retention() {
     assert!(report.ok);
     assert_eq!(report.entries, 5);
     let entries = log
-        .list(None, None, None, crate::project::DEFAULT_PROJECT)
+        .list(None, None, None, None, crate::project::DEFAULT_PROJECT)
         .expect("list");
     assert_eq!(entries.len(), 5);
     assert!(entries

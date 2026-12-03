@@ -13,7 +13,7 @@ pub(crate) fn run_audit_command(socket: &Path, command: AuditCommands) -> Result
             let response = send_managed(
                 socket,
                 "audit.list",
-                json!({ "since": args.since, "action": args.action, "actor": args.actor }),
+                json!({ "since": args.since, "action": args.action, "actor": args.actor, "operation_id": args.operation_id }),
             )?;
             if is_json() {
                 return emit_json(response);
@@ -34,7 +34,7 @@ pub(crate) fn run_audit_command(socket: &Path, command: AuditCommands) -> Result
             let response = send_managed(
                 socket,
                 "audit.list",
-                json!({ "since": args.since, "action": args.action, "actor": args.actor }),
+                json!({ "since": args.since, "action": args.action, "actor": args.actor, "operation_id": args.operation_id }),
             )?;
             let entries: Vec<crate::audit::AuditEntry> = serde_json::from_value(response)?;
             let mut output = String::new();

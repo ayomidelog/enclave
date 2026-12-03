@@ -86,17 +86,8 @@ fn redact_value(value: &mut serde_json::Value, socket: &str, state: Option<&str>
 pub(crate) fn run_trace(socket: &Path, operation_id: &str) -> Result<()> {
     let client = enclave_client::Client::new(socket.to_path_buf());
     let operation = client.get(&format!("/v1/operations/{operation_id}")).ok();
-    let audit: serde_json::Value = client.get("/v1/audit?since=0")?;
-    let matching = audit
-        .as_array()
-        .map(|entries| {
-            entries
-                .iter()
-                .filter(|entry| entry["operation_id"] == operation_id)
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let audit: serde_json::Value = client.get(&format!("/v1/audit?operation_id={operation_id}"))?;
+    let matching = audit.as_array().cloned().unwrap_or_default();
     let data = json!({ "operation": operation, "audit": matching });
     if is_json() {
         return emit_json(data);

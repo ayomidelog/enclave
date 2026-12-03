@@ -142,6 +142,7 @@ impl AuditLog {
         since: Option<u64>,
         action: Option<&str>,
         actor: Option<u32>,
+        operation_id: Option<&str>,
         project: &str,
     ) -> Result<Vec<AuditEntry>> {
         let _guard = self
@@ -154,6 +155,7 @@ impl AuditLog {
             .filter(|entry| since.is_none_or(|since| entry.seq > since))
             .filter(|entry| action.is_none_or(|action| entry.action == action))
             .filter(|entry| actor.is_none_or(|actor| entry.actor_uid == actor))
+            .filter(|entry| operation_id.is_none_or(|id| entry.operation_id.as_deref() == Some(id)))
             .collect())
     }
 

@@ -17,6 +17,8 @@ pub struct AuditListArgs {
     pub action: Option<String>,
     #[arg(long)]
     pub actor: Option<u32>,
+    #[arg(long)]
+    pub operation_id: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -27,6 +29,8 @@ pub struct AuditExportArgs {
     pub action: Option<String>,
     #[arg(long)]
     pub actor: Option<u32>,
+    #[arg(long)]
+    pub operation_id: Option<String>,
     #[arg(long)]
     pub output: Option<PathBuf>,
 }

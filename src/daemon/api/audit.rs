@@ -24,7 +24,13 @@ pub(super) fn export(
     };
     let entries = services
         .audit
-        .list(since, action, actor, &crate::project::current())
+        .list(
+            since,
+            action,
+            actor,
+            request.query.get("operation_id").map(String::as_str),
+            &crate::project::current(),
+        )
         .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
     let mut body = Vec::new();
     for entry in entries {

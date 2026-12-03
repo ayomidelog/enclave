@@ -327,6 +327,7 @@ pub(super) fn execute(
                     since,
                     request.query.get("action").map(String::as_str),
                     actor,
+                    request.query.get("operation_id").map(String::as_str),
                     &crate::project::current(),
                 )
                 .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
