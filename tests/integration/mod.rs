@@ -56,6 +56,7 @@ mod project_tenancy;
 mod quota_storage;
 mod reconciler;
 mod repair;
+mod sandbox_template;
 mod snapshot;
 mod start_intent;
 mod stats_sampling;

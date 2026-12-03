@@ -5,6 +5,7 @@ mod features;
 mod lifecycle;
 mod mounts;
 mod setup_cache;
+mod template;
 mod types;
 mod util;
 
@@ -18,6 +19,10 @@ pub use lifecycle::{
     update_sandbox_limits, SandboxCreateOptions, SandboxDestroyReport,
 };
 pub(crate) use mounts::ensure_rootfs_ready_for_workspace;
+pub use template::{
+    build_template as build_sandbox_template, list_templates as list_sandbox_templates,
+    remove_template as remove_sandbox_template, SandboxTemplateInfo,
+};
 pub use types::{
     BootstrapMethod, RootfsTier, SandboxLimits, SandboxLimitsUpdate, SandboxListItem,
     SandboxMetadata, SandboxResizeReport, SandboxStatus, SandboxStatusReport,

@@ -26,6 +26,8 @@ pub(super) struct CacheEntry {
     pub(super) path: String,
     pub(super) fingerprint: CacheFingerprint,
     #[serde(default)]
+    pub(super) kind: String,
+    #[serde(default)]
     pub(super) suite: String,
     #[serde(default)]
     pub(super) architecture: String,

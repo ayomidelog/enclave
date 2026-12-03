@@ -39,6 +39,7 @@ pub(crate) fn rebuild(cache_root: &Path) -> Result<()> {
                 key,
                 path: path.to_string_lossy().into_owned(),
                 fingerprint: fingerprint(&path)?,
+                kind: "suite".to_string(),
                 suite: entry.file_name().to_string_lossy().into_owned(),
                 architecture: std::env::consts::ARCH.to_string(),
                 source: path.to_string_lossy().into_owned(),
@@ -96,6 +97,7 @@ fn adopt_unindexed_entries(cache_root: &Path) -> Result<()> {
             key: key.clone(),
             path: path.to_string_lossy().into_owned(),
             fingerprint: fingerprint(&path)?,
+            kind: "suite".to_string(),
             suite: key,
             architecture: std::env::consts::ARCH.to_string(),
             source: path.to_string_lossy().into_owned(),
@@ -116,6 +118,10 @@ fn adopt_unindexed_entries(cache_root: &Path) -> Result<()> {
 }
 
 pub(crate) fn register(cache_root: &Path, key: &str, path: &Path) -> Result<()> {
+    register_as(cache_root, key, path, "suite")
+}
+
+pub(crate) fn register_as(cache_root: &Path, key: &str, path: &Path, kind: &str) -> Result<()> {
     let mut index = read(cache_root).unwrap_or_default();
     index.version = 1;
     index.entries.retain(|entry| entry.key != key);
@@ -124,6 +130,7 @@ pub(crate) fn register(cache_root: &Path, key: &str, path: &Path) -> Result<()> 
             key: key.to_string(),
             path: path.to_string_lossy().into_owned(),
             fingerprint: fingerprint(path)?,
+            kind: kind.to_string(),
             suite: key.to_string(),
             architecture: std::env::consts::ARCH.to_string(),
             source: path.to_string_lossy().into_owned(),
@@ -136,6 +143,43 @@ pub(crate) fn register(cache_root: &Path, key: &str, path: &Path) -> Result<()> 
         .entries
         .sort_by(|left, right| left.key.cmp(&right.key));
     persist(cache_root, &index)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CacheEntryInfo {
+    pub name: String,
+    pub kind: String,
+    pub digest: String,
+    pub created_at: String,
+}
+
+pub(crate) fn entries(cache_root: &Path) -> Result<Vec<CacheEntryInfo>> {
+    ensure(cache_root)?;
+    Ok(read(cache_root)?
+        .entries
+        .iter()
+        .map(|entry| CacheEntryInfo {
+            name: entry.key.clone(),
+            kind: if entry.kind.is_empty() {
+                "suite".to_string()
+            } else {
+                entry.kind.clone()
+            },
+            digest: entry.content_digest.clone(),
+            created_at: entry.created_at.clone(),
+        })
+        .collect())
+}
+
+pub(crate) fn unregister(cache_root: &Path, key: &str) -> Result<bool> {
+    let mut index = read(cache_root).unwrap_or_default();
+    let before = index.entries.len();
+    index.entries.retain(|entry| entry.key != key);
+    if index.entries.len() == before {
+        return Ok(false);
+    }
+    persist(cache_root, &index)?;
+    Ok(true)
 }
 
 mod verdict;

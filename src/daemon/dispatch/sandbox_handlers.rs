@@ -314,3 +314,31 @@ pub(super) fn dispatch_sandbox_remove(params: &Value, config: &DaemonConfig) -> 
         ABSENT,
     ))
 }
+
+pub(super) fn dispatch_sandbox_template_build(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let name = require_param_str(params, &["name"])?;
+    Ok(serde_json::to_value(sandbox::build_sandbox_template(
+        &config.state_dir,
+        sandbox,
+        name,
+    )?)?)
+}
+
+pub(super) fn dispatch_sandbox_template_list(config: &DaemonConfig) -> Result<Value> {
+    Ok(serde_json::to_value(sandbox::list_sandbox_templates(
+        &config.state_dir,
+    )?)?)
+}
+
+pub(super) fn dispatch_sandbox_template_remove(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let name = require_param_str(params, &["name"])?;
+    sandbox::remove_sandbox_template(&config.state_dir, name)?;
+    Ok(serde_json::json!({ "removed": true, "name": name }))
+}

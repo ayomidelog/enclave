@@ -35,6 +35,7 @@ mod registry;
 mod rootfs;
 mod runtime;
 mod sandbox;
+mod sandbox_template;
 mod send;
 mod service;
 mod stats;
@@ -207,6 +208,9 @@ pub fn run() -> Result<()> {
         Commands::BugReport(args) => inspect::run_bug_report(&cli.socket, args.output),
         Commands::Completions(args) => inspect::run_completions(args.shell),
         Commands::Template { command } => template::run_template_command(&cli.socket, command),
+        Commands::SandboxTemplate { command } => {
+            sandbox_template::run_sandbox_template_command(&cli.socket, command)
+        }
         Commands::Plugin { command } => plugin::run_plugin_command(&cli.socket, command),
         Commands::Project { command } => project::run_project_command(&cli.socket, command),
     }

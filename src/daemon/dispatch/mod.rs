@@ -66,7 +66,8 @@ use sandbox_handlers::{
     dispatch_sandbox_create, dispatch_sandbox_destroy, dispatch_sandbox_list,
     dispatch_sandbox_pause, dispatch_sandbox_remove, dispatch_sandbox_resize,
     dispatch_sandbox_resume, dispatch_sandbox_start, dispatch_sandbox_status,
-    dispatch_sandbox_stop, dispatch_sandbox_update, dispatch_sandbox_wipe,
+    dispatch_sandbox_stop, dispatch_sandbox_template_build, dispatch_sandbox_template_list,
+    dispatch_sandbox_template_remove, dispatch_sandbox_update, dispatch_sandbox_wipe,
 };
 use snapshots::{
     dispatch_workspace_restore, dispatch_workspace_snapshot, dispatch_workspace_snapshot_delete,
@@ -160,6 +161,9 @@ pub(crate) fn dispatch(
         Action::SandboxList => dispatch_sandbox_list(config),
         Action::SandboxRemove => dispatch_sandbox_remove(&request.params, config),
         Action::SandboxExecSetup => dispatch_sandbox_exec_setup(&request.params, config),
+        Action::SandboxTemplateBuild => dispatch_sandbox_template_build(&request.params, config),
+        Action::SandboxTemplateList => dispatch_sandbox_template_list(config),
+        Action::SandboxTemplateRemove => dispatch_sandbox_template_remove(&request.params, config),
         Action::ProcessList => {
             let entries = workspace::list_process_status(&config.state_dir)?;
             Ok(serde_json::to_value(entries)?)

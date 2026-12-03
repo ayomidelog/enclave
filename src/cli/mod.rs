@@ -10,6 +10,7 @@ mod operation;
 mod plugin;
 mod project;
 mod runtime;
+mod sandbox_template;
 mod service;
 mod session;
 mod template;
@@ -49,6 +50,9 @@ pub use runtime::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,
     RuntimeUpgradeArgs, RuntimeUseArgs, RuntimeVerifyArgs,
 };
+pub use sandbox_template::{
+    SandboxTemplateBuildArgs, SandboxTemplateCommands, SandboxTemplateRemoveArgs,
+};
 pub use service::{
     ServiceAccessArgs, ServiceCommands, ServiceInstallArgs, ServiceLogsArgs, ServicePrintUnitArgs,
 };
@@ -58,8 +62,8 @@ pub use session::{
     WorkspaceSessionPersistentHelperArgs,
 };
 pub use template::{
-    TemplateBuildArgs, TemplateCommands, TemplateInstantiateArgs, TemplateRemoveArgs,
-    TemplateShowArgs,
+    TemplateBuildArgs, TemplateCommands, TemplateExportArgs, TemplateFetchArgs, TemplateImportArgs,
+    TemplateInstantiateArgs, TemplateListArgs, TemplateRemoveArgs, TemplateShowArgs,
 };
 pub use workspace::{
     WorkspaceCancelArgs, WorkspaceCloneArgs, WorkspaceCpArgs, WorkspaceCreateArgs,
@@ -239,6 +243,10 @@ pub enum Commands {
     Template {
         #[command(subcommand)]
         command: TemplateCommands,
+    },
+    SandboxTemplate {
+        #[command(subcommand)]
+        command: SandboxTemplateCommands,
     },
     /// Inspect or cancel lifecycle operations.
     #[command(visible_alias = "operations")]

@@ -35,6 +35,9 @@ pub(super) enum Action {
     SandboxList,
     SandboxRemove,
     SandboxExecSetup,
+    SandboxTemplateBuild,
+    SandboxTemplateList,
+    SandboxTemplateRemove,
     ProcessList,
     WorkspaceCreate,
     WorkspaceClone,
@@ -114,6 +117,8 @@ impl Action {
                 | Self::SandboxDestroy
                 | Self::SandboxRemove
                 | Self::SandboxExecSetup
+                | Self::SandboxTemplateBuild
+                | Self::SandboxTemplateRemove
                 // The bulk start touches every workspace it is given, so it is
                 // treated as a sandbox-wide operation rather than one workspace.
                 | Self::WorkspaceStartMany
@@ -221,6 +226,9 @@ impl Action {
             "sandbox.list" => Self::SandboxList,
             "sandbox.remove" => Self::SandboxRemove,
             "sandbox.exec_setup" => Self::SandboxExecSetup,
+            "sandbox.template.build" => Self::SandboxTemplateBuild,
+            "sandbox.template.list" => Self::SandboxTemplateList,
+            "sandbox.template.remove" => Self::SandboxTemplateRemove,
             "process.list" => Self::ProcessList,
             "workspace.create" => Self::WorkspaceCreate,
             "workspace.clone" => Self::WorkspaceClone,
