@@ -1,0 +1,23 @@
+[package]
+name = "enclave-testd"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Scriptable mock Enclave daemon for SDK tests"
+license = "MIT"
+
+[[bin]]
+name = "enclave-testd"
+path = "src/main.rs"
+
+[lib]
+name = "enclave_testd"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+enclave-protocol = { path = "../enclave-protocol", version = "0.1.0" }

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/enclave-protocol", "crates/enclave-client"]
+members = [".", "crates/enclave-protocol", "crates/enclave-client", "crates/enclave-testd"]
 resolver = "3"
 
 [package]

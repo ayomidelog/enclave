@@ -1,5 +1,15 @@
 name: Setup Enclave
-description: Install Enclave, start an ephemeral daemon, and optionally reconcile an Enclavefile.
+# Requires a privileged Linux runner: Enclave creates namespaces, mounts,
+# and cgroup scopes, so GitHub-hosted ubuntu-latest works but container jobs
+# and unprivileged self-hosted runners do not. Where namespaces are
+# restricted, run on a self-hosted Linux host that grants them and say so in
+# the job's runs-on. Every step that talks to the daemon runs under sudo
+# unless the host already grants socket-group access (see docs/ci.md).
+description: >-
+  Install a verified Enclave release, run host preflight, start an ephemeral
+  daemon, restore cached rootfs archives by digest, and optionally reconcile
+  an Enclavefile. Requires a privileged Linux runner (namespaces, mounts,
+  cgroup v2); use a self-hosted Linux host where those are restricted.
 author: Enclave maintainers
 
 inputs:
@@ -15,6 +25,22 @@ inputs:
     description: Installation prefix.
     required: false
     default: ""
+  preflight:
+    description: Run `enclave doctor --host` before starting the daemon and fail fast when the host cannot run workspaces.
+    required: false
+    default: "true"
+  cache-rootfs:
+    description: Restore cached rootfs archives into a local directory and import them into the fresh state dir before `up`.
+    required: false
+    default: "true"
+  cache-path:
+    description: Directory holding cached rootfs archives (*.tar.gz) shared with actions/cache.
+    required: false
+    default: ~/.cache/enclave/rootfs
+  cache-key-suffix:
+    description: Extra key segment for the rootfs cache (bump to force a refetch).
+    required: false
+    default: v1
   start-daemon:
     description: Start the daemon after installing.
     required: false
@@ -39,6 +65,14 @@ inputs:
     description: Reconcile only the sandbox.
     required: false
     default: "false"
+  upload-logs-on-failure:
+    description: Collect `enclave bug-report` into the log directory and upload it when the job fails.
+    required: false
+    default: "true"
+  log-dir:
+    description: Directory for the failure bug-report bundle.
+    required: false
+    default: enclave-logs
 
 outputs:
   socket:
@@ -47,17 +81,33 @@ outputs:
   binary:
     description: The installed enclave binary.
     value: ${{ steps.setup.outputs.binary }}
+  state-dir:
+    description: The daemon state directory (empty unless start-daemon is true).
+    value: ${{ steps.setup.outputs.state-dir }}
 
 runs:
   using: composite
   steps:
-    - name: Install, start, and optionally reconcile
+    - name: Restore cached rootfs archives
+      id: rootfs-cache
+      if: inputs.cache-rootfs == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.cache-path }}
+        key: enclave-rootfs-${{ runner.os }}-${{ inputs.cache-key-suffix }}-${{ hashFiles('Enclavefile', 'enclavefile.toml', 'Enclavefile.toml') }}
+        restore-keys: |
+          enclave-rootfs-${{ runner.os }}-${{ inputs.cache-key-suffix }}-
+
+    - name: Install, preflight, start, and optionally reconcile
       id: setup
       shell: bash
       env:
         ENCLAVE_ACTION_VERSION: ${{ inputs.version }}
         ENCLAVE_ACTION_CHANNEL: ${{ inputs.channel }}
         ENCLAVE_ACTION_PREFIX: ${{ inputs.prefix }}
+        ENCLAVE_ACTION_PREFLIGHT: ${{ inputs.preflight }}
+        ENCLAVE_ACTION_CACHE_ROOTFS: ${{ inputs.cache-rootfs }}
+        ENCLAVE_ACTION_CACHE_PATH: ${{ inputs.cache-path }}
         ENCLAVE_ACTION_START_DAEMON: ${{ inputs.start-daemon }}
         ENCLAVE_ACTION_EPHEMERAL: ${{ inputs.ephemeral }}
         ENCLAVE_ACTION_UP: ${{ inputs.up }}
@@ -65,6 +115,32 @@ runs:
         ENCLAVE_ACTION_WORKSPACES: ${{ inputs.workspaces }}
         ENCLAVE_ACTION_SANDBOX_ONLY: ${{ inputs.sandbox-only }}
       run: bash "${{ github.action_path }}/.github/actions/enclave/setup.sh"
+
+    - name: Collect the failure bundle
+      id: failure-bundle
+      if: failure() && inputs.upload-logs-on-failure == 'true' && steps.setup.outputs.binary != ''
+      shell: bash
+      env:
+        ENCLAVE_BIN: ${{ steps.setup.outputs.binary }}
+        ENCLAVE_SOCKET: ${{ steps.setup.outputs.socket }}
+        ENCLAVE_STATE_DIR: ${{ steps.setup.outputs.state-dir }}
+        ENCLAVE_LOG_DIR: ${{ inputs.log-dir }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$ENCLAVE_LOG_DIR"
+        if [[ -n "${ENCLAVE_STATE_DIR:-}" ]]; then
+          sudo -E "$ENCLAVE_BIN" --socket "$ENCLAVE_SOCKET" bug-report \
+            --output "$ENCLAVE_LOG_DIR/bug-report.tar.gz" || true
+        fi
+
+    - name: Upload the failure bundle
+      if: failure() && inputs.upload-logs-on-failure == 'true' && steps.failure-bundle.outcome == 'success'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: enclave-logs
+        path: ${{ inputs.log-dir }}
+        if-no-files-found: ignore
+        retention-days: 7
 
 branding:
   icon: box

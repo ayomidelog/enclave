@@ -20,6 +20,7 @@ mod config;
 mod config_defaults;
 mod confirm;
 mod daemon;
+mod dev;
 mod enclavefile;
 mod exit;
 mod inspect;
@@ -175,6 +176,7 @@ pub fn run() -> Result<()> {
         }
         Commands::Init => enclavefile::run_init(),
         Commands::Up(args) => enclavefile::run_up(&cli.socket, args),
+        Commands::Dev(args) => dev::run_dev(&cli.socket, args),
         Commands::Down => enclavefile::run_down(&cli.socket),
         Commands::Validate(args) => enclavefile::run_validate(args),
         Commands::Restart(args) => enclavefile::run_restart(&cli.socket, args),

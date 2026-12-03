@@ -53,7 +53,11 @@ pub(crate) fn run_up(socket: &Path, args: UpArgs) -> Result<()> {
             cwd.display()
         )
     })?;
-    let ef = enclavefile::load_enclavefile(&ef_path)?;
+    run_up_at(socket, &ef_path, args)
+}
+
+pub(crate) fn run_up_at(socket: &Path, ef_path: &Path, args: UpArgs) -> Result<()> {
+    let ef = enclavefile::load_enclavefile(ef_path)?;
 
     daemon::ensure_daemon_running(socket)?;
 
@@ -78,7 +82,7 @@ pub(crate) fn run_up(socket: &Path, args: UpArgs) -> Result<()> {
             return Ok(());
         }
         let selected = selected_workspaces(&ef, args.workspaces.as_deref())?;
-        bring_up_workspaces(socket, &ef, &ef_path, &selected, !args.no_start_workspaces)
+        bring_up_workspaces(socket, &ef, ef_path, &selected, !args.no_start_workspaces)
     })();
     if let Err(error) = operation {
         let target = failed_up_rollback_target(initial_status.as_ref(), args.rebuild);

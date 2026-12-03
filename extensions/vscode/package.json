@@ -1,0 +1,89 @@
+{
+  "name": "enclave-ops",
+  "displayName": "Enclave Ops",
+  "description": "Browse Enclave sandboxes and workspaces, stream workspace logs, and open shells.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "publisher": "enclave",
+  "type": "module",
+  "engines": {
+    "vscode": "^1.91.0",
+    "node": ">=18"
+  },
+  "main": "./dist/extension.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@enclave/sdk": "file:../../packages/sdk"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.91.0",
+    "typescript": "^5.7.0"
+  },
+  "contributes": {
+    "views": {
+      "explorer": [
+        {
+          "id": "enclave.workspaces",
+          "name": "Enclave Workspaces"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "enclave.showLogs",
+        "title": "Show Workspace Logs",
+        "category": "Enclave"
+      },
+      {
+        "command": "enclave.enter",
+        "title": "Enter Workspace Shell",
+        "category": "Enclave"
+      },
+      {
+        "command": "enclave.refresh",
+        "title": "Refresh Workspaces",
+        "category": "Enclave",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/item/context": [
+        {
+          "command": "enclave.showLogs",
+          "when": "view == enclave.workspaces && viewItem == enclave-workspace",
+          "group": "inline"
+        },
+        {
+          "command": "enclave.enter",
+          "when": "view == enclave.workspaces && viewItem == enclave-workspace",
+          "group": "inline"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "enclave.refresh",
+          "when": "view == enclave.workspaces",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Enclave",
+      "properties": {
+        "enclave.binary": {
+          "type": "string",
+          "default": "enclave",
+          "description": "Path to the enclave CLI binary used for shells."
+        },
+        "enclave.socketPath": {
+          "type": "string",
+          "default": "",
+          "description": "Daemon socket path. Empty means ENCLAVE_SOCKET or the default socket."
+        }
+      }
+    }
+  }
+}

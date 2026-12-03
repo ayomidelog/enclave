@@ -6,6 +6,9 @@ set -euo pipefail
 version=${ENCLAVE_ACTION_VERSION:-latest}
 channel=${ENCLAVE_ACTION_CHANNEL:-stable}
 prefix=${ENCLAVE_ACTION_PREFIX:-${RUNNER_TEMP:-/tmp}/enclave}
+preflight=${ENCLAVE_ACTION_PREFLIGHT:-true}
+cache_rootfs=${ENCLAVE_ACTION_CACHE_ROOTFS:-true}
+cache_path=${ENCLAVE_ACTION_CACHE_PATH:-$HOME/.cache/enclave/rootfs}
 start_daemon=${ENCLAVE_ACTION_START_DAEMON:-true}
 ephemeral=${ENCLAVE_ACTION_EPHEMERAL:-true}
 up=${ENCLAVE_ACTION_UP:-false}
@@ -56,11 +59,23 @@ if [[ "$start_daemon" != true ]]; then
   exit 0
 fi
 
+if [[ "$preflight" == true ]]; then
+  "$prefix/bin/enclave" doctor --host
+fi
+
 socket_dir="${RUNNER_TEMP:-/tmp}/enclave-runtime"
 state_dir="${RUNNER_TEMP:-/tmp}/enclave-state"
 mkdir -p "$socket_dir"
 sudo mkdir -p "$socket_dir" "$state_dir"
 sudo chown root:root "$socket_dir" "$state_dir"
+
+if [[ "$cache_rootfs" == true && -d "$cache_path" ]]; then
+  shopt -s nullglob
+  for archive in "$cache_path"/*.tar.gz; do
+    sudo -E "$prefix/bin/enclave" rootfs import --state-dir "$state_dir" "$archive" || true
+  done
+  shopt -u nullglob
+fi
 socket="$socket_dir/manager.sock"
 pid_file="$socket_dir/manager.pid"
 args=(--socket "$socket" daemon start --state-dir "$state_dir" --pid-file "$pid_file" --wait-secs 30)
@@ -72,6 +87,7 @@ sudo -E "$prefix/bin/enclave" "${args[@]}"
 {
   echo "socket=$socket"
   echo "binary=$prefix/bin/enclave"
+  echo "state-dir=$state_dir"
 } >>"${GITHUB_OUTPUT:-/dev/null}"
 {
   echo "ENCLAVE_SOCKET=$socket"

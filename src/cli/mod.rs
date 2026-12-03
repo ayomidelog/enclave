@@ -4,6 +4,7 @@ mod auth;
 mod common;
 mod config;
 mod daemon;
+mod dev;
 mod lease;
 mod observability;
 mod operation;
@@ -36,6 +37,7 @@ pub use common::{
 };
 pub use config::{ConfigCommands, ConfigShowArgs};
 pub use daemon::{DrainArgs, RunArgs, StartArgs};
+pub use dev::DevArgs;
 pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,
@@ -162,6 +164,7 @@ pub enum Commands {
     Doctor(DoctorArgs),
     Init,
     Up(UpArgs),
+    Dev(DevArgs),
     Down,
     Validate(ValidateArgs),
     Restart(RestartArgs),

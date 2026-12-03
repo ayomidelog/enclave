@@ -14,3 +14,6 @@ serde_json = "1.0"
 uuid = { version = "1.8", features = ["v4"] }
 enclave-protocol = { path = "../enclave-protocol", version = "0.1.0" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+
+[dev-dependencies]
+enclave-testd = { path = "../enclave-testd", version = "0.1.0" }

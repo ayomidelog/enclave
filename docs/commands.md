@@ -318,6 +318,7 @@ entry, so verification walks one chain across segments.
 ```bash
 enclave init
 enclave up        [--rebuild]
+enclave dev       [--file PATH] [--templates-dir PATH] [--no-follow]
 enclave down
 enclave restart   [--rebuild]
 enclave rootfs export [--state-dir PATH] (--suite SUITE | --base) --output ARCHIVE
@@ -330,6 +331,7 @@ enclave rootfs fetch  [--state-dir PATH] (--suite SUITE | --base) [--replace] UR
 | `init` | Scaffold a blank `Enclavefile` in the current directory. |
 | `up` | Read the Enclavefile, create sandbox, run setup, create and start all workspaces, and launch configured `run` commands detached inside each workspace cgroup. |
 | `up --rebuild` | Force sandbox recreation and rerun setup commands. |
+| `dev` | Bring the environment up like `up`, then watch the Enclavefile and the templates directory, reconciling on change and streaming every workspace's logs prefixed `[sandbox/workspace]` until Ctrl-C. `--no-follow` reconciles on change without streaming logs. |
 | `down` | Stop all workspaces in the sandbox as a coordinated batch, then stop the sandbox. |
 | `restart` | Stop and restart the entire environment. |
 | `restart --rebuild` | Rebuild the sandbox from scratch on restart. |

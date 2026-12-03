@@ -1,0 +1,69 @@
+# Example GitLab CI pipeline for Enclave (GOAL 14.4).
+#
+# Requires a privileged Linux runner: Enclave creates namespaces, mounts, and
+# cgroup scopes, so the job must run on a host that grants them (a shell
+# executor on a Linux VM, or a self-hosted runner). Docker-executor jobs need
+# privileged mode. Every daemon command runs under sudo unless the host
+# already grants socket-group access (see docs/ci.md).
+#
+# Mirror of the GitHub Action in action.yml: install a verified release, run
+# host preflight, start an ephemeral daemon, restore cached rootfs archives by
+# digest, reconcile, test, then stop the daemon and upload a bug-report bundle
+# on failure.
+
+variables:
+  ENCLAVE_VERSION: "latest"
+  ENCLAVE_PREFIX: "$CI_PROJECT_DIR/.enclave"
+  ENCLAVE_SOCKET: "$CI_PROJECT_DIR/.enclave-runtime/manager.sock"
+  ENCLAVE_STATE_DIR: "$CI_PROJECT_DIR/.enclave-state"
+  ENCLAVE_CACHE_DIR: "$CI_PROJECT_DIR/.cache/enclave/rootfs"
+
+enclave:test:
+  tags:
+    - enclave-privileged
+  cache:
+    key: enclave-rootfs-$CI_OS_NAME-$CI_COMMIT_REF_SLUG
+    paths:
+      - .cache/enclave/rootfs/
+  before_script:
+    - |
+      set -euo pipefail
+      base="https://github.com/ayomidelog/enclave/releases/download"
+      if [ "$ENCLAVE_VERSION" = "latest" ]; then
+        url="$base/latest/download/enclave-linux-x86_64.tar.gz"
+      else
+        tag="v${ENCLAVE_VERSION#v}"
+        url="$base/$tag/enclave-linux-x86_64.tar.gz"
+      fi
+      mkdir -p "$ENCLAVE_PREFIX/bin" .enclave-runtime "$ENCLAVE_STATE_DIR"
+      curl -fsSL --proto '=https' --retry 3 -o /tmp/enclave.tar.gz "$url"
+      curl -fsSL --proto '=https' --retry 3 -o /tmp/enclave.tar.gz.sha256 "$url.sha256"
+      (cd /tmp && sha256sum -c enclave.tar.gz.sha256)
+      tar -xzf /tmp/enclave.tar.gz -C /tmp
+      install -m 0755 /tmp/enclave-linux-x86_64 "$ENCLAVE_PREFIX/bin/enclave"
+      "$ENCLAVE_PREFIX/bin/enclave" --version
+      "$ENCLAVE_PREFIX/bin/enclave" doctor --host
+      for archive in "$ENCLAVE_CACHE_DIR"/*.tar.gz; do
+        [ -e "$archive" ] || continue
+        sudo -E "$ENCLAVE_PREFIX/bin/enclave" rootfs import --state-dir "$ENCLAVE_STATE_DIR" "$archive" || true
+      done
+      sudo -E "$ENCLAVE_PREFIX/bin/enclave" --socket "$ENCLAVE_SOCKET" daemon start \
+        --state-dir "$ENCLAVE_STATE_DIR" \
+        --pid-file .enclave-runtime/manager.pid \
+        --wait-secs 30 --ephemeral
+  script:
+    - sudo -E "$ENCLAVE_PREFIX/bin/enclave" --socket "$ENCLAVE_SOCKET" up
+    - sudo -E "$ENCLAVE_PREFIX/bin/enclave" --socket "$ENCLAVE_SOCKET" workspace exec sandbox workspace -- npm test
+  after_script:
+    - |
+      if [ "$CI_JOB_STATUS" = "failed" ]; then
+        mkdir -p enclave-logs
+        sudo -E "$ENCLAVE_PREFIX/bin/enclave" --socket "$ENCLAVE_SOCKET" bug-report \
+          --output enclave-logs/bug-report.tar.gz || true
+      fi
+      sudo -E "$ENCLAVE_PREFIX/bin/enclave" --socket "$ENCLAVE_SOCKET" daemon stop || true
+  artifacts:
+    when: on_failure
+    paths:
+      - enclave-logs/
+    expire_in: 1 week
