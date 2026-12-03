@@ -36,3 +36,22 @@ fn denials_name_the_required_capability() {
     authorize(&catalog, "alpha", 41, "workspace.exec").expect("admin write");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn host_wide_wipe_needs_a_default_admin() {
+    let (dir, catalog) = catalog();
+    require_default_admin(&catalog, Some(1000), "sandbox.wipe").expect("legacy admin");
+    catalog
+        .create("alpha", ProjectQuotas::default(), Some(41))
+        .expect("create project");
+    require_default_admin(&catalog, Some(0), "sandbox.wipe").expect("root stays admin");
+    let error =
+        require_default_admin(&catalog, Some(1000), "sandbox.wipe").expect_err("non-member");
+    assert_eq!(
+        crate::error::code_of(&error),
+        crate::error::ErrorCode::ProjectForbidden
+    );
+    let details = crate::error::details_of(&error).expect("details");
+    assert_eq!(details["scope"], "all");
+    let _ = std::fs::remove_dir_all(dir);
+}

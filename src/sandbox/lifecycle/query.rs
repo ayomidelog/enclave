@@ -3,20 +3,32 @@ use super::*;
 use crate::sandbox::RootfsTier;
 
 pub fn list_sandbox_items(state_dir: &Path) -> Result<Vec<SandboxListItem>> {
+    list_sandbox_items_in(state_dir, Some(crate::project::current().as_str()))
+}
+
+pub fn list_all_sandbox_items(state_dir: &Path) -> Result<Vec<SandboxListItem>> {
+    list_sandbox_items_in(state_dir, None)
+}
+
+fn list_sandbox_items_in(state_dir: &Path, project: Option<&str>) -> Result<Vec<SandboxListItem>> {
     ensure_registry(state_dir)?;
     with_registry(state_dir, |registry| {
         let mut items = Vec::new();
         for entry in registry.sandboxes.values() {
             let mut metadata = entry.metadata.clone();
             normalize_sandbox_metadata(&mut metadata);
-            if crate::project::sandbox_project(&metadata) != crate::project::current() {
-                continue;
+            if let Some(project) = project {
+                if crate::project::sandbox_project(&metadata) != project {
+                    continue;
+                }
             }
+            let project = crate::project::sandbox_project(&metadata);
             items.push(SandboxListItem {
                 id: metadata.id,
                 name: metadata.name,
                 status: metadata.status,
                 workspace_count: entry.workspaces.len(),
+                project,
             });
         }
         items.sort_by(|a, b| a.id.cmp(&b.id));

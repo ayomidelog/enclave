@@ -41,6 +41,28 @@ pub(crate) fn authorize(
     Ok(())
 }
 
+pub(crate) fn require_default_admin(
+    catalog: &ProjectCatalog,
+    actor: Option<u32>,
+    action: &str,
+) -> Result<()> {
+    let admin = actor.is_some_and(|uid| {
+        catalog.role_for(project::DEFAULT_PROJECT, uid) == Some(crate::project::ProjectRole::Admin)
+    });
+    if admin {
+        return Ok(());
+    }
+    Err(crate::error::coded_detailed(
+        ErrorCode::ProjectForbidden,
+        format!("{action} across every project requires an admin of the default project"),
+        serde_json::json!({
+            "required_capability": action,
+            "scope": "all",
+            "required_project": project::DEFAULT_PROJECT,
+        }),
+    ))
+}
+
 pub(crate) fn check_request(catalog: &ProjectCatalog, project: &str) -> Result<()> {
     if catalog.check_request(project) {
         Ok(())

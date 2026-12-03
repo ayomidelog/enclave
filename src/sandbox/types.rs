@@ -263,6 +263,8 @@ pub struct SandboxListItem {
     pub name: String,
     pub status: SandboxStatus,
     pub workspace_count: usize,
+    #[serde(default)]
+    pub project: String,
 }
 
 /// What `sandbox.resize` changed.

@@ -147,7 +147,9 @@ pub(crate) fn dispatch(
         Action::SandboxResume => dispatch_sandbox_resume(&request.params, config, port_publisher),
         Action::SandboxStatus => dispatch_sandbox_status(&request.params, config),
         Action::SandboxDestroy => dispatch_sandbox_destroy(&request.params, config, port_publisher),
-        Action::SandboxWipe => dispatch_sandbox_wipe(&request.params, config, port_publisher),
+        Action::SandboxWipe => {
+            dispatch_sandbox_wipe(&request.params, config, port_publisher, &services.projects)
+        }
         Action::SandboxList => dispatch_sandbox_list(config),
         Action::SandboxRemove => dispatch_sandbox_remove(&request.params, config),
         Action::SandboxExecSetup => dispatch_sandbox_exec_setup(&request.params, config),

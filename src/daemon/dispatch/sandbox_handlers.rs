@@ -256,9 +256,22 @@ pub(super) fn dispatch_sandbox_wipe(
     params: &Value,
     config: &DaemonConfig,
     port_publisher: &Arc<PortPublisher>,
+    projects: &crate::project::ProjectCatalog,
 ) -> Result<Value> {
     let mode = parse_cleanup_mode(params)?;
-    let sandboxes = sandbox::list_sandbox_items(&config.state_dir)?;
+    let all = params.get("all").and_then(Value::as_bool).unwrap_or(false);
+    if all {
+        crate::daemon::project_scope::require_default_admin(
+            projects,
+            crate::operation::actor(),
+            "sandbox.wipe",
+        )?;
+    }
+    let sandboxes = if all {
+        sandbox::list_all_sandbox_items(&config.state_dir)?
+    } else {
+        sandbox::list_sandbox_items(&config.state_dir)?
+    };
     let mut report = SandboxWipeReport {
         removed: Vec::new(),
         errors: Vec::new(),
@@ -266,6 +279,7 @@ pub(super) fn dispatch_sandbox_wipe(
     };
     for item in sandboxes {
         let sandbox_id = item.id;
+        let _scope = all.then(|| crate::project::ProjectScope::enter(Some(&item.project)));
         match dispatch_sandbox_destroy(
             &serde_json::json!({ "sandbox": sandbox_id, "force": mode.is_force() }),
             config,

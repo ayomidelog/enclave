@@ -158,6 +158,12 @@ pub struct WipeArgs {
     /// Remove registry records even when host resources could not be released
     #[arg(long, default_value_t = false)]
     pub force: bool,
+    /// Wipe every project on the host instead of only the current one
+    #[arg(long, default_value_t = false)]
+    pub all: bool,
+    /// Confirm a host-wide wipe; required together with --all
+    #[arg(long, default_value_t = false)]
+    pub yes_i_mean_all: bool,
 }
 
 pub(super) fn parse_bootstrap_method(s: &str) -> Result<BootstrapMethod, String> {

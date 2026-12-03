@@ -13,9 +13,9 @@ pub(crate) use cache::content_identity as rootfs_cache_content_identity;
 pub(crate) use cache::register as register_rootfs_cache;
 pub use lifecycle::{
     create_sandbox, create_sandbox_with_options, destroy_sandbox, destroy_sandbox_with_mode,
-    exec_setup_command, init_storage, list_sandbox_items, pause_sandbox, reconcile_runtime_state,
-    resume_sandbox, sandbox_status, start_sandbox, stop_sandbox, update_sandbox_limits,
-    SandboxCreateOptions, SandboxDestroyReport,
+    exec_setup_command, init_storage, list_all_sandbox_items, list_sandbox_items, pause_sandbox,
+    reconcile_runtime_state, resume_sandbox, sandbox_status, start_sandbox, stop_sandbox,
+    update_sandbox_limits, SandboxCreateOptions, SandboxDestroyReport,
 };
 pub(crate) use mounts::ensure_rootfs_ready_for_workspace;
 pub use types::{

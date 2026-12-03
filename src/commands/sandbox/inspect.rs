@@ -168,31 +168,64 @@ pub(crate) fn run_remove(socket: &Path, sandbox_id: &str) -> Result<()> {
 
 pub(crate) fn run_wipe(socket: &Path, args: WipeArgs) -> Result<()> {
     daemon::ensure_daemon_running_for_action(socket, "sandbox.wipe")?;
-    let response = send(socket, "sandbox.list", json!({}))?;
-    let sandboxes: Vec<SandboxListItem> = serde_json::from_value(response)?;
-    if sandboxes.is_empty() {
-        println!("no sandboxes");
-        return Ok(());
+    if args.all && !args.yes_i_mean_all {
+        return Err(crate::commands::declined(
+            "a host-wide wipe needs both --all and --yes-i-mean-all",
+        ));
+    }
+    let project = std::env::var("ENCLAVE_PROJECT")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string());
+    if !args.all {
+        let response = send(socket, "sandbox.list", json!({}))?;
+        let sandboxes: Vec<SandboxListItem> = serde_json::from_value(response)?;
+        if sandboxes.is_empty() {
+            println!("no sandboxes");
+            return Ok(());
+        }
+        require_confirmation(
+            confirm_destructive_action(
+                &format!(
+                    "this will permanently delete all {} sandboxes and their workspaces in project '{project}'.{}",
+                    sandboxes.len(),
+                    if args.force {
+                        " force mode removes the records even when host resources cannot be released."
+                    } else {
+                        ""
+                    }
+                ),
+                "delete all sandboxes",
+            )?,
+            "wipe",
+            "Run it from a terminal, or destroy the sandboxes one at a time with `enclave destroy`.",
+        )?;
+    } else {
+        require_confirmation(
+            confirm_destructive_action(
+                &format!(
+                    "this will permanently delete every sandbox and workspace in every project on this host.{}",
+                    if args.force {
+                        " force mode removes the records even when host resources cannot be released."
+                    } else {
+                        ""
+                    }
+                ),
+                "delete every sandbox",
+            )?,
+            "wipe",
+            "Run it from a terminal, or destroy the sandboxes one at a time with `enclave destroy`.",
+        )?;
     }
 
-    require_confirmation(
-        confirm_destructive_action(
-            &format!(
-                "this will permanently delete all {} sandboxes and their workspaces.{}",
-                sandboxes.len(),
-                if args.force {
-                    " force mode removes the records even when host resources cannot be released."
-                } else {
-                    ""
-                }
-            ),
-            "delete all sandboxes",
-        )?,
-        "wipe",
-        "Run it from a terminal, or destroy the sandboxes one at a time with `enclave destroy`.",
+    let response = send_managed(
+        socket,
+        "sandbox.wipe",
+        json!({ "force": args.force, "all": args.all }),
     )?;
-
-    let response = send_managed(socket, "sandbox.wipe", json!({ "force": args.force }))?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     let report: SandboxWipeReport = serde_json::from_value(response)?;
     println!(
         "deleted {} sandboxes; {} failed",
