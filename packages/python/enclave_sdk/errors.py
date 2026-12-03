@@ -3,11 +3,13 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .generated import ErrorCode
+
 
 class EnclaveError(Exception):
     def __init__(self, payload: dict[str, Any], operation_id: str | None = None):
         super().__init__(payload.get("message", "Enclave request failed"))
-        self.code: str = payload.get("code", "INTERNAL")
+        self.code: ErrorCode = payload.get("code", "INTERNAL")
         self.retryable: bool = bool(payload.get("retryable", False))
         self.retry_after_ms: int | None = payload.get("retry_after_ms")
         self.operation_id = operation_id
