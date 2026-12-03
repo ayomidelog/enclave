@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use crate::error::{coded, ErrorCode};
+use crate::error::{coded, coded_detailed, ErrorCode};
 use crate::project::{self, ProjectCatalog};
 
 mod resources;
@@ -14,19 +14,28 @@ pub(crate) fn authorize(
     action: &str,
 ) -> Result<()> {
     let role = catalog.role_for(project, uid).ok_or_else(|| {
-        coded(
+        coded_detailed(
             ErrorCode::ProjectForbidden,
             format!("uid {uid} is not a member of project '{project}'"),
+            serde_json::json!({
+                "required_capability": action,
+                "project": project,
+            }),
         )
     })?;
     if !role.allows(action) {
-        return Err(coded(
+        return Err(coded_detailed(
             ErrorCode::ProjectForbidden,
             format!(
                 "project '{}' role '{}' cannot perform {action}",
                 project,
                 role.as_str()
             ),
+            serde_json::json!({
+                "required_capability": action,
+                "project": project,
+                "role": role.as_str(),
+            }),
         ));
     }
     Ok(())
@@ -310,3 +319,7 @@ fn already_running(state_dir: &std::path::Path, params: &serde_json::Value) -> R
             }))
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/src/daemon/project_scope.rs"]
+mod tests;

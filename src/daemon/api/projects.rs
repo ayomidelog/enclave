@@ -42,7 +42,11 @@ pub(super) fn create(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
         return Err(ApiError::new(
             ErrorCode::PolicyDenied,
             "projects can only be created from the default project",
-        ));
+        )
+        .with_details(json!({
+            "required_capability": "project.create",
+            "required_project": project::DEFAULT_PROJECT,
+        })));
     }
     let name = body
         .get("name")
@@ -248,7 +252,11 @@ fn can_manage(name: &str, env: &Env<'_>) -> Result<(), ApiError> {
         return Err(ApiError::new(
             ErrorCode::ProjectForbidden,
             format!("admin role is required for project '{name}'"),
-        ));
+        )
+        .with_details(json!({
+            "required_capability": "project.admin",
+            "project": name,
+        })));
     }
     Ok(())
 }

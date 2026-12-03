@@ -595,7 +595,11 @@ fn authorize(
         let api = ApiError::new(
             ErrorCode::ProjectForbidden,
             "this host-wide endpoint is only available in the default project",
-        );
+        )
+        .with_details(serde_json::json!({
+            "required_capability": route.policy_action(),
+            "required_project": crate::project::DEFAULT_PROJECT,
+        }));
         audit_denial(services, peer_uid, route, operation_id, api.code);
         return Err(failure(operation_id.to_string(), api));
     }
@@ -634,8 +638,9 @@ fn authorize(
     }
     if let Err(error) = crate::policy::authorize(&config.state_dir, peer_uid, route.policy_action())
     {
-        let api = ApiError::new(ErrorCode::PolicyDenied, error.to_string())
-            .with_details(serde_json::json!({ "action": route.policy_action(), "uid": peer_uid }));
+        let api = ApiError::new(ErrorCode::PolicyDenied, error.to_string()).with_details(
+            serde_json::json!({ "required_capability": route.policy_action(), "uid": peer_uid }),
+        );
         audit_denial(services, peer_uid, route, operation_id, api.code);
         return Err(failure(operation_id.to_string(), api));
     }
