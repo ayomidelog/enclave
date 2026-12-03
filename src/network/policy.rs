@@ -211,27 +211,40 @@ impl WorkspaceNetworkPolicy {
     }
 
     pub fn apply_resolved_replacing(&self, pid: u32, resolved: &Self) -> Result<()> {
-        let iptables = super::nat::detect_iptables()?;
-        for args in [
-            vec!["-t", "filter", "-F", "ENCLAVE_EGRESS"],
-            vec!["-t", "filter", "-D", "OUTPUT", "-j", "ENCLAVE_EGRESS"],
-            vec!["-t", "filter", "-F", "ENCLAVE_INGRESS"],
-            vec!["-t", "filter", "-D", "INPUT", "-j", "ENCLAVE_INGRESS"],
-        ] {
-            let _ = HostCommand::new(&iptables)
-                .args(args)
-                .netns(pid)
-                .discard_output()
-                .run();
+        let saved = HostCommand::new("iptables-save")
+            .args(["-t", "filter"])
+            .netns(pid)
+            .output_cap(super::nat::RULE_DUMP_CAP)
+            .run_checked()
+            .context("failed to read the workspace filter table")?;
+        let script = splice_ruleset(&saved.stdout_text(), &resolved.chain_section());
+        let output = HostCommand::new("iptables-restore")
+            .netns(pid)
+            .stdin(script.into_bytes())
+            .run()
+            .context("failed to replace the workspace network policy")?;
+        if !output.success() {
+            bail!(
+                "iptables-restore failed for workspace network policy ({}): {}",
+                output.status,
+                output.stderr_text().trim()
+            );
         }
-        self.apply_resolved(pid, resolved)
+        Ok(())
     }
 
     pub fn restore_script(&self) -> String {
+        format!("*filter\n{}COMMIT\n", self.chain_section())
+    }
+
+    pub fn chain_section(&self) -> String {
+        if !self.requires_rules() {
+            return String::new();
+        }
         let chain = "ENCLAVE_EGRESS";
         let ingress = "ENCLAVE_INGRESS";
         let mut script = format!(
-            "*filter\n:{chain} - [0:0]\n:{ingress} - [0:0]\n\
+            ":{chain} - [0:0]\n:{ingress} - [0:0]\n\
              -A {chain} -o lo -j ACCEPT\n\
              -A {chain} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n"
         );
@@ -326,7 +339,7 @@ impl WorkspaceNetworkPolicy {
             }
             script.push_str(&format!("-A {ingress} -j DROP\n-A INPUT -j {ingress}\n"));
         }
-        script.push_str(&format!("-A OUTPUT -j {chain}\nCOMMIT\n"));
+        script.push_str(&format!("-A OUTPUT -j {chain}\n"));
         script
     }
 
@@ -353,6 +366,29 @@ impl WorkspaceNetworkPolicy {
 
 pub fn policy_path(workspace_path: &Path) -> std::path::PathBuf {
     workspace_path.join("network-policy.json")
+}
+
+fn splice_ruleset(saved: &str, section: &str) -> String {
+    let mut script = String::from("*filter\n");
+    for line in saved.lines() {
+        let line = line.trim();
+        if line == "COMMIT"
+            || line == "*filter"
+            || line.starts_with(":ENCLAVE_")
+            || line.starts_with("-A ENCLAVE_")
+            || line.contains("-j ENCLAVE_")
+        {
+            continue;
+        }
+        script.push_str(line);
+        script.push('\n');
+    }
+    script.push_str(section);
+    if !section.is_empty() && !section.ends_with('\n') {
+        script.push('\n');
+    }
+    script.push_str("COMMIT\n");
+    script
 }
 
 fn validate_destination(value: &str) -> Result<()> {

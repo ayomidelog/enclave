@@ -48,6 +48,35 @@ fn workspace_network_policy_denies_then_allows_egress() {
         "the deny policy must install a DROP rule: {denied}"
     );
 
+    nsenter_iptables(
+        pid,
+        &["-A", "OUTPUT", "-p", "tcp", "--dport", "9", "-j", "DROP"],
+    );
+    client
+        .put(
+            "/v1/sandboxes/policy-test/workspaces/app/network",
+            Some(&json!({ "network": {
+                "default": "deny",
+                "egress": [{"action": "allow", "to": ["203.0.113.0/24"], "ports": [443], "protocol": "tcp"}]
+            } })),
+        )
+        .expect("replace policy");
+    let replaced = nsenter_iptables(pid, &["-S", "ENCLAVE_EGRESS"]);
+    assert!(
+        replaced.contains("-d 203.0.113.0/24 -p tcp -m tcp --dport 443 -j ACCEPT"),
+        "the replaced policy must install the new rule: {replaced}"
+    );
+    let output = nsenter_iptables(pid, &["-S", "OUTPUT"]);
+    assert!(
+        output.contains("--dport 9 -j DROP"),
+        "replacing the policy must keep foreign rules: {output}"
+    );
+    assert_eq!(
+        output.matches("-j ENCLAVE_EGRESS").count(),
+        1,
+        "replacing the policy must leave exactly one jump: {output}"
+    );
+
     client
         .put(
             "/v1/sandboxes/policy-test/workspaces/app/network",
