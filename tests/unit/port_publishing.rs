@@ -176,6 +176,7 @@ fn spawn_echo_target() -> (u16, thread::JoinHandle<()>) {
 /// port with idle connections could refuse connections to every other port.
 #[test]
 fn a_saturated_published_port_does_not_starve_another() {
+    raise_fd_limit_for_saturation();
     let (target_a_port, _target_a) = spawn_echo_target();
     let (target_b_port, _target_b) = spawn_echo_target();
     let host_a = reserve_port();
@@ -227,6 +228,24 @@ fn a_saturated_published_port_does_not_starve_another() {
 
     publisher.clear_workspace_ports("sb", "ws-a");
     publisher.clear_workspace_ports("sb", "ws-b");
+}
+
+fn raise_fd_limit_for_saturation() {
+    let mut current = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut current) } != 0 {
+        return;
+    }
+    let want = current.rlim_cur.saturating_mul(8).max(8192).min(current.rlim_max);
+    if want > current.rlim_cur {
+        let raised = libc::rlimit {
+            rlim_cur: want,
+            rlim_max: current.rlim_max,
+        };
+        let _ = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) };
+    }
 }
 
 fn reserve_port() -> u16 {
