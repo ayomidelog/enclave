@@ -309,6 +309,84 @@ fn a_killed_client_leaves_no_running_exec() {
     let _ = std::fs::remove_dir_all(socket_dir);
 }
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn a_disconnected_unary_exec_leaves_no_running_process() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-exec-unary-disconnect");
+    let socket_dir = state_dir("enclave-int-exec-unary-disconnect-socket");
+    prepare_cached_rootfs(&state, "bookworm");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start();
+    let socket = socket_dir.join("manager.sock");
+    let client = Client::new(&socket);
+    client
+        .put(
+            "/v1/sandboxes/unary",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put("/v1/sandboxes/unary/workspaces/app", Some(&json!({})))
+        .expect("ensure workspace");
+
+    let mut raw = std::os::unix::net::UnixStream::connect(&socket).expect("raw socket");
+    raw.set_read_timeout(Some(Duration::from_millis(200)))
+        .expect("read timeout");
+    let body = json!({ "argv": ["sleep", "30"] }).to_string();
+    use std::io::Write;
+    write!(
+        raw,
+        "POST /v1/sandboxes/unary/workspaces/app/exec HTTP/1.1\r\nHost: enclave\r\nEnclave-Protocol: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        body
+    )
+    .expect("write exec request");
+
+    let appeared = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < appeared && !unary_sleep_is_listed(&client) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(unary_sleep_is_listed(&client), "the exec never started");
+
+    drop(raw);
+    let gone = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < gone && unary_sleep_is_listed(&client) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        !unary_sleep_is_listed(&client),
+        "the exec outlived its disconnected client"
+    );
+
+    client
+        .delete("/v1/sandboxes/unary")
+        .expect("destroy sandbox");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+fn unary_sleep_is_listed(client: &Client) -> bool {
+    let processes = client
+        .get("/v1/sandboxes/unary/workspaces/app/processes")
+        .expect("processes");
+    processes
+        .as_array()
+        .map(|items| {
+            items.iter().any(|process| {
+                process["command"]
+                    .as_str()
+                    .is_some_and(|command| command.contains("sleep"))
+            })
+        })
+        .unwrap_or(false)
+}
+
 fn sleep_is_listed(client: &Client) -> bool {
     let processes = client
         .get("/v1/sandboxes/killed/workspaces/app/processes")

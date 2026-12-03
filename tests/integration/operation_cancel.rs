@@ -105,6 +105,14 @@ fn cancelling_a_running_operation_stops_its_work_and_closes_the_journal() {
     );
 
     client
+        .post("/v1/sandboxes/cancel/workspaces/app/start", None)
+        .expect("a cancelled start must leave a restartable workspace");
+    let workspace = client
+        .get("/v1/sandboxes/cancel/workspaces/app/status")
+        .expect("workspace status");
+    assert_eq!(workspace["status"], "running", "{workspace}");
+
+    client
         .delete("/v1/sandboxes/cancel")
         .expect("destroy sandbox");
     let _ = fs::remove_dir_all(state);
