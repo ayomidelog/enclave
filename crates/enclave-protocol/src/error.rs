@@ -58,6 +58,7 @@ pub enum ErrorCategory {
     Template,
     Network,
     Plugin,
+    Project,
     Internal,
 }
 
@@ -119,6 +120,7 @@ error_codes! {
     NetworkPolicyInvalid => ("NETWORK_POLICY_INVALID", 400, false, 2, Network),
     NetworkPolicyUnsupported => ("NETWORK_POLICY_UNSUPPORTED", 501, false, 1, Network),
     PluginUnavailable => ("PLUGIN_UNAVAILABLE", 503, true, 3, Plugin),
+    ProjectBusy => ("PROJECT_BUSY", 409, true, 3, Project),
     RuntimeVerificationFailed => ("RUNTIME_VERIFICATION_FAILED", 500, false, 1, Daemon),
     StreamInterrupted => ("STREAM_INTERRUPTED", 503, true, 3, Request),
     CleanupIncomplete => ("CLEANUP_INCOMPLETE", 500, false, 9, Internal),

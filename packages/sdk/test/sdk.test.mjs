@@ -662,6 +662,28 @@ test("waitFor reports progress until the operation finishes", async () => {
   }
 });
 
+test("shutdownProject sends mode, timeout, and wait", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    seen.push({ url: request.url, body: (await body({ req: request })).toString("utf8") });
+    envelope({ res: response }, 200, { project: "default", results: [], remaining: [] });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const result = await enc.shutdownProject({ mode: "pause", waitForLeasesMs: 1000 });
+    assert.deepEqual(result.remaining, []);
+    const call = seen.find((entry) => entry.url === "/v1/project/shutdown");
+    assert.deepEqual(JSON.parse(call.body), {
+      mode: "pause",
+      timeout_ms: 60_000,
+      wait: true,
+      wait_for_leases_ms: 1000,
+    });
+  } finally {
+    await daemon.close();
+  }
+});
+
 test("deletes wait for leases only when asked", async () => {
   const seen = [];
   const daemon = await mockDaemon(async (request, response) => {

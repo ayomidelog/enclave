@@ -254,6 +254,8 @@ class Handler(BaseHTTPRequestHandler):
             "/v1/sandboxes/demo/workspaces/app",
         ):
             self._envelope({"changed": True})
+        elif method == "POST" and self.path == "/v1/project/shutdown":
+            self._envelope({"project": "default", "results": [], "remaining": []})
         elif method == "GET" and self.path.startswith("/v1/events"):
             payload = (
                 'id: 1\nevent: operation_started\ndata: {"seq":1,"type":"operation_started",'
@@ -436,6 +438,25 @@ class SdkTest(unittest.TestCase):
         enc.sandbox("demo").ensure()
         minted = Handler.records[-1]
         self.assertTrue(minted["idempotency_key"])
+
+    def test_shutdown_project_sends_mode_timeout_and_wait(self):
+        enc = Enclave.connect(self.socket_path)
+        result = enc.shutdown_project(mode="pause", wait_for_leases_ms=1000)
+        self.assertEqual(result["remaining"], [])
+        call = next(
+            record
+            for record in Handler.records
+            if record["path"] == "/v1/project/shutdown"
+        )
+        self.assertEqual(
+            json.loads(call["body"]),
+            {
+                "mode": "pause",
+                "timeout_ms": 60_000,
+                "wait": True,
+                "wait_for_leases_ms": 1000,
+            },
+        )
 
     def test_deletes_wait_for_leases_only_when_asked(self):
         enc = Enclave.connect(self.socket_path)

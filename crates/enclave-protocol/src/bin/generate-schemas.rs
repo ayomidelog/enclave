@@ -272,6 +272,7 @@ fn paths() -> Value {
 
     let posts = [
         ("/v1/projects", "createProject"),
+        ("/v1/project/shutdown", "shutdownProject"),
         ("/v1/plugins/install", "installPlugin"),
         ("/v1/plugins/{name}/enable", "enablePlugin"),
         ("/v1/plugins/{name}/disable", "disablePlugin"),

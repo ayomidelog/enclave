@@ -95,6 +95,17 @@ impl Client {
     pub fn daemon_health(&self) -> Result<Value, ClientError> {
         self.get("/v1/daemon/health")
     }
+
+    pub fn shutdown_project(&self, spec: &Value) -> Result<Value, ClientError> {
+        let (body, key) = split_key(spec);
+        mutating_with_key(
+            self,
+            enclave_protocol::http::Method::Post,
+            "/v1/project/shutdown",
+            Some(&body),
+            key.as_deref(),
+        )
+    }
 }
 
 pub struct Sandbox {
@@ -1010,6 +1021,22 @@ mod tests {
             serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
             serde_json::json!({ "start": true }),
             "the key is a header, not a body field"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn shutdown_project_posts_its_spec() {
+        let (path, requests, _server) = capture(&ok("{}"));
+        let client = Client::new(&path);
+        client
+            .shutdown_project(&serde_json::json!({ "mode": "pause" }))
+            .expect("shutdown");
+        let raw = requests.recv().expect("request");
+        assert_eq!(request_line(&raw), "POST /v1/project/shutdown HTTP/1.1");
+        assert_eq!(
+            serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
+            serde_json::json!({ "mode": "pause" })
         );
         let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
     }

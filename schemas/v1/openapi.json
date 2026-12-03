@@ -273,6 +273,7 @@
           "NETWORK_POLICY_INVALID",
           "NETWORK_POLICY_UNSUPPORTED",
           "PLUGIN_UNAVAILABLE",
+          "PROJECT_BUSY",
           "RUNTIME_VERIFICATION_FAILED",
           "STREAM_INTERRUPTED",
           "CLEANUP_INCOMPLETE",
@@ -1347,6 +1348,34 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
+    "/v1/project/shutdown": {
+      "post": {
+        "operationId": "shutdownProject",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {

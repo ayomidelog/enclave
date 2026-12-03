@@ -32,6 +32,9 @@ pub(crate) fn run(command: ServiceCommands) -> Result<()> {
                 state_dir: args.state_dir,
                 socket: args.socket,
                 socket_group: args.socket_group.clone(),
+                stop_timeout_secs: args
+                    .stop_timeout_secs
+                    .unwrap_or_else(systemd::default_stop_timeout_secs),
             });
             print!("{unit}");
             Ok(())
@@ -51,6 +54,7 @@ fn install(args: ServiceInstallArgs) -> Result<()> {
         start: !args.no_start,
         socket_group: args.socket_group,
         socket_activation: args.socket_activation,
+        stop_timeout_secs: args.stop_timeout_secs,
     })?;
     if crate::commands::is_json() {
         return crate::commands::emit_json(serde_json::json!({ "unit": path }));

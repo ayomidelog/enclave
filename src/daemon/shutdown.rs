@@ -71,6 +71,19 @@ pub(super) fn shutdown_grace() -> Duration {
     crate::deadlines::daemon_shutdown_grace().get()
 }
 
+/// How long request workers get to finish after the drain deadline.
+///
+/// By the time this runs the only work left is a request that ignored the
+/// drain or a read that will not return. Waiting longer than a moment for
+/// those buys nothing.
+pub(crate) const WORKER_JOIN_GRACE: Duration = Duration::from_secs(1);
+
+/// The whole stop budget a supervisor should allow: drain grace plus worker
+/// join plus sweeper wakeup, rounded up.
+pub(crate) fn stop_budget() -> Duration {
+    shutdown_grace() + WORKER_JOIN_GRACE + Duration::from_secs(1)
+}
+
 /// Name every operation shutdown had to abandon, with how to recover it.
 pub(super) fn report_incomplete_operations(
     remaining: &[active_operations::ActiveOperation],

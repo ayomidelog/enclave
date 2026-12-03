@@ -8,6 +8,7 @@ pub struct UnitConfig {
     pub state_dir: PathBuf,
     pub socket: PathBuf,
     pub socket_group: Option<String>,
+    pub stop_timeout_secs: u64,
 }
 
 pub fn render_unit(config: &UnitConfig) -> String {
@@ -25,7 +26,7 @@ Restart=on-failure\n\
 RestartSec=2s\n\
 Delegate=yes\n\
 KillMode=mixed\n\
-TimeoutStopSec=120\n\
+TimeoutStopSec={}\n\
 RuntimeDirectory=enclave\n\
 RuntimeDirectoryMode=0755\n\
 StateDirectory=enclave\n\
@@ -41,7 +42,8 @@ WantedBy=multi-user.target\n",
             .socket_group
             .as_ref()
             .map(|group| format!(" --socket-group {group}"))
-            .unwrap_or_default()
+            .unwrap_or_default(),
+        config.stop_timeout_secs,
     )
 }
 

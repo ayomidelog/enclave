@@ -227,6 +227,7 @@ pub(super) fn execute(
         Route::Projects => super::projects::list(env),
         Route::CreateProject => super::projects::create(body, env),
         Route::Project(name) => super::projects::get(name, env),
+        Route::ProjectShutdown => super::project_shutdown::shutdown(request, body, env),
         Route::ProjectRemove(name) => super::projects::remove(name, env),
         Route::ProjectRole(name, uid) => match request.method {
             enclave_protocol::http::Method::Delete => super::projects::remove_role(name, *uid, env),
@@ -545,6 +546,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
             distro_agnostic: true,
         },
         uptime_secs: env.services.started_at.elapsed().as_secs(),
+        stop_budget_ms: super::super::shutdown::stop_budget().as_millis() as u64,
     };
     serde_json::to_value(info).map_err(internal)
 }
@@ -933,6 +935,17 @@ fn health_report(env: &Env<'_>) -> Result<Value, ApiError> {
         "name": "active_operations",
         "status": "pass",
         "count": active.len()
+    }));
+    let reconcile_lag = env.services.reconciler.lag_ms();
+    let reconcile_due = env
+        .services
+        .reconciler
+        .due(crate::deadlines::reconcile_interval().get());
+    checks.push(json!({
+        "name": "reconciler",
+        "status": if reconcile_due && reconcile_lag.is_some() { "warn" } else { "pass" },
+        "lag_ms": reconcile_lag,
+        "last_repairs": env.services.reconciler.last_repairs()
     }));
     let depths = crate::metrics::queue_depths();
     let capacities = crate::daemon::workers::queue_capacities();

@@ -14,6 +14,11 @@ pub struct InstallOptions {
     pub start: bool,
     pub socket_group: Option<String>,
     pub socket_activation: bool,
+    pub stop_timeout_secs: Option<u64>,
+}
+
+pub(crate) fn default_stop_timeout_secs() -> u64 {
+    (crate::daemon::shutdown::stop_budget() + std::time::Duration::from_secs(60)).as_secs()
 }
 
 pub fn install(options: &InstallOptions) -> Result<PathBuf> {
@@ -25,6 +30,9 @@ pub fn install(options: &InstallOptions) -> Result<PathBuf> {
         state_dir: options.state_dir.clone(),
         socket: options.socket.clone(),
         socket_group: options.socket_group.clone(),
+        stop_timeout_secs: options
+            .stop_timeout_secs
+            .unwrap_or_else(default_stop_timeout_secs),
     });
     crate::fsutil::write_file_atomic(Path::new(SYSTEM_UNIT_PATH), unit.as_bytes(), 0o644)
         .with_context(|| format!("failed to write {SYSTEM_UNIT_PATH}"))?;

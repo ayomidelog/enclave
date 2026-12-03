@@ -17,6 +17,7 @@ mod metrics;
 mod operations;
 mod processes;
 mod project;
+mod project_shutdown;
 mod projects;
 mod routes;
 mod stats;

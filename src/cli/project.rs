@@ -6,7 +6,7 @@ pub enum ProjectCommands {
     List,
     Show(ProjectNameArgs),
     Start(ProjectNameArgs),
-    Shutdown(ProjectNameArgs),
+    Shutdown(ProjectShutdownArgs),
     Destroy(ProjectNameArgs),
     /// Manage projects inside one shared daemon.
     #[command(subcommand)]
@@ -27,6 +27,23 @@ pub enum SharedProjectCommands {
 #[derive(Args, Debug)]
 pub struct ProjectNameArgs {
     pub name: String,
+}
+
+#[derive(Args, Debug)]
+pub struct ProjectShutdownArgs {
+    pub name: String,
+    /// Stop workspaces, stop workspaces and the daemon, pause, or only report.
+    #[arg(long, value_parser = ["stop", "down", "pause", "keep"], default_value = "stop")]
+    pub mode: String,
+    /// Overall budget for the shutdown.
+    #[arg(long, default_value_t = 60_000, value_name = "MS")]
+    pub timeout_ms: u64,
+    /// Wait for the shutdown to finish instead of queueing it.
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    pub wait: bool,
+    /// Wait this long for a blocking project lease before failing.
+    #[arg(long, value_name = "MS")]
+    pub wait_for_leases_ms: Option<u64>,
 }
 
 #[derive(Args, Debug)]

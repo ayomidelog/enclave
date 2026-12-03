@@ -122,6 +122,28 @@ class Enclave:
     def stats(self) -> dict[str, Any]:
         return self.transport.request_json("GET", "/v1/stats")
 
+    def shutdown_project(
+        self,
+        mode: str = "stop",
+        timeout_ms: int = 60_000,
+        wait: bool = True,
+        wait_for_leases_ms: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "mode": mode,
+            "timeout_ms": timeout_ms,
+            "wait": wait,
+        }
+        if wait_for_leases_ms is not None:
+            body["wait_for_leases_ms"] = wait_for_leases_ms
+        return self.transport.request_json(
+            "POST",
+            "/v1/project/shutdown",
+            body,
+            idempotency_key or _idempotency_key(),
+        )
+
     def preflight(self) -> tuple[bool, list[PreflightCheck]]:
         data = self.transport.request_json("GET", "/v1/host/preflight")
         return bool(data.get("ok")), [

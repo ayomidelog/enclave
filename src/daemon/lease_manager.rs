@@ -315,7 +315,6 @@ impl LeaseManager {
         find_blocking(&state, project, sandbox, workspace)
     }
 
-    #[cfg(test)]
     pub fn blocking_project_lease_in(&self, project: &str) -> Option<LeaseView> {
         let now = Instant::now();
         let state = self.lock();
@@ -344,6 +343,33 @@ impl LeaseManager {
                 return true;
             }
             let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|error| error.into_inner())
+                .0;
+        }
+    }
+
+    pub fn wait_until_project_free(&self, project: &str, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.lock();
+        loop {
+            let now = Instant::now();
+            let blocked = state
+                .leases
+                .values()
+                .filter(|lease| {
+                    lease.view.project == project
+                        && (lease.view.connection_bound || lease.expires > now)
+                })
+                .any(|lease| lease.view.target.project.as_deref() == Some(project));
+            if !blocked {
+                return true;
+            }
             if now >= deadline {
                 return false;
             }

@@ -29,7 +29,7 @@ pub(crate) mod reconciler;
 mod request;
 mod resource_limits;
 mod services;
-mod shutdown;
+pub(crate) mod shutdown;
 mod socket;
 pub(crate) mod state_lock;
 mod sweeper;
@@ -58,11 +58,6 @@ const RATE_LIMIT_GLOBAL_MAX_REQUESTS: usize = 600;
 
 /// Longest shutdown waits for a worker to finish a request it already started.
 ///
-/// The lifecycle drain has its own, longer deadline; by the time this runs the
-/// only work left is a request that ignored the drain or a read that will not
-/// return. Waiting longer than a moment for those buys nothing.
-const WORKER_JOIN_GRACE: Duration = Duration::from_secs(1);
-
 /// Everything the daemon needs to know about where it lives.
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
@@ -407,7 +402,7 @@ fn finish_shutdown(
     shutdown::report_incomplete_operations(&remaining, grace);
 
     if let Some(workers) = workers {
-        let unfinished = workers.finish_within(WORKER_JOIN_GRACE);
+        let unfinished = workers.finish_within(shutdown::WORKER_JOIN_GRACE);
         if unfinished > 0 {
             tracing::error!(
                 "daemon shutdown left {} request worker(s) still running",

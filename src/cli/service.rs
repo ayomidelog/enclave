@@ -35,6 +35,10 @@ pub struct ServiceInstallArgs {
     /// Install a socket unit so the first client connection starts the daemon.
     #[arg(long)]
     pub socket_activation: bool,
+    /// Seconds systemd waits for a stop. Defaults to the daemon stop budget
+    /// plus headroom.
+    #[arg(long, value_name = "SECONDS")]
+    pub stop_timeout_secs: Option<u64>,
 }
 
 #[derive(Args, Debug)]
@@ -55,6 +59,10 @@ pub struct ServicePrintUnitArgs {
     pub socket: PathBuf,
     #[arg(long)]
     pub socket_group: Option<String>,
+    /// Seconds systemd waits for a stop. Defaults to the daemon stop budget
+    /// plus headroom.
+    #[arg(long, value_name = "SECONDS")]
+    pub stop_timeout_secs: Option<u64>,
 }
 
 #[derive(Args, Debug)]

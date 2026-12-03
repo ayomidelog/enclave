@@ -36,6 +36,7 @@ pub(super) enum Route {
     PluginKey(String),
     Project(String),
     ProjectRemove(String),
+    ProjectShutdown,
     ProjectRole(String, u32),
     ProjectUsage(String),
     BuildTemplate,
@@ -173,6 +174,7 @@ impl Route {
                 Ok(Self::ProjectRole(decode(name), parse_pid(uid)?))
             }
             (Method::Get, ["projects", name, "usage"]) => Ok(Self::ProjectUsage(decode(name))),
+            (Method::Post, ["project", "shutdown"]) => Ok(Self::ProjectShutdown),
             (Method::Post, ["templates"]) => Ok(Self::BuildTemplate),
             (Method::Post, ["templates", "build"]) => Ok(Self::BuildTemplateFile),
             (Method::Get, ["templates", name, version]) => {
@@ -391,6 +393,7 @@ impl Route {
             Self::PluginKey(_) => "plugin.key.remove",
             Self::Projects => "project.list",
             Self::Project(_) | Self::ProjectUsage(_) => "project.get",
+            Self::ProjectShutdown => "project.shutdown",
             Self::ProjectRemove(_) => "project.remove",
             Self::CreateProject => "project.create",
             Self::ProjectRole(_, _) => "project.role",
@@ -602,6 +605,7 @@ impl Route {
                 | Self::CreateProject
                 | Self::ProjectRemove(_)
                 | Self::ProjectRole(_, _)
+                | Self::ProjectShutdown
         )
     }
 
@@ -650,6 +654,7 @@ impl Route {
             Self::Projects => "project.list",
             Self::CreateProject => "project.create",
             Self::Project(_) => "project.get",
+            Self::ProjectShutdown => "project.shutdown",
             Self::ProjectRemove(_) => "project.remove",
             Self::ProjectRole(_, _) => "project.role",
             Self::ProjectUsage(_) => "project.usage",

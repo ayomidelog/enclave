@@ -85,6 +85,7 @@ pub struct DaemonInfo {
     pub capabilities: Capabilities,
     pub host: HostInfo,
     pub uptime_secs: u64,
+    pub stop_budget_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

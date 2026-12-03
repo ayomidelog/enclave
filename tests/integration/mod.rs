@@ -50,6 +50,7 @@ mod plugin_supervisor;
 mod process_tree;
 mod project;
 mod project_fairness;
+mod project_shutdown;
 mod project_tenancy;
 mod quota_storage;
 mod reconciler;

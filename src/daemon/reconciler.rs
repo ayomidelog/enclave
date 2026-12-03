@@ -95,10 +95,7 @@ pub(crate) fn reconcile_once(
     // The global gate is what excludes lifecycle work for the whole run; the
     // check above only avoids a pointless wait when the daemon is visibly
     // busy. Manual repair takes the same gate through dispatch.
-    let _global = match services
-        .leases
-        .acquire(super::leases::LeaseScope::Global)
-    {
+    let _global = match services.leases.acquire(super::leases::LeaseScope::Global) {
         Ok(guard) => guard,
         Err(error) => {
             tracing::debug!("reconciler skipped a tick it could not lock for: {error:#}");

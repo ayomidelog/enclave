@@ -876,6 +876,31 @@ export class Enclave {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/daemon/health");
   }
 
+  async shutdownProject(
+    options: {
+      mode?: "stop" | "down" | "pause" | "keep";
+      timeoutMs?: number;
+      wait?: boolean;
+      waitForLeasesMs?: number;
+      idempotencyKey?: string;
+    } = {},
+  ): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = {
+      mode: options.mode ?? "stop",
+      timeout_ms: options.timeoutMs ?? 60_000,
+      wait: options.wait ?? true,
+    };
+    if (options.waitForLeasesMs !== undefined) {
+      body["wait_for_leases_ms"] = options.waitForLeasesMs;
+    }
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      "/v1/project/shutdown",
+      body,
+      options.idempotencyKey ?? newIdempotencyKey(),
+    );
+  }
+
   async stats(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/stats");
   }

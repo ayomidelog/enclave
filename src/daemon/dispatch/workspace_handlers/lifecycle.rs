@@ -68,25 +68,24 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_target(
                 &crate::plugin::lifecycle::Target::for_workspace(sandbox, &before),
                 json!({}),
             )?;
-            let (metadata, certificate) =
-                match workspace::stop_workspace_with_certificate(
-                    &config.state_dir,
-                    sandbox,
-                    workspace_selector,
-                ) {
-                    Ok(done) => done,
-                    Err(error) => {
-                        report_cleanup_failure(
-                            config,
-                            services,
-                            sandbox,
-                            workspace_selector,
-                            "workspace.stop",
-                            &error,
-                        );
-                        return Err(error);
-                    }
-                };
+            let (metadata, certificate) = match workspace::stop_workspace_with_certificate(
+                &config.state_dir,
+                sandbox,
+                workspace_selector,
+            ) {
+                Ok(done) => done,
+                Err(error) => {
+                    report_cleanup_failure(
+                        config,
+                        services,
+                        sandbox,
+                        workspace_selector,
+                        "workspace.stop",
+                        &error,
+                    );
+                    return Err(error);
+                }
+            };
             if let Err(error) = workspace::jobs::cancel_running_for_workspace(
                 &config.state_dir,
                 &metadata.sandbox_id,
