@@ -10,6 +10,24 @@ enc = Enclave.connect("/run/enclave/manager.sock")
 # Or start an ephemeral daemon that is stopped and removed on close:
 with SpawnedEnclave.spawn() as spawned:
     tmp = spawned.enclave
+```
+
+## Runtime installer
+
+`python -m enclave.runtime` downloads, verifies, and manages side-by-side
+binaries in the same prefix layout the CLI uses:
+
+```bash
+python -m enclave.runtime install --version 2.4.2
+python -m enclave.runtime install --channel stable
+python -m enclave.runtime list
+python -m enclave.runtime use 2.4.2
+python -m enclave.runtime verify
+python -m enclave.runtime path
+python -m enclave.runtime doctor
+```
+
+GitHub downloads verify against the pinned release key before extraction.
 sandbox = enc.sandbox("devbox")
 sandbox.ensure(suite="bookworm")
 workspace = sandbox.workspace("app").ensure(memory_mb=1024)

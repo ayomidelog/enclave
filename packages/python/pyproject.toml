@@ -20,7 +20,7 @@ classifiers = [
 test = []
 
 [tool.setuptools.packages.find]
-include = ["enclave_sdk*"]
+include = ["enclave*", "enclave_sdk*"]
 
 [tool.setuptools.package-data]
 enclave_sdk = ["py.typed"]
