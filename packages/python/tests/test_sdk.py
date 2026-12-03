@@ -249,6 +249,11 @@ class Handler(BaseHTTPRequestHandler):
                     }
                 ]
             )
+        elif method == "DELETE" and self.path in (
+            "/v1/sandboxes/demo",
+            "/v1/sandboxes/demo/workspaces/app",
+        ):
+            self._envelope({"changed": True})
         elif method == "GET" and self.path.startswith("/v1/events"):
             payload = (
                 'id: 1\nevent: operation_started\ndata: {"seq":1,"type":"operation_started",'
@@ -431,6 +436,16 @@ class SdkTest(unittest.TestCase):
         enc.sandbox("demo").ensure()
         minted = Handler.records[-1]
         self.assertTrue(minted["idempotency_key"])
+
+    def test_deletes_wait_for_leases_only_when_asked(self):
+        enc = Enclave.connect(self.socket_path)
+        enc.sandbox("demo").delete()
+        self.assertEqual(Handler.records[-1]["body"], b"")
+        enc.sandbox("demo").workspace("app").delete(wait_for_leases_ms=500)
+        self.assertEqual(
+            json.loads(Handler.records[-1]["body"]),
+            {"wait_for_leases_ms": 500},
+        )
 
     def test_with_retry_retries_retryable_errors(self):
         from enclave_sdk import EnclaveError, with_retry

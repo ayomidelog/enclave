@@ -229,9 +229,14 @@ class Sandbox:
             changes=_changes(data),
         )
 
-    def delete(self) -> dict[str, Any]:
+    def delete(self, wait_for_leases_ms: int | None = None) -> dict[str, Any]:
+        body = (
+            None
+            if wait_for_leases_ms is None
+            else {"wait_for_leases_ms": wait_for_leases_ms}
+        )
         return self.transport.request_json(
-            "DELETE", self.base, None, _idempotency_key()
+            "DELETE", self.base, body, _idempotency_key()
         )
 
     def start(self) -> dict[str, Any]:
@@ -333,9 +338,14 @@ class Workspace:
             changes=_changes(data),
         )
 
-    def delete(self) -> dict[str, Any]:
+    def delete(self, wait_for_leases_ms: int | None = None) -> dict[str, Any]:
+        body = (
+            None
+            if wait_for_leases_ms is None
+            else {"wait_for_leases_ms": wait_for_leases_ms}
+        )
         return self.transport.request_json(
-            "DELETE", self.base, None, _idempotency_key()
+            "DELETE", self.base, body, _idempotency_key()
         )
 
     def start(self) -> dict[str, Any]:

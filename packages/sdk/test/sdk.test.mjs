@@ -661,3 +661,22 @@ test("waitFor reports progress until the operation finishes", async () => {
     await daemon.close();
   }
 });
+
+test("deletes wait for leases only when asked", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    seen.push({ url: request.url, body: (await body({ req: request })).toString("utf8") });
+    envelope({ res: response }, 200, { changed: true });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    await enc.sandbox("demo").delete();
+    await enc.sandbox("demo").workspace("app").delete({ waitForLeasesMs: 500 });
+    const bare = seen.find((call) => call.url === "/v1/sandboxes/demo");
+    const waiting = seen.find((call) => call.url === "/v1/sandboxes/demo/workspaces/app");
+    assert.equal(bare.body, "");
+    assert.deepEqual(JSON.parse(waiting.body), { wait_for_leases_ms: 500 });
+  } finally {
+    await daemon.close();
+  }
+});

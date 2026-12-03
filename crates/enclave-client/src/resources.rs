@@ -131,6 +131,16 @@ impl Sandbox {
         )
     }
 
+    pub fn delete_waiting(&self, wait_for_leases_ms: u64) -> Result<Value, ClientError> {
+        let body = serde_json::json!({ "wait_for_leases_ms": wait_for_leases_ms });
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Delete,
+            &self.base(),
+            Some(&body),
+        )
+    }
+
     pub fn start(&self) -> Result<Value, ClientError> {
         mutating(
             &self.client,
@@ -239,6 +249,16 @@ impl Workspace {
             enclave_protocol::http::Method::Delete,
             &self.base(),
             None,
+        )
+    }
+
+    pub fn delete_waiting(&self, wait_for_leases_ms: u64) -> Result<Value, ClientError> {
+        let body = serde_json::json!({ "wait_for_leases_ms": wait_for_leases_ms });
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Delete,
+            &self.base(),
+            Some(&body),
         )
     }
 
@@ -990,6 +1010,27 @@ mod tests {
             serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
             serde_json::json!({ "start": true }),
             "the key is a header, not a body field"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn delete_waiting_sends_the_wait_budget() {
+        let (path, requests, _server) = capture(&ok("{}"));
+        let client = Client::new(&path);
+        client
+            .sandbox("demo")
+            .workspace("app")
+            .delete_waiting(500)
+            .expect("delete waiting");
+        let raw = requests.recv().expect("request");
+        assert_eq!(
+            request_line(&raw),
+            "DELETE /v1/sandboxes/demo/workspaces/app HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
+            serde_json::json!({ "wait_for_leases_ms": 500 })
         );
         let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
     }

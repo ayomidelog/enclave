@@ -115,11 +115,15 @@ export class SandboxResource {
     return { value: data.sandbox, changed: data.changed, changes: data.changes };
   }
 
-  async delete(): Promise<{ changed: boolean }> {
+  async delete(options: { waitForLeasesMs?: number } = {}): Promise<{ changed: boolean }> {
+    const body =
+      options.waitForLeasesMs === undefined
+        ? undefined
+        : { wait_for_leases_ms: options.waitForLeasesMs };
     const data = await this.transport.request<Record<string, unknown>>(
       "DELETE",
       `/v1/sandboxes/${segment(this.name)}`,
-      undefined,
+      body,
       newIdempotencyKey(),
     );
     return { changed: Boolean(data["changed"] ?? true) };
@@ -253,11 +257,15 @@ export class WorkspaceResource {
     return { value: data.workspace, changed: data.changed, changes: data.changes };
   }
 
-  async delete(): Promise<unknown> {
+  async delete(options: { waitForLeasesMs?: number } = {}): Promise<unknown> {
+    const body =
+      options.waitForLeasesMs === undefined
+        ? undefined
+        : { wait_for_leases_ms: options.waitForLeasesMs };
     return this.transport.request(
       "DELETE",
       this.base,
-      undefined,
+      body,
       newIdempotencyKey(),
     );
   }
