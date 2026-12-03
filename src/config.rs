@@ -46,6 +46,8 @@ pub struct FileConfig {
     /// State-disk usage percent past which the sweeper keeps one snapshot per
     /// workspace; 0 disables the guard.
     pub snapshot_high_water_percent: Option<u8>,
+    /// Let workspaces reach host-local addresses and the metadata endpoint.
+    pub allow_host_local: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

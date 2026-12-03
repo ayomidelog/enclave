@@ -116,6 +116,40 @@ pub(super) fn remove_role(name: &str, uid: u32, env: &Env<'_>) -> Result<Value, 
     view(env, definition)
 }
 
+pub(super) fn get_ceiling(name: &str, env: &Env<'_>) -> Result<Value, ApiError> {
+    can_manage(name, env)?;
+    let ceiling = env.services.projects.network_ceiling(name);
+    serde_json::to_value(ceiling)
+        .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()))
+}
+
+pub(super) fn set_ceiling(name: &str, body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
+    can_manage(name, env)?;
+    let ceiling: crate::network::policy::NetworkCeiling =
+        serde_json::from_value(body.get("ceiling").cloned().unwrap_or_else(|| body.clone()))
+            .map_err(|error| {
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("invalid ceiling: {error}"),
+                )
+            })?;
+    for preset in &ceiling.denied_presets {
+        crate::network::policy::WorkspaceNetworkPolicy::from_preset(preset).map_err(|_| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("unknown network preset '{preset}'"),
+            )
+        })?;
+    }
+    let definition = env
+        .services
+        .projects
+        .set_network_ceiling(name, ceiling)
+        .map_err(internal)?;
+    serde_json::to_value(definition.network_ceiling)
+        .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()))
+}
+
 pub(super) fn usage(name: &str, env: &Env<'_>) -> Result<Value, ApiError> {
     get(name, env)?;
     let usage = project::project_usage(&env.config.state_dir, &env.services.projects, name)

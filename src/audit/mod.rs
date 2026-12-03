@@ -30,6 +30,8 @@ pub struct AuditEntry {
     pub result: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
     pub prev_hash: String,
     pub hash: String,
 }
@@ -45,6 +47,7 @@ pub struct NewEntry<'a> {
     pub operation_id: Option<&'a str>,
     pub result: &'a str,
     pub error_code: Option<&'a str>,
+    pub details: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -220,6 +223,7 @@ impl AuditLog {
             connection: entry.connection,
             result: entry.result.to_string(),
             error_code: entry.error_code.map(str::to_string),
+            details: entry.details,
             prev_hash: state.last_hash.clone(),
             hash: String::new(),
         };
@@ -350,6 +354,7 @@ fn rotate(
         connection: trigger.connection,
         result: "succeeded".to_string(),
         error_code: None,
+        details: None,
         prev_hash: state.last_hash.clone(),
         hash: String::new(),
     };
@@ -477,6 +482,8 @@ fn hash_entry(entry: &AuditEntry) -> Result<String> {
         operation_id: Option<&'a str>,
         result: &'a str,
         error_code: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        details: Option<&'a serde_json::Value>,
         prev_hash: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         project: Option<&'a str>,
@@ -493,6 +500,7 @@ fn hash_entry(entry: &AuditEntry) -> Result<String> {
         operation_id: entry.operation_id.as_deref(),
         result: &entry.result,
         error_code: entry.error_code.as_deref(),
+        details: entry.details.as_ref(),
         prev_hash: &entry.prev_hash,
         project: (entry.project != crate::project::DEFAULT_PROJECT)
             .then_some(entry.project.as_str()),

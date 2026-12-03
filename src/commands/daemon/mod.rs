@@ -65,6 +65,7 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
                 audit_max_bytes: args.audit_max_bytes,
                 audit_retain_files: args.audit_retain_files,
                 snapshot_high_water_percent: args.snapshot_high_water_percent.min(100),
+                allow_host_local: args.allow_host_local,
                 tls: tls_config(&args.tls)?,
             })
         }

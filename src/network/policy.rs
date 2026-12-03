@@ -102,6 +102,43 @@ pub struct NetworkLimits {
     pub max_connections: Option<u32>,
 }
 
+/// An administrator's upper bound on how broad a workspace policy may be.
+///
+/// A ceiling never grants access; it only rejects policies broader than the
+/// baseline, such as the open `internet` preset in a locked-down project.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct NetworkCeiling {
+    #[serde(default)]
+    pub denied_presets: Vec<String>,
+    #[serde(default)]
+    pub deny_default_allow: bool,
+}
+
+impl NetworkCeiling {
+    pub fn is_open(&self) -> bool {
+        self.denied_presets.is_empty() && !self.deny_default_allow
+    }
+
+    pub fn check(&self, policy: &WorkspaceNetworkPolicy) -> Result<()> {
+        if let Some(preset) = policy.preset.as_deref() {
+            if self.denied_presets.iter().any(|denied| denied == preset) {
+                return Err(crate::error::coded_detailed(
+                    crate::error::ErrorCode::PolicyDenied,
+                    format!("network preset '{preset}' is forbidden by the project ceiling"),
+                    serde_json::json!({ "preset": preset }),
+                ));
+            }
+        }
+        if self.deny_default_allow && policy.default == PolicyDefault::Allow {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::PolicyDenied,
+                "default-allow policies are forbidden by the project ceiling",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkspaceNetworkPolicy {
     #[serde(default)]
@@ -544,6 +581,16 @@ impl WorkspaceNetworkPolicy {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
         }
+    }
+
+    /// The content digest recorded in audit entries for before/after proof.
+    pub fn digest(&self) -> String {
+        let rendered =
+            serde_json::to_string(self).unwrap_or_else(|_| "\"unserializable\"".to_string());
+        let mut hasher = sha2::Sha256::new();
+        use sha2::Digest;
+        hasher.update(rendered.as_bytes());
+        format!("{:x}", hasher.finalize())
     }
 }
 

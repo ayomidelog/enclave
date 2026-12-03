@@ -258,6 +258,7 @@ fn record_finished(stream_request: &StreamRequest<'_>, state: &str, detail: Opti
         operation_id: Some(stream_request.operation_id),
         result: state,
         error_code: None,
+        details: None,
     }) {
         tracing::warn!("failed to append audit entry: {error:#}");
     }

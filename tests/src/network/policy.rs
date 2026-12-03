@@ -112,6 +112,42 @@ fn dns_and_limits_sections_validate_their_fields() {
 }
 
 #[test]
+fn ceilings_reject_forbidden_breadth() {
+    let ceiling = NetworkCeiling {
+        denied_presets: vec!["internet".to_string(), "host-bridge".to_string()],
+        deny_default_allow: true,
+    };
+    assert!(!ceiling.is_open());
+    let internet = WorkspaceNetworkPolicy::from_preset("internet").expect("internet");
+    let refused = ceiling.check(&internet).expect_err("internet is denied");
+    assert!(matches!(
+        crate::error::code_of(&refused),
+        crate::error::ErrorCode::PolicyDenied
+    ));
+    let open: WorkspaceNetworkPolicy =
+        serde_json::from_value(serde_json::json!({"default": "allow"})).expect("open policy");
+    assert!(ceiling.check(&open).is_err());
+    let locked = WorkspaceNetworkPolicy::from_preset("none").expect("none");
+    ceiling.check(&locked).expect("deny preset passes");
+    NetworkCeiling::default()
+        .check(&internet)
+        .expect("open ceiling allows everything");
+}
+
+#[test]
+fn policy_digests_are_stable_and_content_bound() {
+    let first: WorkspaceNetworkPolicy =
+        serde_json::from_value(serde_json::json!({"default": "deny"})).expect("policy");
+    let second: WorkspaceNetworkPolicy =
+        serde_json::from_value(serde_json::json!({"default": "deny"})).expect("policy");
+    assert_eq!(first.digest(), second.digest());
+    assert_eq!(first.digest().len(), 64);
+    let other: WorkspaceNetworkPolicy =
+        serde_json::from_value(serde_json::json!({"default": "allow"})).expect("policy");
+    assert_ne!(first.digest(), other.digest());
+}
+
+#[test]
 fn validation_errors_carry_the_wire_code_and_rule_index() {
     let policy: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
         "egress": [{"to": ["203.0.113.0/24"]}, {"to": ["bad..name"]}]

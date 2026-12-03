@@ -82,7 +82,18 @@ pub(crate) fn set_workspace_network_policy_committed(
     policy.validate()?;
     let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
     let workspace_path = Path::new(&metadata.workspace_path);
+    let project = crate::project::current();
+    if let Ok(catalog) = crate::project::ProjectCatalog::load(state_dir) {
+        catalog.network_ceiling(&project).check(policy)?;
+    }
+    let before = WorkspaceNetworkPolicy::read(workspace_path)
+        .map(|previous| previous.digest())
+        .unwrap_or_else(|_| "none".to_string());
     policy.write(workspace_path)?;
+    crate::operation::set_audit_details(serde_json::json!({
+        "policy_before": before,
+        "policy_after": policy.digest(),
+    }));
     crate::network::dns_proxy::invalidate_workspace(&metadata.id);
     if metadata.status.is_running() {
         if let Some(pid) = metadata.runtime_pid {

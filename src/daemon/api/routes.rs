@@ -39,6 +39,8 @@ pub(super) enum Route {
     ProjectRemove(String),
     ProjectShutdown,
     ProjectRole(String, u32),
+    ProjectCeilingGet(String),
+    ProjectCeilingSet(String),
     ProjectUsage(String),
     BuildTemplate,
     BuildTemplateFile,
@@ -180,6 +182,12 @@ impl Route {
                 Ok(Self::ProjectRole(decode(name), parse_pid(uid)?))
             }
             (Method::Get, ["projects", name, "usage"]) => Ok(Self::ProjectUsage(decode(name))),
+            (Method::Get, ["projects", name, "ceiling"]) => {
+                Ok(Self::ProjectCeilingGet(decode(name)))
+            }
+            (Method::Put, ["projects", name, "ceiling"]) => {
+                Ok(Self::ProjectCeilingSet(decode(name)))
+            }
             (Method::Post, ["project", "shutdown"]) => Ok(Self::ProjectShutdown),
             (Method::Post, ["templates"]) => Ok(Self::BuildTemplate),
             (Method::Post, ["templates", "build"]) => Ok(Self::BuildTemplateFile),
@@ -429,6 +437,7 @@ impl Route {
             Self::ProjectRemove(_) => "project.remove",
             Self::CreateProject => "project.create",
             Self::ProjectRole(_, _) => "project.role",
+            Self::ProjectCeilingGet(_) | Self::ProjectCeilingSet(_) => "project.ceiling",
             Self::Operations
             | Self::Operation(_)
             | Self::OperationLogs(_)
@@ -667,6 +676,7 @@ impl Route {
                 | Self::CreateProject
                 | Self::ProjectRemove(_)
                 | Self::ProjectRole(_, _)
+                | Self::ProjectCeilingSet(_)
                 | Self::ProjectShutdown
         )
     }
@@ -722,6 +732,7 @@ impl Route {
             Self::ProjectShutdown => "project.shutdown",
             Self::ProjectRemove(_) => "project.remove",
             Self::ProjectRole(_, _) => "project.role",
+            Self::ProjectCeilingGet(_) | Self::ProjectCeilingSet(_) => "project.ceiling",
             Self::ProjectUsage(_) => "project.usage",
             Self::BuildTemplate | Self::BuildTemplateFile => "template.build",
             Self::InstantiateTemplate(_, _) => "template.instantiate",

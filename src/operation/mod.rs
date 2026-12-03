@@ -29,8 +29,9 @@ pub use cancel::{
     requested as cancellation_requested, CancellationScope,
 };
 pub use current::{
-    actor, connection, current, is_valid_id, new_id, peer, sandbox, set_actor, set_connection,
-    set_current, set_peer, set_sandbox, set_workspace, workspace,
+    actor, connection, current, is_valid_id, new_id, peer, sandbox, set_actor, set_audit_details,
+    set_connection, set_current, set_peer, set_sandbox, set_workspace, take_audit_details,
+    workspace,
 };
 pub use journal::Journal;
 pub use record::{OperationRecord, OperationStatus, RecordedPhase};

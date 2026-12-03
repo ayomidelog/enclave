@@ -532,6 +532,7 @@ fn process(
                     operation_id: Some(&operation_id),
                     result,
                     error_code: code,
+                    details: operation::take_audit_details(),
                 }) {
                     tracing::warn!("failed to append audit entry: {error:#}");
                 }
@@ -618,6 +619,7 @@ fn audit_denial(
         operation_id: Some(operation_id),
         result: "denied",
         error_code: Some(code.as_str()),
+        details: None,
     }) {
         tracing::warn!("failed to append authorization-denial audit entry: {error:#}");
     }

@@ -66,6 +66,9 @@ pub struct RunArgs {
     /// workspace; 0 disables the guard.
     #[arg(long, default_value_t = 90, value_name = "PERCENT")]
     pub snapshot_high_water_percent: u8,
+    /// Let workspaces reach host-local addresses and the metadata endpoint.
+    #[arg(long)]
+    pub allow_host_local: bool,
     #[command(flatten)]
     pub tls: super::TlsServerArgs,
 }
@@ -123,6 +126,9 @@ pub struct StartArgs {
     /// workspace; 0 disables the guard.
     #[arg(long, default_value_t = 90, value_name = "PERCENT")]
     pub snapshot_high_water_percent: u8,
+    /// Let workspaces reach host-local addresses and the metadata endpoint.
+    #[arg(long)]
+    pub allow_host_local: bool,
     #[command(flatten)]
     pub tls: super::TlsServerArgs,
 }

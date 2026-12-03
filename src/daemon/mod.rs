@@ -83,6 +83,7 @@ pub struct DaemonConfig {
     pub audit_max_bytes: u64,
     pub audit_retain_files: usize,
     pub snapshot_high_water_percent: u8,
+    pub allow_host_local: bool,
     pub tls: Option<tls::TlsConfig>,
 }
 
@@ -253,6 +254,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         tracing::warn!("failed to load durable job records at startup: {error:#}");
     }
     crate::network::dns_proxy::set_event_broker(services.events.clone());
+    crate::network::set_allow_host_local(config.allow_host_local);
     let state_dir_for_ports = config.state_dir.clone();
     services
         .port_publisher

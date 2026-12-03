@@ -30,6 +30,7 @@ mod interrupted_launch;
 mod lifecycle;
 mod metrics;
 mod mtls;
+mod network_ceiling;
 mod network_collision;
 mod network_enforcement;
 mod network_fqdn_ingress;

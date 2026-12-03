@@ -355,6 +355,7 @@ pub(super) fn handle_client(
             operation_id: Some(&operation_id),
             result: if response.ok { "succeeded" } else { "failed" },
             error_code: response.code.map(|code| code.as_str()),
+            details: operation::take_audit_details(),
         }) {
             tracing::warn!("failed to append audit entry: {error:#}");
         }
@@ -382,6 +383,7 @@ fn audit_denial(
         operation_id: Some(operation_id),
         result: "denied",
         error_code: Some(code.as_str()),
+        details: None,
     }) {
         tracing::warn!("failed to append authorization-denial audit entry: {error:#}");
     }

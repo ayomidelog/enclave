@@ -26,6 +26,8 @@ struct BridgeRuleSpec {
     matches: &'static [&'static str],
     target: &'static str,
     description: &'static str,
+    /// Dropped when the administrator allows host-local access.
+    host_local_protection: bool,
 }
 
 /// The shared rules the workspace bridge needs in order to route traffic.
@@ -42,6 +44,7 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             matches: &["-i", BRIDGE_NAME, "-m", "addrtype", "--dst-type", "LOCAL"],
             target: "DROP",
             description: "block workspace access to host-local services",
+            host_local_protection: true,
         },
         // Listed after the LOCAL drop so the head inserts land above it: the
         // policy DNS proxy is the one host-local service workspaces may reach.
@@ -63,6 +66,7 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             ],
             target: "ACCEPT",
             description: "allow workspace DNS proxy queries over UDP",
+            host_local_protection: false,
         },
         BridgeRuleSpec {
             table: "filter",
@@ -82,6 +86,7 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             ],
             target: "ACCEPT",
             description: "allow workspace DNS proxy queries over TCP",
+            host_local_protection: false,
         },
         BridgeRuleSpec {
             table: "filter",
@@ -90,6 +95,7 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             matches: &["-i", BRIDGE_NAME, "-o", BRIDGE_NAME],
             target: "DROP",
             description: "block workspace-to-workspace forwarding on enclave bridge",
+            host_local_protection: false,
         },
         BridgeRuleSpec {
             table: "filter",
@@ -98,6 +104,7 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             matches: &["-s", ipam::SUBNET_CIDR, "-d", METADATA_IPV4_CIDR],
             target: "DROP",
             description: "block workspace access to cloud metadata endpoint",
+            host_local_protection: true,
         },
         BridgeRuleSpec {
             table: "filter",
@@ -106,6 +113,7 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             matches: &["-s", ipam::SUBNET_CIDR],
             target: "ACCEPT",
             description: "allow outbound forwarding from enclave subnet",
+            host_local_protection: false,
         },
         BridgeRuleSpec {
             table: "filter",
@@ -121,6 +129,7 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             ],
             target: "ACCEPT",
             description: "allow established return traffic to enclave subnet",
+            host_local_protection: false,
         },
         BridgeRuleSpec {
             table: "nat",
@@ -129,11 +138,14 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             matches: &["-s", ipam::SUBNET_CIDR],
             target: "MASQUERADE",
             description: "masquerade workspace traffic",
+            host_local_protection: false,
         },
     ];
 
+    let allow_host_local = super::super::allow_host_local();
     specs
         .into_iter()
+        .filter(|spec| !spec.host_local_protection || !allow_host_local)
         .map(|spec| {
             let matches = spec
                 .matches

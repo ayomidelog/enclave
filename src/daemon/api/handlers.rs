@@ -236,6 +236,8 @@ pub(super) fn execute(
             _ => super::projects::set_role(name, *uid, body, env),
         },
         Route::ProjectUsage(name) => super::projects::usage(name, env),
+        Route::ProjectCeilingGet(name) => super::projects::get_ceiling(name, env),
+        Route::ProjectCeilingSet(name) => super::projects::set_ceiling(name, body, env),
         Route::Templates => {
             let scope = request.query.get("scope").map(String::as_str);
             env.call(

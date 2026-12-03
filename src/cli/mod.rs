@@ -43,8 +43,8 @@ pub use observability::{
 pub use operation::{OperationCommands, OperationIdArgs, OperationListArgs, OperationWaitArgs};
 pub use plugin::{PluginCommands, PluginKeyCommands, PluginKeyNameArgs, PluginValidateArgs};
 pub use project::{
-    ProjectCommands, ProjectNameArgs, SharedProjectCommands, SharedProjectCreateArgs,
-    SharedProjectMemberArgs, SharedProjectRoleArgs,
+    ProjectCommands, ProjectNameArgs, SharedProjectCeilingArgs, SharedProjectCommands,
+    SharedProjectCreateArgs, SharedProjectMemberArgs, SharedProjectRoleArgs,
 };
 pub use runtime::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,

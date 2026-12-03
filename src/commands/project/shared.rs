@@ -5,7 +5,8 @@ use enclave_client::Client;
 use serde_json::json;
 
 use crate::cli::{
-    SharedProjectCommands, SharedProjectCreateArgs, SharedProjectMemberArgs, SharedProjectRoleArgs,
+    SharedProjectCeilingArgs, SharedProjectCommands, SharedProjectCreateArgs,
+    SharedProjectMemberArgs, SharedProjectRoleArgs,
 };
 
 use super::super::{emit_json, is_json};
@@ -66,7 +67,39 @@ pub(super) fn run(socket: &Path, command: SharedProjectCommands) -> Result<()> {
         }
         SharedProjectCommands::SetRole(args) => set_role(socket, args),
         SharedProjectCommands::RemoveRole(args) => remove_role(socket, args),
+        SharedProjectCommands::GetCeiling(args) => {
+            validate(&args.name)?;
+            let client = client(socket, "project.ceiling")?;
+            let ceiling = client
+                .get(&format!("/v1/projects/{}/ceiling", args.name))
+                .context("show network ceiling")?;
+            if is_json() {
+                return emit_json(ceiling);
+            }
+            println!("{}", serde_json::to_string_pretty(&ceiling)?);
+            Ok(())
+        }
+        SharedProjectCommands::SetCeiling(args) => set_ceiling(socket, args),
     }
+}
+
+fn set_ceiling(socket: &Path, args: SharedProjectCeilingArgs) -> Result<()> {
+    validate(&args.name)?;
+    let client = client(socket, "project.ceiling")?;
+    let ceiling = client
+        .put(
+            &format!("/v1/projects/{}/ceiling", args.name),
+            Some(&json!({
+                "denied_presets": args.deny_preset,
+                "deny_default_allow": args.deny_default_allow,
+            })),
+        )
+        .context("set network ceiling")?;
+    if is_json() {
+        return emit_json(ceiling);
+    }
+    println!("updated network ceiling for project {}", args.name);
+    Ok(())
 }
 
 fn create(socket: &Path, args: SharedProjectCreateArgs) -> Result<()> {

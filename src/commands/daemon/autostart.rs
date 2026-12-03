@@ -45,6 +45,7 @@ struct AutoStartDefaults {
     evict_idle: bool,
     socket_group: Option<String>,
     metrics_enabled: bool,
+    allow_host_local: bool,
     audit_max_bytes: u64,
     audit_retain_files: usize,
     snapshot_high_water_percent: u8,
@@ -87,6 +88,7 @@ pub(crate) fn configure_automatic_start_defaults(
         evict_idle: file_config.evict_idle.unwrap_or(true),
         socket_group: file_config.socket_group.clone(),
         metrics_enabled: file_config.metrics_enabled.unwrap_or(false),
+        allow_host_local: file_config.allow_host_local.unwrap_or(false),
         audit_max_bytes: file_config
             .audit_max_bytes
             .unwrap_or(crate::audit::DEFAULT_ROTATE_BYTES),
@@ -164,6 +166,7 @@ pub(crate) fn ensure_daemon_running_for_action(socket: &Path, action: &str) -> R
         ephemeral: false,
         socket_group: defaults.socket_group,
         metrics_enabled: defaults.metrics_enabled,
+        allow_host_local: defaults.allow_host_local,
         audit_max_bytes: defaults.audit_max_bytes,
         audit_retain_files: defaults.audit_retain_files,
         snapshot_high_water_percent: defaults.snapshot_high_water_percent,
@@ -210,6 +213,7 @@ fn default_auto_start_defaults() -> AutoStartDefaults {
         default_workspace_max_processes: None,
         task_count_threshold: 1024,
         detached_process_threshold: 32,
+        allow_host_local: false,
         max_running_workspaces: None,
         sweep_interval_secs: 30,
         sweep_enabled: true,

@@ -199,6 +199,7 @@ fn run(
         operation_id: Some(&request.operation_id),
         result,
         error_code: code,
+        details: None,
     }) {
         tracing::warn!("failed to append audit entry: {error:#}");
     }

@@ -145,6 +145,8 @@ pub struct SharedProject {
     pub quotas: ProjectQuotas,
     #[serde(default)]
     pub members: BTreeMap<u32, ProjectRole>,
+    #[serde(default)]
+    pub network_ceiling: crate::network::policy::NetworkCeiling,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,6 +195,7 @@ impl ProjectCatalog {
                 created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
                 quotas: ProjectQuotas::default(),
                 members: BTreeMap::new(),
+                network_ceiling: crate::network::policy::NetworkCeiling::default(),
             });
         Ok(Self {
             path,
@@ -249,6 +252,7 @@ impl ProjectCatalog {
             created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
             quotas,
             members,
+            network_ceiling: crate::network::policy::NetworkCeiling::default(),
         };
         state.projects.insert(name.to_string(), project.clone());
         drop(state);
@@ -291,6 +295,31 @@ impl ProjectCatalog {
             .get_mut(name)
             .with_context(|| format!("project '{name}' was not found"))?;
         project.members.remove(&uid);
+        let project = project.clone();
+        drop(state);
+        self.persist()?;
+        Ok(project)
+    }
+
+    pub fn network_ceiling(&self, name: &str) -> crate::network::policy::NetworkCeiling {
+        self.lock()
+            .projects
+            .get(name)
+            .map(|project| project.network_ceiling.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn set_network_ceiling(
+        &self,
+        name: &str,
+        ceiling: crate::network::policy::NetworkCeiling,
+    ) -> Result<SharedProject> {
+        let mut state = self.lock();
+        let project = state
+            .projects
+            .get_mut(name)
+            .with_context(|| format!("project '{name}' was not found"))?;
+        project.network_ceiling = ceiling;
         let project = project.clone();
         drop(state);
         self.persist()?;

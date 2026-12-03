@@ -154,6 +154,76 @@ fn nft_policy_blocks_allows_and_logs() {
     let _ = std::fs::remove_dir_all(socket_dir);
 }
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn rate_limits_install_conn_and_bandwidth_rules() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-network-limits");
+    let socket_dir = state_dir("enclave-int-network-limits-socket");
+    prepare_cached_rootfs(&state, "bookworm");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start();
+    let client = Client::new(socket_dir.join("manager.sock"));
+    client
+        .put(
+            "/v1/sandboxes/limits",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put("/v1/sandboxes/limits/workspaces/app", Some(&json!({})))
+        .expect("ensure workspace");
+
+    client
+        .put(
+            "/v1/sandboxes/limits/workspaces/app/network",
+            Some(&json!({ "network": {
+                "limits": {"egress_bps": 80_000_000, "max_connections": 16},
+            } })),
+        )
+        .expect("set limits policy");
+    let runtime: serde_json::Value = client
+        .get("/v1/sandboxes/limits/workspaces/app/runtime")
+        .expect("runtime");
+    let pid = runtime["runtime_pid"].as_u64().expect("runtime pid");
+    let output = std::process::Command::new("nsenter")
+        .arg("-t")
+        .arg(pid.to_string())
+        .arg("-n")
+        .arg("nft")
+        .args(["list", "table", "inet", "enclave_ws"])
+        .output()
+        .expect("list nft table");
+    let table = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        table.contains("ct count over 16"),
+        "conn cap must be installed: {table}"
+    );
+    assert!(
+        table.contains("limit rate over"),
+        "bandwidth cap must be installed: {table}"
+    );
+    let summary: serde_json::Value = client
+        .get("/v1/sandboxes/limits/workspaces/app/network/summary")
+        .expect("summary");
+    assert_eq!(summary["requires_rules"], true);
+
+    client
+        .delete("/v1/sandboxes/limits")
+        .expect("destroy sandbox");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
 struct ExecResult {
     success: bool,
     output: String,

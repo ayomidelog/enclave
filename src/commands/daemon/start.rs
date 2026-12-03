@@ -222,6 +222,9 @@ fn daemon_policy_args(args: &StartArgs) -> Vec<String> {
     if args.metrics_enabled {
         rendered.extend(["--metrics-enabled".to_string()]);
     }
+    if args.allow_host_local {
+        rendered.extend(["--allow-host-local".to_string()]);
+    }
     rendered
 }
 

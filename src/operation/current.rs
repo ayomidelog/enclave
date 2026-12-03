@@ -11,6 +11,8 @@ thread_local! {
     static CURRENT_CONNECTION: RefCell<Option<u64>> = const { RefCell::new(None) };
     static CURRENT_SANDBOX: RefCell<Option<String>> = const { RefCell::new(None) };
     static CURRENT_WORKSPACE: RefCell<Option<String>> = const { RefCell::new(None) };
+    static CURRENT_AUDIT_DETAILS: RefCell<Option<serde_json::Value>> =
+        const { RefCell::new(None) };
 }
 
 pub fn set_current(id: Option<String>) {
@@ -23,6 +25,7 @@ pub fn set_current(id: Option<String>) {
             }
             CURRENT_PEER.with(|peer| *peer.borrow_mut() = None);
             CURRENT_CONNECTION.with(|connection| *connection.borrow_mut() = None);
+            CURRENT_AUDIT_DETAILS.with(|details| *details.borrow_mut() = None);
         }
     }
     CURRENT_OPERATION.with(|current| *current.borrow_mut() = id);
@@ -73,6 +76,18 @@ pub fn set_workspace(id: Option<String>) {
 
 pub fn workspace() -> Option<String> {
     CURRENT_WORKSPACE.with(|current| current.borrow().clone())
+}
+
+/// Structured details the handler attaches to this request's audit entry.
+///
+/// Consumed once by the audit write so a pooled thread never leaks one
+/// request's details into the next.
+pub fn set_audit_details(details: serde_json::Value) {
+    CURRENT_AUDIT_DETAILS.with(|current| *current.borrow_mut() = Some(details));
+}
+
+pub fn take_audit_details() -> Option<serde_json::Value> {
+    CURRENT_AUDIT_DETAILS.with(|current| current.borrow_mut().take())
 }
 
 pub fn new_id() -> String {

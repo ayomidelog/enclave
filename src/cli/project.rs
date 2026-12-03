@@ -22,6 +22,18 @@ pub enum SharedProjectCommands {
     SetRole(SharedProjectRoleArgs),
     RemoveRole(SharedProjectMemberArgs),
     Usage(ProjectNameArgs),
+    GetCeiling(ProjectNameArgs),
+    SetCeiling(SharedProjectCeilingArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct SharedProjectCeilingArgs {
+    #[arg(value_parser = crate::cli::common::parse_entity_name)]
+    pub name: String,
+    #[arg(long, value_name = "PRESET")]
+    pub deny_preset: Vec<String>,
+    #[arg(long)]
+    pub deny_default_allow: bool,
 }
 
 #[derive(Args, Debug)]

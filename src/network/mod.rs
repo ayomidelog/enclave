@@ -21,6 +21,19 @@ use anyhow::{bail, Context, Result};
 
 static HOST_NETWORKING_READY: AtomicBool = AtomicBool::new(false);
 static HOST_NETWORKING_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static ALLOW_HOST_LOCAL: AtomicBool = AtomicBool::new(false);
+
+/// Let workspaces reach host-local addresses and the metadata endpoint.
+///
+/// Set once from the daemon configuration at startup; the bridge keeps the
+/// protections installed otherwise, regardless of workspace policy.
+pub fn set_allow_host_local(allow: bool) {
+    ALLOW_HOST_LOCAL.store(allow, Ordering::SeqCst);
+}
+
+pub(crate) fn allow_host_local() -> bool {
+    ALLOW_HOST_LOCAL.load(Ordering::SeqCst)
+}
 
 /// Where the kernel exposes one directory per network interface.
 ///
