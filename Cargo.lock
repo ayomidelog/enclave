@@ -453,6 +453,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

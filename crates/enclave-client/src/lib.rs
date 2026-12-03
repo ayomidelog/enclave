@@ -3,12 +3,17 @@ pub mod exec_stream;
 mod flow;
 pub mod lease;
 pub mod legacy;
+pub mod resources;
 pub mod stream;
 mod tls;
 
 pub use error::ClientError;
 pub use exec_stream::{ExecStream, ExecStreamOptions};
 pub use lease::BoundLease;
+pub use resources::with_retry;
+pub use resources::{
+    EventStream, Leases, Operations, Sandbox, Snapshots, Templates, Workspace, WorkspaceFiles,
+};
 pub use stream::FrameStream;
 pub use tls::TlsOptions;
 
@@ -256,16 +261,9 @@ impl Client {
         self.get(&target)
     }
 
-    fn send(
-        &self,
-        method: Method,
-        path: &str,
-        body: &[u8],
-        content_type: &str,
-        idempotency_key: Option<&str>,
-    ) -> Result<RawResponse, ClientError> {
-        let mut stream = match &self.config.tls {
-            Some(tls) => tls::connect(tls, self.config.read_timeout, self.config.write_timeout)?,
+    pub(crate) fn open_raw_stream(&self) -> Result<tls::ClientStream, ClientError> {
+        match &self.config.tls {
+            Some(tls) => tls::connect(tls, self.config.read_timeout, self.config.write_timeout),
             None => {
                 if !self.config.socket_path.exists() {
                     return Err(ClientError::SocketMissing(self.config.socket_path.clone()));
@@ -290,9 +288,34 @@ impl Client {
                         context: "failed to set socket write timeout",
                         source,
                     })?;
-                tls::ClientStream::Unix(stream)
+                Ok(tls::ClientStream::Unix(stream))
             }
-        };
+        }
+    }
+
+    pub(crate) fn request_headers(&self) -> Vec<(String, String)> {
+        let mut headers = vec![
+            (PROTOCOL_HEADER.to_string(), PROTOCOL_VERSION.to_string()),
+            (CLIENT_HEADER.to_string(), self.config.client_name.clone()),
+        ];
+        if let Some(project) = self.config.project.as_deref() {
+            headers.push((
+                enclave_protocol::version::PROJECT_HEADER.to_string(),
+                project.to_string(),
+            ));
+        }
+        headers
+    }
+
+    fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: &[u8],
+        content_type: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<RawResponse, ClientError> {
+        let mut stream = self.open_raw_stream()?;
 
         let mut request = format!(
             "{} {} HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\nConnection: close\r\n",
