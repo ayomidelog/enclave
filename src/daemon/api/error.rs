@@ -54,6 +54,11 @@ pub(super) fn from_internal(error: &Error, context: &Context<'_>) -> ApiError {
     if let Some(workspace) = context.workspace {
         details.insert("workspace".into(), Value::String(workspace.to_string()));
     }
+    if let Some(Value::Object(carried)) = crate::error::details_of(error) {
+        for (key, value) in carried {
+            details.entry(key).or_insert(value);
+        }
+    }
     if !details.is_empty() {
         api = api.with_details(Value::Object(details));
     }
@@ -128,6 +133,7 @@ fn hint(code: ErrorCode, action: &str) -> Option<String> {
             Some("inspect GET /v1/daemon capabilities before using this feature".into())
         }
         ErrorCode::DaemonAbsent => Some("start the daemon with `enclave daemon start`".into()),
+        ErrorCode::CleanupIncomplete => Some("run the doctor command in details.recovery to retry the release".into()),
         _ => None,
     }
 }
@@ -136,3 +142,7 @@ pub(super) fn unsupported(message: &str) -> ApiError {
     ApiError::new(ErrorCode::UnsupportedCapability, message)
         .with_hint("inspect GET /v1/daemon capabilities")
 }
+
+#[cfg(test)]
+#[path = "../../../tests/src/daemon/api/error.rs"]
+mod tests;

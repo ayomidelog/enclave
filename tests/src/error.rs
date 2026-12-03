@@ -46,3 +46,20 @@ fn every_code_has_a_stable_name() {
         assert_eq!(encoded, format!("\"{name}\""));
     }
 }
+
+#[test]
+fn detailed_errors_carry_machine_readable_details_through_context() {
+    let error = coded_detailed(
+        ErrorCode::CleanupIncomplete,
+        "cleanup incomplete",
+        serde_json::json!({ "recovery": { "doctor": "enclave doctor --repair" } }),
+    )
+    .context("failed to destroy workspace 'w'");
+    assert_eq!(code_of(&error), ErrorCode::CleanupIncomplete);
+    let details = details_of(&error).expect("details");
+    assert_eq!(
+        details["recovery"]["doctor"],
+        "enclave doctor --repair"
+    );
+    assert!(details_of(&anyhow::anyhow!("plain")).is_none());
+}

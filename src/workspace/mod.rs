@@ -114,7 +114,7 @@ pub(crate) use certificate::{
     verify_workspace_cleanup, verify_workspace_destroyed, WorkspaceCleanupCertificate,
 };
 pub(crate) use cleanup::retained_summary;
-pub use cleanup::{CleanupMode, RetainedResource};
+pub use cleanup::{recovery_details, CleanupMode, RetainedResource};
 pub use clone::{clone_count, clone_workspace};
 pub use network_policy::set_workspace_network_policy;
 pub(crate) use network_policy::{

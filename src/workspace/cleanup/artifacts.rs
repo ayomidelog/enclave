@@ -95,17 +95,18 @@ pub(crate) fn cleanup_workspace_artifacts(
     }
 
     if !retained.is_empty() && !mode.is_force() {
-        return Err(crate::error::coded(
+        let summary = CleanupOutcome {
+            files_removed: false,
+            retained: retained.clone(),
+        }
+        .retained_summary();
+        return Err(crate::error::coded_detailed(
             crate::error::ErrorCode::CleanupIncomplete,
             format!(
                 "workspace '{}' cleanup incomplete, retaining workspace files and registry record: {}",
-                workspace.id,
-                CleanupOutcome {
-                    files_removed: false,
-                    retained: retained.clone(),
-                }
-                .retained_summary()
+                workspace.id, summary
             ),
+            super::recovery_details(&retained),
         ));
     }
 

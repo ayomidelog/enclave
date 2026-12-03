@@ -106,13 +106,22 @@ pub(super) fn destroy_one(
             crate::workspace::verify_workspace_destroyed(&workspace, network_complete)
                 .with_inventory(inventory);
         if !mode.is_force() && !certificate.is_complete() {
-            return Err(crate::error::coded(
+            let residual: Vec<crate::workspace::RetainedResource> = certificate
+                .failures
+                .iter()
+                .map(|failure| crate::workspace::RetainedResource {
+                    resource: failure.resource.clone(),
+                    detail: failure.detail.clone(),
+                })
+                .collect();
+            return Err(crate::error::coded_detailed(
                 crate::error::ErrorCode::CleanupIncomplete,
                 format!(
                     "workspace '{}' destroy left resources behind, retaining its registry record: {}",
                     workspace.id,
                     certificate.failure_summary()
                 ),
+                crate::workspace::recovery_details(&residual),
             ));
         }
         if let Some(journal) = journal.as_deref_mut() {

@@ -69,6 +69,19 @@ pub struct RetainedResource {
     pub detail: String,
 }
 
+/// The `recovery` object a `CLEANUP_INCOMPLETE` error carries.
+///
+/// The residual list names what is still held; the doctor command is the exact
+/// invocation that retries the release.
+pub fn recovery_details(residual: &[RetainedResource]) -> serde_json::Value {
+    serde_json::json!({
+        "recovery": {
+            "residual": residual,
+            "doctor": "enclave doctor --repair",
+        },
+    })
+}
+
 /// What a teardown released and what it had to leave behind.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CleanupOutcome {

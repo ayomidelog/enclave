@@ -85,11 +85,16 @@ impl ErrorCode {
 pub struct Coded {
     code: ErrorCode,
     message: String,
+    details: Option<serde_json::Value>,
 }
 
 impl Coded {
     pub fn code(&self) -> ErrorCode {
         self.code
+    }
+
+    pub fn details(&self) -> Option<&serde_json::Value> {
+        self.details.as_ref()
     }
 }
 
@@ -106,6 +111,23 @@ pub fn coded(code: ErrorCode, message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(Coded {
         code,
         message: message.into(),
+        details: None,
+    })
+}
+
+/// Build an error with a known category and machine-readable details.
+///
+/// The details travel to the API boundary, where they become the error's
+/// `details` object beside the sandbox and workspace the request named.
+pub fn coded_detailed(
+    code: ErrorCode,
+    message: impl Into<String>,
+    details: serde_json::Value,
+) -> anyhow::Error {
+    anyhow::Error::new(Coded {
+        code,
+        message: message.into(),
+        details: Some(details),
     })
 }
 
@@ -121,6 +143,18 @@ pub fn code_of(error: &anyhow::Error) -> ErrorCode {
         }
     }
     ErrorCode::Internal
+}
+
+/// The machine-readable details attached to an error, if any.
+pub fn details_of(error: &anyhow::Error) -> Option<serde_json::Value> {
+    for cause in error.chain() {
+        if let Some(coded) = cause.downcast_ref::<Coded>() {
+            if let Some(details) = coded.details() {
+                return Some(details.clone());
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
