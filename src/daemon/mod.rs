@@ -167,7 +167,13 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     if let Err(error) = crate::plugin::sink::init(&config.state_dir) {
         tracing::warn!("failed to start plugin sinks: {error:#}");
     }
-    socket::prepare_runtime_paths(&config.socket_path, &config.pid_file)?;
+    let activation_listener = socket::adopt_activation_listener()?;
+    let activated = activation_listener.is_some();
+    if activated {
+        socket::ensure_parent_dirs(&config.socket_path, &config.pid_file)?;
+    } else {
+        socket::prepare_runtime_paths(&config.socket_path, &config.pid_file)?;
+    }
     let services = services::DaemonServices {
         rate_limiter: Arc::new(RateLimiter::with_global_limit(
             RATE_LIMIT_WINDOW,
@@ -222,18 +228,25 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     services.policy.validate()?;
     ports::reconcile_published_ports(&config.state_dir, &services.port_publisher, &services)?;
 
-    let listener = UnixListener::bind(&config.socket_path)
-        .with_context(|| format!("failed to bind socket {}", config.socket_path.display()))?;
-    match config.socket_group.as_deref() {
-        Some(group) => socket::apply_group(&config.socket_path, group)?,
-        None => fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o600))
-            .with_context(|| format!("failed to set mode on {}", config.socket_path.display()))?,
+    let listener = match activation_listener {
+        Some(listener) => listener,
+        None => UnixListener::bind(&config.socket_path)
+            .with_context(|| format!("failed to bind socket {}", config.socket_path.display()))?,
+    };
+    if !activated {
+        match config.socket_group.as_deref() {
+            Some(group) => socket::apply_group(&config.socket_path, group)?,
+            None => fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o600))
+                .with_context(|| {
+                    format!("failed to set mode on {}", config.socket_path.display())
+                })?,
+        }
     }
     crate::fsutil::verify_secure_socket(&config.socket_path)?;
     let tls_listener = match config.tls.as_ref().map(tls::TlsListener::bind).transpose() {
         Ok(listener) => listener,
         Err(error) => {
-            let _ = socket::cleanup_files(&config.socket_path, &config.pid_file);
+            let _ = socket::cleanup_files(&config.socket_path, &config.pid_file, activated);
             return Err(error);
         }
     };
@@ -269,7 +282,9 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             // loop does not leave a stale socket that looks like a live daemon.
             finish_shutdown(&services, None);
             crate::plugin::shutdown();
-            if let Err(cleanup) = socket::cleanup_files(&config.socket_path, &config.pid_file) {
+            if let Err(cleanup) =
+                socket::cleanup_files(&config.socket_path, &config.pid_file, activated)
+            {
                 tracing::warn!("daemon cleanup failed: {cleanup:#}");
             }
             return Err(err);
@@ -285,7 +300,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     drop(services);
     crate::network::cleanup_host_networking();
 
-    if let Err(err) = socket::cleanup_files(&config.socket_path, &config.pid_file) {
+    if let Err(err) = socket::cleanup_files(&config.socket_path, &config.pid_file, activated) {
         tracing::warn!("daemon cleanup failed: {err:#}");
     }
     if config.ephemeral {

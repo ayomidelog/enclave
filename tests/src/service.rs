@@ -15,3 +15,26 @@ fn the_unit_is_notify_ready_and_uses_the_configured_paths() {
     assert!(unit.contains("TimeoutStopSec=120"));
     assert!(unit.contains("WantedBy=multi-user.target"));
 }
+
+#[test]
+fn the_socket_unit_matches_the_packaged_file() {
+    let rendered = unit::render_socket_unit(
+        std::path::Path::new("/run/enclave/manager.sock"),
+        Some("enclave"),
+    );
+    let packaged = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packaging/enclave.socket"),
+    )
+    .expect("packaging/enclave.socket");
+    assert_eq!(rendered, packaged);
+    assert!(rendered.contains("ListenStream=/run/enclave/manager.sock"));
+    assert!(rendered.contains("SocketGroup=enclave"));
+    assert!(rendered.contains("WantedBy=sockets.target"));
+}
+
+#[test]
+fn the_socket_unit_without_a_group_is_owner_only() {
+    let rendered = unit::render_socket_unit(std::path::Path::new("/tmp/manager.sock"), None);
+    assert!(rendered.contains("SocketMode=0600"));
+    assert!(!rendered.contains("SocketGroup"));
+}

@@ -46,3 +46,26 @@ WantedBy=multi-user.target\n",
 }
 
 pub const SYSTEM_UNIT_PATH: &str = "/etc/systemd/system/enclave.service";
+pub const SYSTEM_SOCKET_PATH: &str = "/etc/systemd/system/enclave.socket";
+
+pub fn render_socket_unit(socket: &std::path::Path, socket_group: Option<&str>) -> String {
+    let mut unit = format!(
+        "[Unit]\n\
+         Description=Enclave workspace isolation daemon socket\n\
+         Documentation=https://github.com/ayomidelog/enclave\n\
+         \n\
+         [Socket]\n\
+         ListenStream={}\n\
+         SocketUser=root\n",
+        socket.display(),
+    );
+    match socket_group {
+        Some(group) => {
+            unit.push_str(&format!("SocketGroup={group}\nSocketMode=0660\n"));
+        }
+        None => unit.push_str("SocketMode=0600\n"),
+    }
+    unit.push_str("RuntimeDirectory=enclave\nRuntimeDirectoryMode=0755\n");
+    unit.push_str("\n[Install]\nWantedBy=sockets.target\n");
+    unit
+}

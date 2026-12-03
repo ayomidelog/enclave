@@ -85,6 +85,16 @@ large enough for workspace teardown. `--socket-group GROUP` makes the socket
 `root:GROUP` mode `0660`; non-root callers also need policy grants for the
 actions they run.
 
+With `service install --socket-activation`, systemd owns the socket and starts
+the daemon on the first client connection; the daemon adopts the passed
+descriptor instead of binding. The socket unit is also shipped for packages at
+`packaging/enclave.socket`.
+
+Without systemd, `enclave daemon start --detach` backgrounds the daemon with
+the same readiness wait. OpenRC and runit hosts can supervise that command
+directly; the daemon needs no notification support to be supervised, only a
+supervisor that restarts it and a stop timeout that fits teardown.
+
 ## Ephemeral daemons
 
 ```bash

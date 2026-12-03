@@ -13,6 +13,7 @@ pub struct InstallOptions {
     pub enable: bool,
     pub start: bool,
     pub socket_group: Option<String>,
+    pub socket_activation: bool,
 }
 
 pub fn install(options: &InstallOptions) -> Result<PathBuf> {
@@ -27,7 +28,26 @@ pub fn install(options: &InstallOptions) -> Result<PathBuf> {
     });
     crate::fsutil::write_file_atomic(Path::new(SYSTEM_UNIT_PATH), unit.as_bytes(), 0o644)
         .with_context(|| format!("failed to write {SYSTEM_UNIT_PATH}"))?;
+    if options.socket_activation {
+        let socket_unit =
+            super::unit::render_socket_unit(&options.socket, options.socket_group.as_deref());
+        crate::fsutil::write_file_atomic(
+            Path::new(super::unit::SYSTEM_SOCKET_PATH),
+            socket_unit.as_bytes(),
+            0o644,
+        )
+        .with_context(|| format!("failed to write {}", super::unit::SYSTEM_SOCKET_PATH))?;
+    }
     systemctl(&["daemon-reload"])?;
+    if options.socket_activation {
+        if options.enable {
+            systemctl(&["enable", "enclave.socket"])?;
+        }
+        if options.start {
+            systemctl(&["start", "enclave.socket"])?;
+        }
+        return Ok(PathBuf::from(super::unit::SYSTEM_SOCKET_PATH));
+    }
     if options.enable {
         systemctl(&["enable", "enclave.service"])?;
     }
@@ -42,11 +62,15 @@ pub fn uninstall() -> Result<()> {
         bail!("systemd is not available on this host");
     }
     let _ = systemctl(&["stop", "enclave.service"]);
+    let _ = systemctl(&["stop", "enclave.socket"]);
     let _ = systemctl(&["disable", "enclave.service"]);
-    match std::fs::remove_file(SYSTEM_UNIT_PATH) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context("failed to remove the systemd unit"),
+    let _ = systemctl(&["disable", "enclave.socket"]);
+    for path in [SYSTEM_UNIT_PATH, super::unit::SYSTEM_SOCKET_PATH] {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context(format!("failed to remove {path}")),
+        }
     }
     systemctl(&["daemon-reload"])?;
     Ok(())

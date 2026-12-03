@@ -50,6 +50,7 @@ fn install(args: ServiceInstallArgs) -> Result<()> {
         enable: !args.no_enable,
         start: !args.no_start,
         socket_group: args.socket_group,
+        socket_activation: args.socket_activation,
     })?;
     if crate::commands::is_json() {
         return crate::commands::emit_json(serde_json::json!({ "unit": path }));

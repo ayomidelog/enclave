@@ -32,6 +32,9 @@ pub struct ServiceInstallArgs {
     /// Group allowed to connect to the socket.
     #[arg(long)]
     pub socket_group: Option<String>,
+    /// Install a socket unit so the first client connection starts the daemon.
+    #[arg(long)]
+    pub socket_activation: bool,
 }
 
 #[derive(Args, Debug)]
