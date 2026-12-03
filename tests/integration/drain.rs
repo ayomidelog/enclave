@@ -45,6 +45,12 @@ fn a_drained_daemon_refuses_mutations_but_serves_reads() {
         .get("/v1/daemon/wait-ready?timeout_ms=100")
         .expect_err("wait-ready must report a draining daemon");
     assert_eq!(waiting.code(), Some(ErrorCode::DaemonDraining));
+    client
+        .post("/v1/daemon/drain", Some(&json!({ "timeout_ms": 100 })))
+        .expect("draining again must wait, not fail");
+    client
+        .post("/v1/daemon/log-level", Some(&json!({ "filter": "info" })))
+        .expect("log level must stay adjustable while draining");
 
     client
         .post("/v1/daemon/stop", None)

@@ -144,9 +144,18 @@ fn process(
     operation::set_actor(Some(peer_uid));
     operation::set_sandbox(route.sandbox().map(str::to_string));
     operation::set_workspace(route.workspace().map(str::to_string));
+    // Drain sheds workload mutations, not the drain lifecycle itself: draining
+    // again waits longer, stop ends the daemon, log level keeps it observable,
+    // and cancel reaches work that is already running.
     if route.is_mutating()
         && services.draining.load(std::sync::atomic::Ordering::SeqCst)
-        && !matches!(&route, routes::Route::CancelOperation(_))
+        && !matches!(
+            &route,
+            routes::Route::CancelOperation(_)
+                | routes::Route::Drain
+                | routes::Route::DaemonStop
+                | routes::Route::LogLevel
+        )
     {
         return Processed::Buffered(failure(operation_id, draining_error()));
     }
