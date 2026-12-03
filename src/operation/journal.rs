@@ -49,6 +49,7 @@ impl Journal {
         };
         journal.persist(Durability::Required)?;
         crate::operation::observe_phase("starting");
+        crate::operation::track_progress(&journal.record.id, "starting");
         Ok(journal)
     }
 
@@ -75,6 +76,7 @@ impl Journal {
         // the detail of how far the operation had got, never a durable claim.
         self.persist(Durability::BestEffort)?;
         crate::operation::observe_phase(&phase);
+        crate::operation::track_progress(&self.record.id, &phase);
         Ok(())
     }
 

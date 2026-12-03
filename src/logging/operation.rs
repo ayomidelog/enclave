@@ -30,6 +30,12 @@ pub(crate) struct LogLine {
     pub workspace: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor_uid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, String>,
 }
@@ -72,6 +78,7 @@ impl<S: Subscriber> Layer<S> for OperationLogLayer {
         let mut fields = Fields::default();
         event.record(&mut fields);
         let metadata = event.metadata();
+        let progress = crate::operation::progress_for(&id);
         record(
             &id,
             LogLine {
@@ -84,6 +91,9 @@ impl<S: Subscriber> Layer<S> for OperationLogLayer {
                 sandbox: crate::operation::sandbox(),
                 workspace: crate::operation::workspace(),
                 actor_uid: crate::operation::actor(),
+                phase: progress.as_ref().map(|(phase, _)| phase.clone()),
+                duration_ms: progress.map(|(_, elapsed)| elapsed.as_millis() as u64),
+                error_code: fields.fields.remove("error_code"),
                 fields: fields.fields,
             },
         );

@@ -104,6 +104,23 @@ fn cancelling_a_running_operation_stops_its_work_and_closes_the_journal() {
         "{workspace}"
     );
 
+    let logs = client
+        .get(&format!("/v1/operations/{operation_id}/logs"))
+        .expect("operation logs");
+    let lines = logs["logs"].as_array().expect("log lines");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["phase"].is_string() && line["duration_ms"].is_u64()),
+        "operation lines must carry phase and duration: {logs}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["error_code"] == "OPERATION_CANCELLED"),
+        "the cancelled operation must log its error code: {logs}"
+    );
+
     client
         .post("/v1/sandboxes/cancel/workspaces/app/start", None)
         .expect("a cancelled start must leave a restartable workspace");

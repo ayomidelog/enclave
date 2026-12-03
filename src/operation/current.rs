@@ -12,6 +12,15 @@ thread_local! {
 }
 
 pub fn set_current(id: Option<String>) {
+    match &id {
+        Some(id) => super::ensure_tracked(id),
+        None => {
+            let previous = CURRENT_OPERATION.with(|current| current.borrow().clone());
+            if let Some(previous) = previous {
+                super::untrack_progress(&previous);
+            }
+        }
+    }
     CURRENT_OPERATION.with(|current| *current.borrow_mut() = id);
 }
 

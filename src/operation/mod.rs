@@ -69,6 +69,71 @@ pub(crate) fn observe_phase(phase: &str) {
     }
 }
 
+struct Progress {
+    phase: String,
+    started: std::time::Instant,
+}
+
+fn progress_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, Progress>> {
+    static PROGRESS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Progress>>,
+    > = std::sync::OnceLock::new();
+    PROGRESS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Track an operation's log clock without touching its phase.
+pub(crate) fn ensure_tracked(id: &str) {
+    let mut store = progress_store()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    store.entry(id.to_string()).or_insert_with(|| Progress {
+        phase: "starting".to_string(),
+        started: std::time::Instant::now(),
+    });
+    evict_overflow(&mut store);
+}
+
+/// Record the calling operation's current phase for its log lines.
+pub(crate) fn track_progress(id: &str, phase: &str) {
+    let mut store = progress_store()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    store
+        .entry(id.to_string())
+        .and_modify(|progress| progress.phase = phase.to_string())
+        .or_insert_with(|| Progress {
+            phase: phase.to_string(),
+            started: std::time::Instant::now(),
+        });
+    evict_overflow(&mut store);
+}
+
+fn evict_overflow(store: &mut std::collections::HashMap<String, Progress>) {
+    while store.len() > 512 {
+        if let Some(stale) = store.keys().next().cloned() {
+            store.remove(&stale);
+        } else {
+            break;
+        }
+    }
+}
+
+pub(crate) fn untrack_progress(id: &str) {
+    progress_store()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(id);
+}
+
+/// The current phase and elapsed time of a tracked operation, if any.
+pub(crate) fn progress_for(id: &str) -> Option<(String, std::time::Duration)> {
+    progress_store()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(id)
+        .map(|progress| (progress.phase.clone(), progress.started.elapsed()))
+}
+
 #[cfg(test)]
 #[path = "../../tests/src/operation/mod.rs"]
 mod tests;
