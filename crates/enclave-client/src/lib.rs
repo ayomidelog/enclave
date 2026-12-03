@@ -14,7 +14,7 @@ pub use resources::with_retry;
 pub use resources::{
     EventStream, Leases, Operations, Sandbox, Snapshots, Templates, Workspace, WorkspaceFiles,
 };
-pub use stream::FrameStream;
+pub use stream::{FrameStream, SnapshotUploadTarget};
 pub use tls::TlsOptions;
 
 use std::collections::BTreeMap;
@@ -146,6 +146,11 @@ impl Client {
         } else {
             Err(api_error(response))
         }
+    }
+
+    pub fn post_bytes(&self, path: &str, body: &[u8]) -> Result<Value, ClientError> {
+        self.send(Method::Post, path, body, "application/octet-stream", None)
+            .and_then(envelope_data)
     }
 
     pub fn get_text(&self, path: &str) -> Result<String, ClientError> {

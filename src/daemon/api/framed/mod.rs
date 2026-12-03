@@ -2,6 +2,7 @@
 
 mod file;
 mod logs;
+mod snapshot;
 mod stats;
 
 use std::os::unix::net::UnixStream;
@@ -54,6 +55,35 @@ pub(super) fn stats(
         sandbox,
         workspace,
     )
+}
+
+pub(super) fn snapshot_archive(
+    stream: &mut UnixStream,
+    request: &HttpRequest,
+    config: &DaemonConfig,
+    operation_id: &str,
+    sandbox: &str,
+    workspace: &str,
+    snapshot: &str,
+) -> Result<(), ApiError> {
+    snapshot::download(
+        stream,
+        request,
+        config,
+        operation_id,
+        sandbox,
+        workspace,
+        snapshot,
+    )
+}
+
+pub(super) fn snapshot_import(
+    request: &HttpRequest,
+    config: &DaemonConfig,
+    sandbox: &str,
+    workspace: &str,
+) -> Result<serde_json::Value, ApiError> {
+    snapshot::upload(request, config, sandbox, workspace)
 }
 
 pub(super) fn begin(stream: &mut UnixStream, operation_id: &str) -> Result<Upgrade, ApiError> {

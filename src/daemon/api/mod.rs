@@ -317,6 +317,17 @@ fn process(
             sandbox,
             workspace,
         )),
+        routes::Route::SnapshotArchiveStream(sandbox, workspace, snapshot) => {
+            Some(framed::snapshot_archive(
+                stream,
+                request,
+                config,
+                &operation_id,
+                sandbox,
+                workspace,
+                snapshot,
+            ))
+        }
         _ => None,
     };
     if let Some(outcome) = streamed {
@@ -753,6 +764,9 @@ fn publish_outcome(
 
 fn parse_body(request: &HttpRequest) -> Result<Value, ApiError> {
     if request.method == Method::Put && request.path.ends_with("/files") {
+        return Ok(Value::Null);
+    }
+    if request.method == Method::Post && request.path.ends_with("/snapshots/import-stream") {
         return Ok(Value::Null);
     }
     if request.body.is_empty() {

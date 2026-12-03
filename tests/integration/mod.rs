@@ -58,6 +58,7 @@ mod reconciler;
 mod repair;
 mod sandbox_template;
 mod snapshot;
+mod snapshot_streaming;
 mod start_intent;
 mod stats_sampling;
 mod stop_intent;

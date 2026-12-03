@@ -71,6 +71,8 @@ pub(super) enum Route {
     FileStream(String, String),
     LogStream(String, String),
     StatsStream(String, String),
+    SnapshotArchiveStream(String, String, String),
+    SnapshotImportStream(String, String),
     Processes(String, String),
     Process(String, String, u32),
     ProcessSignal(String, String, u32),
@@ -278,6 +280,21 @@ impl Route {
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "stats", "stream"]) => {
                 Ok(Self::StatsStream(decode(sandbox), decode(workspace)))
             }
+            (
+                Method::Get,
+                ["sandboxes", sandbox, "workspaces", workspace, "snapshots", name, "archive"],
+            ) => Ok(Self::SnapshotArchiveStream(
+                decode(sandbox),
+                decode(workspace),
+                decode(name),
+            )),
+            (
+                Method::Post,
+                ["sandboxes", sandbox, "workspaces", workspace, "snapshots", "import-stream"],
+            ) => Ok(Self::SnapshotImportStream(
+                decode(sandbox),
+                decode(workspace),
+            )),
             (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, action]) => {
                 Ok(Self::WorkspaceAction(
                     decode(sandbox),
@@ -428,6 +445,9 @@ impl Route {
             Self::EnsureWorkspace(_, _) => "workspace.create",
             Self::DeleteWorkspace(_, _) => "workspace.destroy",
             Self::SnapshotVerify(_, _, _) | Self::SnapshotDiff(_, _) => "workspace.snapshot",
+            Self::SnapshotArchiveStream(_, _, _) | Self::SnapshotImportStream(_, _) => {
+                "workspace.snapshot"
+            }
             Self::ExecStream(_, _) => "workspace.exec",
             Self::FileStream(_, _) => "workspace.cp",
             Self::LogStream(_, _) => "workspace.logs",
@@ -494,6 +514,8 @@ impl Route {
             | Self::JobCancel(_, _, _)
             | Self::SnapshotVerify(_, _, _)
             | Self::SnapshotDiff(_, _)
+            | Self::SnapshotArchiveStream(_, _, _)
+            | Self::SnapshotImportStream(_, _)
             | Self::WorkspaceNetworkGet(_, _)
             | Self::WorkspaceNetworkSet(_, _)
             | Self::WorkspaceRuntime(_, _) => Target::Workspace,
@@ -531,6 +553,8 @@ impl Route {
             | Self::JobCancel(sandbox, _, _)
             | Self::SnapshotVerify(sandbox, _, _)
             | Self::SnapshotDiff(sandbox, _)
+            | Self::SnapshotArchiveStream(sandbox, _, _)
+            | Self::SnapshotImportStream(sandbox, _)
             | Self::WorkspaceNetworkGet(sandbox, _)
             | Self::WorkspaceNetworkSet(sandbox, _)
             | Self::WorkspaceRuntime(sandbox, _) => Some(sandbox),
@@ -557,6 +581,8 @@ impl Route {
             | Self::JobCancel(_, workspace, _)
             | Self::SnapshotVerify(_, workspace, _)
             | Self::SnapshotDiff(_, workspace)
+            | Self::SnapshotArchiveStream(_, workspace, _)
+            | Self::SnapshotImportStream(_, workspace)
             | Self::WorkspaceNetworkGet(_, workspace)
             | Self::WorkspaceNetworkSet(_, workspace)
             | Self::WorkspaceRuntime(_, workspace) => Some(workspace),
@@ -596,6 +622,7 @@ impl Route {
                         | WorkspaceAction::Keep
                 )
                 | Self::WorkspaceNetworkSet(_, _)
+                | Self::SnapshotImportStream(_, _)
                 | Self::Up
                 | Self::Down
                 | Self::Doctor
@@ -631,7 +658,10 @@ impl Route {
         self.is_mutating()
             && !matches!(
                 self,
-                Self::AcquireLease | Self::ExecStream(_, _) | Self::CancelOperation(_)
+                Self::AcquireLease
+                    | Self::ExecStream(_, _)
+                    | Self::CancelOperation(_)
+                    | Self::SnapshotImportStream(_, _)
             )
     }
 
@@ -715,6 +745,8 @@ impl Route {
             Self::StatsStream(_, _) => "workspace.stats.stream",
             Self::SnapshotVerify(_, _, _) => "workspace.snapshot.verify",
             Self::SnapshotDiff(_, _) => "workspace.snapshot.diff",
+            Self::SnapshotArchiveStream(_, _, _) => "workspace.snapshot.archive",
+            Self::SnapshotImportStream(_, _) => "workspace.snapshot.import",
             Self::WorkspaceNetworkGet(_, _) => "workspace.network.get",
             Self::WorkspaceNetworkSet(_, _) => "workspace.network.set",
             Self::WorkspaceRuntime(_, _) => "workspace.runtime",

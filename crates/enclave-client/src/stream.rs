@@ -94,6 +94,39 @@ impl Client {
         self.open_stream(&format!("{base}/stats/stream?interval_ms={interval_ms}"))
     }
 
+    pub fn stream_snapshot_archive(
+        &self,
+        sandbox: &str,
+        workspace: &str,
+        snapshot: &str,
+        offset: u64,
+    ) -> Result<FrameStream, ClientError> {
+        let base = workspace_path(sandbox, workspace);
+        self.open_stream(&format!(
+            "{base}/snapshots/{}/archive?offset={offset}",
+            encode(snapshot)
+        ))
+    }
+
+    pub fn upload_snapshot_chunk(
+        &self,
+        target: &SnapshotUploadTarget<'_>,
+        chunk: &[u8],
+    ) -> Result<serde_json::Value, ClientError> {
+        let base = workspace_path(target.sandbox, target.workspace);
+        let mut path = format!(
+            "{base}/snapshots/import-stream?session={}&offset={}&final={}&replace={}",
+            encode(target.session),
+            target.offset,
+            target.final_chunk,
+            target.replace,
+        );
+        if let Some(name) = target.name {
+            path.push_str(&format!("&name={}", encode(name)));
+        }
+        self.post_bytes(&path, chunk)
+    }
+
     fn open_stream(&self, path: &str) -> Result<FrameStream, ClientError> {
         let mut stream = self.connect_stream()?;
         let request = format!(
@@ -133,6 +166,17 @@ impl Client {
             operation_id,
         })
     }
+}
+
+/// One chunk of a snapshot archive upload, addressed to an upload session.
+pub struct SnapshotUploadTarget<'a> {
+    pub sandbox: &'a str,
+    pub workspace: &'a str,
+    pub session: &'a str,
+    pub offset: u64,
+    pub final_chunk: bool,
+    pub name: Option<&'a str>,
+    pub replace: bool,
 }
 
 fn workspace_path(sandbox: &str, workspace: &str) -> String {

@@ -130,6 +130,12 @@ pub(super) fn execute(
         Route::FileStream(_, _) | Route::LogStream(_, _) | Route::StatsStream(_, _) => Err(
             error::unsupported("framed streams must be handled by the upgrade path"),
         ),
+        Route::SnapshotArchiveStream(_, _, _) => Err(error::unsupported(
+            "the snapshot archive stream must be handled by the upgrade path",
+        )),
+        Route::SnapshotImportStream(sandbox, workspace) => {
+            super::framed::snapshot_import(request, env.config, sandbox, workspace)
+        }
         Route::Health => health_report(env),
         Route::StartupReport => serde_json::to_value(&env.services.startup_report)
             .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string())),
