@@ -5,7 +5,14 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
 const RELEASE_BASE: &str = "https://github.com/ayomidelog/enclave/releases";
-const ARCHIVE_NAME: &str = "enclave-linux-x86_64.tar.gz";
+
+pub(crate) fn archive_name() -> Result<&'static str> {
+    match std::env::consts::ARCH {
+        "x86_64" => Ok("enclave-linux-x86_64.tar.gz"),
+        "aarch64" => Ok("enclave-linux-aarch64.tar.gz"),
+        arch => bail!("no prebuilt runtime for architecture '{arch}'"),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) enum ReleaseSource {
@@ -55,7 +62,7 @@ pub(crate) fn download_release(
     signature_destination: Option<&Path>,
 ) -> Result<Downloaded> {
     let version = normalize_version(version);
-    let url = format!("{RELEASE_BASE}/download/v{version}/{ARCHIVE_NAME}");
+    let url = format!("{RELEASE_BASE}/download/v{version}/{}", archive_name()?);
     let checksum_url = format!("{url}.sha256");
     let checksum = String::from_utf8(curl_stdout(&checksum_url)?)
         .context("checksum response is not UTF-8")?

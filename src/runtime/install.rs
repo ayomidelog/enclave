@@ -181,7 +181,7 @@ fn extract_binary(archive: &Path, destination: &Path) -> Result<()> {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        if name != "enclave" && name != "enclave-linux-x86_64" {
+        if name != "enclave" && !name.starts_with("enclave-linux-") {
             continue;
         }
         let mut output = File::create(destination)

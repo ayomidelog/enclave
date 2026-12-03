@@ -182,3 +182,12 @@ fn installs_a_signed_local_runtime_and_rejects_a_missing_signature() {
     assert!(!prefix_path.join("versions/1.2.3").exists());
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn archive_name_matches_the_host_architecture() {
+    let name = crate::runtime::download::archive_name().expect("supported arch");
+    assert_eq!(
+        name,
+        format!("enclave-linux-{}.tar.gz", std::env::consts::ARCH)
+    );
+}
