@@ -44,6 +44,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         metrics_enabled: false,
         audit_max_bytes: 64 * 1024 * 1024,
         audit_retain_files: 10,
+        snapshot_high_water_percent: 90,
         tls: None,
     };
     let services = DaemonServices {
@@ -135,6 +136,7 @@ fn workspace(id: &str, last_request_at: String) -> WorkspaceMetadata {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: Some(last_request_at),
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: format!("/tmp/enclave-sweeper-{id}"),
         filesystem_path: format!("/tmp/enclave-sweeper-{id}/fs"),
@@ -393,4 +395,28 @@ fn an_ordinary_background_job_does_not_pin_the_workspace() {
     .expect("list idle candidates")
     .is_empty());
     let _ = std::fs::remove_dir_all(state_dir);
+}
+
+#[test]
+fn auto_snapshot_due_dates_follow_the_interval() {
+    let now = Utc::now();
+    assert!(auto_snapshot_due(None, 60, now));
+    assert!(!auto_snapshot_due(None, 0, now));
+    assert!(auto_snapshot_due(Some("2026-01-01T00:00:00.000Z"), 60, now));
+    assert!(!auto_snapshot_due(
+        Some(&now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        3_600,
+        now
+    ));
+    assert!(!auto_snapshot_due(Some("not-a-time"), 0, now));
+}
+
+#[test]
+fn disk_pressure_guards_its_inputs() {
+    assert!(!disk_pressured(std::path::Path::new("/tmp"), 0));
+    assert!(!disk_pressured(std::path::Path::new("/tmp"), 101));
+    assert!(!disk_pressured(
+        std::path::Path::new("/nonexistent-enclave-path"),
+        50
+    ));
 }

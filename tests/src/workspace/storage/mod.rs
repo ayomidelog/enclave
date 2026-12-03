@@ -13,6 +13,7 @@ fn workspace_fixture() -> super::super::types::WorkspaceMetadata {
         created_at: "2026-03-11T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: "/tmp/enclave-test/workspaces/ws-123".to_string(),
         filesystem_path: "/tmp/enclave-test/workspaces/ws-123/fs".to_string(),

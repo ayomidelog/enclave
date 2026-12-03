@@ -82,6 +82,7 @@ pub struct DaemonConfig {
     pub metrics_enabled: bool,
     pub audit_max_bytes: u64,
     pub audit_retain_files: usize,
+    pub snapshot_high_water_percent: u8,
     pub tls: Option<tls::TlsConfig>,
 }
 

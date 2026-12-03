@@ -185,6 +185,8 @@ fn daemon_policy_args(args: &StartArgs) -> Vec<String> {
         args.audit_max_bytes.to_string(),
         "--audit-retain-files".to_string(),
         args.audit_retain_files.to_string(),
+        "--snapshot-high-water-percent".to_string(),
+        args.snapshot_high_water_percent.to_string(),
     ];
     if let Some(value) = args.idle_stop_after_secs {
         rendered.extend(["--idle-stop-after-secs".to_string(), value.to_string()]);

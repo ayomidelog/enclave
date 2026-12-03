@@ -57,6 +57,7 @@ fn runtime_exec_clears_environment_before_running_wrapper() {
         created_at: "2026-01-01T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: "/tmp/ws".to_string(),
         filesystem_path: "/tmp/ws/fs".to_string(),

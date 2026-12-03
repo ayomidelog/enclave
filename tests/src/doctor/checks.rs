@@ -43,6 +43,7 @@ fn running_workspace_fixture(name: &str, runtime_pid: u32) -> std::path::PathBuf
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: Some(chrono::Utc::now().to_rfc3339()),
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_dir.to_string_lossy().to_string(),
         filesystem_path: workspace_dir.join("fs").to_string_lossy().to_string(),
@@ -146,6 +147,7 @@ fn workspace_activity_reports_idle_but_skips_live_ports_and_pins() {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: Some(old.clone()),
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: sandbox_dir
             .join("workspaces")

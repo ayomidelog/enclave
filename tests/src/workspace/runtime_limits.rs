@@ -19,6 +19,7 @@ fn workspace_with_memory(memory_bytes: Option<u64>) -> WorkspaceMetadata {
         created_at: "2026-03-11T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: "/tmp/enclave-rlimit-test/ws-1".to_string(),
         filesystem_path: "/tmp/enclave-rlimit-test/ws-1/fs".to_string(),

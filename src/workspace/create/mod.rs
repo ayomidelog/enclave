@@ -250,6 +250,7 @@ pub fn create_workspace_with_options(
             created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
             last_request_at: Some(crate::workspace::activity_now()),
             last_process_activity_at: None,
+            last_auto_snapshot_at: None,
             last_stopped_at: None,
             workspace_path: workspace_dir.to_string_lossy().to_string(),
             filesystem_path: filesystem_dir.to_string_lossy().to_string(),

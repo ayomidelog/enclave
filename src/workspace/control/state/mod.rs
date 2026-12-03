@@ -14,6 +14,6 @@ pub(crate) use cgroups::{remove_sandbox_cgroup, remove_sandbox_cgroup_if_idle};
 pub(crate) use reconcile::reconcile_workspace_runtime_state;
 pub(crate) use record::{
     commit_workspace_stopped, mark_workspace_stopped, normalize_namespace_ref_paths,
-    persist_workspace_metadata, set_workspace_stopped,
+    persist_workspace_metadata, record_auto_snapshot_at, set_workspace_stopped,
 };
 pub(crate) use resolve::resolve_workspace_id;

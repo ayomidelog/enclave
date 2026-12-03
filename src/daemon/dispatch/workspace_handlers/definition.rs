@@ -60,6 +60,8 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_update(
         if params.get("snapshot_before_destroy").is_some()
             || params.get("snapshot_before_idle_stop").is_some()
             || params.get("snapshot_before_resize_shrink").is_some()
+            || params.get("snapshot_auto_interval_secs").is_some()
+            || params.get("snapshot_retain_latest").is_some()
         {
             Some(workspace::WorkspaceSnapshotPolicy {
                 before_destroy: params
@@ -74,6 +76,13 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_update(
                     .get("snapshot_before_resize_shrink")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                auto_interval_secs: params
+                    .get("snapshot_auto_interval_secs")
+                    .and_then(Value::as_u64),
+                retain_latest: params
+                    .get("snapshot_retain_latest")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok()),
             })
         } else {
             None

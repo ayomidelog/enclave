@@ -61,8 +61,9 @@ pub use update::{update_workspace_definition, WorkspaceDefinitionUpdate};
 pub(crate) use query::collect_all_used_ip_octets;
 pub(crate) use state::{
     commit_workspace_stopped, mark_workspace_stopped, normalize_namespace_ref_paths,
-    persist_workspace_metadata, reconcile_workspace_runtime_state, remove_sandbox_cgroup,
-    remove_sandbox_cgroup_if_idle, resolve_workspace_id, set_workspace_stopped,
+    persist_workspace_metadata, reconcile_workspace_runtime_state, record_auto_snapshot_at,
+    remove_sandbox_cgroup, remove_sandbox_cgroup_if_idle, resolve_workspace_id,
+    set_workspace_stopped,
 };
 
 /// Result of bringing a workspace runtime up, before it is recorded.

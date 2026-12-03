@@ -23,6 +23,12 @@ pub struct WorkspaceSnapshotPolicy {
     /// Create a snapshot before a disk resize shrinks the managed image.
     #[serde(default)]
     pub before_resize_shrink: bool,
+    /// Take a scheduled snapshot this often, in seconds.
+    #[serde(default)]
+    pub auto_interval_secs: Option<u64>,
+    /// Snapshots the sweeper retains per workspace; older unpinned ones go.
+    #[serde(default)]
+    pub retain_latest: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -51,6 +57,9 @@ pub struct WorkspaceMetadata {
     /// The last time a command or detached job made observable progress.
     #[serde(default)]
     pub last_process_activity_at: Option<String>,
+    /// The last scheduled snapshot the sweeper took.
+    #[serde(default)]
+    pub last_auto_snapshot_at: Option<String>,
     /// When the runtime was last stopped. This survives the stop so the separate
     /// destroy-after policy can measure a stopped workspace's age.
     #[serde(default)]

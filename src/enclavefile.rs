@@ -69,6 +69,10 @@ pub struct WorkspaceSection {
     /// Create a snapshot before a disk resize shrinks the managed image.
     #[serde(default)]
     pub snapshot_before_resize_shrink: bool,
+    /// Take a scheduled snapshot this often, in seconds.
+    pub snapshot_auto_interval_secs: Option<u64>,
+    /// Snapshots the sweeper retains; older unpinned ones are collected.
+    pub snapshot_retain_latest: Option<usize>,
     /// Keep this workspace through idle sweeps and destroy-after retention.
     #[serde(default)]
     pub keep_running: bool,

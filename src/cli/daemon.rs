@@ -62,6 +62,10 @@ pub struct RunArgs {
     /// How many rotated audit segments to keep per chain.
     #[arg(long, default_value_t = crate::audit::DEFAULT_RETAIN_FILES, value_name = "COUNT")]
     pub audit_retain_files: usize,
+    /// State-disk usage percent past which the sweeper keeps one snapshot per
+    /// workspace; 0 disables the guard.
+    #[arg(long, default_value_t = 90, value_name = "PERCENT")]
+    pub snapshot_high_water_percent: u8,
     #[command(flatten)]
     pub tls: super::TlsServerArgs,
 }
@@ -115,6 +119,10 @@ pub struct StartArgs {
     /// How many rotated audit segments to keep per chain.
     #[arg(long, default_value_t = crate::audit::DEFAULT_RETAIN_FILES, value_name = "COUNT")]
     pub audit_retain_files: usize,
+    /// State-disk usage percent past which the sweeper keeps one snapshot per
+    /// workspace; 0 disables the guard.
+    #[arg(long, default_value_t = 90, value_name = "PERCENT")]
+    pub snapshot_high_water_percent: u8,
     #[command(flatten)]
     pub tls: super::TlsServerArgs,
 }

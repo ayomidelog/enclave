@@ -125,6 +125,7 @@ fn a_workspace_the_registry_knows_about_is_left_to_the_other_checks() {
         created_at: "2026-01-01T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace.to_string_lossy().to_string(),
         filesystem_path: workspace.join("fs").to_string_lossy().to_string(),

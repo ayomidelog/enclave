@@ -172,7 +172,7 @@ pub use control::{
     WorkspaceDestroyReport,
 };
 pub(crate) use control::{
-    freeze_workspaces_in_sandbox, reconcile_workspace_runtime_state,
+    freeze_workspaces_in_sandbox, reconcile_workspace_runtime_state, record_auto_snapshot_at,
     resize_workspace_with_security, stop_running_workspaces_in_sandbox,
     update_workspace_definition, workspace_runtime_is_active, WorkspaceDefinitionUpdate,
 };

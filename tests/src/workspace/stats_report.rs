@@ -9,6 +9,7 @@ fn stopped_workspace(dir: &std::path::Path) -> WorkspaceMetadata {
         created_at: "2026-01-01T00:00:00Z".to_string(),
         last_request_at: Some("2026-06-01T00:00:00Z".to_string()),
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: dir.to_string_lossy().to_string(),
         filesystem_path: dir.to_string_lossy().to_string(),

@@ -43,6 +43,9 @@ pub struct FileConfig {
     pub audit_max_bytes: Option<u64>,
     /// How many rotated audit segments to keep per chain.
     pub audit_retain_files: Option<usize>,
+    /// State-disk usage percent past which the sweeper keeps one snapshot per
+    /// workspace; 0 disables the guard.
+    pub snapshot_high_water_percent: Option<u8>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

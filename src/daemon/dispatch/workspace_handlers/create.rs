@@ -68,6 +68,15 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
             .get("snapshot_before_resize_shrink")
             .and_then(Value::as_bool)
             .unwrap_or(snapshot_policy.before_resize_shrink),
+        auto_interval_secs: params
+            .get("snapshot_auto_interval_secs")
+            .and_then(Value::as_u64)
+            .or(snapshot_policy.auto_interval_secs),
+        retain_latest: params
+            .get("snapshot_retain_latest")
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .or(snapshot_policy.retain_latest),
     };
     let metadata = workspace::create_workspace_with_options(
         &config.state_dir,
