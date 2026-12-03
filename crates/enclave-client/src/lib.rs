@@ -60,6 +60,12 @@ pub struct Client {
     config: ClientConfig,
 }
 
+/// A fresh idempotency key for one mutating call. Pass it back explicitly to
+/// make retries of the same logical call deduplicate.
+pub fn new_idempotency_key() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 impl Client {
     pub fn new(socket_path: impl Into<PathBuf>) -> Self {
         Self {

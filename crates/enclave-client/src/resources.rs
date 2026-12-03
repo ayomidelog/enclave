@@ -28,8 +28,30 @@ fn mutating(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Value, ClientError> {
-    let key = uuid::Uuid::new_v4().to_string();
+    let key = crate::new_idempotency_key();
     client.request(method, path, body, Some(key.as_str()))
+}
+
+fn mutating_with_key(
+    client: &Client,
+    method: enclave_protocol::http::Method,
+    path: &str,
+    body: Option<&Value>,
+    key: Option<&str>,
+) -> Result<Value, ClientError> {
+    match key {
+        Some(key) => client.request(method, path, body, Some(key)),
+        None => mutating(client, method, path, body),
+    }
+}
+
+fn split_key(spec: &Value) -> (Value, Option<String>) {
+    let mut body = spec.clone();
+    let key = body
+        .as_object_mut()
+        .and_then(|object| object.remove("idempotency_key"))
+        .and_then(|key| key.as_str().map(str::to_string));
+    (body, key)
 }
 
 impl Client {
@@ -90,7 +112,14 @@ impl Sandbox {
     }
 
     pub fn ensure(&self, spec: &Value) -> Result<Value, ClientError> {
-        self.client.put(&self.base(), Some(spec))
+        let (body, key) = split_key(spec);
+        mutating_with_key(
+            &self.client,
+            enclave_protocol::http::Method::Put,
+            &self.base(),
+            Some(&body),
+            key.as_deref(),
+        )
     }
 
     pub fn delete(&self) -> Result<Value, ClientError> {
@@ -100,28 +129,53 @@ impl Sandbox {
             &self.base(),
             None,
         )
-        .map(|_| serde_json::json!({ "changed": true }))
     }
 
     pub fn start(&self) -> Result<Value, ClientError> {
-        self.client.post(&format!("{}/start", self.base()), None)
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/start", self.base()),
+            None,
+        )
     }
 
     pub fn stop(&self) -> Result<Value, ClientError> {
-        self.client.post(&format!("{}/stop", self.base()), None)
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/stop", self.base()),
+            None,
+        )
     }
 
     pub fn pause(&self) -> Result<Value, ClientError> {
-        self.client.post(&format!("{}/pause", self.base()), None)
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/pause", self.base()),
+            None,
+        )
     }
 
     pub fn resume(&self) -> Result<Value, ClientError> {
-        self.client.post(&format!("{}/resume", self.base()), None)
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/resume", self.base()),
+            None,
+        )
     }
 
     pub fn resize(&self, limits: &Value) -> Result<Value, ClientError> {
-        self.client
-            .post(&format!("{}/resize", self.base()), Some(limits))
+        let (body, key) = split_key(limits);
+        mutating_with_key(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/resize", self.base()),
+            Some(&body),
+            key.as_deref(),
+        )
     }
 
     pub fn workspace(&self, name: impl Into<String>) -> Workspace {
@@ -169,7 +223,14 @@ impl Workspace {
     }
 
     pub fn ensure(&self, spec: &Value) -> Result<Value, ClientError> {
-        self.client.put(&self.base(), Some(spec))
+        let (body, key) = split_key(spec);
+        mutating_with_key(
+            &self.client,
+            enclave_protocol::http::Method::Put,
+            &self.base(),
+            Some(&body),
+            key.as_deref(),
+        )
     }
 
     pub fn delete(&self) -> Result<Value, ClientError> {
@@ -179,32 +240,58 @@ impl Workspace {
             &self.base(),
             None,
         )
-        .map(|_| serde_json::json!({ "changed": true }))
     }
 
     pub fn start(&self) -> Result<Value, ClientError> {
-        self.client.post(&format!("{}/start", self.base()), None)
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/start", self.base()),
+            None,
+        )
     }
 
     pub fn stop(&self) -> Result<Value, ClientError> {
-        self.client.post(&format!("{}/stop", self.base()), None)
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/stop", self.base()),
+            None,
+        )
     }
 
     pub fn pause(&self) -> Result<Value, ClientError> {
-        self.client.post(&format!("{}/pause", self.base()), None)
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/pause", self.base()),
+            None,
+        )
     }
 
     pub fn resume(&self) -> Result<Value, ClientError> {
-        self.client.post(&format!("{}/resume", self.base()), None)
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/resume", self.base()),
+            None,
+        )
     }
 
     pub fn resize(&self, limits: &Value, allow_restart: bool) -> Result<Value, ClientError> {
-        let mut body = limits.clone();
-        if let Some(object) = body.as_object_mut() {
-            object.insert("allow_restart".to_string(), Value::Bool(allow_restart));
-        }
-        self.client
-            .post(&format!("{}/resize", self.base()), Some(&body))
+        let (body, key) = split_key(limits);
+        let mut body = body;
+        let object = body.as_object_mut().ok_or_else(|| {
+            ClientError::Protocol("resize limits must be a JSON object".to_string())
+        })?;
+        object.insert("allow_restart".to_string(), Value::Bool(allow_restart));
+        mutating_with_key(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/resize", self.base()),
+            Some(&body),
+            key.as_deref(),
+        )
     }
 
     pub fn wait(&self, condition: &str, timeout_ms: u64) -> Result<Value, ClientError> {
@@ -217,15 +304,21 @@ impl Workspace {
     }
 
     pub fn exec(&self, argv: &[String], options: &Value) -> Result<Value, ClientError> {
-        let mut body = options.clone();
-        if let Some(object) = body.as_object_mut() {
-            object.insert(
-                "argv".to_string(),
-                serde_json::to_value(argv).unwrap_or_default(),
-            );
-        }
-        self.client
-            .post(&format!("{}/exec", self.base()), Some(&body))
+        let (body, key) = split_key(options);
+        let mut body = body;
+        let object = body.as_object_mut().ok_or_else(|| {
+            ClientError::Protocol("exec options must be a JSON object".to_string())
+        })?;
+        let argv = serde_json::to_value(argv)
+            .map_err(|error| ClientError::Protocol(format!("invalid argv: {error}")))?;
+        object.insert("argv".to_string(), argv);
+        mutating_with_key(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/exec", self.base()),
+            Some(&body),
+            key.as_deref(),
+        )
     }
 
     pub fn clone_to(
@@ -233,7 +326,7 @@ impl Workspace {
         new_name: &str,
         from_snapshot: Option<&str>,
     ) -> Result<Value, ClientError> {
-        let mut body = serde_json::json!({ "name": new_name });
+        let mut body = serde_json::json!({ "as": new_name });
         if let Some(snapshot) = from_snapshot {
             body["from_snapshot"] = Value::String(snapshot.to_string());
         }
@@ -284,9 +377,19 @@ impl Workspace {
     pub fn kill_process(&self, pid: u32) -> Result<Value, ClientError> {
         mutating(
             &self.client,
-            enclave_protocol::http::Method::Delete,
-            &format!("{}/processes/{pid}", self.base()),
+            enclave_protocol::http::Method::Post,
+            &format!("{}/processes/{pid}/kill", self.base()),
             None,
+        )
+    }
+
+    pub fn kill_all_processes(&self, grace_ms: u64) -> Result<Value, ClientError> {
+        let body = serde_json::json!({ "grace_ms": grace_ms });
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/processes/kill-all", self.base()),
+            Some(&body),
         )
     }
 
@@ -340,7 +443,10 @@ impl Snapshots {
     }
 
     pub fn create(&self, name: Option<&str>) -> Result<Value, ClientError> {
-        let body = serde_json::json!({ "name": name });
+        let body = match name {
+            Some(name) => serde_json::json!({ "name": name }),
+            None => serde_json::json!({}),
+        };
         mutating(
             &self.client,
             enclave_protocol::http::Method::Post,
@@ -444,6 +550,8 @@ impl Operations {
         let started = std::time::Instant::now();
         let mut seen = usize::MAX;
         loop {
+            // The server-side wait only returns terminal states, which would
+            // swallow progress callbacks, so this polls like the other SDKs.
             let operation = self.get(id)?;
             let phases = operation
                 .get("phases")
@@ -483,11 +591,13 @@ impl Leases {
     }
 
     pub fn acquire(&self, spec: &Value) -> Result<Value, ClientError> {
-        mutating(
+        let (body, key) = split_key(spec);
+        mutating_with_key(
             &self.client,
             enclave_protocol::http::Method::Post,
             "/v1/leases",
-            Some(spec),
+            Some(&body),
+            key.as_deref(),
         )
     }
 
@@ -529,11 +639,13 @@ impl Templates {
     }
 
     pub fn build(&self, spec: &Value) -> Result<Value, ClientError> {
-        mutating(
+        let (body, key) = split_key(spec);
+        mutating_with_key(
             &self.client,
             enclave_protocol::http::Method::Post,
             "/v1/templates",
-            Some(spec),
+            Some(&body),
+            key.as_deref(),
         )
     }
 
@@ -543,7 +655,8 @@ impl Templates {
         version: &str,
         target: &Value,
     ) -> Result<Value, ClientError> {
-        mutating(
+        let (body, key) = split_key(target);
+        mutating_with_key(
             &self.client,
             enclave_protocol::http::Method::Post,
             &format!(
@@ -551,7 +664,8 @@ impl Templates {
                 segment(name),
                 segment(version)
             ),
-            Some(target),
+            Some(&body),
+            key.as_deref(),
         )
     }
 
@@ -654,12 +768,20 @@ impl EventStream {
 }
 
 /// Run the action, retrying retryable failures with the hinted delay.
+/// Only API errors flagged `retryable` are retried, matching the other SDKs.
+/// For mutating calls, put a stable `idempotency_key` in the spec or options
+/// so retries of the same logical call deduplicate instead of duplicating.
 pub fn with_retry<T>(
     mut action: impl FnMut() -> Result<T, ClientError>,
     attempts: u32,
 ) -> Result<T, ClientError> {
+    if attempts == 0 {
+        return Err(ClientError::Protocol(
+            "with_retry requires at least one attempt".to_string(),
+        ));
+    }
     let mut last: Option<ClientError> = None;
-    for attempt in 0..attempts.max(1) {
+    for attempt in 0..attempts {
         match action() {
             Ok(value) => return Ok(value),
             Err(error) => {
@@ -668,9 +790,9 @@ pub fn with_retry<T>(
                     ClientError::Api(api) => api.retry_after_ms,
                     _ => None,
                 }
-                .unwrap_or(100 * 2u64.pow(attempt));
+                .unwrap_or_else(|| backoff_ms(attempt));
                 last = Some(error);
-                if !retryable || attempt + 1 >= attempts.max(1) {
+                if !retryable || attempt + 1 >= attempts {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(delay));
@@ -678,6 +800,10 @@ pub fn with_retry<T>(
         }
     }
     Err(last.expect("retry loop always runs once"))
+}
+
+fn backoff_ms(attempt: u32) -> u64 {
+    100u64.saturating_mul(1u64 << attempt.min(10)).min(30_000)
 }
 
 #[cfg(test)]
@@ -707,16 +833,37 @@ mod tests {
             let (mut stream, _) = listener.accept().expect("accept");
             let mut request = Vec::new();
             let mut buffer = [0_u8; 4096];
-            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            let header_end = loop {
                 let read = stream.read(&mut buffer).expect("read");
+                if read == 0 {
+                    break None;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break Some(end + 4);
+                }
+            };
+            let Some(header_end) = header_end else {
+                break;
+            };
+            let text = String::from_utf8_lossy(&request[..header_end]).into_owned();
+            let content_length = text
+                .lines()
+                .filter_map(|header| header.strip_prefix("Content-Length:"))
+                .filter_map(|value| value.trim().parse::<usize>().ok())
+                .next()
+                .unwrap_or(0);
+            while request.len() < header_end + content_length {
+                let read = stream.read(&mut buffer).expect("read body");
                 if read == 0 {
                     break;
                 }
                 request.extend_from_slice(&buffer[..read]);
             }
-            let text = String::from_utf8_lossy(&request).into_owned();
-            let line = text.lines().next().unwrap_or("").to_string();
-            if send.send(line).is_err() {
+            if send
+                .send(String::from_utf8_lossy(&request).into_owned())
+                .is_err()
+            {
                 break;
             }
             let response = format!(
@@ -735,13 +882,21 @@ mod tests {
         format!("{{\"schema_version\":1,\"ok\":true,\"operation_id\":\"op-1\",\"data\":{data}}}")
     }
 
+    fn request_line(raw: &str) -> &str {
+        raw.lines().next().unwrap_or("")
+    }
+
+    fn request_body(raw: &str) -> &str {
+        raw.split("\r\n\r\n").nth(1).unwrap_or("")
+    }
+
     #[test]
     fn resources_hit_their_routes() {
         let (path, requests, _server) = capture(&ok("{}"));
         let client = Client::new(&path);
         client.sandbox("demo").get().expect("sandbox get");
         assert_eq!(
-            requests.recv().expect("request"),
+            request_line(&requests.recv().expect("request")),
             "GET /v1/sandboxes/demo HTTP/1.1"
         );
         client
@@ -750,7 +905,7 @@ mod tests {
             .exec(&["true".to_string()], &serde_json::json!({}))
             .expect("exec");
         assert_eq!(
-            requests.recv().expect("request"),
+            request_line(&requests.recv().expect("request")),
             "POST /v1/sandboxes/demo/workspaces/app/exec HTTP/1.1"
         );
         client
@@ -760,15 +915,150 @@ mod tests {
             .delete("snap-1")
             .expect("snapshot delete");
         assert_eq!(
-            requests.recv().expect("request"),
+            request_line(&requests.recv().expect("request")),
             "DELETE /v1/sandboxes/demo/workspaces/app/snapshots/snap-1 HTTP/1.1"
         );
         client.operations().get("op-9").expect("operation get");
         assert_eq!(
-            requests.recv().expect("request"),
+            request_line(&requests.recv().expect("request")),
             "GET /v1/operations/op-9 HTTP/1.1"
         );
         let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn mutating_routes_send_keys_and_canonical_bodies() {
+        let (path, requests, _server) = capture(&ok("{}"));
+        let client = Client::new(&path);
+        let workspace = client.sandbox("demo").workspace("app");
+
+        workspace.kill_process(4242).expect("kill");
+        let raw = requests.recv().expect("request");
+        assert_eq!(
+            request_line(&raw),
+            "POST /v1/sandboxes/demo/workspaces/app/processes/4242/kill HTTP/1.1"
+        );
+        assert!(raw.contains("Idempotency-Key: "), "kill carries a key");
+
+        workspace.signal_process(4242, "TERM").expect("signal");
+        let raw = requests.recv().expect("request");
+        assert_eq!(
+            request_line(&raw),
+            "POST /v1/sandboxes/demo/workspaces/app/processes/4242/signal HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
+            serde_json::json!({ "signal": "TERM" })
+        );
+
+        workspace.kill_all_processes(1500).expect("kill all");
+        let raw = requests.recv().expect("request");
+        assert_eq!(
+            request_line(&raw),
+            "POST /v1/sandboxes/demo/workspaces/app/processes/kill-all HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
+            serde_json::json!({ "grace_ms": 1500 })
+        );
+
+        workspace.clone_to("copy", Some("snap-1")).expect("clone");
+        let raw = requests.recv().expect("request");
+        assert_eq!(
+            request_line(&raw),
+            "POST /v1/sandboxes/demo/workspaces/app/clone HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
+            serde_json::json!({ "as": "copy", "from_snapshot": "snap-1" })
+        );
+
+        workspace.snapshots().create(None).expect("snapshot create");
+        let raw = requests.recv().expect("request");
+        assert_eq!(
+            serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
+            serde_json::json!({})
+        );
+
+        client
+            .sandbox("demo")
+            .ensure(&serde_json::json!({ "idempotency_key": "key-1", "start": true }))
+            .expect("ensure");
+        let raw = requests.recv().expect("request");
+        assert!(raw.contains("Idempotency-Key: key-1"), "explicit key wins");
+        assert_eq!(
+            serde_json::from_str::<Value>(request_body(&raw)).expect("body"),
+            serde_json::json!({ "start": true }),
+            "the key is a header, not a body field"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn deletes_return_the_daemon_response_verbatim() {
+        let (path, _requests, _server) =
+            capture(&ok("{\"changed\":true,\"operation_id\":\"op-9\"}"));
+        let client = Client::new(&path);
+        let deleted = client.sandbox("demo").delete().expect("delete");
+        assert_eq!(deleted["operation_id"], "op-9");
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn exec_and_resize_reject_non_object_options() {
+        let (path, _requests, _server) = capture(&ok("{}"));
+        let client = Client::new(&path);
+        let workspace = client.sandbox("demo").workspace("app");
+        let error = workspace
+            .exec(&["true".to_string()], &serde_json::json!(["nope"]))
+            .expect_err("non-object exec options must fail");
+        assert!(matches!(error, ClientError::Protocol(_)));
+        let error = workspace
+            .resize(&serde_json::json!("nope"), true)
+            .expect_err("non-object resize limits must fail");
+        assert!(matches!(error, ClientError::Protocol(_)));
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn retry_rejects_zero_attempts_and_backoff_saturates() {
+        let result: Result<(), ClientError> = with_retry(|| Ok(()), 0);
+        assert!(matches!(result, Err(ClientError::Protocol(_))));
+        assert_eq!(backoff_ms(0), 100);
+        assert_eq!(backoff_ms(1), 200);
+        assert_eq!(backoff_ms(100), 30_000);
+    }
+
+    #[test]
+    fn wait_for_returns_terminal_states_and_times_out() {
+        let (path, _requests, _server) = capture(&ok(
+            "{\"state\":\"succeeded\",\"phases\":[{\"name\":\"run\"}]}",
+        ));
+        let client = Client::new(&path);
+        let mut progress = 0;
+        let operation = client
+            .operations()
+            .wait_for("op-1", std::time::Duration::from_secs(5), |_| progress += 1)
+            .expect("terminal operation");
+        assert_eq!(operation["state"], "succeeded");
+        assert_eq!(progress, 1, "the first observation fires once");
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+
+        let (path, _requests, _server) = capture(&ok("{\"state\":\"running\",\"phases\":[]}"));
+        let client = Client::new(&path);
+        let error = client
+            .operations()
+            .wait_for("op-1", std::time::Duration::from_millis(0), |_| {})
+            .expect_err("a running operation must time out");
+        assert!(matches!(error, ClientError::Protocol(_)));
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn segment_encodes_paths() {
+        assert_eq!(segment("demo"), "demo");
+        assert_eq!(segment("my app"), "my%20app");
+        assert_eq!(segment("a/b?c"), "a%2Fb%3Fc");
     }
 
     #[test]
@@ -809,6 +1099,10 @@ mod tests {
             2
         );
         handle.join().expect("server");
+        assert!(
+            events.next_event().is_none(),
+            "a closed stream ends the iterator"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

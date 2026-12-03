@@ -216,11 +216,73 @@ fn run_frame_step(socket: &Path, frames: &Value) -> Result<(), String> {
         .iter()
         .map(|value| value.as_str().ok_or("argv entry").map(str::to_string))
         .collect::<Result<Vec<_>, _>>()?;
-    let cwd = frames.get("cwd").and_then(Value::as_str).unwrap_or("/home");
+    let options = enclave_client::ExecStreamOptions {
+        cwd: frames
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or("/home")
+            .to_string(),
+        pty: frames.get("pty").and_then(Value::as_bool).unwrap_or(false),
+        rows: fixture_u16(frames, "rows", 24),
+        cols: fixture_u16(frames, "cols", 80),
+    };
+    let stdin = frames
+        .get("stdin")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let timeout = Duration::from_millis(frames["timeout_ms"].as_u64().unwrap_or(10_000));
+    let (send, recv) = std::sync::mpsc::channel();
+    let sandbox = sandbox.to_string();
+    let workspace = workspace.to_string();
+    std::thread::spawn(move || {
+        let outcome = collect_frames(&client, &sandbox, &workspace, &argv, options, stdin);
+        let _ = send.send(outcome);
+    });
+    let (stdout, stderr, exit) = recv.recv_timeout(timeout).map_err(|_| {
+        format!(
+            "frame stream produced no exit within {} ms",
+            timeout.as_millis()
+        )
+    })??;
+    let expected_exit = frames["expect_exit"].as_i64().unwrap_or(0);
+    if exit["exit_code"].as_i64() != Some(expected_exit) {
+        return Err(format!("exit {exit}, expected {expected_exit}"));
+    }
+    if let Some(expected) = frames.get("expect_stdout").and_then(Value::as_str) {
+        let stdout = String::from_utf8_lossy(&stdout);
+        if !stdout.contains(expected) {
+            return Err(format!("stdout did not contain {expected:?}: {stdout}"));
+        }
+    }
+    if let Some(expected) = frames.get("expect_stderr").and_then(Value::as_str) {
+        let stderr = String::from_utf8_lossy(&stderr);
+        if !stderr.contains(expected) {
+            return Err(format!("stderr did not contain {expected:?}: {stderr}"));
+        }
+    }
+    Ok(())
+}
+
+fn fixture_u16(frames: &Value, name: &str, fallback: u16) -> u16 {
+    frames
+        .get(name)
+        .and_then(Value::as_u64)
+        .unwrap_or(fallback as u64)
+        .min(u16::MAX as u64) as u16
+}
+
+fn collect_frames(
+    client: &Client,
+    sandbox: &str,
+    workspace: &str,
+    argv: &[String],
+    options: enclave_client::ExecStreamOptions,
+    stdin: Option<String>,
+) -> Result<(Vec<u8>, Vec<u8>, Value), String> {
     let mut stream = client
-        .exec_stream(sandbox, workspace, &argv, cwd)
+        .exec_stream_with_options(sandbox, workspace, argv, options)
         .map_err(|error| error.to_string())?;
-    if let Some(stdin) = frames.get("stdin").and_then(Value::as_str) {
+    if let Some(stdin) = stdin {
         stream
             .write_stdin(stdin.as_bytes())
             .and_then(|()| stream.close_stdin())
@@ -249,23 +311,7 @@ fn run_frame_step(socket: &Path, frames: &Value) -> Result<(), String> {
             _ => {}
         }
     };
-    let expected_exit = frames["expect_exit"].as_i64().unwrap_or(0);
-    if exit["exit_code"].as_i64() != Some(expected_exit) {
-        return Err(format!("exit {exit}, expected {expected_exit}"));
-    }
-    if let Some(expected) = frames.get("expect_stdout").and_then(Value::as_str) {
-        let stdout = String::from_utf8_lossy(&stdout);
-        if !stdout.contains(expected) {
-            return Err(format!("stdout did not contain {expected:?}: {stdout}"));
-        }
-    }
-    if let Some(expected) = frames.get("expect_stderr").and_then(Value::as_str) {
-        let stderr = String::from_utf8_lossy(&stderr);
-        if !stderr.contains(expected) {
-            return Err(format!("stderr did not contain {expected:?}: {stderr}"));
-        }
-    }
-    Ok(())
+    Ok((stdout, stderr, exit))
 }
 
 fn substitute(value: &Value, variables: &BTreeMap<String, String>) -> Value {
@@ -334,17 +380,22 @@ fn send(socket: &Path, request: &Value) -> Result<(u16, Value), String> {
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|status| status.parse().ok())
         .ok_or("response had no status")?;
-    let body = serde_json::from_slice(&response[split + 4..]).map_err(|error| error.to_string())?;
+    let raw = &response[split + 4..];
+    let body = if raw.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(raw).map_err(|error| error.to_string())?
+    };
     Ok((status, body))
 }
 
 fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     let mut current = value;
     for segment in path.split('.') {
-        current = if let Ok(index) = segment.parse::<usize>() {
-            current.get(index)?
-        } else {
-            current.get(segment)?
+        current = match current {
+            Value::Object(_) => current.get(segment)?,
+            Value::Array(_) => current.get(segment.parse::<usize>().ok()?)?,
+            _ => return None,
         };
     }
     Some(current)

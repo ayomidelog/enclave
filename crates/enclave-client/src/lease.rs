@@ -26,9 +26,13 @@ impl BoundLease {
     /// Release explicitly, applying `on_release`, then close the binding.
     pub fn release(self) -> Result<Value, ClientError> {
         let socket = self._socket;
-        let result = self
-            .client
-            .delete(&format!("/v1/leases/{}", encode(&self.lease_id)));
+        let key = crate::new_idempotency_key();
+        let result = self.client.request(
+            Method::Delete,
+            &format!("/v1/leases/{}", encode(&self.lease_id)),
+            None,
+            Some(key.as_str()),
+        );
         socket.shutdown();
         result
     }
