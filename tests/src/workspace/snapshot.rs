@@ -77,6 +77,9 @@ fn snapshot(name: &str, created_at: &str) -> WorkspaceSnapshotInfo {
         labels: Default::default(),
         keep: false,
         ttl_secs: None,
+        total_bytes: None,
+        unique_bytes: None,
+        shared_bytes: None,
     }
 }
 

@@ -17,7 +17,7 @@ pub fn list_workspace_snapshots(
             .get(&workspace_id)
             .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
 
-        let mut out = Vec::new();
+        let mut out: Vec<(SnapshotMetadata, PathBuf)> = Vec::new();
         let workspace_dir = PathBuf::from(&workspace.workspace_path);
         let workspace_dir =
             crate::fsutil::ensure_path_within(&workspace_dir, &workspace_dir, "workspace path")?;
@@ -27,7 +27,7 @@ pub fn list_workspace_snapshots(
             "snapshots root",
         )?;
         if !snapshots_root.exists() {
-            return Ok(out);
+            return Ok(Vec::new());
         }
 
         for entry in fs::read_dir(&snapshots_root)
@@ -55,24 +55,40 @@ pub fn list_workspace_snapshots(
                     name: entry.file_name().to_string_lossy().to_string(),
                     created_at: "<unknown>".to_string(),
                     digest: None,
+                    format_version: 0,
                     labels: Default::default(),
                     keep: false,
                     ttl_secs: None,
                 }
             };
 
-            out.push(WorkspaceSnapshotInfo {
-                name: snapshot.name,
-                created_at: snapshot.created_at,
-                path: path.to_string_lossy().to_string(),
-                labels: snapshot.labels,
-                keep: snapshot.keep,
-                ttl_secs: snapshot.ttl_secs,
-            });
+            out.push((snapshot, path));
         }
 
-        out.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(out)
+        let measured = super::sizes::sizes(
+            &out.iter()
+                .map(|(snapshot, path)| (snapshot.name.clone(), path.clone()))
+                .collect::<Vec<_>>(),
+        )?;
+        let mut found: Vec<WorkspaceSnapshotInfo> = out
+            .into_iter()
+            .map(|(snapshot, path)| {
+                let sizes = measured.get(&snapshot.name).cloned().unwrap_or_default();
+                WorkspaceSnapshotInfo {
+                    name: snapshot.name,
+                    created_at: snapshot.created_at,
+                    path: path.to_string_lossy().to_string(),
+                    labels: snapshot.labels,
+                    keep: snapshot.keep,
+                    ttl_secs: snapshot.ttl_secs,
+                    total_bytes: Some(sizes.total_bytes),
+                    unique_bytes: Some(sizes.unique_bytes),
+                    shared_bytes: Some(sizes.shared_bytes),
+                }
+            })
+            .collect();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(found)
     })
 }
 

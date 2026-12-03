@@ -17,12 +17,16 @@ use super::types::{WorkspaceMetadata, WorkspaceSnapshotArchiveInfo, WorkspaceSna
 
 pub const DEFAULT_SNAPSHOT_KEEP: usize = 5;
 
+pub(crate) const SNAPSHOT_FORMAT_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct SnapshotMetadata {
     name: String,
     created_at: String,
     #[serde(default)]
     digest: Option<String>,
+    #[serde(default)]
+    format_version: u32,
     #[serde(default)]
     labels: BTreeMap<String, String>,
     #[serde(default)]
@@ -86,6 +90,7 @@ mod hash;
 mod list;
 mod paths;
 mod restore;
+mod sizes;
 
 pub use archive::{export_workspace_snapshot_archive, import_workspace_snapshot_archive};
 pub(crate) use create::create_workspace_snapshot_unmirrored;

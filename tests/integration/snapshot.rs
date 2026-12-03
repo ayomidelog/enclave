@@ -12,8 +12,9 @@ use enclave::sandbox::{
 };
 use enclave::workspace::{
     create_workspace, create_workspace_snapshot, create_workspace_snapshot_with_options,
-    destroy_workspace, gc_workspace_snapshots, list_workspace_snapshots,
-    restore_workspace_snapshot, start_workspace, stop_workspace, SnapshotOptions, WorkspaceLimits,
+    destroy_workspace, export_workspace_snapshot_archive, gc_workspace_snapshots,
+    import_workspace_snapshot_archive, list_workspace_snapshots, restore_workspace_snapshot,
+    start_workspace, stop_workspace, SnapshotOptions, WorkspaceLimits,
 };
 
 use super::support::{prepare_cached_rootfs, root_only, state_dir};
@@ -205,6 +206,107 @@ fn snapshot_labels_keep_and_ttl_drive_garbage_collection() {
 
     stop_workspace(&state, &sandbox.id, &workspace.id).expect("stop workspace");
     destroy_workspace(&state, &sandbox.id, &workspace.id).expect("destroy workspace");
+    stop_sandbox(&state, &sandbox.id).expect("stop sandbox");
+    destroy_sandbox(&state, &sandbox.id).expect("destroy sandbox");
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn snapshot_export_import_roundtrip_verifies_and_measures() {
+    if !root_only() {
+        return;
+    }
+
+    let state = state_dir("enclave-int-snapshot-archive");
+    prepare_cached_rootfs(&state, "bookworm");
+
+    let sandbox = create_sandbox(
+        &state,
+        "debootstrap",
+        "itest-snapshot-archive-sandbox",
+        "bookworm",
+        "http://deb.debian.org/debian",
+        &BootstrapMethod::CachedRootfs,
+    )
+    .expect("create sandbox");
+    start_sandbox(&state, &sandbox.id).expect("start sandbox");
+
+    let workspace = create_workspace(&state, &sandbox.id, "ws", WorkspaceLimits::default())
+        .expect("create workspace");
+
+    fs::write(
+        Path::new(&workspace.filesystem_path).join("shared.txt"),
+        "shared-content",
+    )
+    .expect("seed file");
+    create_workspace_snapshot(&state, &sandbox.id, &workspace.id, Some("s1"))
+        .expect("first snapshot");
+    fs::write(
+        Path::new(&workspace.filesystem_path).join("unique.txt"),
+        "unique-content",
+    )
+    .expect("second file");
+    create_workspace_snapshot(&state, &sandbox.id, &workspace.id, Some("s2"))
+        .expect("second snapshot");
+
+    let listed = list_workspace_snapshots(&state, &sandbox.id, &workspace.id).expect("list");
+    let first = listed.iter().find(|entry| entry.name == "s1").expect("s1");
+    let second = listed.iter().find(|entry| entry.name == "s2").expect("s2");
+    assert_eq!(first.total_bytes, Some(14));
+    assert_eq!(first.shared_bytes, Some(14));
+    assert_eq!(first.unique_bytes, Some(0));
+    assert_eq!(second.total_bytes, Some(28));
+    assert_eq!(second.shared_bytes, Some(14));
+    assert_eq!(second.unique_bytes, Some(14));
+
+    let archive = state.join("s1.tar.gz");
+    export_workspace_snapshot_archive(&state, &sandbox.id, &workspace.id, "s1", &archive)
+        .expect("export");
+
+    import_workspace_snapshot_archive(
+        &state,
+        &sandbox.id,
+        &workspace.id,
+        &archive,
+        Some("copy"),
+        false,
+    )
+    .expect("import");
+    let listed = list_workspace_snapshots(&state, &sandbox.id, &workspace.id).expect("relist");
+    assert!(listed.iter().any(|entry| entry.name == "copy"));
+
+    let tamper = state.join("tamper");
+    fs::create_dir_all(&tamper).expect("tamper dir");
+    let status = std::process::Command::new("tar")
+        .args(["-xf"])
+        .arg(&archive)
+        .args(["-C"])
+        .arg(&tamper)
+        .status()
+        .expect("extract");
+    assert!(status.success());
+    fs::write(tamper.join("s1/fs/shared.txt"), "tampered-content").expect("tamper");
+    let evil = state.join("evil.tar.gz");
+    let status = std::process::Command::new("tar")
+        .args(["-czf"])
+        .arg(&evil)
+        .args(["-C"])
+        .arg(&tamper)
+        .arg("s1")
+        .status()
+        .expect("repack");
+    assert!(status.success());
+    import_workspace_snapshot_archive(
+        &state,
+        &sandbox.id,
+        &workspace.id,
+        &evil,
+        Some("evil"),
+        false,
+    )
+    .expect_err("a tampered archive must fail verification");
+
     stop_sandbox(&state, &sandbox.id).expect("stop sandbox");
     destroy_sandbox(&state, &sandbox.id).expect("destroy sandbox");
     let _ = fs::remove_dir_all(state);

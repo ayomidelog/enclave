@@ -81,7 +81,25 @@ pub fn import_workspace_snapshot_archive(
     let outcome = (|| {
         extract_archive(archive, &temp_dir)?;
         let extracted_root = locate_extracted_snapshot(&temp_dir)?;
-        let metadata = read_snapshot_metadata(&extracted_root)?;
+        let mut metadata = read_snapshot_metadata(&extracted_root)?;
+        if metadata.format_version > super::SNAPSHOT_FORMAT_VERSION {
+            bail!(
+                "archive format version {} is newer than this daemon understands",
+                metadata.format_version
+            );
+        }
+        let actual = hash::digest_tree(&[
+            ("fs", &extracted_root.join("fs")),
+            ("home-upper", &extracted_root.join("home-upper")),
+        ])
+        .context("archive does not hold a snapshot tree")?;
+        match &metadata.digest {
+            Some(recorded) if recorded != &actual => {
+                bail!("archive snapshot tree does not match its recorded digest")
+            }
+            Some(_) => {}
+            None => metadata.digest = Some(actual),
+        }
         let target_name = snapshot_name.unwrap_or(&metadata.name);
         validate_snapshot_name(target_name)?;
 
@@ -110,6 +128,7 @@ pub fn import_workspace_snapshot_archive(
                 name: target_name.to_string(),
                 created_at: metadata.created_at.clone(),
                 digest: metadata.digest.clone(),
+                format_version: metadata.format_version,
                 labels: metadata.labels.clone(),
                 keep: metadata.keep,
                 ttl_secs: metadata.ttl_secs,
@@ -154,6 +173,9 @@ pub fn import_workspace_snapshot_archive(
                 labels: final_metadata.labels,
                 keep: final_metadata.keep,
                 ttl_secs: final_metadata.ttl_secs,
+                total_bytes: None,
+                unique_bytes: None,
+                shared_bytes: None,
             })
         })();
         let _ = fs::remove_dir_all(&staging);

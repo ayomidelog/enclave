@@ -124,6 +124,7 @@ fn create_workspace_snapshot_inner(
         let metadata = SnapshotMetadata {
             name: snapshot_name.clone(),
             digest: Some(digest),
+            format_version: super::SNAPSHOT_FORMAT_VERSION,
             // Millisecond precision, not seconds: two snapshots taken in the
             // same second would otherwise record the same creation time, and
             // garbage collection orders by that time. With seconds, keeping the
@@ -157,6 +158,9 @@ fn create_workspace_snapshot_inner(
             labels: metadata.labels,
             keep: metadata.keep,
             ttl_secs: metadata.ttl_secs,
+            total_bytes: None,
+            unique_bytes: None,
+            shared_bytes: None,
         })
     });
     if let Err(err) = snapshot_result {
