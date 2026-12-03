@@ -17,104 +17,140 @@ pub(crate) fn release(
     services: &DaemonServices,
     lease: &LeaseView,
 ) -> Value {
-    let action = lease.on_release.workspaces.clone();
-    if action == "keep" {
-        return json!({ "lease_id": lease.lease_id, "released": true, "action": "keep" });
-    }
-    if action != "stop" && action != "destroy" && action != "pause" {
-        return json!({
-            "lease_id": lease.lease_id,
-            "released": true,
-            "action": "keep",
-            "warning": format!("unknown on_release action {action}; kept"),
-        });
-    }
-    if lease.on_release.if_last.as_deref() == Some("if_last")
-        && services
-            .lease_manager
-            .blocking_lease_in(
-                &lease.project,
-                lease.target.sandbox.as_deref(),
-                lease.target.workspace.as_deref(),
-            )
-            .is_some()
-    {
-        return json!({
-            "lease_id": lease.lease_id,
-            "released": true,
-            "action": "keep",
-            "because": "another lease is still live",
-        });
-    }
-    let request = match (
-        action.as_str(),
-        lease.target.sandbox.as_deref(),
-        lease.target.workspace.as_deref(),
-    ) {
-        ("stop", Some(sandbox), Some(workspace)) => Request {
-            action: "workspace.stop".to_string(),
-            params: json!({ "sandbox": sandbox, "workspace": workspace }),
-            operation_id: Some(operation::new_id()),
-            project: Some(lease.project.clone()),
-        },
-        ("stop", Some(sandbox), None) => Request {
-            action: "sandbox.stop".to_string(),
-            params: json!({ "sandbox": sandbox }),
-            operation_id: Some(operation::new_id()),
-            project: Some(lease.project.clone()),
-        },
-        ("destroy", Some(sandbox), Some(workspace)) => Request {
-            action: "workspace.destroy".to_string(),
-            params: json!({ "sandbox": sandbox, "workspace": workspace }),
-            operation_id: Some(operation::new_id()),
-            project: Some(lease.project.clone()),
-        },
-        ("destroy", Some(sandbox), None) => Request {
-            action: "sandbox.destroy".to_string(),
-            params: json!({ "sandbox": sandbox }),
-            operation_id: Some(operation::new_id()),
-            project: Some(lease.project.clone()),
-        },
-        ("pause", Some(sandbox), None) => Request {
-            action: "sandbox.pause".to_string(),
-            params: json!({ "sandbox": sandbox }),
-            operation_id: Some(operation::new_id()),
-            project: Some(lease.project.clone()),
-        },
-        ("pause", Some(sandbox), Some(workspace)) => Request {
-            action: "workspace.pause".to_string(),
-            params: json!({ "sandbox": sandbox, "workspace": workspace }),
-            operation_id: Some(operation::new_id()),
-            project: Some(lease.project.clone()),
-        },
-        _ => {
-            return json!({
-                "lease_id": lease.lease_id,
-                "released": true,
-                "action": action,
-                "error": {
-                    "code": "INVALID_ARGUMENT",
-                    "message": format!("lease release action {action} has no target"),
-                },
-            })
+    let sandbox = lease.target.sandbox.as_deref();
+    let workspace = lease.target.workspace.as_deref();
+    let action = normalize(&lease.on_release.workspaces);
+    let mut response = json!({ "lease_id": lease.lease_id, "released": true });
+
+    match action {
+        Some("keep") | None => {
+            response["action"] = json!("keep");
+            if action.is_none() {
+                response["warning"] = json!(format!(
+                    "unknown on_release action {}; kept",
+                    lease.on_release.workspaces
+                ));
+            }
         }
+        Some(action) => {
+            response["action"] = json!(action);
+            match request_for(action, sandbox, workspace) {
+                Some(request) => {
+                    response["result"] = run(config, services, request, &lease.project);
+                }
+                None => {
+                    response["error"] = json!({
+                        "code": "INVALID_ARGUMENT",
+                        "message": format!("lease release action {action} has no target"),
+                    });
+                    return response;
+                }
+            }
+        }
+    }
+
+    if let Some(follow_up) = lease.on_release.if_last.as_deref().and_then(normalize) {
+        apply_if_last(config, services, lease, follow_up, &mut response);
+    } else if lease.on_release.if_last.is_some() {
+        response["if_last_warning"] = json!(format!(
+            "unknown on_release if_last action {}; skipped",
+            lease.on_release.if_last.as_deref().unwrap_or_default()
+        ));
+    }
+    response
+}
+
+fn apply_if_last(
+    config: &DaemonConfig,
+    services: &DaemonServices,
+    lease: &LeaseView,
+    follow_up: &str,
+    response: &mut Value,
+) {
+    response["if_last"] = json!(follow_up);
+    if follow_up == "keep" {
+        return;
+    }
+    let Some(sandbox) = lease.target.sandbox.as_deref() else {
+        response["if_last_error"] = json!("if_last needs a sandbox target");
+        return;
     };
+    let another_live = services
+        .lease_manager
+        .blocking_lease_in(&lease.project, Some(sandbox), None)
+        .is_some()
+        || lease.target.workspace.as_deref().is_some_and(|workspace| {
+            services
+                .lease_manager
+                .blocking_lease_in(&lease.project, Some(sandbox), Some(workspace))
+                .is_some()
+        });
+    if another_live {
+        response["if_last_skipped"] = json!("another lease is still live");
+        return;
+    }
+    let Some(request) = request_for(follow_up, Some(sandbox), None) else {
+        response["if_last_error"] = json!("unreachable");
+        return;
+    };
+    response["if_last_result"] = run(config, services, request, &lease.project);
+}
+
+fn request_for(action: &str, sandbox: Option<&str>, workspace: Option<&str>) -> Option<Request> {
+    let name = match (action, sandbox, workspace) {
+        ("stop", Some(_), Some(_)) => "workspace.stop",
+        ("stop", Some(_), None) => "sandbox.stop",
+        ("destroy", Some(_), Some(_)) => "workspace.destroy",
+        ("destroy", Some(_), None) => "sandbox.destroy",
+        ("pause", Some(_), Some(_)) => "workspace.pause",
+        ("pause", Some(_), None) => "sandbox.pause",
+        _ => return None,
+    };
+    let mut params = json!({});
+    if let Some(sandbox) = sandbox {
+        params["sandbox"] = json!(sandbox);
+    }
+    if let Some(workspace) = workspace {
+        params["workspace"] = json!(workspace);
+    }
+    Some(Request {
+        action: name.to_string(),
+        params,
+        operation_id: Some(operation::new_id()),
+        project: None,
+    })
+}
+
+fn run(
+    config: &DaemonConfig,
+    services: &DaemonServices,
+    mut request: Request,
+    project: &str,
+) -> Value {
+    request.project = Some(project.to_string());
     let shutdown = Arc::new(AtomicBool::new(false));
     match super::dispatch::dispatch(request, config, &shutdown, services, None) {
-        Ok(value) => json!({
-            "lease_id": lease.lease_id,
-            "released": true,
-            "action": action,
-            "result": value,
-        }),
+        Ok(value) => value,
         Err(error) => json!({
-            "lease_id": lease.lease_id,
-            "released": true,
-            "action": action,
-            "error": {
-                "code": crate::error::code_of(&error).as_str(),
-                "message": format!("{error:#}"),
-            },
+            "code": crate::error::code_of(&error).as_str(),
+            "message": format!("{error:#}"),
         }),
     }
 }
+
+fn normalize(action: &str) -> Option<&str> {
+    match action.strip_suffix("_sandbox").unwrap_or(action) {
+        "keep" | "stop" | "pause" | "destroy" => {
+            Some(action.strip_suffix("_sandbox").unwrap_or(action))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn is_valid_action(action: &str) -> bool {
+    normalize(action).is_some()
+}
+
+#[cfg(test)]
+#[path = "../../tests/src/daemon/lease_release.rs"]
+mod tests;

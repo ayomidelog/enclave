@@ -5,7 +5,7 @@ use std::time::Duration;
 use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::{json, Value};
 
-use crate::daemon::lease_manager::LeaseTarget;
+use crate::daemon::lease_manager::{LeaseTarget, OnRelease};
 
 use super::handlers::Env;
 
@@ -66,7 +66,7 @@ pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
         .get("ttl_ms")
         .and_then(Value::as_u64)
         .map(Duration::from_millis);
-    let on_release = body
+    let on_release: OnRelease = body
         .get("on_release")
         .cloned()
         .map(serde_json::from_value)
@@ -78,6 +78,25 @@ pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
             )
         })?
         .unwrap_or_default();
+    if !crate::daemon::lease_release::is_valid_action(&on_release.workspaces) {
+        return Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "invalid 'on_release.workspaces': expected keep, stop, pause, or destroy, got '{}'",
+                on_release.workspaces
+            ),
+        ));
+    }
+    if let Some(follow_up) = on_release.if_last.as_deref() {
+        if !crate::daemon::lease_release::is_valid_action(follow_up) {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "invalid 'on_release.if_last': expected keep, stop, pause, or destroy, got '{follow_up}'"
+                ),
+            ));
+        }
+    }
     let uid = body.get("uid").and_then(Value::as_u64).unwrap_or(0) as u32;
     let connection_bound = body
         .get("bind")
