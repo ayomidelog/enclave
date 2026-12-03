@@ -207,6 +207,7 @@ class Sandbox:
         max_procs: int | None = None,
         max_running_workspaces: int | None = None,
         start: bool = True,
+        idempotency_key: str | None = None,
     ) -> EnsureResult:
         body = {
             "suite": suite,
@@ -220,7 +221,7 @@ class Sandbox:
             "start": start,
         }
         data = self.transport.request_json(
-            "PUT", self.base, _without_none(body), _idempotency_key()
+            "PUT", self.base, _without_none(body), idempotency_key or _idempotency_key()
         )
         return EnsureResult(
             value=_sandbox(data.get("sandbox", {})),
@@ -295,6 +296,7 @@ class Workspace:
         allow_restart: bool = False,
         wait_condition: str = "running",
         timeout_ms: int = 30_000,
+        idempotency_key: str | None = None,
     ) -> EnsureResult:
         limits = _without_none(
             {
@@ -323,7 +325,7 @@ class Workspace:
             if value is not None:
                 body[name] = value
         data = self.transport.request_json(
-            "PUT", self.base, body, _idempotency_key()
+            "PUT", self.base, body, idempotency_key or _idempotency_key()
         )
         return EnsureResult(
             value=_workspace(data.get("workspace", {})),
@@ -403,6 +405,7 @@ class Workspace:
         max_output_bytes: int | None = None,
         strict_cwd: bool = True,
         scrub: bool = True,
+        idempotency_key: str | None = None,
     ) -> ExecResult:
         body = {
             "argv": argv,
@@ -414,7 +417,10 @@ class Workspace:
             "scrub": scrub,
         }
         data = self.transport.request_json(
-            "POST", f"{self.base}/exec", _without_none(body), _idempotency_key()
+            "POST",
+            f"{self.base}/exec",
+            _without_none(body),
+            idempotency_key or _idempotency_key(),
         )
         return ExecResult(
             exit_code=int(data.get("exit_code", 0)),
@@ -600,6 +606,7 @@ class Leases:
         holder: str | None = None,
         ttl_ms: int | None = None,
         on_release: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         body = {
             "target": target,
@@ -608,7 +615,7 @@ class Leases:
             "on_release": on_release,
         }
         return self.transport.request_json(
-            "POST", "/v1/leases", _without_none(body), _idempotency_key()
+            "POST", "/v1/leases", _without_none(body), idempotency_key or _idempotency_key()
         )
 
     def renew(self, lease_id: str, ttl_ms: int = 60_000) -> dict[str, Any]:
@@ -704,22 +711,28 @@ class Templates:
         workspace: str,
         name: str,
         version: str = "1",
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         return self.transport.request_json(
             "POST",
             "/v1/templates",
             {"sandbox": sandbox, "workspace": workspace, "name": name, "version": version},
-            _idempotency_key(),
+            idempotency_key or _idempotency_key(),
         )
 
     def instantiate(
-        self, name: str, version: str, sandbox: str, workspace: str
+        self,
+        name: str,
+        version: str,
+        sandbox: str,
+        workspace: str,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         return self.transport.request_json(
             "POST",
             f"/v1/templates/{segment(name)}/{segment(version)}/instantiate",
             {"sandbox": sandbox, "workspace": workspace},
-            _idempotency_key(),
+            idempotency_key or _idempotency_key(),
         )
 
     def remove(self, name: str, version: str) -> dict[str, Any]:

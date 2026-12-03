@@ -65,6 +65,7 @@ class Handler(BaseHTTPRequestHandler):
                 "path": self.path,
                 "body": body,
                 "project": self.headers.get("Enclave-Project"),
+                "idempotency_key": self.headers.get("Idempotency-Key"),
             }
         )
         if method == "GET" and self.path == "/v1/daemon":
@@ -420,6 +421,16 @@ class SdkTest(unittest.TestCase):
         self.assertIsInstance(lease, BoundLease)
         self.assertEqual(lease.lease_id, "lease-1")
         self.assertTrue(lease.release()["released"])
+
+    def test_explicit_idempotency_keys_reach_the_header(self):
+        enc = Enclave.connect(self.socket_path)
+        enc.sandbox("demo").ensure(idempotency_key="key-1")
+        explicit = Handler.records[-1]
+        self.assertEqual(explicit["idempotency_key"], "key-1")
+        self.assertNotIn("idempotency_key", json.loads(explicit["body"] or b"{}"))
+        enc.sandbox("demo").ensure()
+        minted = Handler.records[-1]
+        self.assertTrue(minted["idempotency_key"])
 
     def test_with_retry_retries_retryable_errors(self):
         from enclave_sdk import EnclaveError, with_retry

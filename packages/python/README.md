@@ -28,6 +28,7 @@ python -m enclave.runtime doctor
 ```
 
 GitHub downloads verify against the pinned release key before extraction.
+```python
 sandbox = enc.sandbox("devbox")
 sandbox.ensure(suite="bookworm")
 workspace = sandbox.workspace("app").ensure(memory_mb=1024)
