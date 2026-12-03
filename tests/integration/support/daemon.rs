@@ -17,6 +17,7 @@ pub(crate) struct TestDaemon {
     socket: PathBuf,
     pid_file: PathBuf,
     running: bool,
+    pid: Option<u32>,
 }
 
 impl TestDaemon {
@@ -27,6 +28,7 @@ impl TestDaemon {
             socket: socket_dir.join("manager.sock"),
             pid_file: socket_dir.join("manager.pid"),
             running: false,
+            pid: None,
         }
     }
 
@@ -98,6 +100,9 @@ impl TestDaemon {
             String::from_utf8_lossy(&output.stderr)
         );
         self.running = true;
+        self.pid = fs::read_to_string(&self.pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok());
     }
 
     pub(crate) fn pid(&self) -> u32 {
@@ -191,10 +196,36 @@ impl TestDaemon {
 
 impl Drop for TestDaemon {
     fn drop(&mut self) {
-        if self.running {
-            let _ = self.cli(&["daemon", "stop"]);
+        if !self.running {
+            return;
+        }
+        // Tests remove the socket directory before this runs, so a stop over
+        // the socket usually fails; fall back to the recorded pid instead of
+        // leaking the daemon. The cmdline check keeps a recycled pid safe.
+        let _ = self.cli(&["daemon", "stop"]);
+        let Some(pid) = self.pid else { return };
+        if !is_our_daemon(pid, &self.socket) {
+            return;
+        }
+        unsafe {
+            libc::kill(pid as i32, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while is_our_daemon(pid, &self.socket) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if is_our_daemon(pid, &self.socket) {
+            unsafe {
+                libc::kill(pid as i32, libc::SIGKILL);
+            }
         }
     }
+}
+
+fn is_our_daemon(pid: u32, socket: &Path) -> bool {
+    let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let cmdline = String::from_utf8_lossy(&cmdline);
+    cmdline.contains("enclave") && cmdline.contains(&socket.display().to_string())
 }
 
 pub(crate) fn enclave_binary() -> PathBuf {

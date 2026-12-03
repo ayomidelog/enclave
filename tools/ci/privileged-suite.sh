@@ -79,6 +79,12 @@ if ! command -v busybox >/dev/null 2>&1; then
   missing+=("busybox (the fixture rootfs shell) - install busybox-static")
 fi
 
+# The lease SIGKILL test holds a bound lease from a child process it then kills,
+# and a short inline script is the only holder a test can SIGKILL by pid.
+if ! command -v python3 >/dev/null 2>&1; then
+  missing+=("python3 (the lease-holder probe) - install python3")
+fi
+
 if ((${#missing[@]})); then
   printf 'error: the privileged suite cannot run on this host:\n' >&2
   for entry in "${missing[@]}"; do
