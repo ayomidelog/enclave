@@ -818,7 +818,7 @@ fn exec_result(
         "stderr_base64": engine.encode(stderr),
         "truncated": truncated,
         "duration_ms": started.elapsed().as_millis() as u64,
-        "effective_cwd": crate::workspace::sanitize_workspace_cwd(&cwd),
+        "effective_cwd": crate::workspace::sanitize_workspace_cwd(cwd),
         "job_id": result.get("job_id").cloned(),
     }))
 }
@@ -1000,9 +1000,9 @@ pub(super) fn check_exec_cwd(
     let effective = crate::workspace::strict_cwd_effective(cwd);
     let reachable = effective.as_deref().is_some_and(|effective| {
         match crate::workspace::workspace_metadata(state_dir, sandbox, workspace) {
-            Ok(metadata) => metadata.runtime_pid.is_none_or(|pid| {
-                crate::workspace::cwd_reachable_in_runtime(pid, effective)
-            }),
+            Ok(metadata) => metadata
+                .runtime_pid
+                .is_none_or(|pid| crate::workspace::cwd_reachable_in_runtime(pid, effective)),
             Err(_) => true,
         }
     });

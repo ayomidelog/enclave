@@ -157,10 +157,7 @@ pub(super) fn checked_optional_megabytes(
     value.map(|value| checked_megabytes(value, key)).transpose()
 }
 
-pub(super) fn parse_optional_bool_field(
-    params: &Value,
-    key: &str,
-) -> Result<Option<Option<bool>>> {
+pub(super) fn parse_optional_bool_field(params: &Value, key: &str) -> Result<Option<Option<bool>>> {
     match params.get(key) {
         None => Ok(None),
         Some(value) if value.is_null() => Ok(Some(None)),

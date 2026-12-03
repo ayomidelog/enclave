@@ -99,9 +99,7 @@ impl Client {
         loop {
             match self.get("/v1/daemon/wait-ready?timeout_ms=1000") {
                 Ok(_) => return Ok(()),
-                Err(error)
-                    if error.code() == Some(enclave_protocol::ErrorCode::DaemonDraining) =>
-                {
+                Err(error) if error.code() == Some(enclave_protocol::ErrorCode::DaemonDraining) => {
                     return Err(error)
                 }
                 Err(error) if error.is_unreachable() => {}

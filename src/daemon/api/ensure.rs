@@ -39,7 +39,11 @@ pub(super) fn sandbox(
                         ("memory_mb", "memory_bytes", Unit::Megabytes),
                         ("disk_mb", "disk_bytes", Unit::Megabytes),
                         ("max_procs", "max_processes", Unit::Raw),
-                        ("max_running_workspaces", "max_running_workspaces", Unit::Raw),
+                        (
+                            "max_running_workspaces",
+                            "max_running_workspaces",
+                            Unit::Raw,
+                        ),
                         ("cpu_percent", "cpu_percent", Unit::Raw),
                     ],
                 );
@@ -232,7 +236,7 @@ fn update_existing(
                 ApiError::new(ErrorCode::InvalidArgument, "disk_mb must be an integer")
             })?;
             let from = megabytes(current.pointer("/limits/disk_bytes"));
-            if from != Value::from(want_mb) {
+            if from.as_u64() != Some(want_mb) {
                 let state = current
                     .get("status")
                     .and_then(Value::as_str)
@@ -266,7 +270,11 @@ fn update_existing(
                     ),
                 )?;
                 disk_resized = true;
-                let applied = if state == "running" { "restart" } else { "live" };
+                let applied = if state == "running" {
+                    "restart"
+                } else {
+                    "live"
+                };
                 changes.push(json!({
                     "field": "disk_mb",
                     "from": from,
@@ -304,11 +312,7 @@ fn update_existing(
         ("keep_running", "keep_running", Unit::Bool),
         ("idle_stop_after_secs", "idle_stop_after_secs", Unit::Raw),
         ("destroy_after_secs", "destroy_after_secs", Unit::Raw),
-        (
-            "clear_tmp_on_restart",
-            "clear_tmp_on_restart",
-            Unit::Bool,
-        ),
+        ("clear_tmp_on_restart", "clear_tmp_on_restart", Unit::Bool),
     ];
     let pending = scalar_diffs(&update, current, &scalars);
     for (field, _, _) in &scalars {

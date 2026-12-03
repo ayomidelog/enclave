@@ -191,9 +191,8 @@ fn check_legacy_exec_cwd(
     workspace: &str,
     cwd: &str,
 ) -> Result<()> {
-    let invalid = |message: String| {
-        crate::error::coded(crate::error::ErrorCode::InvalidRequest, message)
-    };
+    let invalid =
+        |message: String| crate::error::coded(crate::error::ErrorCode::InvalidRequest, message);
     let Some(effective) = crate::workspace::strict_cwd_effective(cwd) else {
         return Err(invalid(format!(
             "cwd {cwd} is outside the workspace /home view"

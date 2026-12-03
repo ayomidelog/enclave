@@ -5,7 +5,10 @@ use crate::commands::exit::{CliExit, EXIT_INVALID_INPUT, EXIT_IO, EXIT_TOKEN_EXI
 fn exit_codes_follow_the_stable_table() {
     let api = |code| anyhow::Error::new(ApiError::new(code, "x"));
     assert_eq!(process_exit_code(&api(ErrorCode::WorkspaceNotFound)), 4);
-    assert_eq!(process_exit_code(&api(ErrorCode::WorkspaceAlreadyExists)), 5);
+    assert_eq!(
+        process_exit_code(&api(ErrorCode::WorkspaceAlreadyExists)),
+        5
+    );
     assert_eq!(process_exit_code(&api(ErrorCode::PolicyDenied)), 6);
     assert_eq!(process_exit_code(&api(ErrorCode::ExecTimeout)), 7);
     assert_eq!(process_exit_code(&api(ErrorCode::OperationDeclined)), 8);
@@ -33,10 +36,7 @@ fn local_outcomes_map_to_the_same_table() {
         )),
         9
     );
-    assert_eq!(
-        process_exit_code(&anyhow::anyhow!("plain failure")),
-        1
-    );
+    assert_eq!(process_exit_code(&anyhow::anyhow!("plain failure")), 1);
 }
 
 #[test]

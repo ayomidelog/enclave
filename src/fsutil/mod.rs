@@ -74,11 +74,7 @@ where
     with_file_lock_timeout(lock_path, LOCK_TIMEOUT, operation)
 }
 
-pub fn with_file_lock_timeout<T, F>(
-    lock_path: &Path,
-    timeout: Duration,
-    operation: F,
-) -> Result<T>
+pub fn with_file_lock_timeout<T, F>(lock_path: &Path, timeout: Duration, operation: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
 {

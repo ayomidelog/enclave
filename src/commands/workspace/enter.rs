@@ -89,12 +89,8 @@ pub(super) fn run_workspace_exec_direct(
         );
         let runtime = request_runtime_with_lease(ctx.socket, &args.sandbox_id, &args.workspace_id)?;
         let lease = runtime.command_lease.clone();
-        let result = run_internal_workspace_command(
-            runtime,
-            &args.cwd,
-            &args.command,
-            !args.no_strict_cwd,
-        );
+        let result =
+            run_internal_workspace_command(runtime, &args.cwd, &args.command, !args.no_strict_cwd);
         release_command_lease(ctx, lease.as_deref());
         return exit_with_command_status(result);
     }

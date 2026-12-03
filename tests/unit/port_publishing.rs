@@ -238,7 +238,11 @@ fn raise_fd_limit_for_saturation() {
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut current) } != 0 {
         return;
     }
-    let want = current.rlim_cur.saturating_mul(8).max(8192).min(current.rlim_max);
+    let want = current
+        .rlim_cur
+        .saturating_mul(8)
+        .max(8192)
+        .min(current.rlim_max);
     if want > current.rlim_cur {
         let raised = libc::rlimit {
             rlim_cur: want,

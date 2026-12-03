@@ -99,9 +99,7 @@ fn ensure_applies_patch_semantics_with_null_clearing() {
         )
         .expect("clear");
     assert_eq!(cleared["changed"], true, "{cleared}");
-    let fields: Vec<&str> = cleared["changes"]
-        .as_array()
-        .expect("changes")[..]
+    let fields: Vec<&str> = cleared["changes"].as_array().expect("changes")[..]
         .iter()
         .filter_map(|change| change["field"].as_str())
         .collect();

@@ -133,7 +133,9 @@ fn hint(code: ErrorCode, action: &str) -> Option<String> {
             Some("inspect GET /v1/daemon capabilities before using this feature".into())
         }
         ErrorCode::DaemonAbsent => Some("start the daemon with `enclave daemon start`".into()),
-        ErrorCode::CleanupIncomplete => Some("run the doctor command in details.recovery to retry the release".into()),
+        ErrorCode::CleanupIncomplete => {
+            Some("run the doctor command in details.recovery to retry the release".into())
+        }
         _ => None,
     }
 }

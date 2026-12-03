@@ -1,6 +1,7 @@
 use std::path::{Component, Path};
 
-pub(crate) fn sanitize_workspace_cwd(cwd: &str) -> String {
+pub(crate) fn sanitize_workspace_cwd(cwd: impl AsRef<str>) -> String {
+    let cwd = cwd.as_ref();
     if cwd.is_empty() || cwd.chars().any(char::is_control) {
         return "/home".to_string();
     }

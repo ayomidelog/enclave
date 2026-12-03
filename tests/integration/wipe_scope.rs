@@ -42,8 +42,18 @@ fn wipe_defaults_to_the_current_project() {
     let report: serde_json::Value =
         serde_json::from_slice(&scoped.stdout).expect("wipe prints one envelope");
     assert_eq!(report["ok"], true, "{report}");
-    assert_eq!(report["data"]["removed"].as_array().expect("removed").len(), 1, "{report}");
-    assert!(report["data"]["errors"].as_array().expect("errors").is_empty(), "{report}");
+    assert_eq!(
+        report["data"]["removed"].as_array().expect("removed").len(),
+        1,
+        "{report}"
+    );
+    assert!(
+        report["data"]["errors"]
+            .as_array()
+            .expect("errors")
+            .is_empty(),
+        "{report}"
+    );
     assert_eq!(
         alpha
             .get("/v1/sandboxes")
@@ -55,17 +65,20 @@ fn wipe_defaults_to_the_current_project() {
     );
 
     let refused = daemon.cli(&["--yes", "wipe", "--all"]);
-    assert_eq!(refused.status.code(), Some(8), "{}", String::from_utf8_lossy(&refused.stderr));
+    assert_eq!(
+        refused.status.code(),
+        Some(8),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
 
     daemon.cli_ok(&["--yes", "wipe", "--all", "--yes-i-mean-all"]);
-    assert!(
-        alpha
-            .get("/v1/sandboxes")
-            .expect("alpha sandboxes")
-            .as_array()
-            .expect("list")
-            .is_empty()
-    );
+    assert!(alpha
+        .get("/v1/sandboxes")
+        .expect("alpha sandboxes")
+        .as_array()
+        .expect("list")
+        .is_empty());
 
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);

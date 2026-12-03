@@ -23,10 +23,7 @@ fn cleanup_failures_reach_the_client_with_recovery_details() {
     assert_eq!(api.details["sandbox"], "demo");
     assert_eq!(api.details["workspace"], "app");
     assert_eq!(api.details["recovery"]["residual"][0]["resource"], "cgroup");
-    assert_eq!(
-        api.details["recovery"]["doctor"],
-        "enclave doctor --repair"
-    );
+    assert_eq!(api.details["recovery"]["doctor"], "enclave doctor --repair");
     assert!(api.hint.as_deref().unwrap_or_default().contains("recovery"));
 }
 

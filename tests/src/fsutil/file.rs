@@ -86,11 +86,8 @@ fn with_file_lock_timeout_reports_a_typed_timeout() {
             .expect("holder");
         });
         std::thread::sleep(std::time::Duration::from_millis(200));
-        let result: Result<()> = with_file_lock_timeout(
-            &lock_path,
-            std::time::Duration::from_millis(100),
-            || Ok(()),
-        );
+        let result: Result<()> =
+            with_file_lock_timeout(&lock_path, std::time::Duration::from_millis(100), || Ok(()));
         let error = result.expect_err("the held lock must time out");
         assert!(error.downcast_ref::<LockTimeout>().is_some(), "{error:#}");
     });

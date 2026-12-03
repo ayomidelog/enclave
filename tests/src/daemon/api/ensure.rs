@@ -25,11 +25,7 @@ fn fields() -> Vec<(&'static str, &'static str, Unit)> {
         ("cpu_percent", "cpu_percent", Unit::Raw),
         ("keep_running", "keep_running", Unit::Bool),
         ("idle_stop_after_secs", "idle_stop_after_secs", Unit::Raw),
-        (
-            "clear_tmp_on_restart",
-            "clear_tmp_on_restart",
-            Unit::Bool,
-        ),
+        ("clear_tmp_on_restart", "clear_tmp_on_restart", Unit::Bool),
     ]
 }
 
