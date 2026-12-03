@@ -267,6 +267,7 @@ jobs:
       # that drifts from the suite fails here even when the Rust suite passes.
       - name: Replay conformance through the SDK adapters
         run: |
+          cargo build -p enclave-client --example conformance --locked
           cd packages/sdk && npm ci --ignore-scripts && npm run build && cd ../..
           sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/sdk-conformance.sh
 

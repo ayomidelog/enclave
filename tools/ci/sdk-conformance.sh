@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Replay the v1 conformance fixtures through the TypeScript and Python SDK
-# adapters against a fresh ephemeral daemon each, or say what is missing.
+# Replay the v1 conformance fixtures through the TypeScript, Python, and Rust
+# SDK adapters against a fresh ephemeral daemon each, or say what is missing.
 #
 # Usage: sdk-conformance.sh
 set -euo pipefail
@@ -33,6 +33,10 @@ if [[ ! -f packages/sdk/dist/transport.js ]]; then
   printf 'error: build the TypeScript SDK first (npm run build in packages/sdk)\n' >&2
   exit 2
 fi
+if [[ ! -x target/debug/examples/conformance ]]; then
+  printf 'error: build the Rust adapter first (cargo build -p enclave-client --example conformance)\n' >&2
+  exit 2
+fi
 
 prepare_cache() {
   local cache="$1/sandboxes/rootfs-cache/bookworm"
@@ -44,7 +48,7 @@ prepare_cache() {
   ln -sf ../../bin/busybox "$cache/usr/bin/env"
 }
 
-for adapter in typescript python; do
+for adapter in typescript python rust; do
   root=$(mktemp -d /tmp/enclave-conformance-XXXXXX)
   chmod 700 "$root"
   ./target/debug/enclave --socket "$root/manager.sock" daemon start \
@@ -54,9 +58,11 @@ for adapter in typescript python; do
   echo "--- $adapter ---"
   if [[ "$adapter" == "typescript" ]]; then
     node packages/sdk/conformance/run.mjs --socket "$root/manager.sock"
-  else
+  elif [[ "$adapter" == "python" ]]; then
     PYTHONPATH="$repo_dir/packages/python" python3 packages/python/conformance/run.py \
       --socket "$root/manager.sock"
+  else
+    ./target/debug/examples/conformance --socket "$root/manager.sock"
   fi
   ./target/debug/enclave --socket "$root/manager.sock" daemon stop >/dev/null
   deadline=$((SECONDS + 30))
