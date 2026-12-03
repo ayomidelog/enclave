@@ -5,6 +5,7 @@ pub mod lease;
 pub mod legacy;
 pub mod resources;
 pub mod stream;
+pub mod testing;
 mod tls;
 
 pub use error::ClientError;
