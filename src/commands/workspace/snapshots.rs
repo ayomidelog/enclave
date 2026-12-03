@@ -72,6 +72,8 @@ pub(super) fn run_workspace_restore(
             "sandbox": args.sandbox,
             "workspace": args.workspace,
             "snapshot": args.snapshot,
+            "source_workspace": args.source_workspace,
+            "source_sandbox": args.source_sandbox,
         }),
     )?;
     if is_json() {

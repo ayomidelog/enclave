@@ -311,3 +311,119 @@ fn snapshot_export_import_roundtrip_verifies_and_measures() {
     destroy_sandbox(&state, &sandbox.id).expect("destroy sandbox");
     let _ = fs::remove_dir_all(state);
 }
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn snapshot_restore_seeds_another_workspace_with_compatibility_checks() {
+    if !root_only() {
+        return;
+    }
+
+    let state = state_dir("enclave-int-snapshot-seed");
+    prepare_cached_rootfs(&state, "bookworm");
+
+    let sandbox = create_sandbox(
+        &state,
+        "debootstrap",
+        "itest-snapshot-seed-sandbox",
+        "bookworm",
+        "http://deb.debian.org/debian",
+        &BootstrapMethod::CachedRootfs,
+    )
+    .expect("create sandbox");
+    start_sandbox(&state, &sandbox.id).expect("start sandbox");
+
+    let donor = create_workspace(&state, &sandbox.id, "donor", WorkspaceLimits::default())
+        .expect("create donor");
+    let recipient = create_workspace(&state, &sandbox.id, "recipient", WorkspaceLimits::default())
+        .expect("create recipient");
+
+    fs::write(
+        Path::new(&donor.filesystem_path).join("seed.txt"),
+        "seed-content",
+    )
+    .expect("seed file");
+    create_workspace_snapshot(&state, &sandbox.id, &donor.id, Some("seed1"))
+        .expect("donor snapshot");
+
+    enclave::workspace::restore_workspace_snapshot_from(
+        &state,
+        &sandbox.id,
+        &recipient.id,
+        "seed1",
+        &sandbox.id,
+        &donor.id,
+    )
+    .expect("seed recipient");
+    let seeded = fs::read_to_string(Path::new(&recipient.filesystem_path).join("seed.txt"))
+        .expect("read seeded file");
+    assert_eq!(seeded, "seed-content");
+
+    fs::write(
+        Path::new(&donor.filesystem_path).join("big.bin"),
+        vec![0u8; 33 * 1024 * 1024],
+    )
+    .expect("big seed file");
+    create_workspace_snapshot(&state, &sandbox.id, &donor.id, Some("seed2"))
+        .expect("big donor snapshot");
+    let tiny = create_workspace(
+        &state,
+        &sandbox.id,
+        "tiny",
+        WorkspaceLimits {
+            disk_bytes: Some(32 * 1024 * 1024),
+            ..WorkspaceLimits::default()
+        },
+    )
+    .expect("create small workspace");
+    let error = enclave::workspace::restore_workspace_snapshot_from(
+        &state,
+        &sandbox.id,
+        &tiny.id,
+        "seed2",
+        &sandbox.id,
+        &donor.id,
+    )
+    .expect_err("an oversized seed must fail before touching the target");
+    assert!(format!("{error:#}").contains("allows"), "{error:#}");
+
+    let other = create_sandbox(
+        &state,
+        "debootstrap",
+        "itest-snapshot-seed-other",
+        "bookworm",
+        "http://deb.debian.org/debian",
+        &BootstrapMethod::CachedRootfs,
+    )
+    .expect("create other sandbox");
+    start_sandbox(&state, &other.id).expect("start other sandbox");
+    fs::write(
+        Path::new(&state)
+            .join("sandboxes")
+            .join(&other.id)
+            .join("project"),
+        "other",
+    )
+    .expect("move sandbox to another project");
+    let foreign = create_workspace(&state, &other.id, "foreign", WorkspaceLimits::default())
+        .expect("create foreign workspace");
+    let error = enclave::workspace::restore_workspace_snapshot_from(
+        &state,
+        &other.id,
+        &foreign.id,
+        "seed1",
+        &sandbox.id,
+        &donor.id,
+    )
+    .expect_err("cross-project seeding must fail");
+    assert!(
+        format!("{error:#}").contains("across projects"),
+        "{error:#}"
+    );
+
+    stop_sandbox(&state, &sandbox.id).expect("stop sandbox");
+    destroy_sandbox(&state, &sandbox.id).expect("destroy sandbox");
+    stop_sandbox(&state, &other.id).expect("stop other sandbox");
+    destroy_sandbox(&state, &other.id).expect("destroy other sandbox");
+    let _ = fs::remove_dir_all(state);
+}

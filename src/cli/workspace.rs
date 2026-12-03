@@ -326,6 +326,12 @@ pub struct WorkspaceRestoreArgs {
     #[arg(value_parser = parse_entity_name)]
     pub workspace: String,
     pub snapshot: String,
+    /// Seed from another workspace's snapshot instead of this workspace's.
+    #[arg(long, value_name = "WORKSPACE")]
+    pub source_workspace: Option<String>,
+    /// Source workspace's sandbox; defaults to the target's sandbox.
+    #[arg(long, value_name = "SANDBOX")]
+    pub source_sandbox: Option<String>,
 }
 
 #[derive(Args, Debug)]

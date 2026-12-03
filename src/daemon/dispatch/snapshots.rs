@@ -52,14 +52,28 @@ pub(super) fn dispatch_workspace_restore(params: &Value, config: &DaemonConfig) 
     let snapshot = require_param_str(params, &["snapshot"])?;
     let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
     let target = crate::plugin::lifecycle::Target::for_workspace(sandbox, &metadata);
+    let source_workspace = params.get("source_workspace").and_then(Value::as_str);
     let extra = json!({ "snapshot": snapshot });
     crate::plugin::lifecycle::pre(&config.state_dir, "pre_restore", &target, extra.clone())?;
-    let result = workspace::restore_workspace_snapshot(
-        &config.state_dir,
-        sandbox,
-        workspace_selector,
-        snapshot,
-    )?;
+    let result = match source_workspace {
+        Some(source) => workspace::restore_workspace_snapshot_from(
+            &config.state_dir,
+            sandbox,
+            workspace_selector,
+            snapshot,
+            params
+                .get("source_sandbox")
+                .and_then(Value::as_str)
+                .unwrap_or(sandbox),
+            source,
+        )?,
+        None => workspace::restore_workspace_snapshot(
+            &config.state_dir,
+            sandbox,
+            workspace_selector,
+            snapshot,
+        )?,
+    };
     crate::plugin::lifecycle::post(&config.state_dir, "post_restore", &target, extra);
     Ok(serde_json::to_value(result)?)
 }

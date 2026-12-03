@@ -62,6 +62,93 @@ pub fn restore_workspace_snapshot(
     })
 }
 
+pub fn restore_workspace_snapshot_from(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    snapshot_name: &str,
+    source_sandbox_selector: &str,
+    source_workspace_selector: &str,
+) -> Result<WorkspaceMetadata> {
+    crate::operation::check_cancelled()?;
+    validate_snapshot_name(snapshot_name)?;
+    with_registry_mut(state_dir, |registry| {
+        let (sandbox_id, workspace_id, workspace, target_project) = {
+            let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
+            let sandbox = registry
+                .sandboxes
+                .get(&sandbox_id)
+                .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+            let workspace_id = resolve_workspace_id(sandbox, workspace_selector)?;
+            let workspace = sandbox
+                .workspaces
+                .get(&workspace_id)
+                .cloned()
+                .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
+            let target_project = crate::project::sandbox_project(&sandbox.metadata);
+            (sandbox_id, workspace_id, workspace, target_project)
+        };
+        let source = {
+            let source_sandbox_id = resolve_sandbox_id(registry, source_sandbox_selector)?;
+            let source_sandbox = registry
+                .sandboxes
+                .get(&source_sandbox_id)
+                .ok_or_else(|| anyhow!("sandbox '{}' not found", source_sandbox_id))?;
+            if crate::project::sandbox_project(&source_sandbox.metadata) != target_project {
+                bail!("cannot seed across projects");
+            }
+            let source_workspace_id =
+                resolve_workspace_id(source_sandbox, source_workspace_selector)?;
+            source_sandbox
+                .workspaces
+                .get(&source_workspace_id)
+                .cloned()
+                .ok_or_else(|| anyhow!("workspace '{}' not found", source_workspace_id))?
+        };
+        crate::plugin::storage::ensure_snapshot_local(state_dir, &source, snapshot_name)?;
+
+        let source_dir = crate::fsutil::ensure_path_within(
+            Path::new(&source.workspace_path),
+            &snapshot_path(&source, snapshot_name),
+            "snapshot path",
+        )?;
+        if !source_dir.exists() {
+            bail!("snapshot '{}' not found", snapshot_name);
+        }
+        if let Some(cap) = workspace.limits.disk_bytes {
+            let content = super::sizes::tree_bytes(&source_dir)?;
+            if content > cap {
+                bail!(
+                    "snapshot '{}' holds {} bytes but the target allows {}",
+                    snapshot_name,
+                    content,
+                    cap
+                );
+            }
+        }
+
+        let sandbox = registry
+            .sandboxes
+            .get_mut(&sandbox_id)
+            .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+        if workspace.status.may_have_runtime() {
+            if let Some(pid) = workspace.runtime_pid {
+                session::stop_session(pid, workspace.runtime_starttime_ticks)?;
+            }
+            set_workspace_stopped(sandbox, &workspace_id)?;
+        }
+
+        restore_snapshot_filesystem_from(&workspace, &source_dir, snapshot_name)?;
+
+        let result = sandbox
+            .workspaces
+            .get(&workspace_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
+        Ok(result)
+    })
+}
+
 mod directory;
 mod disk_image;
 
@@ -83,6 +170,17 @@ pub(crate) fn restore_snapshot_filesystem(
     if !snapshot_dir.exists() {
         bail!("snapshot '{}' not found", snapshot_name);
     }
+    restore_snapshot_filesystem_from(workspace, &snapshot_dir, snapshot_name)
+}
+
+pub(crate) fn restore_snapshot_filesystem_from(
+    workspace: &WorkspaceMetadata,
+    snapshot_dir: &Path,
+    snapshot_name: &str,
+) -> Result<()> {
+    let workspace_path = PathBuf::from(&workspace.workspace_path);
+    let workspace_path =
+        crate::fsutil::ensure_path_within(&workspace_path, &workspace_path, "workspace path")?;
     let snapshot_fs = snapshot_dir.join("fs");
     let snapshot_home_upper = snapshot_dir.join("home-upper");
     if !snapshot_fs.exists() || !snapshot_home_upper.exists() {

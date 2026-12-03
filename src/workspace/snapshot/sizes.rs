@@ -24,6 +24,10 @@ pub(crate) struct SnapshotSizes {
     pub shared_bytes: u64,
 }
 
+pub(crate) fn tree_bytes(dir: &Path) -> Result<u64> {
+    Ok(inventory(dir)?.values().sum())
+}
+
 pub(crate) fn sizes(
     snapshots: &[(String, std::path::PathBuf)],
 ) -> Result<BTreeMap<String, SnapshotSizes>> {
