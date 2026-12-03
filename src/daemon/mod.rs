@@ -40,7 +40,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -280,6 +280,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             tracing::error!("daemon accept loop failed: {err:#}");
             // Drain and clean up before returning the error, so a failed accept
             // loop does not leave a stale socket that looks like a live daemon.
+            shutdown.store(true, Ordering::SeqCst);
             finish_shutdown(&services, None);
             crate::plugin::shutdown();
             if let Err(cleanup) =
@@ -291,6 +292,9 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         }
     };
 
+    // A signal shutdown reaches here through the signal flag alone; bridge it
+    // into the shared flag so the sweeper and workers observe it too.
+    shutdown.store(true, Ordering::SeqCst);
     finish_shutdown(&services, Some(workers));
     if let Some(sweeper) = sweeper {
         let _ = sweeper.join();
