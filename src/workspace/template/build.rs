@@ -42,6 +42,66 @@ pub fn build_from_spec(
     if destination.exists() {
         bail!("template {}@{} already exists", spec.name, spec.version);
     }
+    let sandbox_meta = crate::registry::with_registry(state_dir, |registry| {
+        let sandbox_id = crate::sandbox::resolve_sandbox_id(registry, sandbox_selector)?;
+        registry
+            .sandboxes
+            .get(&sandbox_id)
+            .map(|entry| entry.metadata.clone())
+            .ok_or_else(|| anyhow::anyhow!("sandbox '{sandbox_selector}' not found"))
+    })?;
+    let base_digests: Vec<String> = bases.iter().map(|base| base.digest.clone()).collect();
+    let env: Vec<(String, String)> = spec
+        .workspace
+        .env
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let key = super::setup_cache::key_for(&super::setup_cache::SetupInputs {
+        base_digests: &base_digests,
+        setup: &spec.workspace.setup,
+        env: &env,
+        seed: spec
+            .workspace
+            .seed
+            .as_ref()
+            .map(|seed| seed.from_snapshot.as_str()),
+        sandbox_name: &sandbox_meta.name,
+        sandbox_suite: &sandbox_meta.suite,
+        sandbox_mirror: &sandbox_meta.mirror,
+    });
+    let cache_stage = destination.with_file_name(format!(
+        ".{}-{}-cache-{}.staging",
+        spec.name,
+        spec.version,
+        short_id()
+    ));
+    if super::setup_cache::fetch(state_dir, &key, &cache_stage)? {
+        let mut manifest = manifest_for(
+            &spec,
+            &sandbox_meta.name,
+            &format!("setup-cache:{key}"),
+            &bases,
+        );
+        manifest.scope = scope.as_str().to_string();
+        let staging = destination.with_file_name(format!(
+            ".{}-{}-{}.staging",
+            spec.name,
+            spec.version,
+            short_id()
+        ));
+        let stored = store(
+            state_dir,
+            &project,
+            &mut manifest,
+            &bases,
+            &cache_stage,
+            &destination,
+            &staging,
+        );
+        let _ = std::fs::remove_dir_all(&cache_stage);
+        return stored;
+    }
 
     let scratch_name = format!("template-build-{}", short_id());
     let scratch = create_workspace_with_options(
@@ -66,7 +126,7 @@ pub fn build_from_spec(
             &started.id,
             Some(&format!("template-{}-{}", spec.name, short_id())),
         )?;
-        let mut manifest = manifest_for(&spec, &started, &bases);
+        let mut manifest = manifest_for(&spec, &started.sandbox_id, &started.id, &bases);
         manifest.scope = scope.as_str().to_string();
         let staging = destination.with_file_name(format!(
             ".{}-{}-{}.staging",
@@ -83,6 +143,9 @@ pub fn build_from_spec(
             &destination,
             &staging,
         );
+        if stored.is_ok() {
+            super::setup_cache::store(state_dir, &key, Path::new(&snapshot.path));
+        }
         let _ = std::fs::remove_dir_all(&snapshot.path);
         stored
     })();
@@ -244,7 +307,8 @@ fn run_setup(state_dir: &Path, workspace: &WorkspaceMetadata, spec: &WorkspaceSp
 
 fn manifest_for(
     spec: &TemplateSpec,
-    workspace: &WorkspaceMetadata,
+    source_sandbox: &str,
+    source_workspace: &str,
     bases: &[LockedBase],
 ) -> TemplateManifest {
     let now = timestamp();
@@ -253,8 +317,8 @@ fn manifest_for(
         version: spec.version.clone(),
         project: crate::project::current(),
         created_at: now.clone(),
-        source_sandbox: workspace.sandbox_id.clone(),
-        source_workspace: workspace.id.clone(),
+        source_sandbox: source_sandbox.to_string(),
+        source_workspace: source_workspace.to_string(),
         definition: Some(spec.clone()),
         provenance: Some(TemplateProvenance {
             created_at: now,

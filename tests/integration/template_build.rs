@@ -369,6 +369,41 @@ setup = ["printf scoped > /home/scoped-marker"]
     assert!(output.status.success(), "minisign -S failed");
     daemon.cli_ok(&["template", "import", archive.to_str().expect("archive")]);
 
+    let repeat = parameterized.replace("1.0.0", "1.0.1");
+    let rebuilt = client
+        .post(
+            "/v1/templates/build",
+            Some(&json!({
+                "sandbox": "build",
+                "template": repeat,
+                "params": { "greeting": "hello" }
+            })),
+        )
+        .expect("rebuild identical inputs");
+    assert!(
+        rebuilt["source_workspace"]
+            .as_str()
+            .is_some_and(|source| source.starts_with("setup-cache:")),
+        "identical inputs must reuse the cached setup: {rebuilt}"
+    );
+    let original = client.get("/v1/templates/param/1.0.0").expect("original");
+    assert_eq!(
+        rebuilt["snapshot_digest"], original["snapshot_digest"],
+        "a cache hit must install identical content"
+    );
+    client
+        .post(
+            "/v1/templates/param/1.0.1/instantiate",
+            Some(&json!({ "sandbox": "build", "workspace": "from-cache" })),
+        )
+        .expect("instantiate the cached build");
+    assert_eq!(
+        client
+            .read_file("build", "from-cache", "/home/greeting")
+            .expect("cached marker"),
+        b"hello:3000"
+    );
+
     client
         .delete("/v1/sandboxes/build")
         .expect("destroy sandbox");

@@ -18,6 +18,7 @@ pub use lockfile::{read_lockfile, LockedBase, TemplateLockfile};
 pub(crate) mod params;
 mod registry;
 pub use registry::{export_template, fetch_template, import_template, FetchSource};
+pub(crate) mod setup_cache;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplateManifest {
