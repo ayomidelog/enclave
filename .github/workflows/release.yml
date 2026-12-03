@@ -66,17 +66,35 @@ jobs:
       - name: Lifecycle report is current
         run: tools/ci/check-lifecycle-report.sh
 
-  build-and-release:
-    name: build-and-release
+  # One leg per shipped target. The gnu legs build natively: x86_64 stays on
+  # ubuntu-22.04 so the binary runs against glibc 2.35 (Ubuntu 22.04, Debian
+  # 12) instead of inheriting a newer libc, and aarch64 builds on a native ARM
+  # runner rather than under emulation. The musl leg is a static binary for
+  # Alpine and minimal containers, linked with the musl toolchain. Each leg
+  # signs and self-checks its own archive, then hands it to the publish job.
+  build:
+    name: build (${{ matrix.name }})
     needs: [verify, perf]
-    # Build against glibc 2.35 so release binaries also run on Ubuntu 22.04
-    # and Debian 12, instead of inheriting the newer ubuntu-latest libc.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: linux-x86_64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            archive: enclave-linux-x86_64
+          - name: linux-aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: enclave-linux-aarch64
+          - name: linux-x86_64-musl
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            archive: enclave-linux-x86_64-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,39 +103,26 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup
 
+      - name: Install the target toolchain
+        run: |
+          set -euo pipefail
+          rustup target add ${{ matrix.target }}
+          if [[ "${{ matrix.target }}" == *-musl ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends musl-tools
+          fi
+
       - name: Build release binary
-        run: cargo build --release --locked
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Package the archive
         run: |
           set -euo pipefail
-          test -f target/release/enclave
-          cp target/release/enclave enclave-linux-x86_64
-          tar -czf enclave-linux-x86_64.tar.gz enclave-linux-x86_64
-          sha256sum enclave-linux-x86_64.tar.gz >enclave-linux-x86_64.tar.gz.sha256
-
-      # Syft reads the lockfile rather than the build directory, so the SBOM
-      # describes the dependency set without walking target/.
-      - name: Prepare the SBOM input
-        run: |
-          set -euo pipefail
-          mkdir sbom-input
-          cp Cargo.toml Cargo.lock sbom-input/
-
-      - name: Generate the SBOM
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          path: sbom-input
-          format: cyclonedx-json
-          output-file: enclave-linux-x86_64.sbom.cdx.json
-          upload-artifact: false
-          upload-release-assets: false
-          dependency-snapshot: false
-
-      - name: Checksum the SBOM
-        run: |
-          set -euo pipefail
-          sha256sum enclave-linux-x86_64.sbom.cdx.json >enclave-linux-x86_64.sbom.cdx.json.sha256
+          binary=target/${{ matrix.target }}/release/enclave
+          test -f "$binary"
+          cp "$binary" ${{ matrix.archive }}
+          tar -czf ${{ matrix.archive }}.tar.gz ${{ matrix.archive }}
+          sha256sum ${{ matrix.archive }}.tar.gz >${{ matrix.archive }}.tar.gz.sha256
 
       # The signature is what proves the archive came from this repository; the
       # checksum beside it only proves the download was intact. The secret key
@@ -142,37 +147,98 @@ jobs:
           key=$(mktemp)
           trap 'shred -u "$key"' EXIT
           printf '%s' "$MINISIGN_KEY" >"$key"
-          minisign -S -m enclave-linux-x86_64.tar.gz -s "$key" \
-            -x enclave-linux-x86_64.tar.gz.minisig \
-            -t "timestamp:$(date -u +%s) enclave-linux-x86_64.tar.gz"
-          sha256sum enclave-linux-x86_64.tar.gz.minisig >enclave-linux-x86_64.tar.gz.minisig.sha256
-          minisign -V -m enclave-linux-x86_64.tar.gz -p packaging/release.pub \
-            -x enclave-linux-x86_64.tar.gz.minisig
+          minisign -S -m ${{ matrix.archive }}.tar.gz -s "$key" \
+            -x ${{ matrix.archive }}.tar.gz.minisig \
+            -t "timestamp:$(date -u +%s) ${{ matrix.archive }}.tar.gz"
+          sha256sum ${{ matrix.archive }}.tar.gz.minisig >${{ matrix.archive }}.tar.gz.minisig.sha256
+          minisign -V -m ${{ matrix.archive }}.tar.gz -p packaging/release.pub \
+            -x ${{ matrix.archive }}.tar.gz.minisig
 
       # The archive is what a user downloads, so it is unpacked, checked against the
       # checksum published beside it, and executed here rather than assumed to work
-      # because the binary inside the build directory did.
+      # because the binary inside the build directory did. Every leg runs on its
+      # own architecture, so the execution check is native everywhere.
       - name: Check the archive unpacks, matches its checksum, and runs
         run: |
           set -euo pipefail
-          sha256sum -c enclave-linux-x86_64.tar.gz.sha256
+          sha256sum -c ${{ matrix.archive }}.tar.gz.sha256
           work=$(mktemp -d)
-          tar -xzf enclave-linux-x86_64.tar.gz -C "$work"
-          "$work/enclave-linux-x86_64" --version
+          tar -xzf ${{ matrix.archive }}.tar.gz -C "$work"
+          "$work/${{ matrix.archive }}" --version
 
-      - name: Attest the archive and SBOM
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.name }}
+          path: |
+            ${{ matrix.archive }}
+            ${{ matrix.archive }}.tar.gz
+            ${{ matrix.archive }}.tar.gz.sha256
+            ${{ matrix.archive }}.tar.gz.minisig
+            ${{ matrix.archive }}.tar.gz.minisig.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download the archives
+        uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
+        with:
+          pattern: archive-*
+          merge-multiple: true
+
+      # Syft reads the lockfile rather than the build directory, so the SBOM
+      # describes the dependency set without walking target/. One SBOM covers
+      # every leg: the dependency set does not vary by target.
+      - name: Prepare the SBOM input
+        run: |
+          set -euo pipefail
+          mkdir sbom-input
+          cp Cargo.toml Cargo.lock sbom-input/
+
+      - name: Generate the SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: sbom-input
+          format: cyclonedx-json
+          output-file: enclave.sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: false
+
+      - name: Checksum the SBOM
+        run: |
+          set -euo pipefail
+          sha256sum enclave.sbom.cdx.json >enclave.sbom.cdx.json.sha256
+
+      - name: Attest the archives and SBOM
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             enclave-linux-x86_64.tar.gz
-            enclave-linux-x86_64.sbom.cdx.json
-            enclave-linux-x86_64.tar.gz.minisig
+            enclave-linux-aarch64.tar.gz
+            enclave-linux-x86_64-musl.tar.gz
+            enclave.sbom.cdx.json
 
       - name: Attest the SBOM contents
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: enclave-linux-x86_64.tar.gz
-          sbom-path: enclave-linux-x86_64.sbom.cdx.json
+          sbom-path: enclave.sbom.cdx.json
 
       - name: Attach the lifecycle report
         run: cp docs/lifecycle-report.md lifecycle-report.md
@@ -180,12 +246,14 @@ jobs:
       - name: Summarize the release
         run: |
           {
-            echo '## Release archive'
+            echo '## Release archives'
             echo
             echo '```'
             ./enclave-linux-x86_64 --version
-            cat enclave-linux-x86_64.tar.gz.sha256
-            cat enclave-linux-x86_64.sbom.cdx.json.sha256
+            sha256sum -c enclave-linux-x86_64.tar.gz.sha256
+            sha256sum -c enclave-linux-aarch64.tar.gz.sha256
+            sha256sum -c enclave-linux-x86_64-musl.tar.gz.sha256
+            cat enclave.sbom.cdx.json.sha256
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
 
@@ -198,8 +266,16 @@ jobs:
             enclave-linux-x86_64.tar.gz.sha256
             enclave-linux-x86_64.tar.gz.minisig
             enclave-linux-x86_64.tar.gz.minisig.sha256
-            enclave-linux-x86_64.sbom.cdx.json
-            enclave-linux-x86_64.sbom.cdx.json.sha256
+            enclave-linux-aarch64.tar.gz
+            enclave-linux-aarch64.tar.gz.sha256
+            enclave-linux-aarch64.tar.gz.minisig
+            enclave-linux-aarch64.tar.gz.minisig.sha256
+            enclave-linux-x86_64-musl.tar.gz
+            enclave-linux-x86_64-musl.tar.gz.sha256
+            enclave-linux-x86_64-musl.tar.gz.minisig
+            enclave-linux-x86_64-musl.tar.gz.minisig.sha256
+            enclave.sbom.cdx.json
+            enclave.sbom.cdx.json.sha256
             lifecycle-report.md
           generate_release_notes: true
 
@@ -218,6 +294,6 @@ jobs:
         with:
           name: sbom
           path: |
-            enclave-linux-x86_64.sbom.cdx.json
-            enclave-linux-x86_64.sbom.cdx.json.sha256
+            enclave.sbom.cdx.json
+            enclave.sbom.cdx.json.sha256
           retention-days: 90

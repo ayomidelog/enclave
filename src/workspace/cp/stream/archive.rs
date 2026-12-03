@@ -86,11 +86,11 @@ pub(crate) fn restore_workspace_metadata(
         .context("workspace staging path contains an interior NUL byte")?;
     let times = [
         libc::timespec {
-            tv_sec: accessed.as_secs() as libc::time_t,
+            tv_sec: accessed.as_secs() as _,
             tv_nsec: accessed.subsec_nanos() as libc::c_long,
         },
         libc::timespec {
-            tv_sec: modified.as_secs() as libc::time_t,
+            tv_sec: modified.as_secs() as _,
             tv_nsec: modified.subsec_nanos() as libc::c_long,
         },
     ];

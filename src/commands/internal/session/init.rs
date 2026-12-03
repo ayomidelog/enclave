@@ -88,7 +88,12 @@ fn parse_limit(raw: &str, what: &str) -> Option<u64> {
     }
 }
 
-fn set_limit(resource: libc::__rlimit_resource_t, value: Option<u64>, also_hard: bool, what: &str) {
+#[cfg(target_env = "gnu")]
+type RlimitResource = libc::__rlimit_resource_t;
+#[cfg(target_env = "musl")]
+type RlimitResource = libc::c_int;
+
+fn set_limit(resource: RlimitResource, value: Option<u64>, also_hard: bool, what: &str) {
     let Some(value) = value else {
         return;
     };

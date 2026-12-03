@@ -22,7 +22,7 @@ pub fn reflink_copy_file(source: &Path, destination: &Path) -> Result<bool> {
     let result = unsafe {
         libc::ioctl(
             destination_file.as_raw_fd(),
-            libc::FICLONE as libc::c_ulong,
+            libc::FICLONE,
             source_file.as_raw_fd(),
         )
     };
