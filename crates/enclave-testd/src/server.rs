@@ -64,8 +64,12 @@ fn handle(stream: UnixStream, scenario: &Scenario) -> anyhow::Result<()> {
         }
         if let Some(frames) = route.frames.as_ref() {
             serve_frames(&mut writer, route, frames)?;
+            drain_close(&mut writer);
+            return Ok(());
         } else if let Some(lines) = route.sse_lines.as_ref() {
             serve_sse(&mut writer, route, lines)?;
+            drain_close(&mut writer);
+            return Ok(());
         } else {
             let body = if let Some(error) = route.error.as_ref() {
                 envelope_error(&error.code, &error.message)
@@ -197,6 +201,22 @@ fn envelope_error(code: &str, message: &str) -> Vec<u8> {
         "error": { "code": code, "message": message, "retryable": false },
     }))
     .unwrap_or_default()
+}
+
+/// Half-close so the client reads every byte, then wait for its close.
+///
+/// Dropping the socket with unread data in flight resets the connection and
+/// the client reports the tail of the stream as an error.
+fn drain_close(writer: &mut UnixStream) {
+    use std::io::Read;
+    let _ = writer.shutdown(std::net::Shutdown::Write);
+    let _ = writer.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let mut sink = [0u8; 1024];
+    while let Ok(read) = writer.read(&mut sink) {
+        if read == 0 {
+            break;
+        }
+    }
 }
 
 fn request_keep_alive(request: &HttpRequest) -> bool {

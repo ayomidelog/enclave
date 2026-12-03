@@ -220,3 +220,77 @@ fn many_file_archive_benchmark() {
     );
     let _ = fs::remove_dir_all(state);
 }
+
+fn testd_socket(scenario: serde_json::Value) -> PathBuf {
+    let dir = temp_state();
+    let socket = dir.join("testd.sock");
+    let scenario: enclave_testd::Scenario =
+        serde_json::from_value(scenario).expect("scenario parses");
+    let socket_clone = socket.clone();
+    std::thread::spawn(move || enclave_testd::serve(&socket_clone, scenario).expect("serve"));
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while !socket.exists() && Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(socket.exists(), "testd did not bind");
+    socket
+}
+
+#[test]
+#[ignore = "performance benchmark"]
+fn envelope_round_trip_benchmark() {
+    let socket = testd_socket(serde_json::json!({
+        "routes": [{"method": "GET", "path": "/v1/daemon", "body": {"version": "testd"}}],
+    }));
+    let client = enclave_client::Client::new(&socket);
+    client.get("/v1/daemon").expect("warm up");
+    let iterations = 500;
+    let start = Instant::now();
+    for _ in 0..iterations {
+        let reply: serde_json::Value = client.get("/v1/daemon").expect("request");
+        black_box(reply);
+    }
+    let elapsed = start.elapsed();
+    println!("benchmark=envelope_round_trip iterations={iterations}");
+    println!("total_seconds={:.9}", elapsed.as_secs_f64());
+    println!(
+        "requests_per_second={:.1}",
+        iterations as f64 / elapsed.as_secs_f64()
+    );
+    println!(
+        "mean_rtt_microseconds={:.1}",
+        elapsed.as_secs_f64() * 1e6 / iterations as f64
+    );
+    let _ = fs::remove_dir_all(socket.parent().expect("parent"));
+}
+
+#[test]
+#[ignore = "performance benchmark"]
+fn frame_stream_throughput_benchmark() {
+    use base64::Engine;
+    let chunk = base64::engine::general_purpose::STANDARD.encode(vec![0xABu8; 64 * 1024]);
+    let frames: Vec<serde_json::Value> = (0..32)
+        .map(|_| serde_json::json!({"type": "stdout", "payload_b64": chunk}))
+        .collect();
+    let socket = testd_socket(serde_json::json!({
+        "routes": [{"method": "GET", "path_prefix": "/v1/sandboxes/",
+                    "frames": frames}],
+    }));
+    let client = enclave_client::Client::new(&socket);
+    let mut stream = client
+        .stream_file("sb", "ws", "/x", false, 0)
+        .expect("open stream");
+    let mut bytes = 0u64;
+    let start = Instant::now();
+    while let Some(frame) = stream.read_frame().expect("frame") {
+        bytes += frame.payload.len() as u64;
+    }
+    let elapsed = start.elapsed();
+    println!("benchmark=frame_stream_throughput bytes={bytes}");
+    println!("total_seconds={:.9}", elapsed.as_secs_f64());
+    println!(
+        "mebibytes_per_second={:.2}",
+        bytes as f64 / elapsed.as_secs_f64() / (1024.0 * 1024.0)
+    );
+    let _ = fs::remove_dir_all(socket.parent().expect("parent"));
+}

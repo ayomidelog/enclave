@@ -25,7 +25,8 @@ if [[ -z "$busybox" ]]; then
   exit 2
 fi
 
-if [[ ! -x target/debug/enclave ]]; then
+enclave_bin="${ENCLAVE_BIN:-target/debug/enclave}"
+if [[ ! -x "$enclave_bin" ]]; then
   printf 'error: build the debug binary first (cargo build)\n' >&2
   exit 2
 fi
@@ -48,12 +49,18 @@ prepare_cache() {
   ln -sf ../../bin/busybox "$cache/usr/bin/env"
 }
 
+start_flags=()
+"$enclave_bin" daemon start --help 2>/dev/null | grep -q -- '--ephemeral' \
+  && start_flags+=(--ephemeral)
+"$enclave_bin" daemon start --help 2>/dev/null | grep -q -- '--wait-secs' \
+  && start_flags+=(--wait-secs 20)
+
 for adapter in typescript python rust; do
   root=$(mktemp -d /tmp/enclave-conformance-XXXXXX)
   chmod 700 "$root"
-  ./target/debug/enclave --socket "$root/manager.sock" daemon start \
-    --state-dir "$root/state" --pid-file "$root/manager.pid" --ephemeral \
-    --wait-secs 20 >/dev/null
+  "$enclave_bin" --socket "$root/manager.sock" daemon start \
+    --state-dir "$root/state" --pid-file "$root/manager.pid" \
+    "${start_flags[@]}" >/dev/null
   prepare_cache "$root/state"
   echo "--- $adapter ---"
   if [[ "$adapter" == "typescript" ]]; then
@@ -64,7 +71,7 @@ for adapter in typescript python rust; do
   else
     ./target/debug/examples/conformance --socket "$root/manager.sock"
   fi
-  ./target/debug/enclave --socket "$root/manager.sock" daemon stop >/dev/null
+  "$enclave_bin" --socket "$root/manager.sock" daemon stop >/dev/null
   deadline=$((SECONDS + 30))
   while [[ -e "$root/manager.pid" ]] && [[ $SECONDS -lt $deadline ]]; do
     sleep 0.2
