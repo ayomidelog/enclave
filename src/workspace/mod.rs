@@ -128,8 +128,8 @@ pub(crate) use template::project_root as template_project_root;
 pub use template::{
     build as build_template, build_from_spec, count as count_templates, get as get_template,
     instantiate as instantiate_template, list as list_templates, manifest_digest, read_lockfile,
-    remove as remove_template, InstantiatedTemplate, LockedBase, TemplateLockfile,
-    TemplateManifest, TemplateProvenance, TemplateScope, TemplateWorkspace,
+    remove as remove_template, resolve_template_version, InstantiatedTemplate, LockedBase,
+    TemplateLockfile, TemplateManifest, TemplateProvenance, TemplateScope, TemplateWorkspace,
 };
 pub use template::{export_template, fetch_template, import_template, FetchSource};
 

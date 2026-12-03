@@ -107,11 +107,17 @@ pub fn workspace_status(
             None
         };
 
+        let template_update = workspace
+            .template
+            .as_ref()
+            .and_then(|template| template_drift(state_dir, template));
         Ok(WorkspaceStatusReport {
             id: workspace.id.clone(),
             name: workspace.name.clone(),
             created_at: workspace.created_at.clone(),
             allocated_path: workspace.workspace_path.clone(),
+            template: workspace.template.clone(),
+            template_update,
             status: if matches!(
                 workspace.status,
                 WorkspaceStatus::Running | WorkspaceStatus::Paused
@@ -139,6 +145,25 @@ pub fn workspace_status(
             ),
         })
     })
+}
+
+/// The newest template version compatible with the one a workspace recorded,
+/// when one is newer. Any failure to resolve reads as no drift rather than
+/// failing the status call.
+fn template_drift(
+    state_dir: &std::path::Path,
+    template: &crate::workspace::TemplateRef,
+) -> Option<String> {
+    let used = semver::Version::parse(&template.version).ok()?;
+    let (_, newest) = crate::workspace::resolve_template_version(
+        state_dir,
+        &template.name,
+        &format!("^{}", template.version),
+        None,
+    )
+    .ok()?;
+    let newest_parsed = semver::Version::parse(&newest).ok()?;
+    (newest_parsed > used).then_some(newest)
 }
 
 pub fn workspace_metadata(

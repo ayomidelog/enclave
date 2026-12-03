@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::limits::WorkspaceLimits;
+use super::metadata::TemplateRef;
 use super::status::WorkspaceStatus;
 use crate::sandbox::SandboxLimits;
 use crate::workspace::ports::PublishedPortStatus;
@@ -91,6 +92,12 @@ pub struct WorkspaceStatusReport {
     pub sandbox_limits: SandboxLimits,
     #[serde(default)]
     pub published_ports: Vec<PublishedPortStatus>,
+    /// The template version this workspace was instantiated from, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<TemplateRef>,
+    /// Newest semver-compatible template version when one is newer than used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_update: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

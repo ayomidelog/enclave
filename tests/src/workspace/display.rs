@@ -27,6 +27,8 @@ fn status_with_disk(disk_bytes: Option<u64>) -> WorkspaceStatusReport {
         },
         sandbox_limits: Default::default(),
         published_ports: Vec::new(),
+        template: None,
+        template_update: None,
     }
 }
 

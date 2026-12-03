@@ -125,6 +125,8 @@ fn status_report_carries_policy_and_activity_fields() {
         limits: Default::default(),
         sandbox_limits: Default::default(),
         published_ports: Vec::new(),
+        template: None,
+        template_update: None,
     };
     let json = serde_json::to_value(&report).expect("serialize status report");
     assert_eq!(json["task_count"], 4);

@@ -397,6 +397,11 @@ setup = ["printf scoped > /home/scoped-marker"]
             Some(&json!({ "sandbox": "build", "workspace": "from-cache" })),
         )
         .expect("instantiate the cached build");
+    let status = client
+        .get("/v1/sandboxes/build/workspaces/from-param/status")
+        .expect("status");
+    assert_eq!(status["template"]["version"], "1.0.0");
+    assert_eq!(status["template_update"], "1.0.1", "{status}");
     assert_eq!(
         client
             .read_file("build", "from-cache", "/home/greeting")
