@@ -174,6 +174,7 @@ impl LeaseManager {
         drop(state);
         self.save();
         self.changed.notify_all();
+        crate::metrics::lease_event("acquired");
         view
     }
 
@@ -198,6 +199,7 @@ impl LeaseManager {
         if view.is_some() {
             self.save();
             self.changed.notify_all();
+            crate::metrics::lease_event("released");
         }
         view
     }
@@ -216,6 +218,7 @@ impl LeaseManager {
         if view.is_some() {
             self.save();
             self.changed.notify_all();
+            crate::metrics::lease_event("released");
         }
         view
     }
@@ -258,6 +261,9 @@ impl LeaseManager {
         if !views.is_empty() {
             self.save();
             self.changed.notify_all();
+            for _ in &views {
+                crate::metrics::lease_event("expired");
+            }
         }
         views
     }

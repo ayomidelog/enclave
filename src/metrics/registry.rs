@@ -45,6 +45,7 @@ pub struct Metrics {
     project_depths: Mutex<BTreeMap<(String, &'static str), u64>>,
     queue_oldest: Mutex<BTreeMap<&'static str, Instant>>,
     last_progress_ms: AtomicU64,
+    leases: Mutex<BTreeMap<&'static str, u64>>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -53,6 +54,10 @@ pub struct Gauges {
     pub operations_in_flight: u64,
     pub audit_entries: u64,
     pub event_buffer_events: u64,
+    pub reconciler_lag_ms: Option<u64>,
+    pub reconciler_repairs: u64,
+    pub disk_free_bytes: Option<u64>,
+    pub queue_capacity: [(&'static str, u64); 3],
 }
 
 static METRICS: OnceLock<Metrics> = OnceLock::new();
@@ -72,6 +77,7 @@ impl Default for Metrics {
             project_depths: Mutex::new(BTreeMap::new()),
             queue_oldest: Mutex::new(BTreeMap::new()),
             last_progress_ms: AtomicU64::new(0),
+            leases: Mutex::new(BTreeMap::new()),
         }
     }
 }
@@ -96,6 +102,10 @@ pub fn queue_removed(class: &'static str, count: usize) {
     global().record_removed(class, count);
 }
 
+pub fn lease_event(event: &'static str) {
+    global().record_lease(event);
+}
+
 /// How long the oldest queued request per class has waited, if any.
 pub fn queue_oldest_ms() -> [(&'static str, Option<u64>); 3] {
     global().oldest_ms()
@@ -110,6 +120,15 @@ pub fn last_progress_ms() -> Option<u64> {
 }
 
 impl Metrics {
+    fn record_lease(&self, event: &'static str) {
+        *self
+            .leases
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(event)
+            .or_insert(0) += 1;
+    }
+
     fn record_enqueue(&self, class: &'static str) {
         if self.queue(class).fetch_add(1, Ordering::Relaxed) == 0 {
             self.queue_oldest
@@ -314,6 +333,13 @@ impl Metrics {
                 depth.load(Ordering::Relaxed)
             ));
         }
+        output.push_str("# HELP enclave_queue_capacity Worker queue slots by class.\n");
+        output.push_str("# TYPE enclave_queue_capacity gauge\n");
+        for (class, capacity) in gauges.queue_capacity {
+            output.push_str(&format!(
+                "enclave_queue_capacity{{class=\"{class}\"}} {capacity}\n"
+            ));
+        }
         let project_depths = self
             .project_depths
             .lock()
@@ -331,6 +357,22 @@ impl Metrics {
             }
         }
         drop(project_depths);
+        let oldest: Vec<(&str, u64)> = self
+            .oldest_ms()
+            .into_iter()
+            .filter_map(|(class, age)| age.map(|age| (class, age)))
+            .collect();
+        if !oldest.is_empty() {
+            output.push_str(
+                "# HELP enclave_queue_oldest_ms Age of the longest-waiting queued request.\n",
+            );
+            output.push_str("# TYPE enclave_queue_oldest_ms gauge\n");
+            for (class, age) in oldest {
+                output.push_str(&format!(
+                    "enclave_queue_oldest_ms{{class=\"{class}\"}} {age}\n"
+                ));
+            }
+        }
         output.push_str("# HELP enclave_audit_entries Append-only audit log entries.\n");
         output.push_str("# TYPE enclave_audit_entries gauge\n");
         output.push_str(&format!("enclave_audit_entries {}\n", gauges.audit_entries));
@@ -340,6 +382,28 @@ impl Metrics {
             "enclave_event_buffer_events {}\n",
             gauges.event_buffer_events
         ));
+        if let Some(lag_ms) = gauges.reconciler_lag_ms {
+            output.push_str(
+                "# HELP enclave_reconciler_lag_ms Time since the last reconciler pass.\n",
+            );
+            output.push_str("# TYPE enclave_reconciler_lag_ms gauge\n");
+            output.push_str(&format!("enclave_reconciler_lag_ms {lag_ms}\n"));
+        }
+        output.push_str(
+            "# HELP enclave_reconciler_repairs_total Orphaned resources the reconciler repaired.\n",
+        );
+        output.push_str("# TYPE enclave_reconciler_repairs_total counter\n");
+        output.push_str(&format!(
+            "enclave_reconciler_repairs_total {}\n",
+            gauges.reconciler_repairs
+        ));
+        if let Some(free) = gauges.disk_free_bytes {
+            output.push_str(
+                "# HELP enclave_disk_free_bytes Free bytes on the state directory filesystem.\n",
+            );
+            output.push_str("# TYPE enclave_disk_free_bytes gauge\n");
+            output.push_str(&format!("enclave_disk_free_bytes {free}\n"));
+        }
 
         let operations = self
             .operations
@@ -383,6 +447,20 @@ impl Metrics {
                 ));
             }
         }
+        let leases = self
+            .leases
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !leases.is_empty() {
+            output.push_str("# HELP enclave_lease_events_total Lease lifecycle events.\n");
+            output.push_str("# TYPE enclave_lease_events_total counter\n");
+            for (event, count) in &*leases {
+                output.push_str(&format!(
+                    "enclave_lease_events_total{{event=\"{event}\"}} {count}\n"
+                ));
+            }
+        }
+        drop(leases);
         output.push_str("# HELP enclave_plugin_call_duration_seconds Plugin call latency.\n");
         output.push_str("# TYPE enclave_plugin_call_duration_seconds summary\n");
         for (plugin, stats) in &*plugins {

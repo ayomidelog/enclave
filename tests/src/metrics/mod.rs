@@ -11,6 +11,10 @@ fn renders_fixed_metric_names_and_histogram_buckets() {
         operations_in_flight: 1,
         audit_entries: 7,
         event_buffer_events: 9,
+        reconciler_lag_ms: Some(1500),
+        reconciler_repairs: 3,
+        disk_free_bytes: Some(1024),
+        queue_capacity: [("control", 128), ("transfer", 8), ("exec", 512)],
     });
     assert!(rendered.contains("enclave_up 1"));
     assert!(rendered.contains("enclave_active_workspaces 2"));
@@ -18,6 +22,11 @@ fn renders_fixed_metric_names_and_histogram_buckets() {
     assert!(rendered.contains("enclave_queue_depth{class=\"control\"} 0"));
     assert!(rendered.contains("enclave_audit_entries 7"));
     assert!(rendered.contains("enclave_event_buffer_events 9"));
+    assert!(rendered.contains("enclave_reconciler_lag_ms 1500"));
+    assert!(rendered.contains("enclave_reconciler_repairs_total 3"));
+    assert!(rendered.contains("enclave_disk_free_bytes 1024"));
+    assert!(rendered.contains("enclave_queue_capacity{class=\"control\"} 128"));
+    assert!(rendered.contains("enclave_queue_capacity{class=\"exec\"} 512"));
     assert!(rendered
         .contains("enclave_operations_total{kind=\"workspace.start\",result=\"succeeded\"} 1"));
     assert!(
@@ -90,4 +99,30 @@ fn renders_per_project_queue_depth_with_escaped_labels() {
         rendered.contains("enclave_project_queue_depth{project=\"a\\\"b\",class=\"control\"} 1"),
         "{rendered}"
     );
+}
+
+#[test]
+fn renders_lease_churn_queue_age_and_absent_gauges() {
+    let metrics = Metrics::default();
+    metrics.record_lease("acquired");
+    metrics.record_lease("acquired");
+    metrics.record_lease("released");
+    metrics.record_enqueue("control");
+    let rendered = metrics.render(Gauges::default());
+    assert!(
+        rendered.contains("enclave_lease_events_total{event=\"acquired\"} 2"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("enclave_lease_events_total{event=\"released\"} 1"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("enclave_queue_oldest_ms{class=\"control\"}"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("enclave_queue_oldest_ms{class=\"exec\"}"));
+    assert!(!rendered.contains("enclave_reconciler_lag_ms"));
+    assert!(rendered.contains("enclave_reconciler_repairs_total 0"));
+    assert!(!rendered.contains("enclave_disk_free_bytes"));
 }

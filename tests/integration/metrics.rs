@@ -72,6 +72,38 @@ fn metrics_expose_operations_plugins_and_queue_state_when_enabled() {
         "scraping must not count as an operation: {second}"
     );
 
+    let lease = client
+        .post(
+            "/v1/leases",
+            Some(&json!({
+                "target": { "sandbox": "metrics", "workspace": "app" },
+                "holder": "metrics-test",
+                "ttl_ms": 60_000,
+                "on_release": { "workspaces": "keep" }
+            })),
+        )
+        .expect("acquire lease");
+    let lease_id = lease["lease_id"].as_str().expect("lease id");
+    client
+        .delete(&format!("/v1/leases/{lease_id}"))
+        .expect("release lease");
+    let third = client
+        .get_text("/v1/metrics")
+        .expect("scrape lease metrics");
+    assert!(
+        third.contains("enclave_lease_events_total{event=\"acquired\"} 1"),
+        "{third}"
+    );
+    assert!(
+        third.contains("enclave_lease_events_total{event=\"released\"} 1"),
+        "{third}"
+    );
+    assert!(
+        third.contains("enclave_reconciler_repairs_total"),
+        "{third}"
+    );
+    assert_positive_gauge(&third, "enclave_disk_free_bytes");
+
     client
         .delete("/v1/sandboxes/metrics")
         .expect("destroy sandbox");

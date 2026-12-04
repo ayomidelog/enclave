@@ -1,0 +1,125 @@
+{
+  "uid": "enclave-overview",
+  "title": "Enclave overview",
+  "tags": ["enclave"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Operation rate",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (result) (rate(enclave_operations_total[5m]))",
+          "legendFormat": "{{result}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Operation latency p95",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(enclave_operation_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{kind}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Queue depth by class",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "enclave_queue_depth", "legendFormat": "{{class}}" },
+        {
+          "expr": "enclave_queue_depth / on (class) enclave_queue_capacity",
+          "legendFormat": "saturation {{class}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Oldest queued request",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        { "expr": "enclave_queue_oldest_ms", "legendFormat": "{{class}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Workspaces and in-flight operations",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "targets": [
+        { "expr": "enclave_active_workspaces", "legendFormat": "active workspaces" },
+        { "expr": "enclave_operations_in_flight", "legendFormat": "in flight" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Reconciler lag and repairs",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [
+        { "expr": "enclave_reconciler_lag_ms", "legendFormat": "lag ms" },
+        {
+          "expr": "rate(enclave_reconciler_repairs_total[15m])",
+          "legendFormat": "repairs/s"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "State disk free",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "targets": [{ "expr": "enclave_disk_free_bytes", "legendFormat": "free bytes" }]
+    },
+    {
+      "id": 8,
+      "title": "Lease events",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "targets": [
+        {
+          "expr": "sum by (event) (rate(enclave_lease_events_total[5m]))",
+          "legendFormat": "{{event}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Plugin calls and latency",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 32 },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(enclave_plugin_calls_total[5m]))",
+          "legendFormat": "{{outcome}}"
+        },
+        {
+          "expr": "rate(enclave_plugin_call_duration_seconds_sum[5m]) / rate(enclave_plugin_call_duration_seconds_count[5m])",
+          "legendFormat": "mean seconds"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Audit and event buffers",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 32 },
+      "targets": [
+        { "expr": "enclave_audit_entries", "legendFormat": "audit entries" },
+        { "expr": "enclave_event_buffer_events", "legendFormat": "buffered events" }
+      ]
+    }
+  ]
+}
