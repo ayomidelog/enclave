@@ -196,7 +196,9 @@ mod tests {
     #[test]
     fn policy_and_insertion_messages_round_trip() {
         use enclave_netpolicy::compiler::RawPolicyBundle;
-        use enclave_netpolicy::policy::{AdminFlags, DnsPolicy, Mode, QuicPolicy, ResponsePolicy};
+        use enclave_netpolicy::policy::{
+            AdminFlags, DnsPolicy, Mode, QuicPolicy, ResponsePolicy, TlsPolicy,
+        };
         use enclave_netpolicy::rule::EnforcementLevel;
 
         let bundle = RawPolicyBundle {
@@ -206,6 +208,7 @@ mod tests {
             dns: DnsPolicy::default(),
             response: ResponsePolicy::default(),
             quic: QuicPolicy::default(),
+            tls: TlsPolicy::default(),
         };
         let set = DaemonToNetd::SetPolicy {
             workspace_ip: "10.200.0.10".parse().unwrap(),

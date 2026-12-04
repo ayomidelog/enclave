@@ -2,7 +2,8 @@
 //!
 //! Standalone policy files (TOML) and Enclavefile `[workspace.<name>.network]`
 //! sections share one flat shape — `mode`, `default`, `[[rule]]`,
-//! `[[list]]`, `[dns]`, `[response]`, `[quic]`, `[ingress]` — while the
+//! `[[list]]`, `[dns]`, `[response]`, `[quic]`, `[tls]`, `[ingress]` —
+//! while the
 //! bundle nests the same content under `layers.workspace`. This module is
 //! the adapter both sides convert through, so the file and the Enclavefile
 //! can never disagree about what a section means.
@@ -21,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::compiler::RawPolicyBundle;
 use super::policy::{
     DefaultAction, DnsPolicy, Layer, Mode, QuicPolicy, RawIngressPolicy, RawLayerDocument,
-    RawListReference, ResponsePolicy,
+    RawListReference, ResponsePolicy, TlsPolicy,
 };
 use super::rule::{EnforcementLevel, RawRule};
 
@@ -49,6 +50,8 @@ pub struct RawPolicyFile {
     pub response: ResponsePolicy,
     #[serde(default)]
     pub quic: QuicPolicy,
+    #[serde(default)]
+    pub tls: TlsPolicy,
     #[serde(default)]
     pub ingress: RawIngressPolicy,
 }
@@ -152,6 +155,7 @@ impl RawPolicyFile {
                 dns: self.dns,
                 response: self.response,
                 quic: self.quic,
+                tls: self.tls,
             },
             None,
         ))
@@ -168,6 +172,7 @@ impl RawPolicyFile {
             && self.dns == DnsPolicy::default()
             && self.response == ResponsePolicy::default()
             && self.quic == QuicPolicy::default()
+            && self.tls == TlsPolicy::default()
             && self.ingress.allow_from.is_empty()
             && self.ingress.deny_from.is_empty()
             && self.ingress.publish.is_empty()
@@ -290,5 +295,29 @@ allow_from = ["127.0.0.1/32"]
     fn unknown_keys_reject() {
         let file = toml::from_str::<RawPolicyFile>("mode = \"enforce\"\npublish = [\"x\"]\n");
         assert!(file.is_err(), "top-level publish moved under [ingress]");
+    }
+
+    #[test]
+    fn tls_section_parses_and_converts() {
+        let file: RawPolicyFile = toml::from_str(
+            "mode = \"enforce\"\n[tls]\ntls_ports = [8443]\nallow_no_sni = true\n\
+             verify_sni_ip = true\nmismatch_action = \"log\"\nunknown_protocol = \"allow\"\n\
+             ech = \"outer-sni-only\"\nreveal_rule = false\n",
+        )
+        .expect("parse");
+        let (bundle, _) = file.into_bundle().expect("convert");
+        assert_eq!(bundle.tls.tls_ports, vec![8443]);
+        assert!(bundle.tls.allow_no_sni);
+        assert!(bundle.tls.verify_sni_ip);
+        assert_eq!(
+            bundle.tls.mismatch_action,
+            Some(super::super::policy::MismatchAction::Log)
+        );
+        assert_eq!(
+            bundle.tls.unknown_protocol,
+            Some(super::super::policy::UnknownProtocol::Allow)
+        );
+        assert_eq!(bundle.tls.ech, super::super::policy::EchMode::OuterSniOnly);
+        assert!(!bundle.tls.reveal_rule);
     }
 }

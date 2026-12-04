@@ -180,6 +180,100 @@ impl Default for QuicPolicy {
     }
 }
 
+/// Transparent-proxy (T3) behavior: which ports peek TLS, and how the
+/// edge cases decide. `None` actions fall back to the policy default:
+/// allowlist mode denies, blocklist mode logs (mismatch) or allows
+/// (unknown protocol).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TlsPolicy {
+    /// Extra ports (beyond 443) whose connections peek TLS. Port 80 is
+    /// always HTTP-handled; detection is by first bytes regardless.
+    #[serde(default)]
+    pub tls_ports: Vec<u16>,
+    /// Allow TLS without SNI even when the destination IP is not
+    /// CIDR-authorized. Default false (`reason = "no_sni"`).
+    #[serde(default)]
+    pub allow_no_sni: bool,
+    /// Check SNI against resolver-observed addresses for the workspace.
+    /// Default false (opt-in); allowlist mode already drops spoofed
+    /// destinations at T1 via the proxied upstream leg.
+    #[serde(default)]
+    pub verify_sni_ip: bool,
+    #[serde(default)]
+    pub mismatch_action: Option<MismatchAction>,
+    #[serde(default)]
+    pub unknown_protocol: Option<UnknownProtocol>,
+    #[serde(default = "default_ech_mode")]
+    pub ech: EchMode,
+    /// Name the rule in HTTP 403 bodies. Default true; false hides it.
+    #[serde(default = "default_true")]
+    pub reveal_rule: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MismatchAction {
+    Deny,
+    Log,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum UnknownProtocol {
+    Allow,
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum EchMode {
+    Block,
+    OuterSniOnly,
+}
+
+fn default_ech_mode() -> EchMode {
+    EchMode::Block
+}
+
+impl Default for TlsPolicy {
+    fn default() -> Self {
+        Self {
+            tls_ports: Vec::new(),
+            allow_no_sni: false,
+            verify_sni_ip: false,
+            mismatch_action: None,
+            unknown_protocol: None,
+            ech: EchMode::Block,
+            reveal_rule: true,
+        }
+    }
+}
+
+impl TlsPolicy {
+    /// Whether the policy carries no TLS overrides (skipped in renders).
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// Effective SNI-mismatch action: explicit wins, otherwise deny in
+    /// allowlist mode and log in blocklist mode.
+    pub fn resolve_mismatch(&self, default: DefaultAction) -> MismatchAction {
+        self.mismatch_action.unwrap_or(match default {
+            DefaultAction::Deny => MismatchAction::Deny,
+            DefaultAction::Allow => MismatchAction::Log,
+        })
+    }
+
+    /// Effective unknown-protocol action: explicit wins, otherwise deny
+    /// in allowlist mode and allow in blocklist mode.
+    pub fn resolve_unknown(&self, default: DefaultAction) -> UnknownProtocol {
+        self.unknown_protocol.unwrap_or(match default {
+            DefaultAction::Deny => UnknownProtocol::Deny,
+            DefaultAction::Allow => UnknownProtocol::Allow,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RawListReference {
     #[serde(rename = "use")]
@@ -419,6 +513,7 @@ pub struct Policy {
     pub dns: DnsPolicy,
     pub response: ResponsePolicy,
     pub quic: QuicPolicy,
+    pub tls: TlsPolicy,
 }
 
 impl Policy {
@@ -429,6 +524,7 @@ impl Policy {
         dns: DnsPolicy,
         response: ResponsePolicy,
         quic: QuicPolicy,
+        tls: TlsPolicy,
     ) -> Result<Self, PolicyError> {
         let patterns: usize = layers.values().map(LayerPolicy::inline_pattern_count).sum();
         if patterns > MAX_INLINE_PATTERNS {
@@ -441,6 +537,7 @@ impl Policy {
             dns,
             response,
             quic,
+            tls,
         })
     }
 
@@ -648,6 +745,7 @@ mod tests {
             DnsPolicy::default(),
             ResponsePolicy::default(),
             QuicPolicy::default(),
+            TlsPolicy::default(),
         )
         .unwrap();
         assert_eq!(policy.effective_default(), DefaultAction::Allow);
@@ -659,6 +757,7 @@ mod tests {
             DnsPolicy::default(),
             ResponsePolicy::default(),
             QuicPolicy::default(),
+            TlsPolicy::default(),
         )
         .unwrap();
         assert_eq!(empty.effective_default(), DefaultAction::Deny);
@@ -709,6 +808,42 @@ mod tests {
         assert_eq!(
             IngressPolicy::parse(raw).unwrap_err(),
             PolicyError::PublishInBundle
+        );
+    }
+
+    #[test]
+    fn tls_actions_fall_back_to_the_policy_default() {
+        let plain = TlsPolicy::default();
+        assert!(plain.is_default());
+        assert_eq!(
+            plain.resolve_mismatch(DefaultAction::Deny),
+            MismatchAction::Deny
+        );
+        assert_eq!(
+            plain.resolve_mismatch(DefaultAction::Allow),
+            MismatchAction::Log
+        );
+        assert_eq!(
+            plain.resolve_unknown(DefaultAction::Deny),
+            UnknownProtocol::Deny
+        );
+        assert_eq!(
+            plain.resolve_unknown(DefaultAction::Allow),
+            UnknownProtocol::Allow
+        );
+        let explicit = TlsPolicy {
+            mismatch_action: Some(MismatchAction::Log),
+            unknown_protocol: Some(UnknownProtocol::Allow),
+            ..TlsPolicy::default()
+        };
+        assert!(!explicit.is_default());
+        assert_eq!(
+            explicit.resolve_mismatch(DefaultAction::Deny),
+            MismatchAction::Log
+        );
+        assert_eq!(
+            explicit.resolve_unknown(DefaultAction::Deny),
+            UnknownProtocol::Allow
         );
     }
 

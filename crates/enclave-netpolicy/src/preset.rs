@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use super::compiler::RawPolicyBundle;
 use super::policy::{
     DefaultAction, DnsPolicy, Layer, Mode, QuicPolicy, RawIngressPolicy, RawLayerDocument,
-    ResponsePolicy,
+    ResponsePolicy, TlsPolicy,
 };
 use super::rule::{Action, EnforcementLevel, PortSpecWire, Protocol, RawRule};
 
@@ -144,6 +144,7 @@ fn bundle(
         dns: DnsPolicy::default(),
         response: ResponsePolicy::default(),
         quic: QuicPolicy::default(),
+        tls: TlsPolicy::default(),
     }
 }
 

@@ -10,6 +10,9 @@ pub const SUBNET_CIDR: &str = "10.200.0.0/24";
 /// Second infrastructure address on the workspace subnet: the resolver
 /// address workspaces in monitor mode point at (`enclave-netd`).
 pub const NETD_IP: &str = "10.200.0.2";
+/// Transparent-proxy (T3) port on [`NETD_IP`]: workspace 80/443 traffic
+/// DNATs here for SNI/Host decisions, then splices upstream.
+pub const NETD_PROXY_PORT: u16 = 18080;
 pub const NETD_CIDR: &str = "10.200.0.2/32";
 
 const POOL_START: u8 = 10;

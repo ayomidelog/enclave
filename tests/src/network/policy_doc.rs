@@ -43,6 +43,7 @@ fn bundle(rules: Vec<RawRule>) -> RawPolicyBundle {
         dns: DnsPolicy::default(),
         response: Default::default(),
         quic: Default::default(),
+        tls: Default::default(),
     }
 }
 

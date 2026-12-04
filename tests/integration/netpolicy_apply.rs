@@ -113,6 +113,7 @@ fn allow_bundle(domain: &str, upstream: std::net::IpAddr, lan: &str) -> RawPolic
         },
         response: Default::default(),
         quic: Default::default(),
+        tls: Default::default(),
     }
 }
 
@@ -144,6 +145,7 @@ fn deny_all_bundle_with_ingress(ingress: RawIngressPolicy) -> RawPolicyBundle {
         },
         response: Default::default(),
         quic: Default::default(),
+        tls: Default::default(),
     }
 }
 

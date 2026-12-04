@@ -718,7 +718,7 @@ mod tests {
     use crate::name::normalize_name;
     use crate::policy::{
         AdminFlags, DefaultAction, DnsPolicy, LayerPolicy, Mode, Policy, QuicPolicy,
-        RawIngressPolicy, RawLayerDocument, ResponsePolicy,
+        RawIngressPolicy, RawLayerDocument, ResponsePolicy, TlsPolicy,
     };
     use crate::rule::EnforcementLevel;
     use crate::rule::RawRule;
@@ -763,6 +763,7 @@ mod tests {
             DnsPolicy::default(),
             ResponsePolicy::default(),
             QuicPolicy::default(),
+            TlsPolicy::default(),
         )
         .unwrap()
     }
@@ -894,6 +895,7 @@ mod tests {
             DnsPolicy::default(),
             ResponsePolicy::default(),
             QuicPolicy::default(),
+            TlsPolicy::default(),
         )
         .unwrap();
         let lists = EmptyLists;
@@ -1080,6 +1082,7 @@ mod tests {
                         DnsPolicy::default(),
                         ResponsePolicy::default(),
                         QuicPolicy::default(),
+                        TlsPolicy::default(),
                     )
                     .unwrap()
                 },

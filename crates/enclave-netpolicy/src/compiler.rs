@@ -17,7 +17,7 @@ use super::name::has_mixed_script_label;
 use super::pattern::DomainPattern;
 use super::policy::{
     AdminFlags, Ceiling, DnsPolicy, Layer, LayerPolicy, Mode, Policy, PolicyError, QuicPolicy,
-    RawLayerDocument, ResponsePolicy,
+    RawLayerDocument, ResponsePolicy, TlsPolicy,
 };
 use super::rule::{EnforcementLevel, Rule};
 use super::url::Scheme;
@@ -33,6 +33,8 @@ pub struct RawPolicyBundle {
     pub response: ResponsePolicy,
     #[serde(default)]
     pub quic: QuicPolicy,
+    #[serde(default, skip_serializing_if = "TlsPolicy::is_default")]
+    pub tls: TlsPolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -132,6 +134,7 @@ pub fn compile(bundle: RawPolicyBundle, admin: AdminFlags) -> Result<CompiledPol
         bundle.dns.clone(),
         bundle.response,
         bundle.quic,
+        bundle.tls.clone(),
     )
     .map_err(CompileError::Policy)?;
     check_ceilings(&policy)?;
@@ -429,6 +432,7 @@ mod tests {
             dns: DnsPolicy::default(),
             response: ResponsePolicy::default(),
             quic: QuicPolicy::default(),
+            tls: TlsPolicy::default(),
         }
     }
 
@@ -518,6 +522,7 @@ mod tests {
             dns: DnsPolicy::default(),
             response: ResponsePolicy::default(),
             quic: QuicPolicy::default(),
+            tls: TlsPolicy::default(),
         };
         let error = compile(bundle, admin).unwrap_err();
         assert!(matches!(error, CompileError::CeilingExceeded { .. }));

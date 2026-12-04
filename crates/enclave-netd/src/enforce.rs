@@ -1212,6 +1212,7 @@ mod tests {
             dns,
             response: enclave_netpolicy::policy::ResponsePolicy::default(),
             quic: enclave_netpolicy::policy::QuicPolicy::default(),
+            tls: enclave_netpolicy::policy::TlsPolicy::default(),
         }
     }
 

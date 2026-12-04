@@ -33,7 +33,7 @@ use std::net::Ipv4Addr;
 
 use anyhow::{Context, Result};
 use enclave_netpolicy::policy::{DefaultAction, Layer, Mode, Policy, QuicMode};
-use enclave_netpolicy::rule::{Action, Protocol, Rule};
+use enclave_netpolicy::rule::{Action, EnforcementLevel, Protocol, Rule};
 
 use super::nft::{ALLOW_TAG, DENY_TAG, TABLE};
 use crate::hostcmd::HostCommand;
@@ -93,7 +93,7 @@ pub fn ruleset(input: &GenInput<'_>) -> String {
     let footprints = footprints(policy);
     let mut script = format!("destroy table inet {TABLE}\ntable inet {TABLE} {{\n");
     render_sets(&mut script, &footprints, input);
-    render_dstnat(&mut script, input);
+    render_dstnat(&mut script, &footprints, input);
     render_filter(&mut script, &footprints, input);
     script.push_str("}\n");
     script
@@ -546,13 +546,65 @@ fn minimal_cover(
     kept
 }
 
-fn render_dstnat(script: &mut String, input: &GenInput<'_>) {
+/// Whether the policy wants T3 interception: `sni` level or above, in
+/// any mode (observe-only modes redirect to watch, not to block).
+fn t3_active(policy: &Policy) -> bool {
+    policy.enforcement >= EnforcementLevel::Sni
+}
+
+/// The proxied TCP ports: 80, 443, and configured extras, deduped.
+fn t3_ports(policy: &Policy) -> Vec<u16> {
+    let mut ports = vec![80, 443];
+    ports.extend(policy.tls.tls_ports.iter().copied());
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
+fn render_dstnat(script: &mut String, footprints: &[RuleFootprint], input: &GenInput<'_>) {
     script.push_str(&format!(
         "\tchain {DSTNAT_CHAIN} {{\n\t\ttype nat hook output priority dstnat;\n\
          \t\tudp dport 53 counter dnat ip to {}:53 comment \"enclave-dns\"\n\
-         \t\ttcp dport 53 counter dnat ip to {}:53 comment \"enclave-dns\"\n\t}}\n",
+         \t\ttcp dport 53 counter dnat ip to {}:53 comment \"enclave-dns\"\n",
         input.netd_ip, input.netd_ip,
     ));
+    // T3 stays T1's junior: under default-deny only traffic already
+    // admitted to an allow rule's dynamic set redirects (deny rules keep
+    // the final word on the proxied upstream leg, which netd dials from
+    // this namespace). Default-allow and observe-only modes redirect
+    // everything, to enforce or to watch. IPv4 only: without bridge v6
+    // there is no v6 proxy address, so v6 stays T1/T2-only.
+    if t3_active(input.policy) {
+        let ports = t3_ports(input.policy)
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let proxy = super::ipam::NETD_PROXY_PORT;
+        let gated = input.policy.mode == Mode::Enforce
+            && input.policy.effective_default() == DefaultAction::Deny;
+        if gated {
+            for footprint in footprints {
+                if footprint.action != Action::Allow {
+                    continue;
+                }
+                let Some(index) = footprint.dynamic else {
+                    continue;
+                };
+                script.push_str(&format!(
+                    "\t\ttcp dport {{ {ports} }} ip daddr @{} counter dnat ip to {}:{proxy} comment \"enclave-t3\"\n",
+                    dynamic_set("v4", index),
+                    input.netd_ip,
+                ));
+            }
+        } else {
+            script.push_str(&format!(
+                "\t\ttcp dport {{ {ports} }} counter dnat ip to {}:{proxy} comment \"enclave-t3\"\n",
+                input.netd_ip,
+            ));
+        }
+    }
+    script.push_str("\t}\n");
 }
 
 fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenInput<'_>) {
@@ -599,6 +651,14 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
          \t\tip daddr {} tcp dport 53 counter accept comment \"{ALLOW_TAG}\"\n",
         input.netd_ip, input.netd_ip,
     ));
+    // Same for redirected proxy traffic when T3 is active.
+    if t3_active(policy) {
+        script.push_str(&format!(
+            "\t\tip daddr {} tcp dport {} counter accept comment \"{ALLOW_TAG}\"\n",
+            input.netd_ip,
+            super::ipam::NETD_PROXY_PORT,
+        ));
+    }
     if enforcing {
         for footprint in footprints {
             render_footprint(script, footprint);

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
 use enclave_netpolicy::policy::{
     AdminFlags, DefaultAction, DnsPolicy, Mode, QuicPolicy, RawIngressPolicy, RawLayerDocument,
-    ResponsePolicy, TcpResponse,
+    ResponsePolicy, TcpResponse, TlsPolicy,
 };
 use enclave_netpolicy::rule::{EnforcementLevel, PortSpecWire, RawRule};
 
@@ -61,6 +61,7 @@ fn bundle_full(
         dns,
         response,
         quic: QuicPolicy::default(),
+        tls: TlsPolicy::default(),
     }
 }
 
@@ -267,6 +268,65 @@ fn doh_sets_and_drops_render_empty_until_feeds_populate() {
 }
 
 #[test]
+fn t3_redirect_follows_enforcement_level_and_default() {
+    // Ip level: no proxy rules at all.
+    let policy = compiled(bundle(Mode::Enforce, DefaultAction::Deny, Vec::new()));
+    let script = ruleset(&input(&policy));
+    assert!(!script.contains("enclave-t3"), "{script}");
+    assert!(!script.contains("18080"), "{script}");
+
+    // Sni + default-deny: gated per allow set.
+    let mut sni = bundle(
+        Mode::Enforce,
+        DefaultAction::Deny,
+        vec![raw_rule("web", Action::Allow, &["example.com"], &[])],
+    );
+    sni.enforcement = EnforcementLevel::Sni;
+    let policy = compiled(sni);
+    let script = ruleset(&input(&policy));
+    assert!(
+        script.contains(
+            "tcp dport { 80, 443 } ip daddr @allowed_v4_0 counter dnat ip to 10.200.0.2:18080"
+        ),
+        "{script}"
+    );
+    assert!(
+        script.contains("ip daddr 10.200.0.2 tcp dport 18080 counter accept"),
+        "{script}"
+    );
+
+    // Sni + default-allow: ungated.
+    let mut open = bundle(Mode::Enforce, DefaultAction::Allow, Vec::new());
+    open.enforcement = EnforcementLevel::Sni;
+    let policy = compiled(open);
+    let script = ruleset(&input(&policy));
+    assert!(
+        script.contains("tcp dport { 80, 443 } counter dnat ip to 10.200.0.2:18080"),
+        "{script}"
+    );
+
+    // Sni + monitor: ungated (observe everything).
+    let mut observing = bundle(Mode::Monitor, DefaultAction::Deny, Vec::new());
+    observing.enforcement = EnforcementLevel::Sni;
+    let policy = compiled(observing);
+    let script = ruleset(&input(&policy));
+    assert!(
+        script.contains("tcp dport { 80, 443 } counter dnat ip to 10.200.0.2:18080"),
+        "{script}"
+    );
+}
+
+#[test]
+fn t3_ports_merge_tls_extras_deduped() {
+    let mut bundle = bundle(Mode::Enforce, DefaultAction::Allow, Vec::new());
+    bundle.enforcement = EnforcementLevel::Sni;
+    bundle.tls.tls_ports = vec![8443, 443, 8443];
+    let policy = compiled(bundle);
+    let script = ruleset(&input(&policy));
+    assert!(script.contains("tcp dport { 80, 443, 8443 }"), "{script}");
+}
+
+#[test]
 fn dynamic_sets_carry_size_backstops() {
     // B23/B24: one runaway rule cannot grow its sets without bound; the
     // daemon's per-workspace cap sits beneath this per-set backstop.
@@ -454,6 +514,14 @@ fn generated_rulesets_pass_nft_check() {
     let deny = raw_rule("no-lan", Action::Deny, &[], &["10.0.0.0/8"]);
     let mut url_rule = raw_rule("gh", Action::Allow, &[], &[]);
     url_rule.urls = vec!["https://github.com/ayomidelog/**".to_string()];
+    let mut sni_deny = bundle(
+        Mode::Enforce,
+        DefaultAction::Deny,
+        vec![raw_rule("web", Action::Allow, &["example.com"], &[])],
+    );
+    sni_deny.enforcement = EnforcementLevel::Sni;
+    let mut sni_allow = bundle(Mode::Enforce, DefaultAction::Allow, Vec::new());
+    sni_allow.enforcement = EnforcementLevel::Sni;
     let scripts = [
         compiled(bundle(
             Mode::Enforce,
@@ -462,6 +530,8 @@ fn generated_rulesets_pass_nft_check() {
         )),
         compiled(bundle(Mode::Enforce, DefaultAction::Allow, Vec::new())),
         compiled(bundle(Mode::Monitor, DefaultAction::Deny, Vec::new())),
+        compiled(sni_deny),
+        compiled(sni_allow),
     ];
     for policy in &scripts {
         for ipv6_egress in [false, true] {
