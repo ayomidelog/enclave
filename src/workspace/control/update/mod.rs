@@ -17,6 +17,31 @@ pub struct WorkspaceDefinitionUpdate {
     pub snapshot_policy: Option<crate::workspace::WorkspaceSnapshotPolicy>,
 }
 
+/// Persist policy-patched start limits without any other definition change.
+///
+/// Admission mutation only ever touches cgroup-enforced fields, so unlike a
+/// user resize this never needs image or cgroup work here; the launch that
+/// follows applies the stored values.
+pub fn set_workspace_limits(
+    state_dir: &std::path::Path,
+    sandbox_id: &str,
+    workspace_id: &str,
+    limits: crate::workspace::WorkspaceLimits,
+) -> Result<()> {
+    with_registry_mut(state_dir, |registry| {
+        let sandbox = registry
+            .sandboxes
+            .get_mut(sandbox_id)
+            .ok_or_else(|| anyhow::anyhow!("sandbox '{sandbox_id}' not found"))?;
+        let workspace = sandbox
+            .workspaces
+            .get_mut(workspace_id)
+            .ok_or_else(|| anyhow::anyhow!("workspace '{workspace_id}' not found"))?;
+        workspace.limits = limits;
+        Ok(())
+    })
+}
+
 pub fn update_workspace_definition(
     state_dir: &std::path::Path,
     sandbox_selector: &str,

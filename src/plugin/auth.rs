@@ -54,6 +54,11 @@ pub(crate) fn tokens(
             );
             let _ = super::logs::append(state_dir, &plugin.name, &message);
             tracing::warn!("{message}");
+            crate::auth::AuthManager::new(state_dir.to_path_buf()).audit_plugin_denial(
+                owner,
+                provider,
+                &plugin.name,
+            );
             continue;
         }
         match token_for(state_dir, plugin, owner, provider) {
@@ -145,6 +150,21 @@ pub(super) fn clear_cache() {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clear();
+}
+
+/// The variable a custom provider is exported as, from the enabled plugin
+/// that declares it. Built-ins are resolved by the auth table instead.
+pub(crate) fn custom_env_var(state_dir: &Path, provider: &str) -> Option<String> {
+    let plugins = super::list(state_dir).ok()?;
+    plugins.iter().find_map(|plugin| {
+        if !plugin.enabled || plugin.kind != "auth" {
+            return None;
+        }
+        if !plugin.providers.iter().any(|name| name == provider) {
+            return None;
+        }
+        plugin.provider_env.get(provider).cloned()
+    })
 }
 
 #[cfg(test)]

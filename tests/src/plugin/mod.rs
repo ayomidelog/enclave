@@ -485,3 +485,34 @@ exit 0
         .expect("no schema");
     let _ = fs::remove_dir_all(state);
 }
+
+#[test]
+fn decision_patches_only_touch_declared_limit_fields() {
+    let response = serde_json::json!({
+        "result": {
+            "decision": "allow",
+            "patch": [
+                {"op": "replace", "path": "/limits/memory_bytes", "value": 536870912},
+                {"op": "add", "path": "/limits/cpu_percent", "value": 50.0},
+            ],
+        },
+    });
+    let (decision, _, patch) = super::parse_decision(&response).expect("decision");
+    assert_eq!(decision, "allow");
+    let mut limits = crate::workspace::WorkspaceLimits::default();
+    super::apply_limits_patch("policy-test", &mut limits, &patch.expect("patch"))
+        .expect("patch applies");
+    assert_eq!(limits.memory_bytes, Some(536870912));
+    assert_eq!(limits.cpu_percent, Some(50.0));
+    for bad in [
+        serde_json::json!([{"op": "remove", "path": "/limits/memory_bytes"}]),
+        serde_json::json!([{"op": "replace", "path": "/name", "value": "x"}]),
+        serde_json::json!([{"op": "replace", "path": "/limits/memory_bytes", "value": "big"}]),
+        serde_json::json!({"op": "replace"}),
+    ] {
+        assert!(
+            super::apply_limits_patch("policy-test", &mut limits, &bad).is_err(),
+            "{bad}"
+        );
+    }
+}

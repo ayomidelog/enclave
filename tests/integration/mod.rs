@@ -48,6 +48,7 @@ mod plugin_lifecycle;
 mod plugin_permissions;
 mod plugin_policy;
 mod plugin_remote;
+mod plugin_resilience;
 mod plugin_sinks;
 mod plugin_storage;
 mod plugin_supervisor;

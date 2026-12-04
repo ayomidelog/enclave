@@ -15,12 +15,31 @@ pub fn launch_workspace_runtime(
     selinux_label: Option<&str>,
     reserved_ip: &str,
 ) -> Result<WorkspaceRuntimeStart> {
-    crate::plugin::authorize_workspace_start(
+    // Policy plugins may patch the start's limits. Patched limits persist like
+    // an admission webhook's mutation, so later syncs enforce the same values
+    // the start applied instead of silently restoring the pre-policy ones.
+    let mut workspace_snapshot = workspace_snapshot.clone();
+    let admission = crate::plugin::authorize_workspace_start(
         state_dir,
         crate::operation::current().as_deref(),
         sandbox_snapshot,
-        workspace_snapshot,
+        &workspace_snapshot,
     )?;
+    if admission.limits != workspace_snapshot.limits {
+        super::super::update::set_workspace_limits(
+            state_dir,
+            &sandbox_snapshot.id,
+            &workspace_snapshot.id,
+            admission.limits.clone(),
+        )?;
+        workspace_snapshot.limits = admission.limits;
+        crate::operation::set_audit_details(serde_json::json!({
+            "policy_patches": admission.patches.iter().map(|applied| {
+                serde_json::json!({"plugin": applied.plugin, "patch": applied.patch})
+            }).collect::<Vec<_>>(),
+        }));
+    }
+    let workspace_snapshot = &workspace_snapshot;
     crate::operation::check_cancelled()?;
 
     // Each phase below is on the user-visible startup critical path. Timing

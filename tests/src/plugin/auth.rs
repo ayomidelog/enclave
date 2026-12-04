@@ -106,3 +106,57 @@ fn auth_plugins_require_a_handshake_mode_and_secret_permission() {
     }
     let _ = fs::remove_dir_all(state);
 }
+
+#[test]
+fn custom_providers_need_an_env_mapping_and_no_builtin_shadow() {
+    let state = temp_state("auth-provider-env");
+    let directory = state.join("plugins/auth-env");
+    fs::create_dir_all(&directory).expect("plugin dir");
+    let manifest = directory.join("plugin.toml");
+    let base = "[plugin]\nname = \"auth-env\"\nkind = \"auth\"\nmode = \"long_lived\"\ncommand = \"/bin/sh\"\ntimeout_secs = 5\n";
+    let valid = format!(
+        "{base}providers = [\"vault\"]\n[plugin.provider_env]\nvault = \"VAULT_TOKEN\"\n\n[plugin.permissions]\nsecrets_read = [\"vault\"]\n"
+    );
+    write_manifest(&manifest, &valid);
+    let plugin = validate_path(&manifest).expect("custom provider validates");
+    assert_eq!(
+        plugin.provider_env.get("vault").map(String::as_str),
+        Some("VAULT_TOKEN")
+    );
+    for (label, body) in [
+        (
+            "shadow",
+            format!(
+                "{base}providers = [\"github\"]\n[plugin.provider_env]\ngithub = \"OTHER_TOKEN\"\n\n[plugin.permissions]\nsecrets_read = [\"github\"]\n"
+            ),
+        ),
+        (
+            "bad-var",
+            format!(
+                "{base}providers = [\"vault\"]\n[plugin.provider_env]\nvault = \"not-a-var\"\n\n[plugin.permissions]\nsecrets_read = [\"vault\"]\n"
+            ),
+        ),
+        (
+            "undeclared",
+            format!(
+                "{base}providers = [\"github\"]\n[plugin.provider_env]\nvault = \"VAULT_TOKEN\"\n\n[plugin.permissions]\nsecrets_read = [\"github\"]\n"
+            ),
+        ),
+    ] {
+        write_manifest(&manifest, &body);
+        assert!(validate_path(&manifest).is_err(), "{label}");
+    }
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn unpermitted_plugin_calls_are_denied_and_audited() {
+    let state = temp_state("auth-denial");
+    let plugin = auth_plugin(&state);
+    assert!(auth_hook::permission_granted(&plugin, "github"));
+    crate::auth::AuthManager::new(&state).audit_plugin_denial(None, "github", &plugin.name);
+    let log = fs::read_to_string(state.join("auth/audit.log")).expect("audit log");
+    assert!(log.contains("\"action\":\"deny\""), "{log}");
+    assert!(log.contains("auth-test"), "{log}");
+    let _ = fs::remove_dir_all(state);
+}

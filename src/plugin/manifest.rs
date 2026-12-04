@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -107,6 +107,9 @@ pub struct PluginInfo {
     pub enabled: bool,
     #[serde(default)]
     pub providers: Vec<String>,
+    /// Environment variable for each custom (non-built-in) provider.
+    #[serde(default)]
+    pub provider_env: BTreeMap<String, String>,
     #[serde(default)]
     pub stores: Vec<String>,
     #[serde(default)]
@@ -135,6 +138,8 @@ pub struct PluginView {
     pub args: Vec<String>,
     pub enabled: bool,
     pub providers: Vec<String>,
+    #[serde(default)]
+    pub provider_env: BTreeMap<String, String>,
     pub stores: Vec<String>,
     pub sinks: Vec<String>,
     pub hooks: Vec<String>,
@@ -178,6 +183,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
         args: manifest.plugin.args,
         enabled: manifest.plugin.enabled,
         providers: manifest.plugin.providers,
+        provider_env: manifest.plugin.provider_env,
         stores: manifest.plugin.stores,
         sinks: manifest.plugin.sinks,
         hooks: manifest.plugin.hooks,
@@ -217,7 +223,7 @@ pub(super) fn validate(info: &PluginInfo) -> Result<()> {
     validate_sinks(info)?;
     validate_hooks(info)?;
     validate_config_schema(info)?;
-    validate_permissions(&info.permissions)?;
+    validate_permissions(info)?;
     Ok(())
 }
 
@@ -327,7 +333,41 @@ fn validate_config_schema(info: &PluginInfo) -> Result<()> {
     Ok(())
 }
 
-fn validate_permissions(permissions: &PluginPermissions) -> Result<()> {
+fn validate_provider_env(info: &PluginInfo) -> Result<()> {
+    for (provider, env_var) in &info.provider_env {
+        if provider.is_empty()
+            || provider.len() > 64
+            || !provider.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+            })
+        {
+            bail!("plugin provider_env has an invalid provider name '{provider}'");
+        }
+        if crate::auth::provider_env_var(provider).is_some() {
+            bail!("plugin provider_env must not shadow built-in provider '{provider}'");
+        }
+        if !is_env_var(env_var) {
+            bail!("plugin provider_env maps '{provider}' to an invalid variable '{env_var}'");
+        }
+        if !info.providers.contains(provider) {
+            bail!("plugin provider_env maps '{provider}' which is not a declared provider");
+        }
+    }
+    Ok(())
+}
+
+fn is_env_var(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    match bytes.next() {
+        Some(first) if first.is_ascii_uppercase() => {}
+        _ => return false,
+    }
+    value.len() <= 64
+        && bytes.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+fn validate_permissions(info: &PluginInfo) -> Result<()> {
+    let permissions = &info.permissions;
     if !(16..=1024).contains(&permissions.max_memory_mb) {
         bail!("plugin permissions.max_memory_mb must be between 16 and 1024");
     }
@@ -344,7 +384,9 @@ fn validate_permissions(permissions: &PluginPermissions) -> Result<()> {
     validate_filesystem_paths("filesystem_write", &permissions.filesystem_write)?;
     let mut seen = BTreeSet::new();
     for provider in &permissions.secrets_read {
-        if crate::auth::provider_env_var(provider).is_none() {
+        let known = crate::auth::provider_env_var(provider).is_some()
+            || info.provider_env.contains_key(provider);
+        if !known {
             bail!("plugin permissions.secrets_read contains unsupported provider '{provider}'");
         }
         if !seen.insert(provider.clone()) {
@@ -355,10 +397,15 @@ fn validate_permissions(permissions: &PluginPermissions) -> Result<()> {
 }
 
 fn validate_providers(info: &PluginInfo) -> Result<()> {
+    validate_provider_env(info)?;
     let mut seen = BTreeSet::new();
     for provider in &info.providers {
-        if crate::auth::provider_env_var(provider).is_none() {
-            bail!("plugin providers contains unsupported provider '{provider}'");
+        let known = crate::auth::provider_env_var(provider).is_some()
+            || info.provider_env.contains_key(provider);
+        if !known {
+            bail!(
+                "plugin providers contains unsupported provider '{provider}'; declare its variable in provider_env"
+            );
         }
         if !seen.insert(provider.clone()) {
             bail!("plugin providers lists '{provider}' more than once");

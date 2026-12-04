@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::resource_limits::{validate_cpu_percent, validate_memory_bytes};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct WorkspaceLimits {
     pub cpu_seconds: Option<u64>,
     pub cpu_percent: Option<f64>,

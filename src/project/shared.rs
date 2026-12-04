@@ -381,6 +381,10 @@ pub struct ProjectUsage {
     pub total_sandboxes: usize,
     pub total_workspaces: usize,
     pub running_workspaces: usize,
+    pub workspace_seconds: f64,
+    pub memory_byte_seconds: f64,
+    pub cpu_percent_seconds: f64,
+    pub disk_byte_seconds: f64,
     pub total_requests: u64,
     pub allocated_disk_bytes: u64,
     pub running_memory_bytes: u64,
@@ -433,11 +437,16 @@ pub fn usage(state_dir: &Path, catalog: &ProjectCatalog, project: &str) -> Resul
     })?;
     let total_snapshots = crate::workspace::count_project_snapshots(state_dir, project)?;
     let total_templates = crate::workspace::count_templates(state_dir, project)?;
+    let totals = super::accounting::totals_for(state_dir, project);
     Ok(ProjectUsage {
         project: project.to_string(),
         total_sandboxes,
         total_workspaces,
         running_workspaces,
+        workspace_seconds: totals.workspace_seconds,
+        memory_byte_seconds: totals.memory_byte_seconds,
+        cpu_percent_seconds: totals.cpu_percent_seconds,
+        disk_byte_seconds: totals.disk_byte_seconds,
         total_requests: catalog.total_requests(project),
         allocated_disk_bytes,
         running_memory_bytes,

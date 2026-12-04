@@ -108,12 +108,27 @@ pub fn validate_path(path: &Path) -> Result<PluginView> {
     load_manifest(&manifest_path, None)
 }
 
+/// The outcome of admission: the effective start limits plus the patches
+/// that produced them, for the audit trail.
+pub struct Admission {
+    pub limits: crate::workspace::WorkspaceLimits,
+    pub patches: Vec<PolicyPatch>,
+}
+
+/// One plugin's applied patch.
+pub struct PolicyPatch {
+    pub plugin: String,
+    pub patch: serde_json::Value,
+}
+
 pub fn authorize_workspace_start(
     state_dir: &Path,
     operation_id: Option<&str>,
     sandbox: &crate::sandbox::SandboxMetadata,
     workspace: &crate::workspace::WorkspaceMetadata,
-) -> Result<()> {
+) -> Result<Admission> {
+    let mut limits = workspace.limits.clone();
+    let mut patches = Vec::new();
     let plugins = list(state_dir)?;
     for plugin in plugins.into_iter().filter(|plugin| {
         plugin.enabled && (plugin.kind == "policy" || plugin.kind == "policy-hook")
@@ -125,8 +140,9 @@ pub fn authorize_workspace_start(
             "workspace": {
                 "id": workspace.id,
                 "name": workspace.name,
-                "limits": workspace.limits,
+                "limits": limits,
             },
+            "config": config::config_for(state_dir, &plugin),
         });
         let started = Instant::now();
         let decision = match invoke(state_dir, &plugin, PLUGIN_CALL_METHOD, &params) {
@@ -153,7 +169,7 @@ pub fn authorize_workspace_start(
                 continue;
             }
         };
-        let (allowed, message) = match parse_decision(&decision) {
+        let (allowed, message, patch) = match parse_decision(&decision) {
             Ok(decision) => decision,
             Err(error) => {
                 crate::metrics::plugin_finished(&plugin.name, "error", started.elapsed());
@@ -199,6 +215,79 @@ pub fn authorize_workspace_start(
             }
             return Err(error);
         }
+        if let Some(patch) = patch {
+            if let Err(error) = apply_limits_patch(&plugin.name, &mut limits, &patch) {
+                crate::metrics::plugin_finished(&plugin.name, "error", started.elapsed());
+                if plugin.on_failure == PluginFailurePolicy::FailOpen {
+                    tracing::warn!(
+                        plugin = %plugin.name,
+                        "plugin returned an unusable patch; failing open: {error:#}"
+                    );
+                    continue;
+                }
+                return Err(error);
+            }
+            patches.push(PolicyPatch {
+                plugin: plugin.name.clone(),
+                patch,
+            });
+        }
+    }
+    Ok(Admission { limits, patches })
+}
+
+/// Apply a decision patch to the start's limits.
+///
+/// Only `add` and `replace` onto `/limits/<field>` are accepted, for the five
+/// cgroup-enforced fields with correctly typed values. `disk_bytes` is
+/// rejected because growing storage needs an image resize, not a metadata
+/// edit. Anything else is a plugin bug, handled under the plugin's failure
+/// policy.
+fn apply_limits_patch(
+    plugin: &str,
+    limits: &mut crate::workspace::WorkspaceLimits,
+    patch: &serde_json::Value,
+) -> Result<()> {
+    let ops = patch.as_array().ok_or_else(|| {
+        crate::error::coded(
+            crate::error::ErrorCode::PluginUnavailable,
+            format!("plugin {plugin} returned a patch that is not a list"),
+        )
+    })?;
+    for op in ops {
+        let action = op.get("op").and_then(serde_json::Value::as_str);
+        if !matches!(action, Some("add") | Some("replace")) {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::PluginUnavailable,
+                format!("plugin {plugin} returned an unsupported patch op"),
+            ));
+        }
+        let field = op.get("path").and_then(serde_json::Value::as_str);
+        let value = op.get("value").unwrap_or(&serde_json::Value::Null);
+        let patched = match field {
+            Some("/limits/cpu_seconds") => {
+                value.as_u64().map(|value| limits.cpu_seconds = Some(value))
+            }
+            Some("/limits/max_processes") => value
+                .as_u64()
+                .map(|value| limits.max_processes = Some(value)),
+            Some("/limits/max_open_files") => value
+                .as_u64()
+                .map(|value| limits.max_open_files = Some(value)),
+            Some("/limits/memory_bytes") => value
+                .as_u64()
+                .map(|value| limits.memory_bytes = Some(value)),
+            Some("/limits/cpu_percent") => {
+                value.as_f64().map(|value| limits.cpu_percent = Some(value))
+            }
+            _ => None,
+        };
+        if patched.is_none() {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::PluginUnavailable,
+                format!("plugin {plugin} returned an unusable patch op"),
+            ));
+        }
     }
     Ok(())
 }
@@ -208,7 +297,9 @@ pub fn shutdown() {
     supervisor::global().shutdown();
 }
 
-fn parse_decision(response: &serde_json::Value) -> Result<(String, Option<String>)> {
+fn parse_decision(
+    response: &serde_json::Value,
+) -> Result<(String, Option<String>, Option<serde_json::Value>)> {
     if let Some(error) = response.get("error") {
         let message = error
             .get("message")
@@ -245,7 +336,8 @@ fn parse_decision(response: &serde_json::Value) -> Result<(String, Option<String
         .get("message")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
-    Ok((decision.to_string(), message))
+    let patch = result.get("patch").cloned();
+    Ok((decision.to_string(), message, patch))
 }
 
 fn invoke(

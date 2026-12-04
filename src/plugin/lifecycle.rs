@@ -28,13 +28,20 @@ impl<'a> Target<'a> {
         }
     }
 
-    fn params(&self, hook: &str, extra: &Value) -> Value {
+    fn params(
+        &self,
+        state_dir: &Path,
+        plugin: &super::PluginView,
+        hook: &str,
+        extra: &Value,
+    ) -> Value {
         let mut params = json!({
             "operation_id": crate::operation::current(),
             "project": crate::project::current(),
             "hook": hook,
             "sandbox": { "id": self.sandbox_id, "name": self.sandbox_name },
             "workspace": { "id": self.workspace_id, "name": self.workspace_name },
+            "config": super::config::config_for(state_dir, plugin),
         });
         if let (Some(params), Some(extra)) = (params.as_object_mut(), extra.as_object()) {
             params.extend(extra.clone());
@@ -48,22 +55,26 @@ pub(crate) fn pre(state_dir: &Path, hook: &str, target: &Target<'_>, extra: Valu
     for plugin in plugins_for(state_dir, hook)? {
         let started = Instant::now();
         let method = format!("hook.{hook}");
-        let decision =
-            match super::invoke(state_dir, &plugin, &method, &target.params(hook, &extra)) {
-                Ok(decision) => decision,
-                Err(error) => {
-                    crate::metrics::plugin_finished(&plugin.name, "error", started.elapsed());
-                    if plugin.on_failure == PluginFailurePolicy::FailOpen {
-                        tracing::warn!(
-                            plugin = %plugin.name,
-                            hook,
-                            "lifecycle hook failed open: {error:#}"
-                        );
-                        continue;
-                    }
-                    return Err(error);
+        let decision = match super::invoke(
+            state_dir,
+            &plugin,
+            &method,
+            &target.params(state_dir, &plugin, hook, &extra),
+        ) {
+            Ok(decision) => decision,
+            Err(error) => {
+                crate::metrics::plugin_finished(&plugin.name, "error", started.elapsed());
+                if plugin.on_failure == PluginFailurePolicy::FailOpen {
+                    tracing::warn!(
+                        plugin = %plugin.name,
+                        hook,
+                        "lifecycle hook failed open: {error:#}"
+                    );
+                    continue;
                 }
-            };
+                return Err(error);
+            }
+        };
         let (allowed, message) = match parse_decision(&decision) {
             Ok(decision) => decision,
             Err(error) => {
@@ -116,7 +127,12 @@ pub(crate) fn post(state_dir: &Path, hook: &str, target: &Target<'_>, extra: Val
     for plugin in plugins {
         let started = Instant::now();
         let method = format!("hook.{hook}");
-        match super::invoke(state_dir, &plugin, &method, &target.params(hook, &extra)) {
+        match super::invoke(
+            state_dir,
+            &plugin,
+            &method,
+            &target.params(state_dir, &plugin, hook, &extra),
+        ) {
             Ok(_) => crate::metrics::plugin_finished(&plugin.name, "post", started.elapsed()),
             Err(error) => {
                 crate::metrics::plugin_finished(&plugin.name, "error", started.elapsed());

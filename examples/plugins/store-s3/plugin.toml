@@ -1,0 +1,14 @@
+[plugin]
+name = "store-s3"
+version = "0.1.0"
+kind = "store"
+mode = "long_lived"
+stores = ["snapshots", "templates"]
+command = "/usr/bin/python3"
+args = ["-B", "/etc/enclave/plugins.d/store-s3/store.py"]
+timeout_secs = 120
+enabled = true
+
+[plugin.permissions]
+network = true
+filesystem_read = ["/etc/enclave/plugin-secrets"]

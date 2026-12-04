@@ -123,20 +123,26 @@ fn resolve_providers(
     let plugin_tokens = crate::plugin::auth::tokens(state_dir, owner, auth_providers);
     let mut tokens = Vec::new();
     for provider in auth_providers {
-        let Some(env_var) = providers::provider_env_var(provider) else {
-            if report.warns() {
-                tracing::warn!(
-                    "workspace requested unsupported auth provider '{}'; skipping",
-                    provider
-                );
-            }
-            continue;
+        let env_var = match providers::provider_env_var(provider) {
+            Some(env_var) => env_var.to_string(),
+            None => match crate::plugin::auth::custom_env_var(state_dir, provider) {
+                Some(env_var) => env_var,
+                None => {
+                    if report.warns() {
+                        tracing::warn!(
+                            "workspace requested unsupported auth provider '{}'; skipping",
+                            provider
+                        );
+                    }
+                    continue;
+                }
+            },
         };
 
         if let Some(token) = plugin_tokens.get(provider) {
             tokens.push(WorkspaceAuthToken {
                 name: provider.clone(),
-                env_var: env_var.to_string(),
+                env_var: env_var.clone(),
                 token: token.clone(),
             });
             continue;
@@ -145,7 +151,7 @@ fn resolve_providers(
         match storage::load_token(state_dir, &scope, provider) {
             Ok(Some(token)) => tokens.push(WorkspaceAuthToken {
                 name: provider.clone(),
-                env_var: env_var.to_string(),
+                env_var: env_var.clone(),
                 token,
             }),
             Ok(None) if report.warns() => {

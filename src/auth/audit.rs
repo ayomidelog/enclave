@@ -31,6 +31,8 @@ pub enum AuditAction {
     Revoke,
     /// A token was handed to a workspace, or to a command run in one.
     Inject,
+    /// A plugin call was refused at the permission boundary.
+    Deny,
 }
 
 /// One audit line.
@@ -50,6 +52,9 @@ pub struct AuditEvent<'a> {
     pub sandbox: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<&'a str>,
+    /// Free-form context, such as the denied plugin's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl<'a> AuditEvent<'a> {
@@ -62,6 +67,7 @@ impl<'a> AuditEvent<'a> {
             provider,
             sandbox: None,
             workspace: None,
+            detail: None,
         }
     }
 
@@ -80,7 +86,13 @@ impl<'a> AuditEvent<'a> {
             provider,
             sandbox: Some(sandbox),
             workspace: Some(workspace),
+            detail: None,
         }
+    }
+
+    pub fn with_detail(mut self, detail: String) -> Self {
+        self.detail = Some(detail);
+        self
     }
 }
 

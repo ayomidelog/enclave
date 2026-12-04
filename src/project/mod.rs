@@ -1,3 +1,4 @@
+pub mod accounting;
 mod context;
 mod paths;
 mod shared;

@@ -1,0 +1,9 @@
+[plugin]
+name = "template"
+version = "0.1.0"
+kind = "policy"
+mode = "long_lived"
+command = "/usr/bin/python3"
+args = ["-B", "/etc/enclave/plugins.d/template/plugin.py"]
+timeout_secs = 5
+enabled = true

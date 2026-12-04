@@ -14,6 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Result;
+use chrono::Utc;
 use enclave_protocol::EventType;
 
 use crate::workspace::activity_service;
@@ -187,6 +188,7 @@ pub(crate) fn sweep_at(
         );
     }
     refresh_fqdn_policies(config, services);
+    let mut draws = Vec::new();
     for workspace in activity_service::running_workspaces(&config.state_dir, None)? {
         if let Err(error) = activity_service::reconcile_workspace_jobs(
             &config.state_dir,
@@ -205,6 +207,17 @@ pub(crate) fn sweep_at(
         services
             .resource_limits
             .observe(&services.events, &project, &workspace);
+        draws.push((
+            project,
+            crate::project::accounting::WorkspaceDraw {
+                memory_bytes: workspace.limits.memory_bytes.unwrap_or(0),
+                cpu_percent: workspace.limits.cpu_percent.unwrap_or(0.0),
+                disk_bytes: workspace.limits.disk_bytes.unwrap_or(0),
+            },
+        ));
+    }
+    if let Err(error) = crate::project::accounting::sample(&config.state_dir, &draws, Utc::now()) {
+        tracing::warn!("failed to sample usage accounting: {error:#}");
     }
     let expired = services
         .activity

@@ -134,6 +134,18 @@ impl AuthManager {
         audit::record_many(&self.state_dir, &events)
     }
 
+    /// Record that a plugin was refused a provider at the permission boundary.
+    ///
+    /// Best-effort: the denial itself already happened by not calling the
+    /// plugin, so a broken audit trail warns instead of failing the start.
+    pub fn audit_plugin_denial(&self, owner: Option<&str>, provider: &str, plugin: &str) {
+        let event = AuditEvent::for_namespace(AuditAction::Deny, owner, provider)
+            .with_detail(format!("plugin '{plugin}' lacks secrets_read"));
+        if let Err(error) = audit::record(&self.state_dir, &event) {
+            tracing::warn!("failed to record plugin denial: {error:#}");
+        }
+    }
+
     /// Resolve a per-command secret reference without changing the workspace.
     pub fn resolve_exec_secret(
         &self,
