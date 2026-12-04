@@ -322,6 +322,63 @@ fn t3_redirect_follows_enforcement_level_and_default() {
 }
 
 #[test]
+fn sinkhole_default_redirects_explicit_stays_owned() {
+    use enclave_netpolicy::policy::{OnDeny, DEFAULT_SINKHOLE_V4};
+    // Default sinkhole at SNI level: ungated T3 redirect, no owner set.
+    let dns = DnsPolicy {
+        on_deny: OnDeny::Sinkhole,
+        ..DnsPolicy::default()
+    };
+    let mut sni = bundle_full(
+        Mode::Enforce,
+        DefaultAction::Deny,
+        vec![raw_rule("web", Action::Allow, &["example.com"], &[])],
+        dns,
+        ResponsePolicy::default(),
+    );
+    sni.enforcement = EnforcementLevel::Sni;
+    let policy = compiled(sni);
+    let script = ruleset(&input(&policy));
+    assert!(
+        script.contains(&format!(
+            "tcp dport {{ 80, 443 }} ip daddr {DEFAULT_SINKHOLE_V4} meta mark != 0xeac1 counter redirect to :8443"
+        )),
+        "{script}"
+    );
+    assert!(!script.contains("sinkhole_v4"), "{script}");
+    // Explicit sinkhole: owned set plus a port-scoped accept ahead of
+    // the static blocks, and no redirect of the owner's address.
+    let owned_dns = DnsPolicy {
+        on_deny: OnDeny::Sinkhole,
+        sinkhole_address: Some("10.9.9.9".parse().unwrap()),
+        ..DnsPolicy::default()
+    };
+    let owned = bundle_full(
+        Mode::Enforce,
+        DefaultAction::Deny,
+        vec![raw_rule("web", Action::Allow, &["example.com"], &[])],
+        owned_dns,
+        ResponsePolicy::default(),
+    );
+    let policy = compiled(owned);
+    let script = ruleset(&input(&policy));
+    assert!(script.contains("set sinkhole_v4"), "{script}");
+    assert!(script.contains("10.9.9.9/32"), "{script}");
+    let accept = script
+        .find("ip daddr @sinkhole_v4 tcp dport { 80, 443 } counter accept")
+        .expect("sinkhole accept must render");
+    let deny = script
+        .find("ip daddr @static_deny_v4 counter drop")
+        .expect("static deny must render");
+    assert!(accept < deny, "{script}");
+    assert!(!script.contains("ip daddr 10.9.9.9"), "{script}");
+    // Other on_deny modes render neither.
+    let policy = compiled(bundle(Mode::Enforce, DefaultAction::Deny, Vec::new()));
+    let script = ruleset(&input(&policy));
+    assert!(!script.contains("sinkhole"), "{script}");
+}
+
+#[test]
 fn t3_ports_merge_tls_extras_deduped() {
     let mut bundle = bundle(Mode::Enforce, DefaultAction::Allow, Vec::new());
     bundle.enforcement = EnforcementLevel::Sni;

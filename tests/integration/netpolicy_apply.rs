@@ -23,7 +23,7 @@ use base64::Engine;
 use enclave_client::Client;
 use enclave_netpolicy::compiler::RawPolicyBundle;
 use enclave_netpolicy::policy::{
-    DefaultAction, DnsPolicy, Layer, Mode, RawIngressPolicy, RawLayerDocument, TlsPolicy,
+    DefaultAction, DnsPolicy, Layer, Mode, OnDeny, RawIngressPolicy, RawLayerDocument, TlsPolicy,
 };
 use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
 use serde_json::json;
@@ -1129,42 +1129,44 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         // ECH, unknown bytes, and uncovered missing SNI close with T3
         // records.
         let _echo = EchoServer::start(&[80, 443]);
-        let sni_bundle = RawPolicyBundle {
-            layers: {
-                let mut layers = BTreeMap::new();
-                layers.insert(
-                    Layer::Workspace,
-                    RawLayerDocument {
-                        default: Some(DefaultAction::Deny),
-                        rules: vec![
-                            raw_allow_rule("tls", &["tls.test"], &["10.200.0.0/24"]),
-                            raw_allow_rule("server", &["server.test"], &["10.200.0.0/24"]),
-                            raw_allow_rule("static", &[], &["10.200.0.1/32"]),
-                        ],
-                        lists: Vec::new(),
-                        ceiling: None,
-                        ingress: RawIngressPolicy::default(),
-                    },
-                );
-                layers
-            },
-            mode: Mode::Enforce,
-            enforcement: EnforcementLevel::Sni,
-            dns: DnsPolicy {
-                upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
-                ..DnsPolicy::default()
-            },
-            response: Default::default(),
-            quic: Default::default(),
-            tls: TlsPolicy {
-                explicit_proxy: true,
-                ..TlsPolicy::default()
-            },
+        let make_sni_bundle = |dns: DnsPolicy| {
+            let mut layers = BTreeMap::new();
+            layers.insert(
+                Layer::Workspace,
+                RawLayerDocument {
+                    default: Some(DefaultAction::Deny),
+                    rules: vec![
+                        raw_allow_rule("tls", &["tls.test"], &["10.200.0.0/24"]),
+                        raw_allow_rule("server", &["server.test"], &["10.200.0.0/24"]),
+                        raw_allow_rule("static", &[], &["10.200.0.1/32"]),
+                    ],
+                    lists: Vec::new(),
+                    ceiling: None,
+                    ingress: RawIngressPolicy::default(),
+                },
+            );
+            RawPolicyBundle {
+                layers,
+                mode: Mode::Enforce,
+                enforcement: EnforcementLevel::Sni,
+                dns,
+                response: Default::default(),
+                quic: Default::default(),
+                tls: TlsPolicy {
+                    explicit_proxy: true,
+                    ..TlsPolicy::default()
+                },
+            }
         };
         let report: serde_json::Value = client
             .put(
                 "/v1/sandboxes/netpol/workspaces/filed/network",
-                Some(&json!({ "policy": sni_bundle })),
+                Some(&json!({
+                    "policy": make_sni_bundle(DnsPolicy {
+                        upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                        ..DnsPolicy::default()
+                    })
+                })),
             )
             .expect("set sni policy");
         assert_eq!(report["generation"], 2);
@@ -1288,6 +1290,67 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         assert!(
             proxy_env.contains("http://127.0.0.1:8443"),
             "HTTP_PROXY must inject: {proxy_env:?}"
+        );
+        // Default sinkhole: denied names resolve to the proxy-served
+        // address, and HTTP there lands on the deny path's block page.
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": make_sni_bundle(DnsPolicy {
+                        upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                        on_deny: OnDeny::Sinkhole,
+                        ..DnsPolicy::default()
+                    })
+                })),
+            )
+            .expect("set sinkhole policy");
+        assert_eq!(report["generation"], 3);
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "evil.test"]);
+        assert!(ok, "sinkholed name must resolve: {out}");
+        assert_eq!(extract_address(&out), "192.0.2.1");
+        let back = pipe_to(
+            b"GET / HTTP/1.1\r\nHost: evil.test\r\n\r\n",
+            "192.0.2.1",
+            80,
+        );
+        assert!(
+            back.contains("403 Forbidden"),
+            "sinkhole HTTP must serve the block page: {back:?}"
+        );
+        assert!(
+            back.contains("Blocked by Enclave"),
+            "sinkhole page must render: {back:?}"
+        );
+        // Operator-owned sinkhole: reachable on web ports (fast refuse
+        // from the unserved address, not a drop and not a redirect).
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": make_sni_bundle(DnsPolicy {
+                        upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                        on_deny: OnDeny::Sinkhole,
+                        sinkhole_address: Some("10.200.0.2".parse::<std::net::IpAddr>().unwrap()),
+                        ..DnsPolicy::default()
+                    })
+                })),
+            )
+            .expect("set owned-sinkhole policy");
+        assert_eq!(report["generation"], 4);
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "evil.test"]);
+        assert!(ok, "owned sinkhole must resolve: {out}");
+        assert_eq!(extract_address(&out), "10.200.0.2");
+        let back = pipe_to(
+            b"GET / HTTP/1.1\r\nHost: evil.test\r\n\r\n",
+            "10.200.0.2",
+            80,
+        );
+        assert!(
+            back.contains("Connection refused")
+                && !back.contains("timed out")
+                && !back.contains("403"),
+            "owned sinkhole must refuse fast, unredirected: {back:?}"
         );
         let records = t3_records();
         assert!(

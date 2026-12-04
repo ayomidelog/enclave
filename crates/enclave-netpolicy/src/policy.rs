@@ -60,6 +60,12 @@ pub enum CnameMode {
     Strict,
 }
 
+/// Default sinkhole address (TEST-NET-1, RFC 5737): denied names
+/// resolve here when `on_deny` is sinkhole without an explicit
+/// address. T3 REDIRECTs it to the proxy, whose deny path serves the
+/// block page, so HTTP clients get an explanation instead of a hang.
+pub const DEFAULT_SINKHOLE_V4: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DnsPolicy {
     #[serde(default)]
@@ -98,6 +104,15 @@ impl Default for DnsPolicy {
             strip_ech: true,
             cname: CnameMode::ChainAware,
         }
+    }
+}
+
+impl DnsPolicy {
+    /// The address sinkholed names resolve to: explicit wins, else the
+    /// proxy-served default. AAAA queries against a v4 answer (or the
+    /// reverse) answer empty at the wire layer, never fabricated.
+    pub fn effective_sinkhole(&self) -> IpAddr {
+        self.sinkhole_address.unwrap_or(DEFAULT_SINKHOLE_V4)
     }
 }
 

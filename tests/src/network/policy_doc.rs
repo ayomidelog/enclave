@@ -169,10 +169,17 @@ fn validation_rejects_future_phases_and_bad_bundles() {
     let mut expiring = raw_rule("a");
     expiring.expires_at = Some("2030-01-01T00:00:00Z".to_string());
     assert!(validate_for_apply(&bundle(vec![expiring]), admin).is_err());
-    // Sinkhole without an address is invalid until N2.
+    // The default sinkhole is proxy-served, so it needs SNI level;
+    // an explicit address works anywhere.
     let mut sinkhole = bundle(vec![raw_rule("a")]);
     sinkhole.dns.on_deny = enclave_netpolicy::policy::OnDeny::Sinkhole;
     assert!(validate_for_apply(&sinkhole, admin).is_err());
+    sinkhole.enforcement = enclave_netpolicy::rule::EnforcementLevel::Sni;
+    assert!(validate_for_apply(&sinkhole, admin).is_ok());
+    let mut owned = bundle(vec![raw_rule("a")]);
+    owned.dns.on_deny = enclave_netpolicy::policy::OnDeny::Sinkhole;
+    owned.dns.sinkhole_address = Some("10.9.9.9".parse().unwrap());
+    assert!(validate_for_apply(&owned, admin).is_ok());
     // Upstream loops back into netd.
     let mut looping = bundle(vec![raw_rule("a")]);
     looping.dns.upstream = vec![super::super::ipam::NETD_IP.parse().unwrap()];

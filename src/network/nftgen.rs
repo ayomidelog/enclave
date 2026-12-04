@@ -511,6 +511,24 @@ fn render_sets(script: &mut String, footprints: &[RuleFootprint], input: &GenInp
     // below already reference these sets, so N3 only fills them.
     script.push_str("\tset doh_v4 {\n\t\ttype ipv4_addr;\n\t\tflags interval;\n\t}\n");
     script.push_str("\tset doh_v6 {\n\t\ttype ipv6_addr;\n\t\tflags interval;\n\t}\n");
+    // An operator-owned sinkhole address, reachable on web ports so its
+    // block page loads. The default sinkhole needs no set: T3 redirects
+    // it to the proxy, whose deny path serves the page.
+    if input.policy.dns.on_deny == enclave_netpolicy::policy::OnDeny::Sinkhole {
+        match input.policy.dns.sinkhole_address {
+            Some(std::net::IpAddr::V4(addr)) => {
+                script.push_str(&format!(
+                    "\tset sinkhole_v4 {{\n\t\ttype ipv4_addr;\n\t\tflags interval;\n\t\telements = {{ {addr}/32 }};\n\t}}\n"
+                ));
+            }
+            Some(std::net::IpAddr::V6(addr)) => {
+                script.push_str(&format!(
+                    "\tset sinkhole_v6 {{\n\t\ttype ipv6_addr;\n\t\tflags interval;\n\t\telements = {{ {addr}/128 }};\n\t}}\n"
+                ));
+            }
+            None => {}
+        }
+    }
 }
 
 /// The hardcoded ranges, matching `decide::builtin_deny` exactly: cloud
@@ -609,6 +627,18 @@ fn render_dstnat(script: &mut String, footprints: &[RuleFootprint], input: &GenI
                 "\t\ttcp dport {{ {ports} }} meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
             ));
         }
+        // The default sinkhole is proxy-served: redirect it ungated so
+        // denied names land on the deny path's block page. An explicit
+        // sinkhole is owner-served instead (statically allowed below),
+        // never redirected.
+        if input.policy.dns.on_deny == enclave_netpolicy::policy::OnDeny::Sinkhole
+            && input.policy.dns.sinkhole_address.is_none()
+        {
+            let sink = enclave_netpolicy::policy::DEFAULT_SINKHOLE_V4;
+            script.push_str(&format!(
+                "\t\ttcp dport {{ {ports} }} ip daddr {sink} meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
+            ));
+        }
     }
     script.push_str("\t}\n");
 }
@@ -660,6 +690,24 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
         script.push_str(&format!(
             "\t\tip daddr 127.0.0.1 tcp dport {proxy} counter accept comment \"{ALLOW_TAG}\"\n"
         ));
+    }
+    // An operator-owned sinkhole stays reachable on web ports so its
+    // block page loads, ahead of the static blocks (it may name
+    // loopback or LAN space the blocks otherwise deny).
+    if policy.dns.on_deny == enclave_netpolicy::policy::OnDeny::Sinkhole {
+        match policy.dns.sinkhole_address {
+            Some(std::net::IpAddr::V4(_)) => {
+                script.push_str(&format!(
+                    "\t\tip daddr @sinkhole_v4 tcp dport {{ 80, 443 }} counter accept comment \"{ALLOW_TAG}\"\n"
+                ));
+            }
+            Some(std::net::IpAddr::V6(_)) => {
+                script.push_str(&format!(
+                    "\t\tip6 daddr @sinkhole_v6 tcp dport {{ 80, 443 }} counter accept comment \"{ALLOW_TAG}\"\n"
+                ));
+            }
+            None => {}
+        }
     }
     script.push_str(&format!(
         "\t\tip daddr @static_deny_v4 counter drop comment \"{DENY_TAG}\"\n\

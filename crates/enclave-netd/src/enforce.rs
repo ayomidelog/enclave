@@ -1101,17 +1101,14 @@ fn landed_answers(landed: &[u8]) -> Vec<String> {
     answers
 }
 
-/// Answer a denied name per the policy's `on_deny`. Sinkhole without a
-/// configured address falls back to NXDOMAIN; the daemon rejects such a
-/// policy at apply time, so this is unreachable defense in depth.
+/// Answer a denied name per the policy's `on_deny`. Sinkhole answers
+/// the effective address (explicit, else the proxy-served default);
+/// family mismatches answer empty at the wire layer.
 fn deny_response(packet: &[u8], dns: &enclave_netpolicy::policy::DnsPolicy) -> Option<Vec<u8>> {
     match dns.on_deny {
         OnDeny::Nxdomain => dns_wire::nxdomain_response(packet),
         OnDeny::Refused => dns_wire::refused_response(packet),
-        OnDeny::Sinkhole => match dns.sinkhole_address {
-            Some(addr) => dns_wire::sinkhole_response(packet, addr),
-            None => dns_wire::nxdomain_response(packet),
-        },
+        OnDeny::Sinkhole => dns_wire::sinkhole_response(packet, dns.effective_sinkhole()),
     }
 }
 
@@ -1696,6 +1693,27 @@ mod tests {
         let response = ask(&sink, 0x1004, b"\x04evil\x07example\x03com\x00", 1).expect("answered");
         let records = dns_wire::parse_answers(&response).expect("sink parses");
         assert_eq!(records[0].rdata, vec![192, 0, 2, 1]);
+
+        // No explicit address: the proxy-served default, not NXDOMAIN.
+        let default_dns = DnsPolicy {
+            on_deny: OnDeny::Sinkhole,
+            sinkhole_address: None,
+            ..DnsPolicy::default()
+        };
+        let default = harness(
+            bundle(Mode::Enforce, DefaultAction::Deny, Vec::new(), default_dns),
+            1,
+            Vec::new(),
+            true,
+        );
+        let response =
+            ask(&default, 0x1005, b"\x04evil\x07example\x03com\x00", 1).expect("answered");
+        let records = dns_wire::parse_answers(&response).expect("default sink parses");
+        assert_eq!(
+            records[0].rdata,
+            vec![192, 0, 2, 1],
+            "default sinkhole must answer its address"
+        );
     }
 
     #[test]

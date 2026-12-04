@@ -236,12 +236,16 @@ pub fn validate_for_apply(bundle: &RawPolicyBundle, admin: AdminFlags) -> Result
             }
         }
     }
+    // The default sinkhole is served by the proxy's deny path, so it
+    // needs SNI-level interception; an explicit address is served by
+    // its owner and works at any level.
     if bundle.dns.on_deny == enclave_netpolicy::policy::OnDeny::Sinkhole
         && bundle.dns.sinkhole_address.is_none()
+        && bundle.enforcement < enclave_netpolicy::rule::EnforcementLevel::Sni
     {
         return Err(crate::error::coded(
             crate::error::ErrorCode::NetworkPolicyInvalid,
-            "on_deny = sinkhole needs an explicit sinkhole_address until N2 ships the block-page proxy",
+            "on_deny = sinkhole without sinkhole_address needs enforcement sni (the proxy serves the default), or set an explicit sinkhole_address",
         ));
     }
     let netd_loop: std::net::IpAddr = super::ipam::NETD_IP
