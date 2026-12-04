@@ -262,3 +262,112 @@ fn clones_carry_ports_apply_limit_overrides_and_keep_partial_fan_out() {
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
 }
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn clone_is_byte_identical_and_diverges_independently() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-clone-identity");
+    let socket_dir = state_dir("enclave-int-clone-identity-socket");
+    prepare_cached_rootfs(&state, "bookworm");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start();
+    let socket = socket_dir.join("manager.sock");
+    let client = Client::new(&socket);
+    client
+        .put(
+            "/v1/sandboxes/identity",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put("/v1/sandboxes/identity/workspaces/app", Some(&json!({})))
+        .expect("ensure workspace");
+
+    // A small tree with nesting, empty files, and binary bytes.
+    client
+        .post(
+            "/v1/sandboxes/identity/workspaces/app/exec",
+            Some(&json!({ "argv": ["/bin/sh", "-c", "mkdir -p /home/nested"] })),
+        )
+        .expect("seed directory");
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("/home/top.txt", b"top-level".to_vec()),
+        ("/home/empty.txt", Vec::new()),
+        ("/home/nested/mid.txt", b"nested".to_vec()),
+        ("/home/nested/blob.bin", (0..=255_u8).collect()),
+    ];
+    for (path, bytes) in &files {
+        client
+            .write_file("identity", "app", path, bytes, true)
+            .expect("seed file");
+    }
+    let before = tree_hash(&client, "identity", "app", &files);
+
+    client
+        .post(
+            "/v1/sandboxes/identity/workspaces/app/clone",
+            Some(&json!({ "as": "copy" })),
+        )
+        .expect("clone");
+    assert_eq!(
+        tree_hash(&client, "identity", "copy", &files),
+        before,
+        "the clone must be byte-identical at the snapshot point"
+    );
+
+    // Divergence runs both ways from here.
+    client
+        .write_file("identity", "copy", "/home/top.txt", b"changed", true)
+        .expect("mutate clone");
+    client
+        .write_file("identity", "app", "/home/added.txt", b"new", true)
+        .expect("mutate source");
+    assert_eq!(
+        tree_hash(&client, "identity", "app", &files),
+        before,
+        "mutating the clone must not touch the source"
+    );
+    assert_eq!(
+        client
+            .read_file("identity", "copy", "/home/top.txt")
+            .expect("cloned edit"),
+        b"changed"
+    );
+    assert!(
+        client
+            .read_file("identity", "copy", "/home/added.txt")
+            .is_err(),
+        "source edits after the clone must not leak into it"
+    );
+
+    client
+        .delete("/v1/sandboxes/identity")
+        .expect("destroy sandbox");
+    drop(daemon);
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+/// Hash the seeded paths and their bytes back through the file API.
+fn tree_hash(client: &Client, sandbox: &str, workspace: &str, files: &[(&str, Vec<u8>)]) -> String {
+    use blake2::{Blake2b512, Digest};
+    let mut hasher = Blake2b512::new();
+    let mut paths: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
+    paths.sort_unstable();
+    for path in paths {
+        let bytes = client
+            .read_file(sandbox, workspace, path)
+            .expect("read hashed file");
+        hasher.update(path.as_bytes());
+        hasher.update([0]);
+        hasher.update(&bytes);
+        hasher.update([0]);
+    }
+    format!("{:x}", hasher.finalize())
+}

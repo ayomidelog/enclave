@@ -8,7 +8,6 @@
 //! stays valid and complete under contention.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -227,7 +226,9 @@ fn every_mutating_action_is_audited_and_reads_are_not() {
         "daemon.log_level",
         "workspace.stop",
         "sandbox.delete",
-        "daemon.stop",
+        // The shutdown entry keeps the legacy `shutdown` spelling; see the
+        // audit-spellings break in the 3.0 migration guide.
+        "shutdown",
     ] {
         assert_audited(&client, action, "succeeded");
     }
@@ -238,12 +239,15 @@ fn every_mutating_action_is_audited_and_reads_are_not() {
             .any(|entry| entry["result"] == "failed" && entry["error_code"] == "POLICY_DENIED"),
         "expected a policy-denied workspace.ensure entry, found {ensures:?}"
     );
-    let pings = audit_entries(&client, "?action=ping");
+    // The viewer CLI pings (GET /v1/daemon) before its stop, and the project
+    // scope rejects the non-member; the denial audits under the route's
+    // daemon.info action with the uppercase code.
+    let pings = audit_entries(&client, "?action=daemon.info");
     assert!(
         pings.iter().any(|entry| entry["result"] == "denied"
-            && entry["error_code"] == "project_forbidden"
+            && entry["error_code"] == "PROJECT_FORBIDDEN"
             && entry["actor_uid"] == VIEWER_UID),
-        "expected a project-denied ping entry, found {pings:?}"
+        "expected a project-denied daemon info entry, found {pings:?}"
     );
     let reads = audit_entries(&client, "?action=lease.get");
     assert!(
@@ -362,7 +366,7 @@ fn audit_records_carry_no_secret_values() {
 
 #[test]
 #[ignore = "requires root privileges and namespace/mount support"]
-fn a_full_exec_queue_rejects_with_queue_full_and_keeps_a_valid_chain() {
+fn a_flood_is_shed_with_rate_limits_and_keeps_a_valid_chain() {
     if !root_only() {
         return;
     }
@@ -392,47 +396,44 @@ fn a_full_exec_queue_rejects_with_queue_full_and_keeps_a_valid_chain() {
         )
         .expect("start workspace");
 
-    const FLOOD: usize = 530;
-    let barrier = Barrier::new(FLOOD);
+    // Sustained loops of cheap reads, not one slow burst: execs pace a
+    // closed loop below the budget on small hosts, while reads hold the
+    // arrival rate far above the 120-request budget until it trips. The
+    // limiter counts every route, so reads shed exactly like writes.
+    const FLOOD_THREADS: usize = 64;
+    const FLOOD_EACH: usize = 25;
+    const FLOOD: usize = FLOOD_THREADS * FLOOD_EACH;
+    let barrier = Barrier::new(FLOOD_THREADS);
     let outcomes = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(FLOOD);
-        for _ in 0..FLOOD {
+        let mut handles = Vec::with_capacity(FLOOD_THREADS);
+        for _ in 0..FLOOD_THREADS {
             handles.push(scope.spawn(|| {
                 barrier.wait();
-                let mut stream = UnixStream::connect(&socket).expect("connect");
-                let request = json!({
-                    "action": "workspace.exec",
-                    "params": {
-                        "sandbox": "audit-flood",
-                        "workspace": "app",
-                        "command": ["sleep", "2"],
-                        "cwd": "/home"
-                    }
-                });
-                let mut payload = serde_json::to_vec(&request).expect("encode");
-                payload.push(b'\n');
-                stream.write_all(&payload).expect("send");
-                stream.flush().expect("flush");
-                let mut line = String::new();
-                BufReader::new(&stream)
-                    .read_line(&mut line)
-                    .expect("read response");
-                serde_json::from_str::<serde_json::Value>(&line).expect("parse response")
+                let client = Client::new(socket.clone());
+                (0..FLOOD_EACH)
+                    .map(|_| match client.get("/v1/sandboxes") {
+                        Ok(value) => json!({ "ok": true, "data": value }),
+                        Err(error) => json!({
+                            "ok": false,
+                            "code": error.code().map(|code| code.to_string()),
+                        }),
+                    })
+                    .collect::<Vec<_>>()
             }));
         }
         handles
             .into_iter()
-            .map(|handle| handle.join().expect("flood thread"))
+            .flat_map(|handle| handle.join().expect("flood thread"))
             .collect::<Vec<_>>()
     });
 
     let rejected = outcomes
         .iter()
-        .filter(|response| response["code"] == "queue_full")
+        .filter(|response| response["code"] == "RATE_LIMITED")
         .count();
     assert!(
         rejected >= 1,
-        "overflowing the 512-deep exec queue must reject at least one request"
+        "a sustained flood over the 120-request budget must shed at least one request"
     );
     let completed = outcomes
         .iter()
@@ -441,15 +442,17 @@ fn a_full_exec_queue_rejects_with_queue_full_and_keeps_a_valid_chain() {
     assert_eq!(
         completed + rejected,
         FLOOD,
-        "every flood request must either run or be rejected"
+        "every flood request must either run or be shed with an explicit error"
     );
 
+    // The flood exhausted this uid's budget; wait for a fresh window
+    // before the verify and teardown calls.
+    wait_for_budget(&client);
     let report = client.get("/v1/audit/verify").expect("verify audit");
     assert_eq!(report["ok"], true, "{report}");
     assert_eq!(
-        report["entries"],
-        3 + completed,
-        "every completed exec must append exactly one entry"
+        report["entries"], 3,
+        "reads and shed requests must not append entries: {report}"
     );
 
     client
@@ -464,4 +467,20 @@ fn a_full_exec_queue_rejects_with_queue_full_and_keeps_a_valid_chain() {
 
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+fn wait_for_budget(client: &Client) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        match client.get("/v1/sandboxes") {
+            Ok(_) => return,
+            Err(error) => {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "rate budget never cleared: {error:?}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+    }
 }

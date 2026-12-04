@@ -1,6 +1,6 @@
 use super::request::peek_request;
 use super::request::{run_request, RequestOutcome};
-use super::{classify_stream, peek_workspace_key, FairQueue, RequestClass, RequestJob};
+use super::{classify_stream, peek_workspace_key, FairQueue, QueueError, RequestClass, RequestJob};
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
@@ -119,7 +119,6 @@ fn the_control_queue_alternates_between_projects() {
                 peer_uid: None,
                 connection: 0,
             })
-            .ok()
             .expect("queue a request");
     }
     let order = (0..4)
@@ -195,7 +194,6 @@ fn one_workspace_cannot_fill_the_exec_queue() {
                 peer_uid: None,
                 connection: 0,
             })
-            .ok()
             .expect("queue a request");
     }
 
@@ -269,7 +267,6 @@ fn one_workspace_admits_its_configured_share_and_queues_the_rest() {
                 peer_uid: None,
                 connection: 0,
             })
-            .ok()
             .expect("queue a request");
     }
     let mut admitted = Vec::new();
@@ -303,7 +300,6 @@ fn unlimited_workspace_admission_does_not_hide_requests_behind_a_share() {
                 peer_uid: None,
                 connection: 0,
             })
-            .ok()
             .expect("queue a request");
     }
     for _ in 0..4 {
@@ -326,7 +322,6 @@ fn a_disconnected_client_does_not_consume_the_exec_queue() {
             peer_uid: None,
             connection: 0,
         })
-        .ok()
         .expect("queue the active request");
     let active = queue.next().expect("active request");
 
@@ -339,7 +334,6 @@ fn a_disconnected_client_does_not_consume_the_exec_queue() {
             peer_uid: None,
             connection: 0,
         })
-        .ok()
         .expect("queue the abandoned request");
     drop(abandoned_peer);
 
@@ -352,7 +346,6 @@ fn a_disconnected_client_does_not_consume_the_exec_queue() {
             peer_uid: None,
             connection: 0,
         })
-        .ok()
         .expect("a disconnected request must not fill the queue");
 
     queue.finish(&active.project, active.workspace_key.as_deref());
@@ -376,7 +369,6 @@ fn a_busy_project_cannot_take_the_whole_exec_pool() {
                 peer_uid: None,
                 connection: 0,
             })
-            .ok()
             .expect("queue a request");
     };
     enqueue("alpha");
@@ -393,5 +385,40 @@ fn a_busy_project_cannot_take_the_whole_exec_pool() {
     assert_eq!(third.project, "alpha");
     queue.finish(&second.project, second.workspace_key.as_deref());
     queue.finish(&third.project, third.workspace_key.as_deref());
+    drop(peers);
+}
+
+#[test]
+fn enqueue_past_capacity_returns_the_job_as_full() {
+    let queue = FairQueue::new("exec", 2, None, None);
+    let mut peers = Vec::new();
+    for _ in 0..2 {
+        let (stream, peer) = UnixStream::pair().unwrap();
+        peers.push(peer);
+        queue
+            .enqueue(RequestJob {
+                stream,
+                workspace_key: None,
+                project: "alpha".to_string(),
+                peer_uid: None,
+                connection: 0,
+            })
+            .expect("queue within capacity");
+    }
+    let (stream, peer) = UnixStream::pair().unwrap();
+    peers.push(peer);
+    let error = queue
+        .enqueue(RequestJob {
+            stream,
+            workspace_key: None,
+            project: "alpha".to_string(),
+            peer_uid: None,
+            connection: 0,
+        })
+        .expect_err("the third request must not fit");
+    assert!(
+        matches!(error, QueueError::Full(_)),
+        "overflowing the queue must report Full"
+    );
     drop(peers);
 }

@@ -1,4 +1,4 @@
-use super::credentials::{redact, scrub_set};
+use super::credentials::{output_scrub_set, redact, scrub_set};
 use super::{runtime_exec_command_args, workspace_file_receive_args};
 use crate::workspace::{WorkspaceLimits, WorkspaceMetadata, WorkspaceStatus};
 
@@ -187,4 +187,21 @@ fn file_receiver_omits_cgroup_path_without_a_workspace_cgroup() {
 
     assert!(!args.iter().any(|arg| arg == "--cgroup-path"));
     assert_eq!(args[8], "--root-fd");
+}
+
+/// The copy returned to the caller scrubs injected tokens but keeps the
+/// caller's own env and stdin: redacting those would break `echo` and `cat`,
+/// and returning the caller's own bytes to the caller is not a leak.
+#[test]
+fn the_caller_copy_keeps_env_and_stdin_but_not_injected_tokens() {
+    let credentials = vec![credential("github", "gh_secret")];
+    let output = output_scrub_set(&credentials);
+    assert_eq!(
+        redact(&output, "token=gh_secret plus plain text"),
+        "token=[REDACTED] plus plain text"
+    );
+    assert_eq!(
+        redact(&output, "caller env and stdin pass through untouched"),
+        "caller env and stdin pass through untouched"
+    );
 }

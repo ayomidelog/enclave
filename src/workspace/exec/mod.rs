@@ -261,8 +261,9 @@ pub fn exec_workspace_command_with_options(
     let logged_stdout = credentials::redact(&scrub, &stdout);
     let logged_stderr = credentials::redact(&scrub, &stderr);
     if options.scrub {
-        stdout = logged_stdout.clone();
-        stderr = logged_stderr.clone();
+        let output_scrub = credentials::output_scrub_set(&injected);
+        stdout = credentials::redact(&output_scrub, &stdout);
+        stderr = credentials::redact(&output_scrub, &stderr);
     }
     credentials::record_injection(state_dir, &workspace, &injected);
 

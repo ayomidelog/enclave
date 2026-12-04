@@ -565,7 +565,8 @@ fn control_api_ensures_executes_and_replays_idempotently() {
             Some(&json!({ "sandbox": "api-test", "workspace": "from-template" })),
         )
         .expect("instantiate template");
-    assert_eq!(from_template["name"], "from-template");
+    assert_eq!(from_template["workspace"]["name"], "from-template");
+    assert_eq!(from_template["template"], "api-template");
     assert_eq!(
         client
             .read_file("api-test", "from-template", "/home/api.txt")
@@ -584,11 +585,13 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     client
         .delete("/v1/templates/api-template/1")
         .expect("remove template");
-    assert!(client
-        .get("/v1/templates?scope=user")
-        .expect_err("non-project template scopes are not implemented")
-        .to_string()
-        .contains("scope"));
+    assert!(
+        client
+            .get("/v1/templates?scope=user")
+            .expect("user template scope lists")
+            .is_array(),
+        "the user template scope must list"
+    );
     let operation = client
         .get("/v1/operations?limit=1")
         .expect("operations")

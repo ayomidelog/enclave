@@ -4,27 +4,10 @@
 //! merged view. A template is a named rootfs cache entry, so a new sandbox
 //! uses one by naming it as its suite.
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
-
 use enclave_client::Client;
 use serde_json::json;
 
 use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
-
-fn legacy(socket: &std::path::Path, action: &str, params: serde_json::Value) -> serde_json::Value {
-    let mut stream = UnixStream::connect(socket).expect("connect");
-    let mut payload =
-        serde_json::to_vec(&json!({ "action": action, "params": params })).expect("encode");
-    payload.push(b'\n');
-    stream.write_all(&payload).expect("send");
-    stream.flush().expect("flush");
-    let mut line = String::new();
-    BufReader::new(&stream)
-        .read_line(&mut line)
-        .expect("read response");
-    serde_json::from_str(&line).expect("parse response")
-}
 
 #[test]
 #[ignore = "requires root privileges and namespace/mount support"]
@@ -48,12 +31,12 @@ fn a_paused_sandbox_captures_a_bootable_template() {
             })),
         )
         .expect("ensure sandbox");
-    let setup = legacy(
-        &socket,
-        "sandbox.exec_setup",
-        json!({ "sandbox": "src", "command": "printf tpl > /tpl-marker" }),
-    );
-    assert_eq!(setup["ok"], true, "{setup}");
+    client
+        .post(
+            "/v1/sandboxes/src/exec-setup",
+            Some(&json!({ "command": "printf tpl > /tpl-marker" })),
+        )
+        .expect("sandbox setup");
 
     let running = daemon.cli(&["sandbox-template", "build", "src", "--name", "tpl1"]);
     assert!(

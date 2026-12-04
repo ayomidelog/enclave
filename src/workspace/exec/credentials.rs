@@ -80,9 +80,11 @@ pub(super) fn resolve_exec_secrets(
     Ok(resolved)
 }
 
-/// Every value the daemon must scrub for one command: the injected tokens
-/// plus the caller-supplied env values and stdin, each of which can surface
-/// in captured output or in the recorded argv.
+/// Every value scrubbed from the persisted records of one command: the
+/// injected tokens plus the caller-supplied env values and stdin, each of
+/// which can surface in captured output or in the recorded argv. Files are
+/// never shown raw, so over-scrubbing them is safe and under-scrubbing
+/// them leaks.
 pub(super) fn scrub_set(
     injected: &[crate::auth::WorkspaceAuthToken],
     env: &[(String, String)],
@@ -99,6 +101,22 @@ pub(super) fn scrub_set(
     values
         .into_iter()
         .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// The values scrubbed from the copy returned to the caller: the injected
+/// tokens, which the caller may never have seen.
+///
+/// Caller-supplied env and stdin are deliberately absent: the caller sent
+/// those bytes and expects them back, so redacting them would break `echo`
+/// and `cat`. Returning the caller's own bytes to the caller is not a
+/// leak; persisting them where others can read them would be, and the
+/// records above already cover that.
+pub(super) fn output_scrub_set(injected: &[crate::auth::WorkspaceAuthToken]) -> Vec<String> {
+    injected
+        .iter()
+        .map(|credential| credential.token.clone())
+        .filter(|token| !token.is_empty())
         .collect()
 }
 

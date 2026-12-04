@@ -427,3 +427,81 @@ fn snapshot_restore_seeds_another_workspace_with_compatibility_checks() {
     destroy_sandbox(&state, &other.id).expect("destroy other sandbox");
     let _ = fs::remove_dir_all(state);
 }
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn failed_restore_leaves_the_workspace_running_and_unmodified() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-int-snapshot-failed-restore");
+    prepare_cached_rootfs(&state, "bookworm");
+
+    let sandbox = create_sandbox(
+        &state,
+        "debootstrap",
+        "itest-snapshot-failed-restore",
+        "bookworm",
+        "http://deb.debian.org/debian",
+        &BootstrapMethod::CachedRootfs,
+    )
+    .expect("create sandbox");
+    start_sandbox(&state, &sandbox.id).expect("start sandbox");
+
+    let workspace = create_workspace(&state, &sandbox.id, "ws", WorkspaceLimits::default())
+        .expect("create workspace");
+    start_workspace(&state, &sandbox.id, &workspace.id).expect("start workspace");
+
+    fs::write(
+        Path::new(&workspace.filesystem_path).join("state.txt"),
+        "live",
+    )
+    .expect("seed file");
+    create_workspace_snapshot(&state, &sandbox.id, &workspace.id, Some("snap1"))
+        .expect("create snapshot");
+
+    // Corrupt the snapshot store so the restore fails while reading it.
+    let metadata = enclave::workspace::workspace_metadata(&state, &sandbox.id, &workspace.id)
+        .expect("metadata");
+    let store = Path::new(&metadata.workspace_path).join("snapshots/snap1");
+    let victim = first_regular_file(&store).expect("a file inside the snapshot");
+    fs::remove_file(&victim).expect("corrupt the snapshot");
+
+    restore_workspace_snapshot(&state, &sandbox.id, &workspace.id, "snap1")
+        .expect_err("a restore from a corrupt snapshot must fail");
+
+    let after = enclave::workspace::workspace_metadata(&state, &sandbox.id, &workspace.id)
+        .expect("metadata after");
+    assert_eq!(
+        after.status,
+        enclave::workspace::WorkspaceStatus::Running,
+        "the workspace must stay running"
+    );
+    let content = fs::read_to_string(Path::new(&after.filesystem_path).join("state.txt"))
+        .expect("read live file");
+    assert_eq!(content, "live", "the live filesystem must be unmodified");
+
+    // In-process stops are layered like the daemon's: workspaces first, since
+    // stop_sandbox only releases the sandbox cgroup once it is empty.
+    stop_workspace(&state, &sandbox.id, &workspace.id).expect("stop workspace");
+    stop_sandbox(&state, &sandbox.id).expect("stop sandbox");
+    destroy_sandbox(&state, &sandbox.id).expect("destroy sandbox");
+    let _ = fs::remove_dir_all(state);
+}
+
+fn first_regular_file(dir: &Path) -> Option<std::path::PathBuf> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        let mut entries: Vec<_> = fs::read_dir(next).ok()?.collect();
+        entries.sort_by_key(|entry| entry.as_ref().map(|entry| entry.path()).ok());
+        for entry in entries.into_iter().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}

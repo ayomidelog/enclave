@@ -6,6 +6,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::{Condvar, Mutex};
 
+#[derive(Debug)]
 pub(super) struct RequestJob {
     pub(super) stream: UnixStream,
     pub(super) workspace_key: Option<String>,
@@ -14,6 +15,7 @@ pub(super) struct RequestJob {
     pub(super) connection: u64,
 }
 
+#[derive(Debug)]
 pub(super) enum QueueError {
     Full(RequestJob),
     Closed,
