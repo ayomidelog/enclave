@@ -499,7 +499,8 @@ impl Route {
 
     pub(super) fn policy_action(&self) -> &'static str {
         match self {
-            Self::DaemonInfo | Self::Drain => "daemon.drain",
+            Self::DaemonInfo => "daemon.info",
+            Self::Drain => "daemon.drain",
             Self::DaemonStop => "shutdown",
             Self::LogLevel => "daemon.log_level",
             Self::Health

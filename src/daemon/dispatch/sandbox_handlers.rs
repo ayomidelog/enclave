@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) fn dispatch_sandbox_create(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let name = require_param_str(params, &["name"])?;
+    reject_same_project_name(&config.state_dir, name)?;
     let suite = params
         .get("suite")
         .and_then(Value::as_str)
@@ -38,6 +39,28 @@ pub(super) fn dispatch_sandbox_create(params: &Value, config: &DaemonConfig) -> 
         ABSENT,
         sandbox::SandboxStatus::Running.as_str(),
     ))
+}
+
+/// Reject a sandbox name the current project already uses.
+///
+/// Names are scoped to a project: the same name in two projects refers to
+/// two different sandboxes, resolved by the caller's project. Only a
+/// duplicate within the project is a conflict.
+fn reject_same_project_name(state_dir: &std::path::Path, name: &str) -> Result<()> {
+    let project = crate::project::current();
+    let duplicate = crate::registry::with_registry(state_dir, |registry| {
+        Ok(registry.sandboxes.values().any(|sandbox| {
+            sandbox.metadata.name == name
+                && crate::project::sandbox_project(&sandbox.metadata) == project
+        }))
+    })?;
+    if duplicate {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::Conflict,
+            format!("sandbox '{name}' already exists in project '{project}'"),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn dispatch_sandbox_update(params: &Value, config: &DaemonConfig) -> Result<Value> {

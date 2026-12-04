@@ -110,7 +110,13 @@ pub(crate) fn ensure_action_allowed(
     params: &serde_json::Value,
 ) -> Result<()> {
     let project = crate::project::current();
-    ensure_resource(state_dir, params)?;
+    // Sandbox creation brings a name into the project, so a cross-project
+    // match is not a boundary violation; the create path itself rejects
+    // duplicates within the project. Workspace creation still resolves its
+    // (existing) sandbox through the boundary check.
+    if action != "sandbox.create" {
+        ensure_resource(state_dir, params)?;
+    }
     if project != project::DEFAULT_PROJECT && project::is_host_global_action(action) {
         return Err(coded(
             ErrorCode::PolicyDenied,

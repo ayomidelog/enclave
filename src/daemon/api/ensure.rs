@@ -100,7 +100,12 @@ pub(super) fn sandbox(
                     "changes": changes,
                 }));
             }
-            Err(error) if error.code == ErrorCode::SandboxNotFound => {
+            // A name owned by another project is absent from this one:
+            // ensure converges the caller's project, never the neighbor's.
+            Err(error)
+                if error.code == ErrorCode::SandboxNotFound
+                    || error.code == ErrorCode::ProjectForbidden =>
+            {
                 match env.call(
                     Target::Sandbox,
                     Some(sandbox),
@@ -157,7 +162,12 @@ pub(super) fn workspace(
                 }
                 return Ok(result);
             }
-            Err(error) if error.code == ErrorCode::WorkspaceNotFound => {
+            // A name owned by another project is absent from this one:
+            // ensure converges the caller's project, never the neighbor's.
+            Err(error)
+                if error.code == ErrorCode::WorkspaceNotFound
+                    || error.code == ErrorCode::ProjectForbidden =>
+            {
                 let mut create_body = create_body.clone();
                 create_body["start"] = Value::Bool(start);
                 match env.call(

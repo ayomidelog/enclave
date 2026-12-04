@@ -55,6 +55,7 @@ mod plugin_storage;
 mod plugin_supervisor;
 mod process_tree;
 mod project;
+mod project_authz_matrix;
 mod project_fairness;
 mod project_shutdown;
 mod project_tenancy;

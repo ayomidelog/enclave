@@ -747,30 +747,36 @@ fn authorize(auth: &AuthContext<'_>) -> Result<u32, HttpResponse> {
         );
         return Err(failure(operation_id.to_string(), api));
     }
+    // Ensure converges the caller's project: a name owned elsewhere means
+    // absent here, not forbidden, so the boundary check below must not run
+    // for it. Every other sandbox-bearing route resolves through it.
+    let skip_resource_check = matches!(route, routes::Route::EnsureSandbox(_));
     if let Some(sandbox) = route.sandbox() {
-        if let Err(error) = super::project_scope::ensure_resource(
-            &config.state_dir,
-            &serde_json::json!({ "sandbox": sandbox }),
-        ) {
-            let api = error::from_internal(
-                &error,
-                &error::Context {
-                    target: route.target(),
-                    sandbox: Some(sandbox),
-                    workspace: route.workspace(),
-                    action: route.policy_action(),
-                },
-            );
-            audit_denial(
-                services,
-                peer_uid,
-                route,
-                body,
-                operation_id,
-                client,
-                api.code,
-            );
-            return Err(failure(operation_id.to_string(), api));
+        if !skip_resource_check {
+            if let Err(error) = super::project_scope::ensure_resource(
+                &config.state_dir,
+                &serde_json::json!({ "sandbox": sandbox }),
+            ) {
+                let api = error::from_internal(
+                    &error,
+                    &error::Context {
+                        target: route.target(),
+                        sandbox: Some(sandbox),
+                        workspace: route.workspace(),
+                        action: route.policy_action(),
+                    },
+                );
+                audit_denial(
+                    services,
+                    peer_uid,
+                    route,
+                    body,
+                    operation_id,
+                    client,
+                    api.code,
+                );
+                return Err(failure(operation_id.to_string(), api));
+            }
         }
     }
     Ok(peer_uid)
