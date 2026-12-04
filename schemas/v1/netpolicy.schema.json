@@ -1,0 +1,423 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RawPolicyBundle",
+  "type": "object",
+  "required": [
+    "enforcement",
+    "layers",
+    "mode"
+  ],
+  "properties": {
+    "dns": {
+      "default": {
+        "block_private_answers": true,
+        "cname": "chain-aware",
+        "on_deny": "nxdomain",
+        "sinkhole_address": null,
+        "strip_ech": true,
+        "upstream": []
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/DnsPolicy"
+        }
+      ]
+    },
+    "enforcement": {
+      "$ref": "#/definitions/EnforcementLevel"
+    },
+    "layers": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/RawLayerDocument"
+      }
+    },
+    "mode": {
+      "$ref": "#/definitions/Mode"
+    },
+    "quic": {
+      "default": {
+        "mode": "block"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/QuicPolicy"
+        }
+      ]
+    },
+    "response": {
+      "default": {
+        "http": "403-page",
+        "tcp": "reset",
+        "tls": "close"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/ResponsePolicy"
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "Action": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    },
+    "CnameMode": {
+      "type": "string",
+      "enum": [
+        "chain-aware",
+        "strict"
+      ]
+    },
+    "DefaultAction": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    },
+    "DnsPolicy": {
+      "type": "object",
+      "properties": {
+        "block_private_answers": {
+          "default": true,
+          "type": "boolean"
+        },
+        "cname": {
+          "default": "chain-aware",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CnameMode"
+            }
+          ]
+        },
+        "on_deny": {
+          "default": "nxdomain",
+          "allOf": [
+            {
+              "$ref": "#/definitions/OnDeny"
+            }
+          ]
+        },
+        "sinkhole_address": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "ip"
+        },
+        "strip_ech": {
+          "default": true,
+          "type": "boolean"
+        },
+        "upstream": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "ip"
+          }
+        }
+      }
+    },
+    "EnforcementLevel": {
+      "type": "string",
+      "enum": [
+        "ip",
+        "sni",
+        "url"
+      ]
+    },
+    "HttpResponse": {
+      "type": "string",
+      "enum": [
+        "403-page",
+        "reset"
+      ]
+    },
+    "Mode": {
+      "type": "string",
+      "enum": [
+        "enforce",
+        "monitor",
+        "learn"
+      ]
+    },
+    "OnDeny": {
+      "type": "string",
+      "enum": [
+        "nxdomain",
+        "refused",
+        "sinkhole"
+      ]
+    },
+    "PortSpecWire": {
+      "description": "Wire form of one port entry: a number or an `\"a-b\"` range string.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp",
+        "icmp",
+        "any"
+      ]
+    },
+    "QuicMode": {
+      "type": "string",
+      "enum": [
+        "block",
+        "allow"
+      ]
+    },
+    "QuicPolicy": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "default": "block",
+          "allOf": [
+            {
+              "$ref": "#/definitions/QuicMode"
+            }
+          ]
+        }
+      }
+    },
+    "RawCeiling": {
+      "type": "object",
+      "properties": {
+        "cidrs": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "domains": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "RawLayerDocument": {
+      "type": "object",
+      "properties": {
+        "ceiling": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RawCeiling"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DefaultAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lists": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RawListReference"
+          }
+        },
+        "rules": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RawRule"
+          }
+        }
+      }
+    },
+    "RawListReference": {
+      "type": "object",
+      "required": [
+        "action",
+        "use"
+      ],
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/Action"
+        },
+        "exceptions": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "use": {
+          "type": "string"
+        }
+      }
+    },
+    "RawRule": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/Action"
+        },
+        "cidrs": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "comment": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "domains": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enforcement": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EnforcementLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expires_at": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labels": {
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "methods": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ports": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PortSpecWire"
+          }
+        },
+        "protocol": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Protocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "urls": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ResponsePolicy": {
+      "type": "object",
+      "properties": {
+        "http": {
+          "default": "403-page",
+          "allOf": [
+            {
+              "$ref": "#/definitions/HttpResponse"
+            }
+          ]
+        },
+        "tcp": {
+          "default": "reset",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TcpResponse"
+            }
+          ]
+        },
+        "tls": {
+          "default": "close",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TlsResponse"
+            }
+          ]
+        }
+      }
+    },
+    "TcpResponse": {
+      "type": "string",
+      "enum": [
+        "reset",
+        "drop"
+      ]
+    },
+    "TlsResponse": {
+      "type": "string",
+      "enum": [
+        "close",
+        "alert"
+      ]
+    }
+  }
+}

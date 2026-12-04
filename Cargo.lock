@@ -421,6 +421,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "enclave-client",
+ "enclave-netpolicy",
  "enclave-protocol",
  "enclave-testd",
  "flate2",

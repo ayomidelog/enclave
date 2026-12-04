@@ -17,6 +17,8 @@ use enclave::cli::{
 mod cp;
 #[path = "cli/inspect.rs"]
 mod inspect;
+#[path = "cli/network.rs"]
+mod network;
 #[path = "cli/other.rs"]
 mod other;
 #[path = "cli/workspace.rs"]

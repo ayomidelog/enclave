@@ -7,6 +7,7 @@ mod daemon;
 mod dev;
 mod lease;
 mod migrate;
+mod network;
 mod observability;
 mod operation;
 mod plugin;
@@ -44,6 +45,7 @@ pub use daemon::{DrainArgs, RunArgs, StartArgs};
 pub use dev::DevArgs;
 pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use migrate::{MigrateCheckArgs, MigrateCommands};
+pub use network::{NetworkCommands, NetworkExplainArgs, NetworkValidateArgs};
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,
 };
@@ -271,6 +273,10 @@ pub enum Commands {
     Migrate {
         #[command(subcommand)]
         command: MigrateCommands,
+    },
+    Network {
+        #[command(subcommand)]
+        command: NetworkCommands,
     },
     Inspect(InspectArgs),
     Trace(TraceArgs),

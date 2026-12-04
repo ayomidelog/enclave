@@ -1,0 +1,164 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Decision",
+  "type": "object",
+  "required": [
+    "normalized",
+    "path",
+    "reason",
+    "terminal",
+    "tier",
+    "verdict"
+  ],
+  "properties": {
+    "normalized": {
+      "$ref": "#/definitions/NormalizedView"
+    },
+    "notes": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "path": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PathStep"
+      }
+    },
+    "reason": {
+      "$ref": "#/definitions/Reason"
+    },
+    "terminal": {
+      "$ref": "#/definitions/Terminal"
+    },
+    "tier": {
+      "$ref": "#/definitions/Tier"
+    },
+    "verdict": {
+      "$ref": "#/definitions/Verdict"
+    }
+  },
+  "definitions": {
+    "Layer": {
+      "type": "string",
+      "enum": [
+        "system",
+        "project",
+        "template",
+        "workspace"
+      ]
+    },
+    "NormalizedView": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "punycode_host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "PathStep": {
+      "type": "object",
+      "required": [
+        "result",
+        "step"
+      ],
+      "properties": {
+        "considered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Layer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        }
+      }
+    },
+    "Reason": {
+      "type": "string",
+      "enum": [
+        "rule",
+        "list",
+        "default",
+        "builtin",
+        "ceiling",
+        "no_sni",
+        "ech_blocked",
+        "sni_ip_mismatch",
+        "fronting_detected",
+        "upstream_cert_invalid",
+        "rebinding_blocked",
+        "capacity",
+        "enforcer_unavailable",
+        "unknown_protocol"
+      ]
+    },
+    "Terminal": {
+      "type": "object",
+      "required": [
+        "rule_id"
+      ],
+      "properties": {
+        "layer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Layer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule_id": {
+          "type": "string"
+        }
+      }
+    },
+    "Tier": {
+      "type": "string",
+      "enum": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ]
+    },
+    "Verdict": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    }
+  }
+}
