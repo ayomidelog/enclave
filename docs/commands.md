@@ -265,6 +265,8 @@ enclave plugin key list
 enclave plugin key remove <name>
 enclave plugin validate <path>
 enclave plugin digest <path>
+enclave plugin commands
+enclave <plugin-command> [args...]
 ```
 
 Plugins are out-of-process executables described by `plugin.toml`. Extension

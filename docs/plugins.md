@@ -435,6 +435,25 @@ signature, because it has no daemon trust store. `plugin list` returns the
 daemon-verified `signed` flag. Installation, enable/disable, logs, and
 permissions require the default project and a daemon connection.
 
+## CLI commands
+
+A plugin may contribute CLI commands that run as `enclave <name> [args...]`:
+
+```toml
+[[plugin.commands]]
+name = "login"
+description = "Authenticate the vault plugin"
+run = "commands/login" # default when omitted
+```
+
+The executable must live inside the artifact (`commands/<name>` by default);
+it ships with `plugin install` and is covered by the artifact signature. Any
+subcommand the built-in parser does not recognize is offered to enabled
+plugins, first match in daemon list order. The command runs CLI-side as the
+caller with `ENCLAVE_SOCKET` and `ENCLAVE_PROJECT` set, stdio attached, and
+its exit status propagated exactly. Disabled plugins' commands are refused by
+name. `enclave plugin commands` lists what is available.
+
 ## MCP adapter
 
 `packages/mcp` exposes workspaces as MCP tools over stdio:

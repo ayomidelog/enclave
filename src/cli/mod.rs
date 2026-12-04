@@ -266,6 +266,9 @@ pub enum Commands {
         #[command(subcommand)]
         command: ProjectCommands,
     },
+    /// A command contributed by an enabled plugin. See `enclave plugin commands`.
+    #[command(external_subcommand)]
+    External(Vec<String>),
 }
 
 #[derive(Subcommand, Debug)]

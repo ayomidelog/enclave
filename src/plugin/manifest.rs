@@ -95,6 +95,22 @@ impl PluginFailurePolicy {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginCommandDef {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub run: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginCommandView {
+    pub name: String,
+    pub description: String,
+    pub run: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginInfo {
     pub name: String,
     #[serde(default = "default_version")]
@@ -126,6 +142,8 @@ pub struct PluginInfo {
     pub on_failure: PluginFailurePolicy,
     #[serde(default)]
     pub permissions: PluginPermissions,
+    #[serde(default)]
+    pub commands: Vec<PluginCommandDef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +168,8 @@ pub struct PluginView {
     pub signed: bool,
     pub permissions: PluginPermissions,
     pub path: String,
+    #[serde(default)]
+    pub commands: Vec<PluginCommandView>,
 }
 
 fn default_version() -> String {
@@ -168,6 +188,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
         toml::from_str(text).with_context(|| format!("failed to parse {}", path.display()))?;
     validate(&manifest.plugin)?;
     let command = validate_command_location(&manifest.plugin.command, path)?;
+    let commands = resolve_command_paths(&manifest.plugin, path)?;
     let signed = match trust {
         Some(trust) => {
             signature::verify(path, trust, &raw)?;
@@ -194,6 +215,7 @@ pub(super) fn load_manifest(path: &Path, trust: Option<&TrustStore>) -> Result<P
         signed,
         permissions: manifest.plugin.permissions,
         path: path.to_string_lossy().to_string(),
+        commands,
     })
 }
 
@@ -219,6 +241,7 @@ pub(super) fn validate(info: &PluginInfo) -> Result<()> {
         bail!("plugin timeout_secs must be between 1 and 300");
     }
     validate_providers(info)?;
+    validate_commands(info)?;
     validate_storage(info)?;
     validate_sinks(info)?;
     validate_hooks(info)?;
@@ -238,6 +261,50 @@ pub(super) fn validate_name(name: &str) -> Result<()> {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
     {
         bail!("plugin name must be 1-64 safe characters, start with a non-dot character, and not '.' or '..'");
+    }
+    Ok(())
+}
+
+fn validate_commands(info: &PluginInfo) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for command in &info.commands {
+        validate_name(&command.name)
+            .with_context(|| format!("plugin '{}' declares an invalid command name", info.name))?;
+        if !seen.insert(command.name.clone()) {
+            bail!(
+                "plugin '{}' declares command '{}' more than once",
+                info.name,
+                command.name
+            );
+        }
+        if command.description.len() > 256 {
+            bail!(
+                "plugin '{}' command '{}' description exceeds 256 characters",
+                info.name,
+                command.name
+            );
+        }
+        let default_run = format!("commands/{}", command.name);
+        let run = command.run.as_deref().unwrap_or(&default_run);
+        let path = Path::new(run);
+        if path.as_os_str().is_empty() {
+            bail!(
+                "plugin '{}' command '{}' run path must not be empty",
+                info.name,
+                command.name
+            );
+        }
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+        {
+            bail!(
+                "plugin '{}' command '{}' run path must be relative to the artifact",
+                info.name,
+                command.name
+            );
+        }
     }
     Ok(())
 }
@@ -493,4 +560,56 @@ fn validate_command_location(command: &str, manifest_path: &Path) -> Result<Stri
         "plugin command {} must be inside the plugin artifact or a system runtime path",
         command.display()
     )
+}
+
+/// Resolve each declared CLI command to the executable inside the artifact.
+///
+/// Unlike the hook command, a CLI command must be plugin-supplied: system
+/// runtime paths would let a manifest re-export an arbitrary host binary as
+/// an `enclave` subcommand.
+fn resolve_command_paths(
+    info: &PluginInfo,
+    manifest_path: &Path,
+) -> Result<Vec<PluginCommandView>> {
+    let root = std::fs::canonicalize(artifact_root(manifest_path)).with_context(|| {
+        format!(
+            "failed to resolve plugin directory {}",
+            artifact_root(manifest_path).display()
+        )
+    })?;
+    let mut views = Vec::with_capacity(info.commands.len());
+    for command in &info.commands {
+        let default_run = format!("commands/{}", command.name);
+        let run = command.run.as_deref().unwrap_or(&default_run);
+        let candidate = root.join(run);
+        let resolved = std::fs::canonicalize(&candidate).with_context(|| {
+            format!(
+                "plugin '{}' command '{}' has no executable at {}",
+                info.name,
+                command.name,
+                candidate.display()
+            )
+        })?;
+        if !resolved.is_file() {
+            bail!(
+                "plugin '{}' command '{}' at {} is not a file",
+                info.name,
+                command.name,
+                resolved.display()
+            );
+        }
+        if !resolved.starts_with(&root) {
+            bail!(
+                "plugin '{}' command '{}' escapes the plugin artifact",
+                info.name,
+                command.name
+            );
+        }
+        views.push(PluginCommandView {
+            name: command.name.clone(),
+            description: command.description.clone(),
+            run: resolved.to_string_lossy().to_string(),
+        });
+    }
+    Ok(views)
 }

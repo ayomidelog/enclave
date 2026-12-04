@@ -17,6 +17,8 @@ pub enum PluginCommands {
     },
     Validate(PluginValidateArgs),
     Digest(PluginValidateArgs),
+    /// List the CLI commands contributed by enabled plugins.
+    Commands,
 }
 
 #[derive(Subcommand, Debug)]

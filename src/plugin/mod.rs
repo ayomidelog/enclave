@@ -26,7 +26,8 @@ pub(crate) mod storage;
 mod supervisor;
 
 pub use manifest::{
-    PluginFailurePolicy, PluginManifest, PluginMode, PluginPermissions, PluginView,
+    PluginCommandView, PluginFailurePolicy, PluginManifest, PluginMode, PluginPermissions,
+    PluginView,
 };
 pub use signature::{artifact_digest, artifact_digest_hex};
 

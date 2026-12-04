@@ -191,6 +191,38 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
             println!("{digest}");
             Ok(())
         }
+        PluginCommands::Commands => {
+            let response = send_managed(socket, "plugin.list", serde_json::json!({}))?;
+            let plugins: Vec<crate::plugin::PluginView> = serde_json::from_value(response)?;
+            let commands: Vec<serde_json::Value> = plugins
+                .iter()
+                .filter(|plugin| plugin.enabled)
+                .flat_map(|plugin| {
+                    plugin.commands.iter().map(|command| {
+                        serde_json::json!({
+                            "name": command.name,
+                            "plugin": plugin.name,
+                            "description": command.description,
+                        })
+                    })
+                })
+                .collect();
+            if is_json() {
+                return emit_json(serde_json::to_value(&commands)?);
+            }
+            if commands.is_empty() {
+                println!("no plugin commands");
+            }
+            for command in &commands {
+                println!(
+                    "{} ({}): {}",
+                    command["name"].as_str().unwrap_or("?"),
+                    command["plugin"].as_str().unwrap_or("?"),
+                    command["description"].as_str().unwrap_or("")
+                );
+            }
+            Ok(())
+        }
     }
 }
 

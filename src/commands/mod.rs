@@ -29,6 +29,7 @@ mod lease;
 mod operation;
 mod output;
 mod plugin;
+mod plugin_commands;
 mod policy;
 mod project;
 mod ps;
@@ -215,6 +216,9 @@ pub fn run() -> Result<()> {
         }
         Commands::Plugin { command } => plugin::run_plugin_command(&cli.socket, command),
         Commands::Project { command } => project::run_project_command(&cli.socket, command),
+        Commands::External(args) => {
+            plugin_commands::run_external(&cli.socket, cli.project.as_deref(), &args)
+        }
     }
 }
 

@@ -10,6 +10,7 @@ use super::*;
 
 mod auth;
 mod bootstrap;
+mod commands;
 mod storage;
 
 mod install;
