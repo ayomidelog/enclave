@@ -29,6 +29,7 @@ mod exec_stream;
 mod framed_streams;
 mod interrupted_launch;
 mod lifecycle;
+mod mcp_smoke;
 mod metrics;
 mod mtls;
 mod network_ceiling;
