@@ -162,3 +162,15 @@ test("withLease releases on success and on failure", async () => {
   stop();
   assert.ok(log.includes("renew"));
 });
+
+test("truncateText holds the budget at every size without splitting code points", () => {
+  const text = `${"héllo-🌍-".repeat(40)}${"tail-🌍-".repeat(40)}`;
+  for (const maxBytes of [10, 29, 30, 31, 64, 100, 800]) {
+    const cut = truncateText(text, { maxBytes });
+    assert.ok(Buffer.byteLength(cut) <= maxBytes, `over budget at ${maxBytes}: ${cut.length}`);
+    if (maxBytes >= 64) {
+      assert.ok(cut.includes("truncated"));
+    }
+    assert.ok(!cut.includes("�"), `split code point at ${maxBytes}`);
+  }
+});

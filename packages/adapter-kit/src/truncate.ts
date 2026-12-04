@@ -8,26 +8,55 @@ export interface TruncateOptions {
 /**
  * Cut text to a byte budget, keeping the head and the tail with a marker
  * between them so both the start of a command and its final lines survive.
- * Cutting is byte based to match the daemon's output accounting.
+ * Cutting is byte based to match the daemon's output accounting, and never
+ * splits a code point. Marker space is reserved up front, so the result is
+ * always within budget.
  */
 export function truncateText(text: string, options: TruncateOptions = {}): string {
-  const maxBytes = options.maxBytes ?? 64_000;
-  if (Buffer.byteLength(text) <= maxBytes) return text;
+  const maxBytes = Math.max(1, options.maxBytes ?? 64_000);
+  const total = Buffer.byteLength(text);
+  if (total <= maxBytes) return text;
   const ratio = Math.min(0.95, Math.max(0.05, options.headRatio ?? 0.75));
-  const headBytes = Math.floor(maxBytes * ratio);
-  const marker = (skipped: number): string => `\n…[truncated ${skipped} bytes]…\n`;
-  // The marker length depends on the skipped count, so converge in two passes.
-  const rough = marker(Buffer.byteLength(text) - maxBytes);
-  const tailBytes = Math.max(0, maxBytes - headBytes - Buffer.byteLength(rough));
-  const head = cutBytes(text, 0, headBytes);
-  const tail =
-    tailBytes === 0 ? "" : cutBytes(text, Buffer.byteLength(text) - tailBytes, tailBytes);
-  const skipped = Buffer.byteLength(text) - Buffer.byteLength(head) - Buffer.byteLength(tail);
-  return `${head}${marker(Math.max(0, skipped))}${tail}`;
+  // The skipped count only shrinks from here, so this marker is the longest
+  // possible one and reserving it keeps the result within budget.
+  const reserved = Buffer.byteLength(marker(total));
+  const budget = Math.max(0, maxBytes - reserved);
+  const head = headByBytes(text, Math.floor(budget * ratio));
+  const tail = tailByBytes(text, budget - Buffer.byteLength(head));
+  const skipped = total - Buffer.byteLength(head) - Buffer.byteLength(tail);
+  const marked = `${head}${marker(Math.max(0, skipped))}${tail}`;
+  // A budget smaller than the marker itself cannot keep any content; cut the
+  // marker rather than exceed the budget.
+  return Buffer.byteLength(marked) <= maxBytes ? marked : headByBytes(marked, maxBytes);
 }
 
-function cutBytes(text: string, start: number, length: number): string {
-  return Buffer.from(text).subarray(start, start + length).toString();
+function marker(skipped: number): string {
+  return `\n…[truncated ${skipped} bytes]…\n`;
+}
+
+function headByBytes(text: string, budget: number): string {
+  let bytes = 0;
+  let end = 0;
+  for (const char of text) {
+    const size = Buffer.byteLength(char);
+    if (bytes + size > budget) break;
+    bytes += size;
+    end += char.length;
+  }
+  return text.slice(0, end);
+}
+
+function tailByBytes(text: string, budget: number): string {
+  const chars = Array.from(text);
+  let bytes = 0;
+  let start = chars.length;
+  for (let index = chars.length - 1; index >= 0; index -= 1) {
+    const size = Buffer.byteLength(chars[index] ?? "");
+    if (bytes + size > budget) break;
+    bytes += size;
+    start = index;
+  }
+  return chars.slice(start).join("");
 }
 
 export interface TruncatedExecResult {
