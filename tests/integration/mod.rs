@@ -42,6 +42,7 @@ mod operation_cancel;
 mod pause_commit;
 mod pid_identity;
 mod plugin_auth;
+mod plugin_bootstrap;
 mod plugin_commands;
 mod plugin_config;
 mod plugin_lifecycle;

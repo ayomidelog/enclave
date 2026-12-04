@@ -21,6 +21,7 @@ pub enum BootstrapMethod {
     #[default]
     Debootstrap,
     CachedRootfs,
+    Plugin(String),
 }
 
 impl fmt::Display for BootstrapMethod {
@@ -28,6 +29,7 @@ impl fmt::Display for BootstrapMethod {
         match self {
             BootstrapMethod::Debootstrap => write!(f, "debootstrap"),
             BootstrapMethod::CachedRootfs => write!(f, "cached_rootfs"),
+            BootstrapMethod::Plugin(name) => write!(f, "plugin:{name}"),
         }
     }
 }
@@ -39,10 +41,15 @@ impl FromStr for BootstrapMethod {
         match s {
             "debootstrap" => Ok(BootstrapMethod::Debootstrap),
             "cached_rootfs" => Ok(BootstrapMethod::CachedRootfs),
-            _ => bail!(
-                "unknown bootstrap method '{}'; valid values: debootstrap, cached_rootfs",
-                s
-            ),
+            _ => match s.strip_prefix("plugin:") {
+                Some(name) if !name.is_empty() => {
+                    Ok(BootstrapMethod::Plugin(name.to_string()))
+                }
+                _ => bail!(
+                    "unknown bootstrap method '{}'; valid values: debootstrap, cached_rootfs, plugin:<name>",
+                    s
+                ),
+            },
         }
     }
 }
@@ -234,6 +241,9 @@ pub struct SandboxMetadata {
     pub mirror: String,
     #[serde(default)]
     pub bootstrap_method: BootstrapMethod,
+    /// Image reference for plugin bootstraps.
+    #[serde(default)]
+    pub image: Option<String>,
     pub created_at: String,
     pub sandbox_path: String,
     pub rootfs_path: String,

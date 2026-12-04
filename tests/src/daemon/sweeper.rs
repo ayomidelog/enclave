@@ -100,6 +100,7 @@ fn insert_workspace(state_dir: &std::path::Path, workspace: WorkspaceMetadata) {
         suite: "bookworm".to_string(),
         mirror: "http://deb.debian.org/debian".to_string(),
         bootstrap_method: crate::sandbox::BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),

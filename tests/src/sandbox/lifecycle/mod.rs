@@ -23,6 +23,7 @@ fn transitional_sandbox(
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_path.to_string_lossy().to_string(),
         rootfs_path: sandbox_path.join("rootfs").to_string_lossy().to_string(),

@@ -16,6 +16,10 @@ pub(super) fn dispatch_sandbox_create(params: &Value, config: &DaemonConfig) -> 
         .unwrap_or("debootstrap")
         .parse()?;
     let limits = parse_sandbox_limits_create(params)?;
+    let image = params
+        .get("image")
+        .and_then(Value::as_str)
+        .map(str::to_string);
 
     let metadata = sandbox::create_sandbox_with_options(
         &config.state_dir,
@@ -24,7 +28,7 @@ pub(super) fn dispatch_sandbox_create(params: &Value, config: &DaemonConfig) -> 
         suite,
         mirror,
         &method,
-        sandbox::SandboxCreateOptions { limits },
+        sandbox::SandboxCreateOptions { limits, image },
     )?;
     let started = sandbox::start_sandbox(&config.state_dir, &metadata.id)?;
     // Creating a sandbox also starts it, so the response describes the whole

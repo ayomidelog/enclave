@@ -46,7 +46,10 @@ accepts 1–300 seconds.
 ## Hook protocol
 
 A one-shot plugin receives one JSON-RPC request on stdin and writes one JSON
-response:
+response. Stdin is closed after the request is written, and the daemon waits
+for the process to exit before it reads the response, so answer and exit
+promptly; a process that waits for a second request is killed at the manifest
+timeout:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hook.pre_workspace_start",
@@ -64,6 +67,22 @@ A denial returns `{"result":{"decision":"deny","message":"reason"}}` and becomes
 unavailable executable is a plugin failure. `fail_closed` turns that into
 `PLUGIN_UNAVAILABLE`; `fail_open` logs the failure and continues. Cancellation
 always stops the hook.
+
+An `allow` decision may carry a `patch` with JSON Patch operations that mutate
+the start's limits, like a mutating admission webhook:
+
+```json
+{"result":{"decision":"allow","patch":[
+  {"op":"replace","path":"/limits/memory_bytes","value":536870912}]}}
+```
+
+Only `add` and `replace` onto `/limits/cpu_seconds`, `/limits/cpu_percent`,
+`/limits/max_processes`, `/limits/max_open_files`, and `/limits/memory_bytes`
+are accepted, with correctly typed values. `disk_bytes` is rejected: growing
+storage needs an image resize, not a metadata edit. Anything else is a plugin
+failure handled under `on_failure`. Applied patches persist to the workspace
+metadata, so later limit syncs enforce the values the start applied, and the
+audit record for the start carries them as `policy_patches`.
 
 A `long_lived` plugin keeps one process for repeated calls. After spawn the
 daemon sends:
@@ -143,10 +162,25 @@ next command or stream refresh.
 
 The daemon checks both `providers` and `permissions.secrets_read` before any
 call. A provider missing from either list is skipped, logged, and falls back to
-the stored auth token. Provider names are currently the built-in `enclave`,
-`github`, and `npm`; a plugin sources an existing provider rather than adding a
-new environment variable. An auth plugin must declare at least one provider and
-must grant `secrets_read` for each one.
+the stored auth token; a plugin whose manifest lacks `secrets_read` for a
+provider it declares is additionally refused at the RPC boundary and the
+denial is written to the auth audit log with the plugin's name. Installing a
+manifest is the permission grant: review `plugin permissions` output before
+installing, because the daemon enforces exactly what is declared there.
+
+Beyond the built-in `enclave`, `github`, and `npm` providers, a plugin may
+declare custom providers with an explicit variable mapping:
+
+```toml
+providers = ["vault-token"]
+[plugin.provider_env]
+vault-token = "VAULT_TOKEN"
+```
+
+Custom names are lowercase with digits, dashes, and underscores; variables are
+`UPPER_SNAKE` and must not shadow a built-in provider. Resolution exports the
+mapped variable. An auth plugin must declare at least one provider and must
+grant `secrets_read` for each one.
 
 Auth plugin tokens follow the same path as stored provider tokens: they are
 written into the workspace's provider directory, exported by the wrapper, and
@@ -200,6 +234,37 @@ created for a template build or clone are not mirrored.
 Only the first enabled storage plugin that declares the requested store is used.
 A plugin failure fails the operation rather than silently treating the object as
 stored.
+
+## Bootstrap plugins
+
+A `bootstrap` plugin builds a sandbox rootfs from an image reference instead of
+debootstrap. A sandbox created with `bootstrap_method: "plugin:<name>"` passes
+its `image` field through:
+
+```toml
+[plugin]
+name = "bootstrap-oci"
+kind = "bootstrap"
+mode = "oneshot"
+command = "/usr/bin/python3"
+args = ["oci.py"]
+timeout_secs = 300
+
+[plugin.permissions]
+network = true
+```
+
+The daemon calls `bootstrap.build` with `{image, path}`. `path` is a staging
+directory under `<state-dir>/plugin-data/<plugin>/bootstrap/` that does not
+exist yet; the plugin creates it and fills it with the rootfs tree. After the
+call the daemon re-resolves the path, rewrites absolute symlinks to equivalent
+root-relative ones (real images use them, and they would escape the tree under
+host-side path joins), then rejects trees with more than a million entries,
+sockets, or symlinks that still resolve outside the tree, and installs the
+result at the sandbox rootfs. An empty tree or a plugin error fails sandbox
+creation before the sandbox is recorded. `examples/plugins/bootstrap-oci` pulls
+a registry image with the standard library and boots it; the pull honors
+`ENCLAVE_OCI_REGISTRY` as a registry mirror override.
 
 ## Lifecycle plugins
 

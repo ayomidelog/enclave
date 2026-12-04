@@ -247,28 +247,11 @@ fn call(
 }
 
 fn staging_path(state_dir: &Path, plugin: &PluginView, direction: &str) -> Result<PathBuf> {
-    let data = super::process::ensure_data_dir(state_dir, &plugin.name)?;
-    let data =
-        fs::canonicalize(&data).with_context(|| format!("failed to resolve {}", data.display()))?;
-    let root = data.join("storage").join(direction);
-    fs::create_dir_all(&root).with_context(|| format!("failed to create {}", root.display()))?;
-    let root =
-        fs::canonicalize(&root).with_context(|| format!("failed to resolve {}", root.display()))?;
-    if !root.starts_with(&data) {
-        bail!("storage staging root escapes plugin data directory");
-    }
-    Ok(root.join(uuid::Uuid::new_v4().to_string()))
+    super::staging::staging_path(state_dir, plugin, &format!("storage/{direction}"))
 }
 
 fn validate_staging(state_dir: &Path, plugin: &PluginView, staging: &Path) -> Result<()> {
-    let data = super::process::ensure_data_dir(state_dir, &plugin.name)?;
-    let data =
-        fs::canonicalize(&data).with_context(|| format!("failed to resolve {}", data.display()))?;
-    let staging = fs::canonicalize(staging)
-        .with_context(|| format!("failed to resolve {}", staging.display()))?;
-    if !staging.starts_with(&data) || !staging.is_dir() {
-        bail!("storage staging path escapes plugin data directory");
-    }
+    super::staging::validate_staging(state_dir, plugin, staging, "storage staging path")?;
     Ok(())
 }
 

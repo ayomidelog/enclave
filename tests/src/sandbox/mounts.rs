@@ -10,6 +10,7 @@ fn metadata_for_paths(root: &std::path::Path) -> SandboxMetadata {
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: root.to_string_lossy().to_string(),
         rootfs_path: root.join("rootfs").to_string_lossy().to_string(),

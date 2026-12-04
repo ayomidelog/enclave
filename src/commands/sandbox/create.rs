@@ -58,6 +58,7 @@ pub(crate) fn run_create(socket: &Path, args: CreateArgs) -> Result<()> {
         "suite": args.suite,
         "mirror": args.mirror,
         "bootstrap_method": args.bootstrap_method.to_string(),
+        "image": args.image,
         "memory_mb": args.memory_mb,
         "cpu_percent": args.cpu_percent,
         "max_procs": args.max_procs,

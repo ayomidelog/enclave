@@ -136,6 +136,10 @@ pub(crate) fn call_oneshot(
         kill_group(&mut child);
         return Err(error);
     }
+    // A oneshot call sends exactly one request and then waits for the child to
+    // exit, so the request pipe is closed here: a plugin that reads stdin to
+    // EOF would otherwise never terminate.
+    drop(stdin);
 
     let mut response = Vec::new();
     let mut errors = Vec::new();

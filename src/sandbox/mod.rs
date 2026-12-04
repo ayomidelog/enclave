@@ -9,7 +9,10 @@ mod template;
 mod types;
 mod util;
 
-pub(crate) use bootstrap::{ensure_rootfs_cache, has_rootfs_content, rootfs_cache_dir};
+pub(crate) use bootstrap::{
+    copy_dir_recursive as copy_rootfs_tree, ensure_rootfs_cache, has_rootfs_content,
+    rootfs_cache_dir, BootstrapOutcome,
+};
 pub(crate) use cache::content_identity as rootfs_cache_content_identity;
 pub(crate) use cache::register as register_rootfs_cache;
 pub use lifecycle::{

@@ -1,0 +1,13 @@
+[plugin]
+name = "bootstrap-oci"
+version = "0.1.0"
+kind = "bootstrap"
+mode = "oneshot"
+command = "/usr/bin/python3"
+args = ["-B", "/etc/enclave/plugins.d/bootstrap-oci/oci.py"]
+timeout_secs = 300
+enabled = true
+
+[plugin.permissions]
+network = true
+filesystem_write = ["/var/lib/enclave"]

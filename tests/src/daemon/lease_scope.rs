@@ -180,6 +180,7 @@ fn a_named_sandbox_resolves_to_the_same_lease_as_its_id() {
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: crate::sandbox::BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: dir
             .join("sandboxes/box-abc123")

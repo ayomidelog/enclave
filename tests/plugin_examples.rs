@@ -281,6 +281,42 @@ fn sink_otlp_posts_log_records() {
 }
 
 #[test]
+fn bootstrap_oci_pulls_and_unpacks_layers() {
+    let dir = temp_dir("bootstrap-oci");
+    // Minimal in-memory registry: one manifest, one tar layer, no auth.
+    let stub = stub(
+        "import base64, io, tarfile\nTARBALL = None\ndef handle(self):\n    global TARBALL\n    if TARBALL is None:\n        buffer = io.BytesIO()\n        with tarfile.open(fileobj=buffer, mode='w') as archive:\n            data = b'alpine-test\\n'\n            info = tarfile.TarInfo('etc/alpine-release')\n            info.size = len(data)\n            archive.addfile(info, io.BytesIO(data))\n        TARBALL = buffer.getvalue()\n    if '/manifests/' in self.path:\n        body = b'{\"layers\":[{\"digest\":\"sha256:abc\"}]}'\n    else:\n        body = TARBALL\n    self.send_response(200)\n    self.send_header('Content-Length', str(len(body)))\n    self.end_headers()\n    self.wfile.write(body)\n",
+    );
+    let script = examples().join("bootstrap-oci/oci.py");
+    let rootfs = dir.join("rootfs");
+    let conversation = converse(
+        "/usr/bin/python3",
+        &[script.to_str().expect("path")],
+        &[(
+            "ENCLAVE_OCI_REGISTRY",
+            &format!("http://127.0.0.1:{}", stub.port),
+        )],
+        &[
+            hello(1),
+            call(
+                2,
+                "bootstrap.build",
+                serde_json::json!({"image": "example/test:1", "path": rootfs.to_str().expect("path")}),
+            ),
+            call(3, "bogus.method", serde_json::json!({})),
+        ],
+    );
+    assert_eq!(conversation.replies[0]["result"]["protocol"], 1);
+    assert_eq!(conversation.replies[1]["result"], serde_json::json!({}));
+    assert!(conversation.replies[2].get("error").is_some());
+    let release =
+        std::fs::read_to_string(rootfs.join("etc/alpine-release")).expect("unpacked file");
+    assert_eq!(release, "alpine-test\n");
+    drop(stub);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn store_s3_round_trips_a_tree() {
     let dir = temp_dir("store-s3");
     let blob = dir.join("blob.bin");

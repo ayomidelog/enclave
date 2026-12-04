@@ -3,13 +3,13 @@ name = "auth-vault"
 version = "0.1.0"
 kind = "auth"
 mode = "long_lived"
-providers = ["github", "npm", "pypi"]
+providers = ["github", "npm"]
 command = "/usr/bin/python3"
 args = ["-B", "/etc/enclave/plugins.d/auth-vault/auth.py"]
 timeout_secs = 10
 enabled = true
 
 [plugin.permissions]
-secrets_read = ["github", "npm", "pypi"]
+secrets_read = ["github", "npm"]
 network = true
 filesystem_read = ["/etc/enclave/plugin-secrets"]

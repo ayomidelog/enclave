@@ -25,6 +25,7 @@ pub fn create_sandbox(
 
 pub struct SandboxCreateOptions {
     pub limits: SandboxLimits,
+    pub image: Option<String>,
 }
 
 pub fn create_sandbox_with_options(
@@ -41,6 +42,9 @@ pub fn create_sandbox_with_options(
 
     if *method == BootstrapMethod::Debootstrap {
         validate_debootstrap_inputs(suite, mirror)?;
+    }
+    if matches!(method, BootstrapMethod::Plugin(_)) && options.image.is_none() {
+        bail!("plugin bootstrap requires an image reference");
     }
 
     let euid = unsafe { libc::geteuid() };
@@ -123,6 +127,7 @@ pub fn create_sandbox_with_options(
         mirror,
         name,
         state_dir,
+        image: options.image.as_deref(),
     });
     let outcome = match bootstrap_result {
         Ok(outcome) => outcome,
@@ -178,6 +183,7 @@ pub fn create_sandbox_with_options(
         suite: suite.to_string(),
         mirror: mirror.to_string(),
         bootstrap_method: method.clone(),
+        image: options.image.clone(),
         created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: rootfs_dir.to_string_lossy().to_string(),

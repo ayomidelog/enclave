@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 
 mod archive;
 pub(crate) mod auth;
+pub mod bootstrap;
 pub(crate) mod config;
 mod download;
 mod install;
@@ -19,6 +20,7 @@ mod process;
 mod sandbox;
 mod signature;
 pub(crate) mod sink;
+mod staging;
 mod state;
 pub(crate) mod storage;
 mod supervisor;
@@ -130,9 +132,10 @@ pub fn authorize_workspace_start(
     let mut limits = workspace.limits.clone();
     let mut patches = Vec::new();
     let plugins = list(state_dir)?;
-    for plugin in plugins.into_iter().filter(|plugin| {
-        plugin.enabled && (plugin.kind == "policy" || plugin.kind == "policy-hook")
-    }) {
+    for plugin in plugins
+        .into_iter()
+        .filter(|plugin| plugin.enabled && plugin.kind == "policy")
+    {
         let params = serde_json::json!({
             "operation_id": operation_id,
             "project": crate::project::current(),
@@ -340,7 +343,7 @@ fn parse_decision(
     Ok((decision.to_string(), message, patch))
 }
 
-fn invoke(
+pub(crate) fn invoke(
     state_dir: &Path,
     plugin: &PluginView,
     method: &str,

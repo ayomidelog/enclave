@@ -83,6 +83,9 @@ pub struct CreateArgs {
     pub mirror: String,
     #[arg(long, default_value = "debootstrap", value_parser = parse_bootstrap_method)]
     pub bootstrap_method: BootstrapMethod,
+    /// Image reference for plugin bootstraps (e.g. an OCI image).
+    #[arg(long, value_name = "REF")]
+    pub image: Option<String>,
     #[arg(long)]
     pub memory_mb: Option<u64>,
     #[arg(long, value_parser = parse_cpu_percent_arg)]
