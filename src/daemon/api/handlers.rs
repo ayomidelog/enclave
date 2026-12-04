@@ -569,12 +569,17 @@ pub(super) fn execute(
             // `network` field keeps its shape; the dispatch layer branches
             // on the same key.
             if let Some(policy) = body.get("policy") {
+                let mut params =
+                    json!({ "sandbox": sandbox, "workspace": workspace, "policy": policy });
+                if let Some(preset_ref) = body.get("preset_ref") {
+                    params["preset_ref"] = preset_ref.clone();
+                }
                 return env.call(
                     Target::Workspace,
                     Some(sandbox),
                     Some(workspace),
                     "workspace.network.set",
-                    json!({ "sandbox": sandbox, "workspace": workspace, "policy": policy }),
+                    params,
                 );
             }
             if let Some(preset) = body.get("preset") {

@@ -46,8 +46,10 @@ pub use dev::DevArgs;
 pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use migrate::{MigrateCheckArgs, MigrateCommands};
 pub use network::{
-    NetworkCommands, NetworkExplainArgs, NetworkLogArgs, NetworkMonitorArgs, NetworkSummaryArgs,
-    NetworkValidateArgs,
+    NetworkAllowArgs, NetworkCommands, NetworkDenyArgs, NetworkDriftArgs, NetworkExplainArgs,
+    NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand,
+    NetworkPresetShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs,
+    NetworkShowArgs, NetworkSummaryArgs, NetworkValidateArgs,
 };
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,

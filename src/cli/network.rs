@@ -12,6 +12,42 @@ pub enum NetworkCommands {
     Log(NetworkLogArgs),
     /// Show aggregate decision counts and top destinations.
     Summary(NetworkSummaryArgs),
+    /// Show a workspace's network policy.
+    Show(NetworkShowArgs),
+    /// Replace a workspace's network policy from a preset or file.
+    Set(NetworkSetArgs),
+    /// Allow domains or URLs on a workspace.
+    Allow(NetworkAllowArgs),
+    /// Deny domains or URLs on a workspace.
+    Deny(NetworkDenyArgs),
+    /// Remove a rule from a workspace's policy.
+    Rule {
+        #[command(subcommand)]
+        command: NetworkRuleCommand,
+    },
+    /// Switch a workspace's policy mode.
+    Mode(NetworkModeArgs),
+    /// Show preset drift for a workspace's policy.
+    Drift(NetworkDriftArgs),
+    /// List or show the shipping policy presets.
+    Preset {
+        #[command(subcommand)]
+        command: NetworkPresetCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkRuleCommand {
+    /// Remove the rule with this id from a workspace's policy.
+    Remove(NetworkRuleRemoveArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkPresetCommand {
+    /// List the shipping presets.
+    List,
+    /// Show one preset's contents.
+    Show(NetworkPresetShowArgs),
 }
 
 #[derive(Args, Debug)]
@@ -71,4 +107,109 @@ pub struct NetworkSummaryArgs {
     /// How many top destinations to show.
     #[arg(long)]
     pub top: Option<u64>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkShowArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    /// Include the compiled effective policy (default and per-rule tiers).
+    #[arg(long)]
+    pub effective: bool,
+    /// Include the compile report (diagnostics and digest).
+    #[arg(long)]
+    pub report: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkSetArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    /// Set the workspace policy from a shipping preset.
+    #[arg(long, required_unless_present = "file", conflicts_with = "file")]
+    pub preset: Option<String>,
+    /// Set the workspace policy from a TOML or JSON policy file.
+    #[arg(long, value_name = "PATH", required_unless_present = "preset")]
+    pub file: Option<std::path::PathBuf>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkAllowArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    /// Domains to allow (at least one of domains or --url is required).
+    pub domains: Vec<String>,
+    /// URL patterns to allow (repeatable; enforced from N4, evaluated by explain today).
+    #[arg(long)]
+    pub url: Vec<String>,
+    /// Destination ports (repeatable).
+    #[arg(long)]
+    pub port: Vec<u16>,
+    /// Transport protocol.
+    #[arg(long, value_parser = ["tcp", "udp", "icmp"])]
+    pub protocol: Option<String>,
+    /// HTTP methods (repeatable; only with --url).
+    #[arg(long)]
+    pub method: Vec<String>,
+    /// Comment recorded on the rule.
+    #[arg(long)]
+    pub comment: Option<String>,
+    /// Rule id (generated when omitted).
+    #[arg(long)]
+    pub id: Option<String>,
+    /// Temporary allowance, e.g. 15m (arrives with N3; rejected until then).
+    #[arg(long = "for")]
+    pub for_: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkDenyArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    /// Domains to deny (at least one of domains or --url is required).
+    pub domains: Vec<String>,
+    /// URL patterns to deny (repeatable; enforced from N4, evaluated by explain today).
+    #[arg(long)]
+    pub url: Vec<String>,
+    /// Destination ports (repeatable).
+    #[arg(long)]
+    pub port: Vec<u16>,
+    /// Transport protocol.
+    #[arg(long, value_parser = ["tcp", "udp", "icmp"])]
+    pub protocol: Option<String>,
+    /// HTTP methods (repeatable; only with --url).
+    #[arg(long)]
+    pub method: Vec<String>,
+    /// Comment recorded on the rule.
+    #[arg(long)]
+    pub comment: Option<String>,
+    /// Rule id (generated when omitted).
+    #[arg(long)]
+    pub id: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkRuleRemoveArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    pub id: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkModeArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    #[arg(value_parser = ["enforce", "monitor", "learn"])]
+    pub mode: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkDriftArgs {
+    pub sandbox: String,
+    pub workspace: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkPresetShowArgs {
+    pub name: String,
 }

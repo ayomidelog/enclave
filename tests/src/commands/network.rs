@@ -4,12 +4,10 @@ use enclave_netpolicy::decide::{request_ctx, Tier, Verdict};
 
 const POLICY_TOML: &str = r#"
 mode = "enforce"
+default = "deny"
 enforcement = "sni"
 
-[layers.workspace]
-default = "deny"
-
-[[layers.workspace.rules]]
+[[rule]]
 id = "npm"
 action = "allow"
 domains = ["registry.npmjs.org"]
@@ -50,10 +48,12 @@ fn policy_files_parse_from_toml_and_json() {
     let dir = temp_dir("parse");
     let toml = write_policy(&dir, "policy.toml", POLICY_TOML);
     let json = write_policy(&dir, "policy.json", POLICY_JSON);
-    let from_toml = parse_policy_file(&toml).expect("parse TOML policy");
-    let from_json = parse_policy_file(&json).expect("parse JSON policy");
+    let (from_toml, toml_provenance) = parse_policy_file(&toml).expect("parse TOML policy");
+    let (from_json, json_provenance) = parse_policy_file(&json).expect("parse JSON policy");
     assert_eq!(from_toml.layers.len(), 1);
     assert_eq!(from_json.layers.len(), 1);
+    assert!(toml_provenance.is_none());
+    assert!(json_provenance.is_none());
     assert!(parse_policy_file(&dir.join("missing.toml")).is_err());
     let yaml = write_policy(&dir, "policy.yaml", "mode: enforce\n");
     assert!(parse_policy_file(&yaml).is_err());
@@ -94,7 +94,7 @@ fn request_targets_infer_tier_and_shape() {
 fn explain_end_to_end_offline() {
     let dir = temp_dir("explain");
     let path = write_policy(&dir, "policy.toml", POLICY_TOML);
-    let bundle = parse_policy_file(&path).expect("parse");
+    let (bundle, _) = parse_policy_file(&path).expect("parse");
     let compiled = compile_bundle(bundle).expect("compile");
     let lists = enclave_netpolicy::decide::EmptyLists;
     let ctx = request_ctx("registry.npmjs.org", None, Some(443), None, None).unwrap();
@@ -105,4 +105,96 @@ fn explain_end_to_end_offline() {
     assert!(text.contains("allow (T2)"));
     assert!(text.contains("rule 'npm'"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rule_builder_needs_matchers_and_shapes_the_wire_rule() {
+    let error = build_rule(
+        "allow",
+        None,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+        Vec::new(),
+        None,
+        None,
+    )
+    .expect_err("matchers required");
+    assert!(
+        format!("{error:#}").contains("at least one domain or --url"),
+        "{error:#}"
+    );
+
+    let rule = build_rule(
+        "allow",
+        Some("npm".to_string()),
+        vec!["registry.npmjs.org".to_string()],
+        Vec::new(),
+        vec![443],
+        Some("tcp".to_string()),
+        Vec::new(),
+        Some("packages".to_string()),
+        None,
+    )
+    .expect("rule");
+    assert_eq!(rule["id"], "npm");
+    assert_eq!(rule["action"], "allow");
+    assert_eq!(rule["domains"], serde_json::json!(["registry.npmjs.org"]));
+    assert_eq!(rule["ports"], serde_json::json!([443]));
+    assert_eq!(rule["protocol"], "tcp");
+    assert_eq!(rule["comment"], "packages");
+    assert!(rule["expires_at"].is_null());
+
+    let rule = build_rule(
+        "allow",
+        None,
+        Vec::new(),
+        vec!["https://github.com/ayomidelog/**".to_string()],
+        Vec::new(),
+        None,
+        vec!["GET".to_string()],
+        None,
+        Some("15m".to_string()),
+    )
+    .expect("url rule");
+    assert_eq!(
+        rule["urls"],
+        serde_json::json!(["https://github.com/ayomidelog/**"])
+    );
+    assert_eq!(rule["methods"], serde_json::json!(["GET"]));
+    let expires = rule["expires_at"].as_str().expect("expiry stamped");
+    let parsed = chrono::DateTime::parse_from_rfc3339(expires).expect("rfc3339");
+    let skew = parsed.timestamp() - chrono::Utc::now().timestamp();
+    assert!((840..=960).contains(&skew), "expiry is ~15m out: {expires}");
+}
+
+#[test]
+fn durations_parse_units_and_reject_garbage() {
+    assert_eq!(parse_duration("30s").expect("s"), 30);
+    assert_eq!(parse_duration("15m").expect("m"), 900);
+    assert_eq!(parse_duration("1h").expect("h"), 3600);
+    assert_eq!(parse_duration("2d").expect("d"), 172_800);
+    assert!(parse_duration("15").is_err());
+    assert!(parse_duration("xm").is_err());
+    assert!(parse_duration("1w").is_err());
+    assert!(parse_duration("").is_err());
+}
+
+#[test]
+fn rule_rendering_lists_matchers_compactly() {
+    let rendered = render_rule(&serde_json::json!({
+        "id": "web",
+        "action": "allow",
+        "domains": ["a.example", "b.example"],
+        "urls": [],
+        "cidrs": ["10.0.0.0/8"],
+        "ports": [443],
+    }));
+    assert_eq!(
+        rendered,
+        "web allow domains=[a.example,b.example] cidrs=[10.0.0.0/8] ports=[443]"
+    );
+    let bare = render_rule(&serde_json::json!({"id": "x", "action": "deny"}));
+    assert_eq!(bare, "x deny");
 }

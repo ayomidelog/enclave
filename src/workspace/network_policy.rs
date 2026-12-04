@@ -275,16 +275,16 @@ pub fn add_netpolicy_rule(
     workspace_selector: &str,
     mut rule: enclave_netpolicy::rule::RawRule,
 ) -> Result<serde_json::Value> {
-    mutate_netpolicy_doc(
+    if rule.id.as_deref().is_none_or(|id| id.is_empty()) {
+        rule.id = Some(format!("rule-{}", short_rule_hash(&rule)));
+    }
+    let id = rule.id.clone().unwrap_or_default();
+    let mut report = mutate_netpolicy_doc(
         state_dir,
         sandbox_selector,
         workspace_selector,
         "adding rules",
         |bundle| {
-            if rule.id.as_deref().is_none_or(|id| id.is_empty()) {
-                rule.id = Some(format!("rule-{}", short_rule_hash(&rule)));
-            }
-            let id = rule.id.clone().unwrap_or_default();
             let layer = bundle
                 .layers
                 .entry(enclave_netpolicy::policy::Layer::Workspace)
@@ -305,7 +305,9 @@ pub fn add_netpolicy_rule(
             layer.rules.push(rule.clone());
             Ok(())
         },
-    )
+    )?;
+    report["rule_id"] = serde_json::Value::String(id);
+    Ok(report)
 }
 
 /// Remove a rule by id from the stored document's workspace layer.

@@ -152,7 +152,14 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_set(
         let bundle: enclave_netpolicy::compiler::RawPolicyBundle =
             serde_json::from_value(doc.clone())
                 .map_err(|error| anyhow::anyhow!("invalid 'policy' document: {error}"))?;
-        return workspace::set_netpolicy_doc(&config.state_dir, sandbox, workspace, bundle, None);
+        let preset = params
+            .get("preset_ref")
+            .map(|reference| {
+                serde_json::from_value(reference.clone())
+                    .map_err(|error| anyhow::anyhow!("invalid 'preset_ref': {error}"))
+            })
+            .transpose()?;
+        return workspace::set_netpolicy_doc(&config.state_dir, sandbox, workspace, bundle, preset);
     }
     if let Some(name) = params.get("preset").and_then(Value::as_str) {
         let (bundle, preset) = crate::network::policy_doc::resolve_preset(name)?;

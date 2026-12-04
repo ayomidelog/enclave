@@ -210,7 +210,10 @@ fn route_workspace_action(action: &str, params: &Value) -> Result<(HttpCall, Ada
         "workspace.exec.cancel" => post(&format!("{}/exec/cancel", base()?), params.clone()),
         "workspace.jobs.list" => get(&format!("{}/jobs", base()?), None),
         "workspace.logs" => post(&format!("{}/logs", base()?), params.clone()),
-        "workspace.network.get" => get(&format!("{}/network", base()?), None),
+        "workspace.network.get" => get(
+            &format!("{}/network", base()?),
+            query(params, &["effective", "report"]),
+        ),
         "workspace.network.set" => put(&format!("{}/network", base()?), params.clone()),
         "workspace.network.summary" => get(&format!("{}/network/summary", base()?), None),
         "workspace.network.log" => get(
