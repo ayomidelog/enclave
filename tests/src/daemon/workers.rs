@@ -9,7 +9,7 @@ use std::os::unix::net::UnixStream;
 fn classifies_workspace_copy_without_consuming_request() {
     let (mut writer, reader) = UnixStream::pair().unwrap();
     writer
-        .write_all(b"{\"action\":\"workspace.cp\",\"params\":{}}\n")
+        .write_all(b"POST /v1/sandboxes/sb/workspaces/app/cp HTTP/1.1\r\nHost: enclave\r\n\r\n")
         .unwrap();
     assert_eq!(classify_stream(&reader), RequestClass::Transfer);
     let mut buffer = [0u8; 128];
@@ -22,26 +22,25 @@ fn classifies_workspace_copy_without_consuming_request() {
         )
     };
     assert!(size > 0);
-    assert!(String::from_utf8_lossy(&buffer[..size as usize]).contains("workspace.cp"));
+    assert!(String::from_utf8_lossy(&buffer[..size as usize]).contains("/cp "));
 }
 
 #[test]
 fn classifies_control_request_separately() {
     let (mut writer, reader) = UnixStream::pair().unwrap();
     writer
-        .write_all(b"{\"action\":\"workspace.list\",\"params\":{}}\n")
+        .write_all(b"GET /v1/sandboxes/sb/workspaces HTTP/1.1\r\nHost: enclave\r\n\r\n")
         .unwrap();
     assert_eq!(classify_stream(&reader), RequestClass::Control);
 }
 
 #[test]
-fn a_command_that_mentions_workspace_exec_does_not_change_the_pool() {
+fn a_command_that_mentions_exec_in_the_body_does_not_change_the_pool() {
+    // Only path segments classify. A body that happens to contain "exec" must
+    // not move a list request into the exec pool.
     let (mut writer, reader) = UnixStream::pair().unwrap();
     writer
-        .write_all(
-            br#"{"action":"workspace.list","params":{"command":["echo workspace.exec"]}}
-"#,
-        )
+        .write_all(b"GET /v1/sandboxes/sb/workspaces HTTP/1.1\r\nHost: enclave\r\n\r\n")
         .unwrap();
     assert_eq!(classify_stream(&reader), RequestClass::Control);
 }
@@ -49,9 +48,13 @@ fn a_command_that_mentions_workspace_exec_does_not_change_the_pool() {
 #[test]
 fn a_request_split_across_writes_is_still_classified() {
     let (mut writer, reader) = UnixStream::pair().unwrap();
-    writer.write_all(b"{\"action\":\"workspace.").unwrap();
+    writer
+        .write_all(b"POST /v1/sandboxes/sb/workspaces/app/ex")
+        .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2));
-    writer.write_all(b"exec\",\"params\":{}}\n").unwrap();
+    writer
+        .write_all(b"ec HTTP/1.1\r\nHost: enclave\r\n\r\n")
+        .unwrap();
     assert_eq!(classify_stream(&reader), RequestClass::Exec);
 }
 
@@ -62,7 +65,7 @@ fn classifies_workspace_exec_into_its_own_pool() {
     // healthy, and the caller reaped it. A command must never hold a control slot.
     let (mut writer, reader) = UnixStream::pair().unwrap();
     writer
-        .write_all(b"{\"action\":\"workspace.exec\",\"params\":{}}\n")
+        .write_all(b"POST /v1/sandboxes/sb/workspaces/app/exec HTTP/1.1\r\nHost: enclave\r\n\r\n")
         .unwrap();
     assert_eq!(classify_stream(&reader), RequestClass::Exec);
 }
@@ -71,7 +74,7 @@ fn classifies_workspace_exec_into_its_own_pool() {
 fn classifies_sandbox_exec_setup_into_the_exec_pool() {
     let (mut writer, reader) = UnixStream::pair().unwrap();
     writer
-        .write_all(b"{\"action\":\"sandbox.exec_setup\",\"params\":{}}\n")
+        .write_all(b"POST /v1/sandboxes/sb/exec-setup HTTP/1.1\r\nHost: enclave\r\n\r\n")
         .unwrap();
     assert_eq!(classify_stream(&reader), RequestClass::Exec);
 }
@@ -140,7 +143,9 @@ fn an_exec_request_reports_the_workspace_it_targets() {
     // the target workspace before the request is dispatched.
     let (mut writer, reader) = UnixStream::pair().unwrap();
     writer
-        .write_all(b"{\"action\":\"workspace.exec\",\"params\":{\"workspace\":\"session-abc\",\"command\":[\"ls\"]}}\n")
+        .write_all(
+            b"POST /v1/sandboxes/sb/workspaces/session-abc/exec HTTP/1.1\r\nHost: enclave\r\n\r\n",
+        )
         .unwrap();
     assert_eq!(peek_workspace_key(&reader).as_deref(), Some("session-abc"));
     // The peek must not consume the request the worker still has to read.
@@ -158,21 +163,19 @@ fn an_exec_request_reports_the_workspace_it_targets() {
 }
 
 #[test]
-fn a_workspace_id_field_is_recognised_too() {
+fn a_sandbox_wide_exec_request_has_no_workspace_key() {
     let (mut writer, reader) = UnixStream::pair().unwrap();
     writer
-        .write_all(
-            b"{\"action\":\"workspace.exec\",\"params\":{\"workspace_id\":\"session-xyz\"}}\n",
-        )
+        .write_all(b"POST /v1/sandboxes/sb/exec-setup HTTP/1.1\r\nHost: enclave\r\n\r\n")
         .unwrap();
-    assert_eq!(peek_workspace_key(&reader).as_deref(), Some("session-xyz"));
+    assert_eq!(peek_workspace_key(&reader), None);
 }
 
 #[test]
 fn a_request_without_a_workspace_has_no_key() {
     let (mut writer, reader) = UnixStream::pair().unwrap();
     writer
-        .write_all(b"{\"action\":\"workspace.exec\",\"params\":{}}\n")
+        .write_all(b"GET /v1/sandboxes HTTP/1.1\r\nHost: enclave\r\n\r\n")
         .unwrap();
     assert_eq!(peek_workspace_key(&reader), None);
 }

@@ -340,11 +340,8 @@ fn read_head(reader: &mut impl Read) -> Result<Option<Vec<u8>>> {
     let Some(first) = read_line(reader, MAX_HEADER_BYTES)? else {
         return Ok(None);
     };
-    if first.starts_with(b"{") {
-        return Ok(Some(first));
-    }
     if !looks_like_http(&first) {
-        bail!("the TLS transport accepts HTTP or legacy JSON requests");
+        bail!("the TLS transport accepts HTTP requests");
     }
     let mut head = first;
     loop {

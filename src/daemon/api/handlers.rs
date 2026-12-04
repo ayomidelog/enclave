@@ -12,7 +12,6 @@ use serde_json::{json, Map, Value};
 use crate::daemon::dispatch;
 use crate::daemon::services::DaemonServices;
 use crate::daemon::DaemonConfig;
-use crate::operation;
 use crate::protocol;
 
 use super::error::{self, Context, Target};
@@ -76,7 +75,6 @@ impl Env<'_> {
         let request = protocol::Request {
             action: action.to_string(),
             params,
-            operation_id: operation::current(),
             project: Some(crate::project::current()),
         };
         dispatch::dispatch(
@@ -119,7 +117,7 @@ pub(super) fn execute(
                 .map_err(|error| ApiError::new(ErrorCode::InvalidArgument, format!("{error:#}")))?;
             Ok(json!({ "filter": filter }))
         }
-        Route::Stats => super::stats::list(env),
+        Route::Stats => super::stats::list(request, env),
         Route::Metrics => Err(error::unsupported("metrics are served by the scrape path")),
         Route::AuditExport => Err(error::unsupported(
             "audit export is served by the raw response path",
@@ -322,6 +320,73 @@ pub(super) fn execute(
                 "scope": request.query.get("scope").map(String::as_str),
             }),
         ),
+        Route::TemplateExport(name, version) => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "template.export",
+            with_identity(body, "name", name, &[("version", version)]),
+        ),
+        Route::TemplateImport => {
+            env.call(Target::Daemon, None, None, "template.import", body.clone())
+        }
+        Route::TemplateFetch => {
+            env.call(Target::Daemon, None, None, "template.fetch", body.clone())
+        }
+        Route::PolicyGet => env.call(Target::Daemon, None, None, "policy.get", json!({})),
+        Route::PolicyAllow => env.call(Target::Daemon, None, None, "policy.allow", body.clone()),
+        Route::PolicyDeny => env.call(Target::Daemon, None, None, "policy.deny", body.clone()),
+        Route::PolicyClear => env.call(Target::Daemon, None, None, "policy.clear", body.clone()),
+        Route::PolicySetDefault => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "policy.set_default",
+            body.clone(),
+        ),
+        Route::RegistryRepair => {
+            env.call(Target::Daemon, None, None, "registry.repair", body.clone())
+        }
+        Route::SandboxWipe => env.call(Target::Sandbox, None, None, "sandbox.wipe", body.clone()),
+        Route::WorkspaceWipe => env.call(
+            Target::Workspace,
+            None,
+            None,
+            "workspace.wipe",
+            body.clone(),
+        ),
+        Route::SandboxTemplateList => env.call(
+            Target::Sandbox,
+            None,
+            None,
+            "sandbox.template.list",
+            json!({}),
+        ),
+        Route::SandboxTemplateBuild => env.call(
+            Target::Sandbox,
+            body.get("sandbox").and_then(Value::as_str),
+            None,
+            "sandbox.template.build",
+            body.clone(),
+        ),
+        Route::SandboxTemplateRemove(name) => env.call(
+            Target::Sandbox,
+            None,
+            None,
+            "sandbox.template.remove",
+            json!({ "name": name }),
+        ),
+        Route::ProcessesAll => env.call(Target::Daemon, None, None, "process.list", json!({})),
+        Route::WorkspacesAll => {
+            env.call(Target::Workspace, None, None, "workspace.list", json!({}))
+        }
+        Route::StartMany => env.call(
+            Target::Workspace,
+            None,
+            None,
+            "workspace.start_many",
+            body.clone(),
+        ),
         Route::Audit => {
             let since = request.query_u64("since");
             let actor = request
@@ -393,6 +458,20 @@ pub(super) fn execute(
             "the event stream is not available in this build",
         )),
         Route::Sandboxes => env.call(Target::Sandbox, None, None, "sandbox.list", json!({})),
+        Route::CreateSandbox => env.call(
+            Target::Sandbox,
+            body.get("name").and_then(Value::as_str),
+            None,
+            "sandbox.create",
+            body.clone(),
+        ),
+        Route::CreateWorkspace(sandbox) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            body.get("name").and_then(Value::as_str),
+            "workspace.create",
+            with_identity(body, "sandbox_id", sandbox, &[]),
+        ),
         Route::SandboxStats(sandbox) => super::stats::sandbox(env, sandbox),
         Route::SandboxWait(sandbox) => wait_sandbox(sandbox, request, env),
         Route::Sandbox(sandbox) => env.call(
@@ -477,12 +556,19 @@ pub(super) fn execute(
         ),
         Route::WorkspaceNetworkSet(sandbox, workspace) => {
             let network = body.get("network").cloned().unwrap_or_else(|| body.clone());
+            let mut params =
+                json!({ "sandbox": sandbox, "workspace": workspace, "network": network });
+            // A preset travels beside the policy document; dropping it would
+            // silently apply defaults instead of the named preset.
+            if let Some(preset) = body.get("network_preset") {
+                params["network_preset"] = preset.clone();
+            }
             env.call(
                 Target::Workspace,
                 Some(sandbox),
                 Some(workspace),
                 "workspace.network.set",
-                json!({ "sandbox": sandbox, "workspace": workspace, "network": network }),
+                params,
             )
         }
         Route::WorkspaceNetworkSummary(sandbox, workspace) => env.call(
@@ -615,6 +701,8 @@ fn sandbox_action(
         SandboxAction::Resume => "sandbox.resume",
         SandboxAction::Resize => "sandbox.resize",
         SandboxAction::Update => "sandbox.update",
+        SandboxAction::Remove => "sandbox.remove",
+        SandboxAction::ExecSetup => "sandbox.exec_setup",
     };
     env.call(
         route.target(),
@@ -863,6 +951,60 @@ fn workspace_action(
                 "snapshot": snapshot,
             }),
         ),
+        WorkspaceAction::SnapshotGc => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.snapshot.gc",
+            params(body),
+        ),
+        WorkspaceAction::SnapshotExport(snapshot) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.snapshot.export",
+            with_identity(
+                body,
+                "sandbox",
+                sandbox,
+                &[("workspace", workspace), ("snapshot", snapshot.as_str())],
+            ),
+        ),
+        WorkspaceAction::SnapshotImport => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.snapshot.import",
+            params(body),
+        ),
+        WorkspaceAction::Remove => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.remove",
+            params(body),
+        ),
+        WorkspaceAction::CommandBegin => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.command.begin",
+            params(body),
+        ),
+        WorkspaceAction::CommandEnd => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.command.end",
+            params(body),
+        ),
+        WorkspaceAction::ExecCancel => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.exec.cancel",
+            params(body),
+        ),
         WorkspaceAction::Files => super::files::write_file(request, sandbox, workspace, env),
         WorkspaceAction::Ls => super::files::list(request, sandbox, workspace, env),
     }
@@ -908,6 +1050,11 @@ fn exec_result(
         "duration_ms": started.elapsed().as_millis() as u64,
         "effective_cwd": crate::workspace::sanitize_workspace_cwd(cwd),
         "job_id": result.get("job_id").cloned(),
+        "mount_ns": result.get("mount_ns").cloned().unwrap_or(Value::Null),
+        "pid_ns": result.get("pid_ns").cloned().unwrap_or(Value::Null),
+        "background_job_id": result.get("background_job_id").cloned(),
+        "status": result.get("status").cloned(),
+        "pid": result.get("pid").cloned(),
     }))
 }
 
@@ -1098,7 +1245,9 @@ fn health_report(env: &Env<'_>) -> Result<Value, ApiError> {
             "oldest_operation_age_ms": oldest.map(|age| age.as_millis() as u64),
             "stalled": stalled,
             "progress_wedge": wedged,
-        }
+        },
+        "state_dir": env.config.state_dir.to_string_lossy(),
+        "socket_path": env.config.socket_path.to_string_lossy(),
     }))
 }
 

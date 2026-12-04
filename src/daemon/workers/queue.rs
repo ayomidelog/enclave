@@ -422,24 +422,23 @@ fn client_disconnected(stream: &UnixStream) -> bool {
     read == 0
 }
 
-/// Reject a request with the same wire shape as a dispatched request.
+/// Reject a request with an HTTP error envelope.
 pub(super) fn reject_busy(
     mut stream: UnixStream,
     class: super::request::RequestClass,
     capacity: usize,
 ) {
-    let response = crate::protocol::Response {
-        ok: false,
-        result: None,
-        error: Some(format!(
-            "daemon {class:?} queue is full ({capacity} pending); retry the request"
-        )),
-        code: Some(crate::error::ErrorCode::QueueFull),
-        operation_id: uuid::Uuid::new_v4().to_string(),
-    };
-    if let Ok(payload) = serde_json::to_vec(&response) {
-        let _ = stream.write_all(&payload);
-        let _ = stream.write_all(b"\n");
-        let _ = stream.flush();
-    }
+    let error = enclave_protocol::ApiError::new(
+        enclave_protocol::ErrorCode::QueueFull,
+        format!("daemon {class:?} queue is full ({capacity} pending); retry the request"),
+    );
+    let status = error.status();
+    let body = serde_json::to_vec(&enclave_protocol::Envelope::<serde_json::Value>::failure(
+        uuid::Uuid::new_v4().to_string(),
+        error,
+    ))
+    .unwrap_or_else(|_| b"{}".to_vec());
+    let response = enclave_protocol::http::HttpResponse::json(status, body);
+    let _ = response.write_to(&mut stream);
+    let _ = stream.flush();
 }

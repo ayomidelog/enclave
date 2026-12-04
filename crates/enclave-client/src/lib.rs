@@ -2,7 +2,6 @@ mod error;
 pub mod exec_stream;
 mod flow;
 pub mod lease;
-pub mod legacy;
 pub mod resources;
 pub mod stream;
 pub mod testing;
@@ -25,12 +24,96 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use anyhow::{bail, Context, Result};
+
 use enclave_protocol::envelope::Envelope;
 use enclave_protocol::http::Method;
 use enclave_protocol::version::{
     CLIENT_HEADER, IDEMPOTENCY_HEADER, PROJECT_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION,
 };
 use serde_json::Value;
+
+thread_local! {
+    static LAST_OPERATION_ID: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The operation id from the most recent envelope on this thread, if any.
+///
+/// Mutating CLI commands print it so the operator can tie the command they
+/// typed to the journal record and log lines for the work it caused.
+pub fn last_operation_id() -> Option<String> {
+    LAST_OPERATION_ID.with(|id| id.borrow().clone())
+}
+
+fn note_operation_id(operation_id: &str) {
+    if operation_id.is_empty() {
+        return;
+    }
+    LAST_OPERATION_ID.with(|id| *id.borrow_mut() = Some(operation_id.to_string()));
+}
+
+/// Whether the error means no daemon is listening, for autostart decisions.
+pub fn is_daemon_unreachable(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<ClientError>()
+            .is_some_and(ClientError::is_unreachable)
+    })
+}
+
+/// Reject a socket path that is a symlink, not a socket, or accessible to
+/// callers who should not reach the daemon.
+pub(crate) fn verify_socket(path: &Path) -> Result<()> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+    let metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("failed to stat socket {}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        bail!("socket path {} must not be a symlink", path.display());
+    }
+    if !metadata.file_type().is_socket() {
+        bail!("path {} is not a unix socket", path.display());
+    }
+    let euid = unsafe { libc::geteuid() };
+    let mode = metadata.permissions().mode() & 0o777;
+    if metadata.uid() != euid && !(mode & 0o020 != 0 && caller_in_group(metadata.gid())) {
+        bail!(
+            "socket {} is owned by uid {}, expected {} or membership in its group",
+            path.display(),
+            metadata.uid(),
+            euid
+        );
+    }
+    if mode & 0o002 != 0 {
+        bail!(
+            "socket {} is world writable (mode {:o}); expected owner or group access",
+            path.display(),
+            mode
+        );
+    }
+    if mode & 0o020 != 0 && !caller_in_group(metadata.gid()) {
+        bail!(
+            "socket {} is group writable (mode {:o}) for a group the caller is not in",
+            path.display(),
+            mode
+        );
+    }
+    Ok(())
+}
+
+fn caller_in_group(gid: u32) -> bool {
+    let euid = unsafe { libc::geteuid() };
+    if euid == 0 || unsafe { libc::getegid() } == gid {
+        return true;
+    }
+    let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
+    if count <= 0 {
+        return false;
+    }
+    let mut groups = vec![0 as libc::gid_t; count as usize];
+    let read = unsafe { libc::getgroups(count, groups.as_mut_ptr()) };
+    read > 0 && groups[..read as usize].contains(&gid)
+}
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
@@ -142,7 +225,14 @@ impl Client {
     }
 
     pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>, ClientError> {
-        let response = self.send(Method::Get, path, &[], "application/octet-stream", None)?;
+        let response = self.send(
+            Method::Get,
+            path,
+            &[],
+            "application/octet-stream",
+            None,
+            None,
+        )?;
         if (200..300).contains(&response.status) {
             Ok(response.body)
         } else {
@@ -151,12 +241,19 @@ impl Client {
     }
 
     pub fn post_bytes(&self, path: &str, body: &[u8]) -> Result<Value, ClientError> {
-        self.send(Method::Post, path, body, "application/octet-stream", None)
-            .and_then(envelope_data)
+        self.send(
+            Method::Post,
+            path,
+            body,
+            "application/octet-stream",
+            None,
+            None,
+        )
+        .and_then(envelope_data)
     }
 
     pub fn get_text(&self, path: &str) -> Result<String, ClientError> {
-        let response = self.send(Method::Get, path, &[], "text/plain", None)?;
+        let response = self.send(Method::Get, path, &[], "text/plain", None, None)?;
         if !(200..300).contains(&response.status) {
             return Err(api_error(response));
         }
@@ -181,35 +278,47 @@ impl Client {
                 .map_err(|error| ClientError::Protocol(format!("invalid request body: {error}")))?,
             None => Vec::new(),
         };
-        let response = self.send(method, path, &payload, "application/json", idempotency_key)?;
-        let envelope: Envelope<Value> =
-            serde_json::from_slice(&response.body).map_err(|error| {
-                ClientError::Protocol(format!(
-                    "invalid control response (status {}): {}",
-                    response.status, error
-                ))
-            })?;
-        if envelope.schema_version != PROTOCOL_VERSION {
-            return Err(ClientError::Protocol(format!(
-                "unsupported response schema version {}",
-                envelope.schema_version
-            )));
+        let response = self.send(
+            method,
+            path,
+            &payload,
+            "application/json",
+            idempotency_key,
+            None,
+        )?;
+        envelope_data(response)
+    }
+
+    /// A request that names its own operation id, so the caller can cancel or
+    /// wait on it before the first response arrives. The id must be a UUID;
+    /// anything else is ignored by the daemon in favor of a fresh id.
+    pub fn request_with_operation(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        idempotency_key: Option<&str>,
+        operation_id: &str,
+    ) -> Result<Value, ClientError> {
+        if !path.starts_with('/') {
+            return Err(ClientError::Protocol(
+                "request path must start with '/'".to_string(),
+            ));
         }
-        if !envelope.ok {
-            return Err(ClientError::Api(envelope.error.unwrap_or_else(|| {
-                enclave_protocol::ApiError::new(
-                    enclave_protocol::ErrorCode::Internal,
-                    "daemon reported failure without an error body",
-                )
-            })));
-        }
-        if !(200..300).contains(&response.status) {
-            return Err(ClientError::Protocol(format!(
-                "daemon returned success envelope with HTTP status {}",
-                response.status
-            )));
-        }
-        Ok(envelope.data.unwrap_or(Value::Null))
+        let payload = match body {
+            Some(value) => serde_json::to_vec(value)
+                .map_err(|error| ClientError::Protocol(format!("invalid request body: {error}")))?,
+            None => Vec::new(),
+        };
+        let response = self.send(
+            method,
+            path,
+            &payload,
+            "application/json",
+            idempotency_key,
+            Some(operation_id),
+        )?;
+        envelope_data(response)
     }
 
     pub fn read_file(
@@ -224,7 +333,14 @@ impl Client {
             encode(workspace),
             encode(path)
         );
-        let response = self.send(Method::Get, &target, &[], "application/octet-stream", None)?;
+        let response = self.send(
+            Method::Get,
+            &target,
+            &[],
+            "application/octet-stream",
+            None,
+            None,
+        )?;
         if (200..300).contains(&response.status) {
             Ok(response.body)
         } else {
@@ -252,6 +368,7 @@ impl Client {
             &target,
             bytes,
             "application/octet-stream",
+            None,
             None,
         )
         .and_then(envelope_data)
@@ -281,7 +398,7 @@ impl Client {
                 if !self.config.socket_path.exists() {
                     return Err(ClientError::SocketMissing(self.config.socket_path.clone()));
                 }
-                crate::legacy::verify_socket(&self.config.socket_path)
+                crate::verify_socket(&self.config.socket_path)
                     .map_err(|error| ClientError::Protocol(format!("{error:#}")))?;
                 let stream = UnixStream::connect(&self.config.socket_path).map_err(|source| {
                     ClientError::ConnectionFailed {
@@ -327,6 +444,7 @@ impl Client {
         body: &[u8],
         content_type: &str,
         idempotency_key: Option<&str>,
+        operation_id: Option<&str>,
     ) -> Result<RawResponse, ClientError> {
         let mut stream = self.open_raw_stream()?;
 
@@ -345,6 +463,12 @@ impl Client {
         ));
         if let Some(key) = idempotency_key {
             request.push_str(&format!("{IDEMPOTENCY_HEADER}: {key}\r\n"));
+        }
+        if let Some(id) = operation_id {
+            request.push_str(&format!(
+                "{}: {id}\r\n",
+                enclave_protocol::version::OPERATION_HEADER
+            ));
         }
         if let Some(project) = self.config.project.as_deref() {
             request.push_str(&format!(
@@ -378,6 +502,7 @@ fn envelope_data(response: RawResponse) -> Result<Value, ClientError> {
             response.status, error
         ))
     })?;
+    note_operation_id(&envelope.operation_id);
     if envelope.schema_version != PROTOCOL_VERSION {
         return Err(ClientError::Protocol(format!(
             "unsupported response schema version {}",

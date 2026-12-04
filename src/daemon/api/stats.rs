@@ -1,6 +1,7 @@
 //! Aggregate resource statistics for the daemon's running workspaces.
 
 use chrono::{SecondsFormat, Utc};
+use enclave_protocol::http::HttpRequest;
 use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::{json, Value};
 
@@ -8,13 +9,17 @@ use crate::workspace::{self, WorkspaceStatus};
 
 use super::handlers::Env;
 
-pub(super) fn list(env: &Env<'_>) -> Result<Value, ApiError> {
+pub(super) fn list(request: &HttpRequest, env: &Env<'_>) -> Result<Value, ApiError> {
     let stats = workspace::list_running_workspace_stats(
         &env.config.state_dir,
         &env.services.activity,
         env.services.policy.idle_stop_after_secs,
     )
     .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?;
+    if request.query.get("detail").map(String::as_str) == Some("full") {
+        return serde_json::to_value(stats)
+            .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()));
+    }
     Ok(aggregate(stats))
 }
 

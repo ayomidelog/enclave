@@ -99,12 +99,6 @@ pub(super) enum Action {
 }
 
 impl Action {
-    /// Whether this action changes lifecycle state and so has to be serialized
-    /// against other actions on the same resources.
-    pub(super) fn is_lifecycle(self) -> bool {
-        self.is_sandbox_lifecycle() || self.is_workspace_lifecycle() || self.is_global_lifecycle()
-    }
-
     /// Actions scoped to one sandbox, or to every workspace it holds.
     pub(super) fn is_sandbox_lifecycle(self) -> bool {
         matches!(
@@ -168,32 +162,6 @@ impl Action {
                 | Self::RegistryRepair
                 | Self::DaemonDoctorRepair
         )
-    }
-
-    /// Actions recorded in the audit chain: every lifecycle action plus the
-    /// mutations lifecycle deliberately excludes, mirroring the v1 mutating
-    /// set. Reads stay out.
-    pub(super) fn is_audited(self) -> bool {
-        self.is_lifecycle()
-            || matches!(
-                self,
-                Self::WorkspaceExec
-                    | Self::WorkspaceExecCancel
-                    | Self::WorkspaceCommandBegin
-                    | Self::WorkspaceCommandEnd
-                    | Self::WorkspaceCp
-                    | Self::TemplateRemove
-                    | Self::PolicySetDefault
-                    | Self::PolicyAllow
-                    | Self::PolicyDeny
-                    | Self::PolicyClear
-                    | Self::Shutdown
-                    | Self::DaemonDoctor
-                    | Self::PluginInstall
-                    | Self::PluginEnable
-                    | Self::PluginDisable
-                    | Self::PluginKeyRemove
-            )
     }
 
     pub(super) fn parse(raw: &str) -> Result<Self> {

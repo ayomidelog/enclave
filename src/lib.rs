@@ -16,6 +16,7 @@ pub mod service;
 pub mod workspace;
 
 mod client;
+pub(crate) mod client_actions;
 mod config;
 mod daemon;
 mod deadlines;

@@ -58,6 +58,7 @@ pub(super) enum Route {
     CancelOperation(String),
     Events,
     Sandboxes,
+    CreateSandbox,
     Sandbox(String),
     SandboxStats(String),
     SandboxWait(String),
@@ -65,6 +66,7 @@ pub(super) enum Route {
     DeleteSandbox(String),
     SandboxAction(String, SandboxAction),
     Workspaces(String),
+    CreateWorkspace(String),
     Workspace(String, String),
     EnsureWorkspace(String, String),
     DeleteWorkspace(String, String),
@@ -84,6 +86,23 @@ pub(super) enum Route {
     JobCancel(String, String, String),
     SnapshotVerify(String, String, String),
     SnapshotDiff(String, String),
+    ProcessesAll,
+    StartMany,
+    WorkspacesAll,
+    PolicyGet,
+    PolicyAllow,
+    PolicyDeny,
+    PolicyClear,
+    PolicySetDefault,
+    RegistryRepair,
+    SandboxWipe,
+    WorkspaceWipe,
+    SandboxTemplateList,
+    SandboxTemplateBuild,
+    SandboxTemplateRemove(String),
+    TemplateExport(String, String),
+    TemplateImport,
+    TemplateFetch,
     WorkspaceNetworkGet(String, String),
     WorkspaceNetworkSet(String, String),
     WorkspaceNetworkSummary(String, String),
@@ -102,6 +121,8 @@ pub(super) enum SandboxAction {
     Resume,
     Resize,
     Update,
+    Remove,
+    ExecSetup,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,9 +147,16 @@ pub(super) enum WorkspaceAction {
     SnapshotCreate,
     SnapshotRestore,
     SnapshotDelete(String),
+    SnapshotGc,
+    SnapshotExport(String),
+    SnapshotImport,
+    ExecCancel,
     Keep,
     Files,
     Ls,
+    Remove,
+    CommandBegin,
+    CommandEnd,
 }
 
 impl Route {
@@ -214,10 +242,35 @@ impl Route {
             (Method::Get, ["sandboxes", sandbox, "wait"]) => Ok(Self::SandboxWait(decode(sandbox))),
             (Method::Put, ["sandboxes", sandbox]) => Ok(Self::EnsureSandbox(decode(sandbox))),
             (Method::Delete, ["sandboxes", sandbox]) => Ok(Self::DeleteSandbox(decode(sandbox))),
+            (Method::Post, ["sandboxes", sandbox, "workspaces"]) => {
+                Ok(Self::CreateWorkspace(decode(sandbox)))
+            }
             (Method::Post, ["sandboxes", sandbox, action]) => Ok(Self::SandboxAction(
                 decode(sandbox),
                 sandbox_action(action)?,
             )),
+            (Method::Post, ["sandboxes"]) => Ok(Self::CreateSandbox),
+            (Method::Post, ["sandboxes", "wipe"]) => Ok(Self::SandboxWipe),
+            (Method::Post, ["workspaces", "wipe"]) => Ok(Self::WorkspaceWipe),
+            (Method::Get, ["processes"]) => Ok(Self::ProcessesAll),
+            (Method::Get, ["workspaces"]) => Ok(Self::WorkspacesAll),
+            (Method::Post, ["workspaces", "start-many"]) => Ok(Self::StartMany),
+            (Method::Get, ["policy"]) => Ok(Self::PolicyGet),
+            (Method::Post, ["policy", "allow"]) => Ok(Self::PolicyAllow),
+            (Method::Post, ["policy", "deny"]) => Ok(Self::PolicyDeny),
+            (Method::Post, ["policy", "clear"]) => Ok(Self::PolicyClear),
+            (Method::Put, ["policy", "default"]) => Ok(Self::PolicySetDefault),
+            (Method::Post, ["registry", "repair"]) => Ok(Self::RegistryRepair),
+            (Method::Get, ["sandbox-templates"]) => Ok(Self::SandboxTemplateList),
+            (Method::Post, ["sandbox-templates"]) => Ok(Self::SandboxTemplateBuild),
+            (Method::Delete, ["sandbox-templates", name]) => {
+                Ok(Self::SandboxTemplateRemove(decode(name)))
+            }
+            (Method::Post, ["templates", name, version, "export"]) => {
+                Ok(Self::TemplateExport(decode(name), decode(version)))
+            }
+            (Method::Post, ["templates", "import"]) => Ok(Self::TemplateImport),
+            (Method::Post, ["templates", "fetch"]) => Ok(Self::TemplateFetch),
             (Method::Get, ["sandboxes", sandbox, "workspaces"]) => {
                 Ok(Self::Workspaces(decode(sandbox)))
             }
@@ -263,6 +316,50 @@ impl Route {
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "snapshots", "diff"]) => {
                 Ok(Self::SnapshotDiff(decode(sandbox), decode(workspace)))
             }
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "snapshots", "gc"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::SnapshotGc,
+                ))
+            }
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "command", "begin"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::CommandBegin,
+                ))
+            }
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "command", "end"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::CommandEnd,
+                ))
+            }
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "exec", "cancel"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::ExecCancel,
+                ))
+            }
+            (
+                Method::Post,
+                ["sandboxes", sandbox, "workspaces", workspace, "snapshots", name, "export"],
+            ) => Ok(Self::WorkspaceAction(
+                decode(sandbox),
+                decode(workspace),
+                WorkspaceAction::SnapshotExport(decode(name)),
+            )),
+            (
+                Method::Post,
+                ["sandboxes", sandbox, "workspaces", workspace, "snapshots", "import"],
+            ) => Ok(Self::WorkspaceAction(
+                decode(sandbox),
+                decode(workspace),
+                WorkspaceAction::SnapshotImport,
+            )),
             (
                 Method::Get,
                 ["sandboxes", sandbox, "workspaces", workspace, "snapshots", name, "verify"],
@@ -403,7 +500,7 @@ impl Route {
     pub(super) fn policy_action(&self) -> &'static str {
         match self {
             Self::DaemonInfo | Self::Drain => "daemon.drain",
-            Self::DaemonStop => "daemon.stop",
+            Self::DaemonStop => "shutdown",
             Self::LogLevel => "daemon.log_level",
             Self::Health
             | Self::DetailedHealth
@@ -449,7 +546,22 @@ impl Route {
             Self::BuildTemplate | Self::BuildTemplateFile => "workspace.snapshot",
             Self::InstantiateTemplate(_, _) => "workspace.create",
             Self::RemoveTemplate(_, _) => "workspace.snapshot",
+            Self::TemplateExport(_, _) => "template.export",
+            Self::TemplateImport => "template.import",
+            Self::TemplateFetch => "template.fetch",
+            Self::PolicyGet => "policy.get",
+            Self::PolicyAllow => "policy.allow",
+            Self::PolicyDeny => "policy.deny",
+            Self::PolicyClear => "policy.clear",
+            Self::PolicySetDefault => "policy.set_default",
+            Self::RegistryRepair => "registry.repair",
+            Self::SandboxTemplateList => "sandbox.template.list",
+            Self::SandboxTemplateBuild => "sandbox.template.build",
+            Self::SandboxTemplateRemove(_) => "sandbox.template.remove",
+            Self::SandboxWipe => "sandbox.wipe",
+            Self::WorkspaceWipe => "workspace.wipe",
             Self::Sandboxes => "sandbox.list",
+            Self::CreateSandbox => "sandbox.create",
             Self::Sandbox(_) | Self::SandboxWait(_) | Self::SandboxStats(_) => "sandbox.status",
             Self::EnsureSandbox(_) => "sandbox.create",
             Self::DeleteSandbox(_) => "sandbox.destroy",
@@ -460,8 +572,11 @@ impl Route {
                 SandboxAction::Resume => "sandbox.resume",
                 SandboxAction::Resize => "sandbox.resize",
                 SandboxAction::Update => "sandbox.update",
+                SandboxAction::Remove => "sandbox.remove",
+                SandboxAction::ExecSetup => "sandbox.exec_setup",
             },
-            Self::Workspaces(_) => "workspace.list",
+            Self::Workspaces(_) | Self::WorkspacesAll => "workspace.list",
+            Self::CreateWorkspace(_) => "workspace.create",
             Self::Workspace(_, _) => "workspace.status",
             Self::EnsureWorkspace(_, _) => "workspace.create",
             Self::DeleteWorkspace(_, _) => "workspace.destroy",
@@ -480,6 +595,8 @@ impl Route {
             }
             Self::WorkspaceRuntime(_, _) => "workspace.status",
             Self::Processes(_, _) | Self::Process(_, _, _) | Self::Jobs(_, _) => "workspace.status",
+            Self::ProcessesAll => "process.list",
+            Self::StartMany => "workspace.start_many",
             Self::ProcessSignal(_, _, _)
             | Self::ProcessKill(_, _, _)
             | Self::ProcessKillAll(_, _) => "workspace.exec",
@@ -504,10 +621,17 @@ impl Route {
                 WorkspaceAction::Snapshots
                 | WorkspaceAction::SnapshotCreate
                 | WorkspaceAction::SnapshotDelete(_) => "workspace.snapshot",
+                WorkspaceAction::SnapshotGc => "workspace.snapshot.gc",
+                WorkspaceAction::SnapshotExport(_) => "workspace.snapshot.export",
+                WorkspaceAction::SnapshotImport => "workspace.snapshot.import",
                 WorkspaceAction::SnapshotRestore => "workspace.restore",
                 WorkspaceAction::Keep => "workspace.update",
                 WorkspaceAction::Files => "workspace.cp",
                 WorkspaceAction::Ls => "workspace.status",
+                WorkspaceAction::Remove => "workspace.remove",
+                WorkspaceAction::CommandBegin => "workspace.command.begin",
+                WorkspaceAction::CommandEnd => "workspace.command.end",
+                WorkspaceAction::ExecCancel => "workspace.exec.cancel",
             },
             Self::Up => "sandbox.create",
             Self::Down => "sandbox.stop",
@@ -518,6 +642,7 @@ impl Route {
     pub(super) fn target(&self) -> Target {
         match self {
             Self::Sandboxes
+            | Self::CreateSandbox
             | Self::Sandbox(_)
             | Self::SandboxStats(_)
             | Self::SandboxWait(_)
@@ -525,7 +650,9 @@ impl Route {
             | Self::DeleteSandbox(_)
             | Self::SandboxAction(_, _) => Target::Sandbox,
             Self::Workspaces(_)
+            | Self::WorkspacesAll
             | Self::Workspace(_, _)
+            | Self::CreateWorkspace(_)
             | Self::EnsureWorkspace(_, _)
             | Self::DeleteWorkspace(_, _)
             | Self::WorkspaceAction(_, _, _)
@@ -566,6 +693,7 @@ impl Route {
             | Self::EnsureWorkspace(sandbox, _)
             | Self::DeleteWorkspace(sandbox, _)
             | Self::WorkspaceAction(sandbox, _, _)
+            | Self::CreateWorkspace(sandbox)
             | Self::ExecStream(sandbox, _)
             | Self::FileStream(sandbox, _)
             | Self::LogStream(sandbox, _)
@@ -620,12 +748,45 @@ impl Route {
         }
     }
 
+    /// The audit target for routes without path identity, from path names or
+    /// the body, mirroring what the action-based audit recorded.
+    pub(super) fn detail_target(&self, body: &serde_json::Value) -> Option<String> {
+        let field = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|name| body.get(*name).and_then(serde_json::Value::as_str))
+                .map(str::to_string)
+        };
+        match self {
+            Self::CreateSandbox => field(&["name"]),
+            Self::BuildTemplate | Self::BuildTemplateFile | Self::InstantiateTemplate(_, _) => {
+                match (
+                    field(&["sandbox", "sandbox_id"]),
+                    field(&["workspace", "workspace_id", "name"]),
+                ) {
+                    (Some(sandbox), Some(workspace)) => Some(format!("{sandbox}/{workspace}")),
+                    (Some(sandbox), None) => Some(sandbox),
+                    _ => None,
+                }
+            }
+            Self::TemplateExport(name, _) | Self::RemoveTemplate(name, _) => Some(name.clone()),
+            Self::SandboxTemplateBuild => field(&["sandbox", "sandbox_id"]),
+            Self::SandboxTemplateRemove(name) => Some(name.clone()),
+            Self::PluginEnable(name) | Self::PluginDisable(name) | Self::PluginKey(name) => {
+                Some(name.clone())
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn is_mutating(&self) -> bool {
         matches!(
             self,
             Self::EnsureSandbox(_)
+                | Self::CreateSandbox
                 | Self::DeleteSandbox(_)
                 | Self::SandboxAction(_, _)
+                | Self::CreateWorkspace(_)
                 | Self::EnsureWorkspace(_, _)
                 | Self::DeleteWorkspace(_, _)
                 | Self::ProcessSignal(_, _, _)
@@ -649,7 +810,14 @@ impl Route {
                         | WorkspaceAction::SnapshotCreate
                         | WorkspaceAction::SnapshotRestore
                         | WorkspaceAction::SnapshotDelete(_)
+                        | WorkspaceAction::SnapshotGc
+                        | WorkspaceAction::SnapshotExport(_)
+                        | WorkspaceAction::SnapshotImport
                         | WorkspaceAction::Keep
+                        | WorkspaceAction::Remove
+                        | WorkspaceAction::CommandBegin
+                        | WorkspaceAction::CommandEnd
+                        | WorkspaceAction::ExecCancel
                 )
                 | Self::WorkspaceNetworkSet(_, _)
                 | Self::SnapshotImportStream(_, _)
@@ -673,6 +841,19 @@ impl Route {
                 | Self::PluginEnable(_)
                 | Self::PluginDisable(_)
                 | Self::PluginKey(_)
+                | Self::PolicyAllow
+                | Self::PolicyDeny
+                | Self::PolicyClear
+                | Self::PolicySetDefault
+                | Self::RegistryRepair
+                | Self::SandboxWipe
+                | Self::WorkspaceWipe
+                | Self::SandboxTemplateBuild
+                | Self::SandboxTemplateRemove(_)
+                | Self::TemplateExport(_, _)
+                | Self::TemplateImport
+                | Self::TemplateFetch
+                | Self::StartMany
                 | Self::CreateProject
                 | Self::ProjectRemove(_)
                 | Self::ProjectRole(_, _)
@@ -700,7 +881,7 @@ impl Route {
         match self {
             Self::DaemonInfo => "daemon.info",
             Self::Drain => "daemon.drain",
-            Self::DaemonStop => "daemon.stop",
+            Self::DaemonStop => "shutdown",
             Self::LogLevel => "daemon.log_level",
             Self::StartupReport => "daemon.startup_report",
             Self::Health => "daemon.health",
@@ -737,6 +918,20 @@ impl Route {
             Self::BuildTemplate | Self::BuildTemplateFile => "template.build",
             Self::InstantiateTemplate(_, _) => "template.instantiate",
             Self::RemoveTemplate(_, _) => "template.remove",
+            Self::PolicyGet => "policy.get",
+            Self::PolicyAllow => "policy.allow",
+            Self::PolicyDeny => "policy.deny",
+            Self::PolicyClear => "policy.clear",
+            Self::PolicySetDefault => "policy.set_default",
+            Self::RegistryRepair => "registry.repair",
+            Self::SandboxWipe => "sandbox.wipe",
+            Self::WorkspaceWipe => "workspace.wipe",
+            Self::SandboxTemplateList => "sandbox.template.list",
+            Self::SandboxTemplateBuild => "sandbox.template.build",
+            Self::SandboxTemplateRemove(_) => "sandbox.template.remove",
+            Self::TemplateExport(_, _) => "template.export",
+            Self::TemplateImport => "template.import",
+            Self::TemplateFetch => "template.fetch",
             Self::AcquireLease => "lease.acquire",
             Self::Lease(_) => "lease.get",
             Self::ReleaseLease(_) => "lease.release",
@@ -747,6 +942,7 @@ impl Route {
             Self::CancelOperation(_) => "operation.cancel",
             Self::Events => "events.stream",
             Self::Sandboxes => "sandbox.list",
+            Self::CreateSandbox => "sandbox.create",
             Self::Sandbox(_) => "sandbox.get",
             Self::SandboxStats(_) => "sandbox.stats",
             Self::SandboxWait(_) => "sandbox.wait",
@@ -759,8 +955,11 @@ impl Route {
                 SandboxAction::Resume => "sandbox.resume",
                 SandboxAction::Resize => "sandbox.resize",
                 SandboxAction::Update => "sandbox.update",
+                SandboxAction::Remove => "sandbox.remove",
+                SandboxAction::ExecSetup => "sandbox.exec_setup",
             },
             Self::Workspaces(_) => "workspace.list",
+            Self::CreateWorkspace(_) => "workspace.create",
             Self::Workspace(_, _) => "workspace.get",
             Self::EnsureWorkspace(_, _) => "workspace.ensure",
             Self::DeleteWorkspace(_, _) => "workspace.delete",
@@ -770,6 +969,9 @@ impl Route {
             Self::ProcessSignal(_, _, _) => "workspace.process.signal",
             Self::ProcessKill(_, _, _) => "workspace.process.kill",
             Self::Jobs(_, _) => "workspace.jobs",
+            Self::WorkspacesAll => "workspace.list",
+            Self::ProcessesAll => "process.list",
+            Self::StartMany => "workspace.start_many",
             Self::JobCancel(_, _, _) => "workspace.job.cancel",
             Self::ExecStream(_, _) => "workspace.exec.stream",
             Self::FileStream(_, _) => "workspace.files.stream",
@@ -807,13 +1009,20 @@ impl Route {
                 }
                 WorkspaceAction::SnapshotRestore => "workspace.restore",
                 WorkspaceAction::SnapshotDelete(_) => "workspace.snapshot.delete",
+                WorkspaceAction::SnapshotGc => "workspace.snapshot.gc",
+                WorkspaceAction::SnapshotExport(_) => "workspace.snapshot.export",
+                WorkspaceAction::SnapshotImport => "workspace.snapshot.import",
+                WorkspaceAction::Remove => "workspace.remove",
+                WorkspaceAction::CommandBegin => "workspace.command.begin",
+                WorkspaceAction::CommandEnd => "workspace.command.end",
+                WorkspaceAction::ExecCancel => "workspace.exec.cancel",
                 WorkspaceAction::Keep => "workspace.keep",
                 WorkspaceAction::Files => "files.read",
                 WorkspaceAction::Ls => "files.list",
             },
             Self::Up => "up",
             Self::Down => "down",
-            Self::Doctor => "doctor",
+            Self::Doctor => "daemon.doctor",
         }
     }
 }
@@ -839,6 +1048,8 @@ fn sandbox_action(raw: &str) -> Result<SandboxAction, ApiError> {
         "resume" => Ok(SandboxAction::Resume),
         "resize" => Ok(SandboxAction::Resize),
         "update" => Ok(SandboxAction::Update),
+        "remove" => Ok(SandboxAction::Remove),
+        "exec-setup" => Ok(SandboxAction::ExecSetup),
         _ => Err(not_found(raw)),
     }
 }
@@ -857,6 +1068,7 @@ fn workspace_action(raw: &str) -> Result<WorkspaceAction, ApiError> {
         "ports" => Ok(WorkspaceAction::PortPublish),
         "logs" => Ok(WorkspaceAction::Logs),
         "keep" => Ok(WorkspaceAction::Keep),
+        "remove" => Ok(WorkspaceAction::Remove),
         _ => Err(not_found(raw)),
     }
 }

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use enclave_client::legacy::{send_request, LegacyConfig};
-use enclave_client::{Client, ClientError};
+use enclave_client::Client;
+use enclave_client::ClientError;
 use enclave_protocol::ErrorCode;
 use serde_json::json;
 
@@ -74,51 +74,59 @@ fn blocked_definition_and_artifact_operations_cancel_without_side_effects() {
         .expect("network policy");
     let before_sandbox = client.get("/v1/sandboxes/ops").expect("sandbox status");
 
+    let app = "/v1/sandboxes/ops/workspaces/app";
     let cases = [
         (
             "snapshot",
-            "workspace.snapshot",
-            json!({ "sandbox": "ops", "workspace": "app", "name": "cancelled-snapshot" }),
+            "POST",
+            format!("{app}/snapshots"),
+            json!({ "name": "cancelled-snapshot" }),
         ),
         (
             "clone",
-            "workspace.clone",
-            json!({ "sandbox": "ops", "workspace": "app", "as": "cancelled-clone" }),
+            "POST",
+            format!("{app}/clone"),
+            json!({ "names": ["cancelled-clone"] }),
         ),
         (
             "template",
-            "template.build",
+            "POST",
+            "/v1/templates".to_string(),
             json!({ "sandbox": "ops", "workspace": "app", "name": "cancelled-template", "version": "1" }),
         ),
         (
             "update",
-            "workspace.update",
-            json!({ "sandbox": "ops", "workspace": "app", "limits": { "memory_mb": 128 } }),
+            "POST",
+            format!("{app}/update"),
+            json!({ "limits": { "memory_mb": 128 } }),
         ),
         (
             "resize",
-            "workspace.resize",
-            json!({ "sandbox": "ops", "workspace": "app", "memory_mb": 512 }),
+            "POST",
+            format!("{app}/resize"),
+            json!({ "memory_mb": 512 }),
         ),
         (
             "network",
-            "workspace.network.set",
-            json!({ "sandbox": "ops", "workspace": "app", "network": { "default": "deny" } }),
+            "PUT",
+            format!("{app}/network"),
+            json!({ "network": { "default": "deny" } }),
         ),
         (
             "sandbox update",
-            "sandbox.update",
-            json!({ "sandbox": "ops", "memory_mb": 1024 }),
+            "POST",
+            "/v1/sandboxes/ops/update".to_string(),
+            json!({ "memory_mb": 1024 }),
         ),
     ];
-    for (index, (label, action, params)) in cases.into_iter().enumerate() {
+    for (index, (label, method, path, body)) in cases.into_iter().enumerate() {
         run_wave(
             &client,
             &socket,
             &plugin_pid,
             &gate,
             &format!("blocker-{index}"),
-            vec![(label, action, params)],
+            vec![(label, method, path, body)],
         );
     }
 
@@ -166,20 +174,27 @@ fn run_wave(
     plugin_pid: &Path,
     gate: &Path,
     blocker: &str,
-    operations: Vec<(&str, &str, serde_json::Value)>,
+    operations: Vec<(&str, &str, String, serde_json::Value)>,
 ) {
     let _ = fs::remove_file(plugin_pid);
     fs::write(gate, "hold").expect("hold gate");
-    let blocker = spawn_cancellable(
+    let blocker = spawn_request(
         socket,
-        "workspace.start_many",
+        enclave_protocol::http::Method::Post,
+        "/v1/workspaces/start-many",
         json!({ "workspaces": [{ "sandbox": "ops", "sandbox_id": "ops", "name": blocker }] }),
     );
     wait_for_path(plugin_pid, Duration::from_secs(10), "blocker plugin");
 
     let operations = operations
         .into_iter()
-        .map(|(label, action, params)| (label, spawn_cancellable(socket, action, params)))
+        .map(|(label, method, path, body)| {
+            let request_method = match method {
+                "PUT" => enclave_protocol::http::Method::Put,
+                _ => enclave_protocol::http::Method::Post,
+            };
+            (label, spawn_request(socket, request_method, &path, body))
+        })
         .collect::<Vec<_>>();
     for (label, operation) in &operations {
         request_cancel(client, &operation.id, label);
@@ -200,17 +215,23 @@ fn run_wave(
     }
 }
 
-fn spawn_cancellable(socket: &Path, action: &str, params: serde_json::Value) -> BlockedOperation {
+fn spawn_request(
+    socket: &Path,
+    method: enclave_protocol::http::Method,
+    path: &str,
+    body: serde_json::Value,
+) -> BlockedOperation {
     let id = uuid::Uuid::new_v4().to_string();
     let socket = PathBuf::from(socket);
-    let thread_id = id.clone();
-    let action = action.to_string();
+    let path = path.to_string();
+    let operation_id = id.clone();
     BlockedOperation {
         id,
         handle: thread::spawn(move || {
-            let config = LegacyConfig::new(Duration::from_secs(120), Duration::from_secs(30))
-                .with_operation_id(thread_id);
-            send_request(&socket, &action, params, &config)
+            let client = Client::new(socket);
+            client
+                .request_with_operation(method, &path, Some(&body), None, &operation_id)
+                .map_err(anyhow::Error::new)
         }),
     }
 }

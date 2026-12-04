@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::operation;
 use crate::protocol::Request;
 
 use super::lease_manager::LeaseView;
@@ -120,7 +119,6 @@ fn request_for(action: &str, sandbox: Option<&str>, workspace: Option<&str>) -> 
     Some(Request {
         action: name.to_string(),
         params,
-        operation_id: Some(operation::new_id()),
         project: None,
     })
 }

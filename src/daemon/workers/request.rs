@@ -120,43 +120,16 @@ pub(super) fn peek_workspace_key(stream: &UnixStream) -> Option<String> {
     peek_request(stream).workspace_key
 }
 
-/// Inspect a request without consuming it, classifying from the parsed action.
+/// Inspect a request without consuming it, classifying from its request line.
 ///
-/// Matching action names as substrings let a command argument or a parameter
-/// value move an unrelated request into the exec pool, and a request split across
-/// writes could fall back to the control pool while it was really an exec. This
-/// waits briefly for the newline-terminated line and parses it as JSON, so the
-/// decision comes from the `action` field rather than from text anywhere in the
-/// payload.
+/// The class comes from the path segments rather than from text anywhere in
+/// the payload, so a command argument or a parameter value cannot move an
+/// unrelated request into the exec pool.
 pub(super) fn peek_request(stream: &UnixStream) -> PeekedRequest {
     let Some(head) = peek_request_head(stream) else {
         return PeekedRequest::default();
     };
-    if head.starts_with(b"{") {
-        return peek_legacy(&head);
-    }
     peek_http(&head)
-}
-
-fn peek_legacy(line: &[u8]) -> PeekedRequest {
-    let Ok(request) = serde_json::from_slice::<crate::protocol::Request>(line) else {
-        return PeekedRequest::default();
-    };
-    let class = match request.action.as_str() {
-        "workspace.cp" => RequestClass::Transfer,
-        // `workspace.exec` and `sandbox.exec_setup` both run a caller-supplied
-        // program, so neither may occupy a control worker.
-        "workspace.exec" | "sandbox.exec_setup" => RequestClass::Exec,
-        _ => RequestClass::Control,
-    };
-    let workspace_key = (class == RequestClass::Exec)
-        .then(|| workspace_key_from_params(&request.params))
-        .flatten();
-    PeekedRequest {
-        class,
-        workspace_key,
-        project: request.project,
-    }
 }
 
 fn peek_http(head: &[u8]) -> PeekedRequest {
@@ -181,6 +154,7 @@ fn peek_http(head: &[u8]) -> PeekedRequest {
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let class = if segments.iter().any(|segment| *segment == "stream")
         || segments.iter().any(|segment| *segment == "exec")
+        || segments.iter().any(|segment| *segment == "exec-setup")
         || segments.iter().any(|segment| *segment == "events")
     {
         RequestClass::Exec
@@ -206,18 +180,10 @@ fn peek_http(head: &[u8]) -> PeekedRequest {
     }
 }
 
-fn workspace_key_from_params(params: &serde_json::Value) -> Option<String> {
-    ["workspace", "workspace_id", "name"]
-        .into_iter()
-        .find_map(|field| params.get(field).and_then(serde_json::Value::as_str))
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-}
-
 /// Return the request head without consuming socket bytes.
 ///
-/// A legacy request ends at its first newline. An HTTP request ends at the blank
-/// line after its headers, which carries the project header the queue needs.
+/// A request ends at the blank line after its headers, which carries the
+/// project header the queue needs.
 fn peek_request_head(stream: &UnixStream) -> Option<Vec<u8>> {
     let deadline = std::time::Instant::now() + PEEK_WAIT;
     let mut buffer = vec![0u8; MAX_PEEK_BYTES];
@@ -245,17 +211,11 @@ fn peek_request_head(stream: &UnixStream) -> Option<Vec<u8>> {
             return None;
         }
         let bytes = &buffer[..size as usize];
-        if bytes.starts_with(b"{") {
-            if let Some(end) = bytes.iter().position(|byte| *byte == b'\n') {
-                return Some(bytes[..end].to_vec());
-            }
-        } else {
-            if let Some(end) = find_bytes(bytes, b"\r\n\r\n") {
-                return Some(bytes[..end].to_vec());
-            }
-            if let Some(end) = find_bytes(bytes, b"\n\n") {
-                return Some(bytes[..end].to_vec());
-            }
+        if let Some(end) = find_bytes(bytes, b"\r\n\r\n") {
+            return Some(bytes[..end].to_vec());
+        }
+        if let Some(end) = find_bytes(bytes, b"\n\n") {
+            return Some(bytes[..end].to_vec());
         }
         if remaining.is_zero() {
             return None;

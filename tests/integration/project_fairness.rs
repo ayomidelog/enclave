@@ -3,7 +3,6 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use enclave_client::legacy::{send_request, LegacyConfig};
 use enclave_client::Client;
 use serde_json::json;
 
@@ -72,17 +71,16 @@ fn a_busy_project_does_not_starve_another_projects_exec() {
     );
 
     let started = Instant::now();
-    let beta = send_request(
-        &socket,
-        "workspace.exec",
-        json!({
-            "sandbox": "beta-box",
-            "workspace": "app",
-            "command": ["/bin/sh", "-c", "printf beta-ok"]
-        }),
-        &legacy("beta"),
-    )
-    .expect("beta exec");
+    let beta = Client::new(&socket)
+        .with_project("beta")
+        .post(
+            "/v1/sandboxes/beta-box/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-c", "printf beta-ok"],
+                "scrub": false,
+            })),
+        )
+        .expect("beta exec");
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(4),
@@ -108,21 +106,14 @@ fn a_busy_project_does_not_starve_another_projects_exec() {
 }
 
 fn slow_exec(socket: &Path, project: &str) -> anyhow::Result<serde_json::Value> {
-    send_request(
-        socket,
-        "workspace.exec",
-        json!({
-            "sandbox": format!("{project}-box"),
-            "workspace": "app",
-            "command": ["/bin/busybox", "sleep", "6"],
-            "scrub": false
-        }),
-        &legacy(project),
-    )
-}
-
-fn legacy(project: &str) -> LegacyConfig {
-    LegacyConfig::new(Duration::from_secs(120), Duration::from_secs(30))
-        .max_response_bytes(1024 * 1024)
+    Client::new(socket)
         .with_project(project)
+        .post(
+            &format!("/v1/sandboxes/{project}-box/workspaces/app/exec"),
+            Some(&json!({
+                "argv": ["/bin/busybox", "sleep", "6"],
+                "scrub": false,
+            })),
+        )
+        .map_err(anyhow::Error::new)
 }
