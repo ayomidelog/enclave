@@ -283,6 +283,34 @@ fn run_ip(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Whether the workspace netns has usable IPv6 egress: a default v6
+/// route. The platform disables v6 on the bridge and veth pair, so this
+/// is normally false; when an operator enables v6, policy follows the
+/// probe instead of being pinned off. Any probe failure reads as no
+/// egress (fail closed: AAAA answers stay suppressed and the family
+/// stays dropped).
+pub(crate) fn ipv6_egress_available(pid: u32) -> bool {
+    let output = HostCommand::new("ip")
+        .netns(pid)
+        .args(["-6", "route", "show", "default"])
+        .run();
+    match output {
+        Ok(output) if output.status.success() => {
+            has_default_v6_route(&String::from_utf8_lossy(&output.stdout))
+        }
+        _ => false,
+    }
+}
+
+/// Parse `ip -6 route show default`: any default route line means the
+/// namespace can send v6 packets somewhere.
+fn has_default_v6_route(output: &str) -> bool {
+    output.lines().any(|line| {
+        let line = line.trim_start();
+        line == "default" || line.starts_with("default ")
+    })
+}
+
 /// Dump the workspace namespace state for a setup failure.
 ///
 /// The caller has already failed; this only runs to explain why, so it reports

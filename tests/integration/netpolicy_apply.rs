@@ -364,6 +364,9 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let bundle = allow_bundle(FAKE_NAME, FAKE_UPSTREAM.parse().unwrap(), "10.200.0.0/24");
         let report = set_policy(&client, &bundle);
         assert_eq!(report["generation"], 1);
+        // The platform disables v6 on the bridge and veth pair, so the
+        // live probe reports no v6 egress for the namespace.
+        assert_eq!(report["ipv6_egress"], false);
         assert_eq!(report["backend"], "nft");
 
         // The name resolves through the policy resolver to the server...

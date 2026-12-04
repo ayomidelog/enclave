@@ -288,6 +288,13 @@ fn apply_with_backend(
     backend: AppliedBackend,
 ) -> Result<serde_json::Value> {
     let host_local = crate::network::allow_host_local();
+    // One probe feeds the ruleset and the resolver push together, so the
+    // kernel and `netd` never disagree about the v6 family. Stopped
+    // workspaces have no namespace to probe; the start hook re-applies
+    // with a live pid and probes then.
+    let ipv6_egress = target
+        .pid
+        .is_some_and(crate::network::veth::ipv6_egress_available);
     // Snapshot the old dynamic sets before the swap replaces them; their
     // attribution comments name which flows the new policy still admits.
     // Fresh namespaces and legacy backends have nothing to snapshot.
@@ -300,13 +307,12 @@ fn apply_with_backend(
     let ruleset_digest;
     match backend {
         AppliedBackend::Nft => {
-            // N1 workspaces are v4-only; N1-E wires real egress detection.
             let script = crate::network::nftgen::ruleset(&crate::network::nftgen::GenInput {
                 policy: &compiled.policy,
                 netd_ip: crate::network::ipam::NETD_IP
                     .parse()
                     .expect("netd IP is a valid address"),
-                ipv6_egress: false,
+                ipv6_egress,
                 host_local_allowed: host_local,
             });
             ruleset_digest = crate::network::nftgen::digest(&script);
@@ -335,14 +341,13 @@ fn apply_with_backend(
                     "workspace has no assigned IP; cannot enforce policy without an identity",
                 )
             })?;
-        // N1 workspaces are v4-only; N1-E wires real egress detection.
         crate::network::netd::set_policy(
             state_dir,
             ip,
             doc.generation,
             doc.bundle.clone(),
             AdminFlags::default(),
-            false,
+            ipv6_egress,
             crate::network::nftgen::rule_ids_in_order(&compiled.policy),
         )?;
     }
@@ -394,6 +399,7 @@ fn apply_with_backend(
         "ruleset_digest": ruleset_digest,
         "backend": backend,
         "running": target.running,
+        "ipv6_egress": ipv6_egress,
         "flows_revoked": flows_revoked,
     });
     if let Some(error) = revocation_error {
