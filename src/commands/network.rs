@@ -8,11 +8,8 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use enclave_netpolicy::compiler::{compile, CompiledPolicy, RawPolicyBundle};
-use enclave_netpolicy::decide::{decide, Decision, EmptyLists, RequestCtx, Tier, Verdict};
-use enclave_netpolicy::name::normalize_name;
+use enclave_netpolicy::decide::{decide, request_ctx, Decision, EmptyLists, Tier, Verdict};
 use enclave_netpolicy::policy::AdminFlags;
-use enclave_netpolicy::rule::Protocol;
-use enclave_netpolicy::url::{HostRef, RequestUrl};
 use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::json;
 
@@ -73,13 +70,14 @@ fn run_validate(args: NetworkValidateArgs) -> Result<()> {
 fn run_explain(args: NetworkExplainArgs) -> Result<()> {
     let bundle = parse_policy_file(&args.file)?;
     let compiled = compile_bundle(bundle).map_err(|error| policy_error(error.to_string()))?;
-    let ctx = build_request_ctx(
+    let ctx = request_ctx(
         &args.target,
         args.method.as_deref(),
         args.port,
         args.ip,
         args.tier.as_deref(),
-    )?;
+    )
+    .map_err(|error| policy_error(error.to_string()))?;
     let lists = EmptyLists;
     let decision = decide(&compiled.policy, &ctx, &lists);
     if is_json() {
@@ -111,63 +109,7 @@ fn parse_policy_file(path: &Path) -> Result<RawPolicyBundle> {
 }
 
 fn compile_bundle(bundle: RawPolicyBundle) -> Result<CompiledPolicy, String> {
-    let admin = AdminFlags {
-        allow_suffix_wildcards: false,
-    };
-    compile(bundle, admin).map_err(|error| error.to_string())
-}
-
-fn build_request_ctx(
-    target: &str,
-    method: Option<&str>,
-    port: Option<u16>,
-    ip: Option<std::net::IpAddr>,
-    tier: Option<&str>,
-) -> Result<RequestCtx> {
-    let literal_ip = target.parse::<std::net::IpAddr>().ok();
-    let url = if target.contains("://") {
-        Some(RequestUrl::parse(target).map_err(|error| policy_error(error.to_string()))?)
-    } else {
-        None
-    };
-    let name = match &url {
-        Some(url) => match &url.host {
-            HostRef::Name(name) => Some(name.clone()),
-            HostRef::Ip(_) => None,
-        },
-        None if literal_ip.is_some() => None,
-        None => Some(normalize_name(target).map_err(|error| policy_error(error.to_string()))?),
-    };
-    let tier = match tier {
-        Some("t1") => Tier::T1,
-        Some("t2") => Tier::T2,
-        Some("t3") => Tier::T3,
-        Some("t4") => Tier::T4,
-        Some(other) => return Err(policy_error(format!("unknown tier '{other}'"))),
-        None => {
-            if url.is_some() {
-                Tier::T4
-            } else if literal_ip.is_some() {
-                Tier::T1
-            } else {
-                Tier::T2
-            }
-        }
-    };
-    let protocol = match (&url, tier) {
-        (Some(_), _) | (None, Tier::T3) | (None, Tier::T4) => Some(Protocol::Tcp),
-        _ => None,
-    };
-    Ok(RequestCtx {
-        tier,
-        protocol,
-        dst_ip: ip.or(literal_ip),
-        dst_port: port,
-        name,
-        url,
-        method: method.map(|method| method.to_ascii_uppercase()),
-        host_local_allowed: false,
-    })
+    compile(bundle, AdminFlags::default()).map_err(|error| error.to_string())
 }
 
 fn render_decision_text(decision: &Decision) -> String {

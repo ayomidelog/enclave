@@ -394,10 +394,13 @@ fn digest_bundle(bundle: &RawPolicyBundle) -> String {
     let json = serde_json::to_string(bundle).unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(json.as_bytes());
-    hasher.finalize().iter().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
+    hasher
+        .finalize()
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 #[cfg(test)]

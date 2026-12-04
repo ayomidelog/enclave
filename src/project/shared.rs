@@ -105,6 +105,8 @@ const VIEWER_ACTIONS: &[&str] = &[
     "workspace.port.list",
     "workspace.snapshot.list",
     "workspace.network.get",
+    "network.validate",
+    "network.explain",
     "template.list",
     "template.get",
     "process.list",

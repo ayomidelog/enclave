@@ -604,6 +604,8 @@ pub(super) fn execute(
                 }),
             )
         }
+        Route::NetworkValidate => super::network::validate(body),
+        Route::NetworkExplain => super::network::explain(body),
         Route::SnapshotDiff(sandbox, workspace) => {
             let from = request
                 .query

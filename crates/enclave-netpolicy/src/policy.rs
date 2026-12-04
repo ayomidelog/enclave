@@ -266,7 +266,7 @@ pub struct LayerPolicy {
 }
 
 /// Admin-level switches that validation needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AdminFlags {
     pub allow_suffix_wildcards: bool,
 }

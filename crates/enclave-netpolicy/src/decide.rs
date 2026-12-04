@@ -13,10 +13,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::cidr::normalize_ip;
-use super::name::NormalizedName;
+use super::name::{normalize_name, NormalizedName};
 use super::policy::{DefaultAction, Layer, Policy};
 use super::rule::{Action, Protocol, Rule};
-use super::url::RequestUrl;
+use super::url::{HostRef, RequestUrl};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum Tier {
@@ -39,6 +39,87 @@ pub struct RequestCtx {
     pub method: Option<String>,
     /// Daemon config: loopback reachable despite hardcoded protections.
     pub host_local_allowed: bool,
+}
+
+/// Why a hypothetical request could not be turned into a [`RequestCtx`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CtxError {
+    BadTarget(String),
+    UnknownTier(String),
+}
+
+impl std::fmt::Display for CtxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BadTarget(message) => write!(f, "invalid explain target: {message}"),
+            Self::UnknownTier(tier) => write!(f, "unknown tier '{tier}'"),
+        }
+    }
+}
+
+impl std::error::Error for CtxError {}
+
+/// Build a [`RequestCtx`] from the parts every `explain` frontend collects:
+/// a target (URL, domain, or IP literal) plus optional overrides.
+///
+/// Tier inference: URLs evaluate at T4, IP literals at T1, bare names at
+/// T2. An explicit `tier` (`t1`..`t4`) wins. Protocol is TCP whenever a URL
+/// is present or the tier implies a connection (T3/T4); at T1/T2 without a
+/// URL it stays unknown. This is the one implementation shared by the
+/// offline CLI and the daemon endpoints, so both explain identically.
+pub fn request_ctx(
+    target: &str,
+    method: Option<&str>,
+    port: Option<u16>,
+    ip: Option<IpAddr>,
+    tier: Option<&str>,
+) -> Result<RequestCtx, CtxError> {
+    let literal_ip = target.parse::<IpAddr>().ok();
+    let url = if target.contains("://") {
+        Some(RequestUrl::parse(target).map_err(|error| CtxError::BadTarget(error.to_string()))?)
+    } else {
+        None
+    };
+    let name = match &url {
+        Some(url) => match &url.host {
+            HostRef::Name(name) => Some(name.clone()),
+            HostRef::Ip(_) => None,
+        },
+        None if literal_ip.is_some() => None,
+        None => {
+            Some(normalize_name(target).map_err(|error| CtxError::BadTarget(error.to_string()))?)
+        }
+    };
+    let tier = match tier {
+        Some("t1") => Tier::T1,
+        Some("t2") => Tier::T2,
+        Some("t3") => Tier::T3,
+        Some("t4") => Tier::T4,
+        Some(other) => return Err(CtxError::UnknownTier(other.to_string())),
+        None => {
+            if url.is_some() {
+                Tier::T4
+            } else if literal_ip.is_some() {
+                Tier::T1
+            } else {
+                Tier::T2
+            }
+        }
+    };
+    let protocol = match (&url, tier) {
+        (Some(_), _) | (None, Tier::T3) | (None, Tier::T4) => Some(Protocol::Tcp),
+        _ => None,
+    };
+    Ok(RequestCtx {
+        tier,
+        protocol,
+        dst_ip: ip.or(literal_ip),
+        dst_port: port,
+        name,
+        url,
+        method: method.map(|method| method.to_ascii_uppercase()),
+        host_local_allowed: false,
+    })
 }
 
 /// Three-valued match for tiered evaluation.
@@ -366,29 +447,45 @@ fn first_match(
         let Some(layer_policy) = policy.layers.get(&layer) else {
             continue;
         };
-        let mut best: Option<(&str, (u8, usize))> = None;
+        // Matches proven on known facts outrank matches admitted through
+        // unknowns, so attribution names the rule that actually decided.
+        let mut best: Option<(&str, bool, (u8, usize))> = None;
         for rule in &layer_policy.rules {
             if rule.action != action {
                 continue;
             }
-            if !match_rule(rule, ctx).grants(action) {
+            let matched = match_rule(rule, ctx);
+            if !matched.grants(action) {
                 continue;
             }
+            let known = matched == Match3::Yes;
             let specificity = rule.specificity();
-            if best.is_none_or(|(_, current)| specificity > current) {
-                best = Some((rule.id.as_str(), specificity));
+            let better = best.is_none_or(|(_, best_known, best_specificity)| {
+                (known, specificity) > (best_known, best_specificity)
+            });
+            if better {
+                best = Some((rule.id.as_str(), known, specificity));
             }
         }
-        if let Some((id, _)) = best {
+        if let Some((id, _, _)) = best {
             return Some((id.to_string(), layer));
         }
+        let mut best_list: Option<(&super::policy::ListReference, bool)> = None;
         for list in &layer_policy.lists {
             if list.action != action {
                 continue;
             }
-            if match_list(list, ctx, lists).grants(action) {
-                return Some((format!("list:{}", list.reference), layer));
+            let matched = match_list(list, ctx, lists);
+            if !matched.grants(action) {
+                continue;
             }
+            let known = matched == Match3::Yes;
+            if best_list.is_none_or(|(_, best_known)| known && !best_known) {
+                best_list = Some((list, known));
+            }
+        }
+        if let Some((list, _)) = best_list {
+            return Some((format!("list:{}", list.reference), layer));
         }
     }
     None
@@ -689,6 +786,23 @@ mod tests {
         let decision = decide(&policy, &ctx("github.com"), &lists);
         assert_eq!(decision.verdict, Verdict::Allow);
         assert_eq!(decision.terminal.rule_id, "gh-org");
+    }
+
+    #[test]
+    fn known_matches_beat_unknown_matches_in_attribution() {
+        let mut vague = raw_rule("vague-url", Action::Allow, &[]);
+        vague.urls = vec!["https://github.com/ayomidelog/**".to_string()];
+        let policy = workspace_policy(
+            vec![
+                vague,
+                raw_rule("exact-npm", Action::Allow, &["registry.npmjs.org"]),
+            ],
+            DefaultAction::Deny,
+        );
+        let lists = EmptyLists;
+        let decision = decide(&policy, &ctx("registry.npmjs.org"), &lists);
+        assert_eq!(decision.verdict, Verdict::Allow);
+        assert_eq!(decision.terminal.rule_id, "exact-npm");
     }
 
     #[test]

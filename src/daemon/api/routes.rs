@@ -107,6 +107,8 @@ pub(super) enum Route {
     WorkspaceNetworkSet(String, String),
     WorkspaceNetworkSummary(String, String),
     WorkspaceNetworkLog(String, String),
+    NetworkValidate,
+    NetworkExplain,
     WorkspaceRuntime(String, String),
     Up,
     Down,
@@ -490,6 +492,8 @@ impl Route {
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "ls"]) => Ok(
                 Self::WorkspaceAction(decode(sandbox), decode(workspace), WorkspaceAction::Ls),
             ),
+            (Method::Post, ["network", "validate"]) => Ok(Self::NetworkValidate),
+            (Method::Post, ["network", "explain"]) => Ok(Self::NetworkExplain),
             (Method::Post, ["up"]) => Ok(Self::Up),
             (Method::Post, ["down"]) => Ok(Self::Down),
             (Method::Post, ["doctor"]) => Ok(Self::Doctor),
@@ -594,6 +598,8 @@ impl Route {
             Self::WorkspaceNetworkSummary(_, _) | Self::WorkspaceNetworkLog(_, _) => {
                 "workspace.status"
             }
+            Self::NetworkValidate => "network.validate",
+            Self::NetworkExplain => "network.explain",
             Self::WorkspaceRuntime(_, _) => "workspace.status",
             Self::Processes(_, _) | Self::Process(_, _, _) | Self::Jobs(_, _) => "workspace.status",
             Self::ProcessesAll => "process.list",
@@ -986,6 +992,8 @@ impl Route {
             Self::WorkspaceNetworkSet(_, _) => "workspace.network.set",
             Self::WorkspaceNetworkSummary(_, _) => "workspace.network.summary",
             Self::WorkspaceNetworkLog(_, _) => "workspace.network.log",
+            Self::NetworkValidate => "network.validate",
+            Self::NetworkExplain => "network.explain",
             Self::WorkspaceRuntime(_, _) => "workspace.runtime",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",

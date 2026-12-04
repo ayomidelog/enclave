@@ -14,6 +14,7 @@ pub(super) fn prune_idempotency(state_dir: &Path) -> Result<usize, std::io::Erro
 }
 mod leases;
 mod metrics;
+mod network;
 mod operations;
 mod processes;
 mod project;

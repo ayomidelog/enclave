@@ -1,0 +1,161 @@
+//! Stateless network policy endpoints: validate and explain an inline document.
+//!
+//! N0 has no stored policies, so both endpoints take the full policy bundle
+//! in the request body and never touch daemon state. They compile with
+//! default admin flags and no lists, answering "what would this document
+//! do" — the same question the offline CLI answers, through the same
+//! [`enclave_netpolicy`] engine, so online and offline can never disagree.
+
+use std::net::IpAddr;
+
+use enclave_netpolicy::compiler::{compile, CompileError, Diagnostic, RawPolicyBundle, Severity};
+use enclave_netpolicy::decide::{decide, request_ctx, EmptyLists};
+use enclave_netpolicy::policy::AdminFlags;
+use enclave_protocol::{ApiError, ErrorCode};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+/// `POST /v1/network/validate`: compile only; always succeeds at the HTTP
+/// layer. A present-but-broken policy is a report (`valid: false`), not a
+/// request error — only a missing or non-object `policy` field is
+/// `INVALID_ARGUMENT`.
+pub(super) fn validate(body: &Value) -> Result<Value, ApiError> {
+    let doc = policy_doc(body)?;
+    match serde_json::from_value::<RawPolicyBundle>(doc.clone()) {
+        Err(error) => Ok(invalid_report(
+            doc_digest(doc),
+            "policy_parse",
+            format!("policy document does not parse: {error}"),
+        )),
+        Ok(bundle) => match compile(bundle, AdminFlags::default()) {
+            Ok(compiled) => Ok(json!({
+                "valid": true,
+                "policy_digest": compiled.report.digest,
+                "diagnostics": compiled.report.diagnostics,
+                "report": compiled.report,
+            })),
+            Err(error) => Ok(invalid_report(
+                doc_digest(doc),
+                "policy_invalid",
+                error.to_string(),
+            )),
+        },
+    }
+}
+
+/// `POST /v1/network/explain`: evaluate a hypothetical request against an
+/// inline policy. Unlike `validate`, an unusable policy is a request error
+/// (`NETWORK_POLICY_INVALID`) because there is no decision to report.
+pub(super) fn explain(body: &Value) -> Result<Value, ApiError> {
+    let doc = policy_doc(body)?;
+    let bundle: RawPolicyBundle = serde_json::from_value(doc.clone()).map_err(|error| {
+        ApiError::new(
+            ErrorCode::NetworkPolicyInvalid,
+            format!("policy document does not parse: {error}"),
+        )
+    })?;
+    let compiled = compile(bundle, AdminFlags::default()).map_err(|error| {
+        let api = ApiError::new(ErrorCode::NetworkPolicyInvalid, error.to_string());
+        match &error {
+            CompileError::CeilingExceeded {
+                layer,
+                rule,
+                ceiling,
+            } => api.with_details(json!({
+                "exceeds_ceiling": {
+                    "layer": layer,
+                    "rule": rule,
+                    "ceiling": ceiling,
+                },
+            })),
+            CompileError::Policy(_) => api,
+        }
+    })?;
+    let target = body.get("target").and_then(Value::as_str).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            "explain requires a string 'target' (URL, domain, or IP literal)",
+        )
+    })?;
+    let port = body
+        .get("port")
+        .map(|port| {
+            port.as_u64()
+                .and_then(|port| u16::try_from(port).ok())
+                .ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "explain 'port' must be an integer 0-65535",
+                    )
+                })
+        })
+        .transpose()?;
+    let ip = body
+        .get("ip")
+        .map(|ip| {
+            ip.as_str()
+                .and_then(|ip| ip.parse::<IpAddr>().ok())
+                .ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "explain 'ip' must be an IP literal",
+                    )
+                })
+        })
+        .transpose()?;
+    let ctx = request_ctx(
+        target,
+        body.get("method").and_then(Value::as_str),
+        port,
+        ip,
+        body.get("tier").and_then(Value::as_str),
+    )
+    .map_err(|error| ApiError::new(ErrorCode::InvalidArgument, error.to_string()))?;
+    let decision = decide(&compiled.policy, &ctx, &EmptyLists);
+    Ok(json!({
+        "decision": decision,
+        "policy_digest": compiled.report.digest,
+    }))
+}
+
+/// The policy document travels as `body.policy`; a bare bundle (no wrapper)
+/// is accepted too, mirroring the workspace network setter.
+fn policy_doc(body: &Value) -> Result<&Value, ApiError> {
+    let doc = body.get("policy").unwrap_or(body);
+    if doc.is_object() {
+        Ok(doc)
+    } else {
+        Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "request must carry a 'policy' object (or be the policy document itself)",
+        ))
+    }
+}
+
+fn invalid_report(digest: String, code: &str, message: String) -> Value {
+    json!({
+        "valid": false,
+        "policy_digest": digest,
+        "diagnostics": [Diagnostic {
+            severity: Severity::Error,
+            code: code.to_string(),
+            message,
+            rule: None,
+        }],
+        "report": null,
+    })
+}
+
+/// Digest of the supplied document. On the success path the compiler's own
+/// digest (over the parsed bundle, as the CLI reports) is authoritative;
+/// this covers documents that never parsed that far.
+fn doc_digest(doc: &Value) -> String {
+    let json = serde_json::to_string(doc).unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(json.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+#[cfg(test)]
+#[path = "../../../tests/src/daemon/api/network.rs"]
+mod tests;

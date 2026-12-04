@@ -1,6 +1,6 @@
 use super::*;
 
-use enclave_netpolicy::decide::{Tier, Verdict};
+use enclave_netpolicy::decide::{request_ctx, Tier, Verdict};
 
 const POLICY_TOML: &str = r#"
 mode = "enforce"
@@ -62,7 +62,7 @@ fn policy_files_parse_from_toml_and_json() {
 
 #[test]
 fn request_targets_infer_tier_and_shape() {
-    let url = build_request_ctx(
+    let url = request_ctx(
         "https://github.com/ayomidelog/enclave",
         None,
         None,
@@ -74,20 +74,20 @@ fn request_targets_infer_tier_and_shape() {
     assert!(url.url.is_some());
     assert_eq!(url.name.unwrap().as_str(), "github.com");
 
-    let name = build_request_ctx("Example.COM.", None, None, None, None).expect("name target");
+    let name = request_ctx("Example.COM.", None, None, None, None).expect("name target");
     assert_eq!(name.tier, Tier::T2);
     assert_eq!(name.name.unwrap().as_str(), "example.com");
     assert!(name.url.is_none());
 
-    let ip = build_request_ctx("192.0.2.1", None, None, None, None).expect("IP target");
+    let ip = request_ctx("192.0.2.1", None, None, None, None).expect("IP target");
     assert_eq!(ip.tier, Tier::T1);
     assert!(ip.name.is_none());
 
-    let forced = build_request_ctx("example.com", Some("get"), Some(443), None, Some("t4"))
+    let forced = request_ctx("example.com", Some("get"), Some(443), None, Some("t4"))
         .expect("explicit tier");
     assert_eq!(forced.tier, Tier::T4);
     assert_eq!(forced.method.as_deref(), Some("GET"));
-    assert!(build_request_ctx("example.com", None, None, None, Some("t9")).is_err());
+    assert!(request_ctx("example.com", None, None, None, Some("t9")).is_err());
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn explain_end_to_end_offline() {
     let bundle = parse_policy_file(&path).expect("parse");
     let compiled = compile_bundle(bundle).expect("compile");
     let lists = enclave_netpolicy::decide::EmptyLists;
-    let ctx = build_request_ctx("registry.npmjs.org", None, Some(443), None, None).unwrap();
+    let ctx = request_ctx("registry.npmjs.org", None, Some(443), None, None).unwrap();
     let decision = enclave_netpolicy::decide::decide(&compiled.policy, &ctx, &lists);
     assert_eq!(decision.verdict, Verdict::Allow);
     assert_eq!(decision.terminal.rule_id, "npm");
