@@ -195,3 +195,78 @@ fn dynamic_sets_follow_domain_and_url_matchers() {
     urls.urls = vec!["https://example.com/a/**".to_string()];
     assert!(needs_dynamic_sets(&bundle(vec![urls])));
 }
+
+#[test]
+fn resolve_preset_stamps_the_shipping_version() {
+    let (resolved, provenance) = resolve_preset("git-hosts").expect("known preset");
+    assert_eq!(provenance.name, "git-hosts");
+    assert_eq!(
+        provenance.version,
+        enclave_netpolicy::preset::GIT_HOSTS_VERSION
+    );
+    let direct = enclave_netpolicy::preset::preset("git-hosts").expect("direct");
+    assert_eq!(
+        serde_json::to_value(&resolved).expect("json"),
+        serde_json::to_value((direct.bundle)()).expect("json"),
+    );
+}
+
+#[test]
+fn resolve_preset_names_the_known() {
+    let error = resolve_preset("nope").expect_err("unknown preset");
+    let message = format!("{error:#}");
+    assert!(message.contains("package-registries"), "{message}");
+    assert!(message.contains("git-hosts"), "{message}");
+}
+
+#[test]
+fn drift_compares_recorded_against_shipping() {
+    let doc = PolicyDocument {
+        bundle: bundle(vec![raw_rule("a")]),
+        preset: None,
+        generation: 1,
+    };
+    assert!(preset_drift(&doc).is_none());
+
+    let current = enclave_netpolicy::preset::preset("none").expect("preset");
+    let fresh = PolicyDocument {
+        preset: Some(PresetRef {
+            name: "none".to_string(),
+            version: current.version,
+        }),
+        ..doc.clone()
+    };
+    assert!(preset_drift(&fresh).is_none());
+
+    let stale = PolicyDocument {
+        preset: Some(PresetRef {
+            name: "none".to_string(),
+            version: current.version.saturating_add(100),
+        }),
+        ..doc.clone()
+    };
+    assert_eq!(
+        preset_drift(&stale),
+        Some(PresetDrift {
+            name: "none".to_string(),
+            applied_version: current.version.saturating_add(100),
+            current_version: Some(current.version),
+        })
+    );
+
+    let removed = PolicyDocument {
+        preset: Some(PresetRef {
+            name: "retired".to_string(),
+            version: 3,
+        }),
+        ..doc
+    };
+    assert_eq!(
+        preset_drift(&removed),
+        Some(PresetDrift {
+            name: "retired".to_string(),
+            applied_version: 3,
+            current_version: None,
+        })
+    );
+}

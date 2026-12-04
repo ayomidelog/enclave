@@ -567,6 +567,15 @@ pub(super) fn execute(
                     json!({ "sandbox": sandbox, "workspace": workspace, "policy": policy }),
                 );
             }
+            if let Some(preset) = body.get("preset") {
+                return env.call(
+                    Target::Workspace,
+                    Some(sandbox),
+                    Some(workspace),
+                    "workspace.network.set",
+                    json!({ "sandbox": sandbox, "workspace": workspace, "preset": preset }),
+                );
+            }
             let network = body.get("network").cloned().unwrap_or_else(|| body.clone());
             let mut params =
                 json!({ "sandbox": sandbox, "workspace": workspace, "network": network });

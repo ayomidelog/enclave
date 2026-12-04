@@ -38,10 +38,17 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_get(
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
     let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace)?;
-    let policy = crate::network::policy::WorkspaceNetworkPolicy::read(std::path::Path::new(
-        &metadata.workspace_path,
-    ))?;
-    Ok(serde_json::to_value(policy)?)
+    let workspace_path = std::path::Path::new(&metadata.workspace_path);
+    let policy = crate::network::policy::WorkspaceNetworkPolicy::read(workspace_path)?;
+    let mut value = serde_json::to_value(policy)?;
+    // Preset drift rides the show path: a document whose preset moved
+    // reports it here instead of silently inheriting new contents.
+    if let Some(doc) = crate::network::policy_doc::read_doc(workspace_path)? {
+        if let Some(drift) = crate::network::policy_doc::preset_drift(&doc) {
+            value["preset_drift"] = serde_json::to_value(drift)?;
+        }
+    }
+    Ok(value)
 }
 
 pub(in crate::daemon::dispatch) fn dispatch_workspace_network_summary(
@@ -98,6 +105,16 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_set(
             serde_json::from_value(doc.clone())
                 .map_err(|error| anyhow::anyhow!("invalid 'policy' document: {error}"))?;
         return workspace::set_netpolicy_doc(&config.state_dir, sandbox, workspace, bundle, None);
+    }
+    if let Some(name) = params.get("preset").and_then(Value::as_str) {
+        let (bundle, preset) = crate::network::policy_doc::resolve_preset(name)?;
+        return workspace::set_netpolicy_doc(
+            &config.state_dir,
+            sandbox,
+            workspace,
+            bundle,
+            Some(preset),
+        );
     }
     let policy = if let Some(preset) = params.get("network_preset").and_then(Value::as_str) {
         crate::network::policy::WorkspaceNetworkPolicy::from_preset(preset)?

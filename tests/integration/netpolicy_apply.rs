@@ -244,6 +244,32 @@ fn workspace_record(state: &std::path::Path, name: &str) -> (String, u32) {
     panic!("workspace {name} missing from registry");
 }
 
+fn workspace_dir(state: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let registry: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(state.join("registry.json")).expect("read registry"),
+    )
+    .expect("parse registry");
+    for sandbox in registry["sandboxes"]
+        .as_object()
+        .expect("sandboxes")
+        .values()
+    {
+        for workspace in sandbox["workspaces"]
+            .as_object()
+            .expect("workspaces")
+            .values()
+        {
+            if workspace["name"] == name {
+                return workspace["workspace_path"]
+                    .as_str()
+                    .expect("workspace path")
+                    .into();
+            }
+        }
+    }
+    panic!("workspace {name} missing from registry");
+}
+
 fn nft_json(pid: u32, args: &[&str]) -> Option<serde_json::Value> {
     let pid_text = pid.to_string();
     let mut full = vec!["-t", pid_text.as_str(), "-n", "nft", "--json"];
@@ -481,16 +507,53 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             .expect("start");
         let (denied_ok, _) = exec_in(&client, "app", &["busybox", "nslookup", "evil.invalid"]);
         assert!(!denied_ok, "denials must survive a restart");
+
+        // Setting by preset name records provenance and enforces.
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/app/network",
+                Some(&json!({ "preset": "none" })),
+            )
+            .expect("set preset");
+        assert_eq!(report["generation"], 3);
+        let doc: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(workspace_dir(&state, "app").join("netpolicy.json"))
+                .expect("read doc"),
+        )
+        .expect("parse doc");
+        assert_eq!(doc["preset"]["name"], "none");
+        assert_eq!(doc["preset"]["version"], 1);
+        let (preset_ok, _) = exec_in(&client, "app", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(!preset_ok, "preset none must deny");
+
+        // A preset that moved under the document reports drift on the
+        // show path. Rewriting the recorded version simulates the
+        // preset shipping newer contents than the document holds.
+        let doc_path = workspace_dir(&state, "app").join("netpolicy.json");
+        let mut edited: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&doc_path).expect("read doc"))
+                .expect("parse doc");
+        edited["preset"]["version"] = serde_json::json!(0);
+        std::fs::write(
+            &doc_path,
+            serde_json::to_string_pretty(&edited).expect("render"),
+        )
+        .expect("write doc");
+        let shown: serde_json::Value = client
+            .get("/v1/sandboxes/netpol/workspaces/app/network")
+            .expect("show network");
+        assert_eq!(shown["preset_drift"]["name"], "none");
+        assert_eq!(shown["preset_drift"]["applied_version"], 0);
+        assert_eq!(shown["preset_drift"]["current_version"], 1);
     }));
 
     client
         .delete("/v1/sandboxes/netpol")
         .expect("destroy sandbox");
     daemon.cli_ok(&["daemon", "stop"]);
-    // `netd` is this process's child (the lib call supervised it), so stop
-    // it by the unique state tag after the daemon is gone. The supervisor
-    // may log one failed restart before this process exits; the bind
-    // fails holding nothing, so no residue survives it.
+    // `netd` is the daemon's child (every set went over HTTP), so it
+    // exits with the daemon; the tag kill below only reaps strays from a
+    // failed run, matched by the unique state tag.
     let _ = std::process::Command::new("pkill")
         .args(["-9", "-f", tag.as_str()])
         .output();
