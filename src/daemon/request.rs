@@ -9,6 +9,7 @@ use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use enclave_protocol::http::HttpResponse;
@@ -21,6 +22,12 @@ use super::services;
 use super::DaemonConfig;
 
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+/// Bound on the request head (request line plus headers). A peer that drips
+/// bytes slower than this is dropped instead of holding a worker. The API
+/// layer clears the deadline once the head has parsed, so upgraded streams
+/// and long-poll responses are unaffected.
+const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) fn handle_client(
     mut stream: UnixStream,
@@ -95,6 +102,18 @@ pub(super) fn peer_creds(stream: &UnixStream) -> Result<(u32, u32, i32)> {
 }
 
 fn read_request_line(stream: &UnixStream) -> Result<Option<String>> {
+    read_request_line_with_deadline(stream, REQUEST_HEAD_TIMEOUT)
+}
+
+fn read_request_line_with_deadline(
+    stream: &UnixStream,
+    deadline: Duration,
+) -> Result<Option<String>> {
+    // The timeout is a socket option, so the clone below and the header
+    // parse that follows share it; the API layer clears it after the parse.
+    stream
+        .set_read_timeout(Some(deadline))
+        .context("failed to arm the request deadline")?;
     let mut reader = stream.try_clone()?;
     let mut raw = Vec::new();
     let mut byte = [0_u8; 1];
@@ -133,4 +152,50 @@ fn is_http_request(line: &str) -> bool {
     matches!(method, "GET" | "PUT" | "POST" | "DELETE")
         && target.starts_with('/')
         && version.starts_with("HTTP/1.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn request_line_reads_under_the_deadline() {
+        let (reader, mut writer) = UnixStream::pair().expect("socket pair");
+        writer
+            .write_all(b"GET /v1/daemon/health HTTP/1.1\n")
+            .expect("write line");
+        let line =
+            read_request_line_with_deadline(&reader, Duration::from_secs(5)).expect("read line");
+        assert_eq!(line.as_deref(), Some("GET /v1/daemon/health HTTP/1.1\n"));
+    }
+
+    #[test]
+    fn silent_peer_hits_the_deadline() {
+        let (reader, _held) = UnixStream::pair().expect("socket pair");
+        let started = std::time::Instant::now();
+        let error = read_request_line_with_deadline(&reader, Duration::from_millis(50))
+            .expect_err("silent peer must time out");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "deadline did not fire promptly"
+        );
+        assert!(
+            format!("{error:#}").contains("failed to read request line"),
+            "unexpected error: {error:#}"
+        );
+    }
+
+    #[test]
+    fn partial_line_then_silence_hits_the_deadline() {
+        let (reader, mut writer) = UnixStream::pair().expect("socket pair");
+        writer.write_all(b"GET /v1/dae").expect("write partial");
+        let error = read_request_line_with_deadline(&reader, Duration::from_millis(50))
+            .expect_err("stalled peer must time out");
+        assert!(
+            format!("{error:#}").contains("failed to read request line"),
+            "unexpected error: {error:#}"
+        );
+    }
 }

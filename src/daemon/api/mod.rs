@@ -83,6 +83,9 @@ pub(super) fn handle_http(
             return Ok(());
         }
     };
+    stream
+        .set_read_timeout(None)
+        .context("failed to clear the request deadline")?;
 
     match process(
         &request, config, shutdown, services, stream, peer_uid, remote,
