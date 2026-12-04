@@ -55,6 +55,7 @@ fn snapshot_is_stable_without_changes() {
     let before = snapshot_watch_paths(&[file.clone()]);
     let after = snapshot_watch_paths(&[file]);
     assert_eq!(before, after);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -66,6 +67,7 @@ fn snapshot_detects_a_content_change() {
     std::fs::write(&file, "[sandbox]\nname = \"devbox\"\n# touched\n").expect("rewrite file");
     let after = snapshot_watch_paths(&[file]);
     assert_ne!(before, after);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -82,6 +84,7 @@ fn watch_paths_collects_a_templates_tree() {
     std::fs::write(nested.join("added.toml"), "z").expect("write added template");
     let after = snapshot_now(&enclavefile, Some(dir.join("templates").as_path()));
     assert_ne!(before, after);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

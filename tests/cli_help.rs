@@ -145,6 +145,7 @@ fn config_flag_is_accepted() {
         "command failed: {:?}",
         output.status
     );
+    let _ = fs::remove_dir_all(&temp_dir);
 }
 
 /// `--version` reports the version this binary was built as, not a hard-coded one.

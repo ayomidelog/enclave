@@ -5,7 +5,23 @@ use std::path::{Path, PathBuf};
 #[path = "../../src/network/dns.rs"]
 mod dns_impl;
 
-fn temp_rootfs(name: &str) -> PathBuf {
+struct TempRootfs(PathBuf);
+
+impl std::ops::Deref for TempRootfs {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for TempRootfs {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_rootfs(name: &str) -> TempRootfs {
     let dir = std::env::temp_dir().join(format!("enclave-test-{}-{}", name, std::process::id()));
     if let Err(err) = fs::remove_dir_all(&dir) {
         if err.kind() != std::io::ErrorKind::NotFound {
@@ -13,7 +29,7 @@ fn temp_rootfs(name: &str) -> PathBuf {
         }
     }
     fs::create_dir_all(&dir).expect("create temp rootfs");
-    dir
+    TempRootfs(dir)
 }
 
 #[test]

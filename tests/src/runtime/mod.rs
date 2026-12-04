@@ -150,8 +150,8 @@ fn sign_archive(archive: &std::path::Path, keypair: &Ed25519KeyPair, key_id: &[u
 
 #[test]
 fn installs_a_signed_local_runtime_and_rejects_a_missing_signature() {
-    let (root, prefix_path) = fixture("signed");
-    let archive = root.join("enclave-test.tar.gz");
+    let (signed_root, prefix_path) = fixture("signed");
+    let archive = signed_root.join("enclave-test.tar.gz");
     let (keypair, key_id) = write_trust_key(&prefix_path);
     sign_archive(&archive, &keypair, &key_id);
     run(RuntimeCommands::Install(RuntimeInstallArgs {
@@ -181,6 +181,7 @@ fn installs_a_signed_local_runtime_and_rejects_a_missing_signature() {
     );
     assert!(!prefix_path.join("versions/1.2.3").exists());
     let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(signed_root);
 }
 
 #[test]
