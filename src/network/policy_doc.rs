@@ -142,6 +142,47 @@ pub fn read_doc(workspace_path: &Path) -> Result<Option<PolicyDocument>> {
     }
 }
 
+/// Explicit-proxy environment for a workspace: upper- and lowercase
+/// `HTTP_PROXY`/`HTTPS_PROXY` pointing at the in-netns listener, plus
+/// loopback `NO_PROXY`s. Empty unless the document enables
+/// `tls.explicit_proxy` on the nft backend (legacy has no listener).
+/// Unreadable documents inject nothing; a concurrent apply racing an
+/// exec fails that exec's tools closed (refused) until the push lands.
+pub fn explicit_proxy_env(workspace_path: &Path) -> Vec<(String, String)> {
+    explicit_proxy_env_with(workspace_path, super::nft::available())
+}
+
+/// [`explicit_proxy_env`] with the backend probe injected, so tests do
+/// not depend on the host's nftables.
+pub(crate) fn explicit_proxy_env_with(
+    workspace_path: &Path,
+    nft_available: bool,
+) -> Vec<(String, String)> {
+    let doc = match read_doc(workspace_path) {
+        Ok(Some(doc)) => doc,
+        _ => return Vec::new(),
+    };
+    if !doc.bundle.tls.explicit_proxy {
+        return Vec::new();
+    }
+    if !matches!(
+        select_backend_with(nft_available, &doc.bundle),
+        Ok(AppliedBackend::Nft)
+    ) {
+        return Vec::new();
+    }
+    let proxy = format!("http://127.0.0.1:{}", super::ipam::NETD_PROXY_PORT);
+    let no_proxy = "localhost,127.0.0.1,::1".to_string();
+    vec![
+        ("HTTP_PROXY".to_string(), proxy.clone()),
+        ("HTTPS_PROXY".to_string(), proxy.clone()),
+        ("http_proxy".to_string(), proxy.clone()),
+        ("https_proxy".to_string(), proxy),
+        ("NO_PROXY".to_string(), no_proxy.clone()),
+        ("no_proxy".to_string(), no_proxy),
+    ]
+}
+
 /// Read the last applied state, or `None` when nothing applied yet.
 pub fn read_applied(workspace_path: &Path) -> Result<Option<AppliedPolicy>> {
     let path = applied_path(workspace_path);

@@ -94,6 +94,53 @@ fn stored_documents_bump_the_generation() {
 }
 
 #[test]
+fn explicit_proxy_env_needs_the_knob_on_nft() {
+    let dir = workspace_dir("proxy-env");
+    // No document: nothing injected.
+    assert!(explicit_proxy_env(&dir).is_empty());
+    // Knob off: nothing injected.
+    store_doc(
+        &dir,
+        bundle(vec![raw_rule("a")]),
+        None,
+        AdminFlags::default(),
+    )
+    .expect("store");
+    assert!(explicit_proxy_env(&dir).is_empty());
+    // Knob on (nft backend via the domain rule): six variables at the
+    // in-netns listener. Without nft the backend is legacy (or refused
+    // for dynamic sets), which has no listener, so nothing injects.
+    let mut enabled = bundle(vec![raw_rule("a")]);
+    enabled.tls.explicit_proxy = true;
+    store_doc(&dir, enabled, None, AdminFlags::default()).expect("store");
+    assert!(explicit_proxy_env_with(&dir, false).is_empty());
+    let env = explicit_proxy_env_with(&dir, true);
+    assert_eq!(env.len(), 6);
+    for key in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+        let value = env
+            .iter()
+            .find(|(name, _)| name == key)
+            .expect("proxy var")
+            .1
+            .clone();
+        assert_eq!(
+            value,
+            format!("http://127.0.0.1:{}", super::super::ipam::NETD_PROXY_PORT)
+        );
+    }
+    for key in ["NO_PROXY", "no_proxy"] {
+        let value = env
+            .iter()
+            .find(|(name, _)| name == key)
+            .expect("no-proxy var")
+            .1
+            .clone();
+        assert!(value.contains("127.0.0.1"), "{value}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn validation_rejects_future_phases_and_bad_bundles() {
     let admin = AdminFlags::default();
     // System layers belong to N5.

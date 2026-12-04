@@ -208,6 +208,13 @@ pub struct TlsPolicy {
     /// Name the rule in HTTP 403 bodies. Default true; false hides it.
     #[serde(default = "default_true")]
     pub reveal_rule: bool,
+    /// Serve direct dials to the proxy listener as an explicit proxy
+    /// (CONNECT + absolute/origin-form GET, resolved through policy DNS
+    /// so grants apply). Default false: direct dials refuse, and the
+    /// transparent path rejects CONNECT. Explicit is always in addition
+    /// to transparent interception, never instead of it.
+    #[serde(default)]
+    pub explicit_proxy: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -245,6 +252,7 @@ impl Default for TlsPolicy {
             unknown_protocol: None,
             ech: EchMode::Block,
             reveal_rule: true,
+            explicit_proxy: false,
         }
     }
 }

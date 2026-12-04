@@ -2,11 +2,20 @@
 //!
 //! Workspace 80/443 traffic REDIRECTs here when the policy is `sni` level
 //! or above, one listener bound inside each workspace netns. Each
-//! connection is answered in four steps: recover the original destination
-//! (`SO_ORIGINAL_DST`), peek the first bytes (TLS ClientHello or HTTP
-//! request line), decide by SNI/Host against the workspace policy, and
-//! either splice upstream or answer the denial. Splicing preserves
-//! end-to-end TLS; only N4 interception terminates it.
+//! REDIRECTed connection is answered in four steps: recover the original
+//! destination (`SO_ORIGINAL_DST`), peek the first bytes (TLS ClientHello
+//! or HTTP request line), decide by SNI/Host against the workspace
+//! policy, and either splice upstream or answer the denial. Splicing
+//! preserves end-to-end TLS; only N4 interception terminates it.
+//!
+//! Direct dials to the same listener are explicit mode (opt-in via
+//! `tls.explicit_proxy`): CONNECT tunnels and absolute/origin-form
+//! requests name their own destination, resolve it through the
+//! workspace resolver from inside the workspace netns (so the real T2
+//! decides and grants), and dial with the same T1 gating. Explicit is
+//! always in addition to transparent interception, never instead of
+//! it; with the knob off, direct dials refuse, and CONNECT to the
+//! transparent path is rejected.
 //!
 //! The listener lives in the workspace netns because conntrack is
 //! per-netns: a cross-namespace DNAT would blind `SO_ORIGINAL_DST` to
@@ -53,6 +62,12 @@ const MAX_PROXIED_PER_WORKSPACE: usize = 1024;
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 /// Timeout for the upstream TCP connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Timeout for one explicit-mode candidate dial. Shorter than the
+/// transparent connect: several candidates may be tried in turn.
+const EXPLICIT_DIAL_TIMEOUT: Duration = Duration::from_secs(3);
+/// Timeout for the explicit stub resolver's single query attempt. The
+/// forwarder is local; anything slower is effectively down.
+const STUB_TIMEOUT: Duration = Duration::from_secs(5);
 /// PRD 11.5: spliced connections idle this long close.
 const SPLICE_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
@@ -70,6 +85,10 @@ pub struct Proxy {
     shutdown: Arc<AtomicBool>,
     counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
     listeners: Arc<Mutex<HashMap<IpAddr, ListenerHandle>>>,
+    /// The workspace resolver (the forwarder's own listen address).
+    /// Explicit-mode dials resolve through it from inside the workspace
+    /// netns, so the real T2 decides, collapses, and grants.
+    resolver: SocketAddr,
 }
 
 struct ListenerHandle {
@@ -87,6 +106,7 @@ impl Proxy {
         stats: Arc<Mutex<ForwarderStats>>,
         observed: Arc<ObservedTable>,
         shutdown: Arc<AtomicBool>,
+        resolver: SocketAddr,
     ) -> Self {
         Self {
             policies,
@@ -96,6 +116,7 @@ impl Proxy {
             shutdown,
             counts: Arc::new(Mutex::new(HashMap::new())),
             listeners: Arc::new(Mutex::new(HashMap::new())),
+            resolver,
         }
     }
 
@@ -107,6 +128,7 @@ impl Proxy {
             observed: Arc::clone(&self.observed),
             shutdown: Arc::clone(&self.shutdown),
             counts: Arc::clone(&self.counts),
+            resolver: self.resolver,
         }
     }
 
@@ -161,7 +183,7 @@ impl Proxy {
                 let shared = self.shared();
                 if std::thread::Builder::new()
                     .name(format!("netd-proxy-{workspace_ip}"))
-                    .spawn(move || accept_loop(shared, listener, flag))
+                    .spawn(move || accept_loop(shared, listener, flag, workspace_ip))
                     .is_err()
                 {
                     eprintln!("netd: failed to spawn proxy accept thread for {workspace_ip}");
@@ -184,8 +206,16 @@ impl Proxy {
     }
 }
 
-/// Accept until the listener or the process shuts down.
-fn accept_loop(shared: Shared, listener: TcpListener, shutdown: Arc<AtomicBool>) {
+/// Accept until the listener or the process shuts down. The listener
+/// lives inside one workspace netns, so it names the workspace:
+/// REDIRECTed peers carry the workspace IP, but direct dials arrive
+/// from loopback and only the listener identifies them.
+fn accept_loop(
+    shared: Shared,
+    listener: TcpListener,
+    shutdown: Arc<AtomicBool>,
+    workspace: IpAddr,
+) {
     listener.set_nonblocking(true).ok();
     while !shutdown.load(Ordering::Relaxed) && !shared.shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
@@ -193,7 +223,7 @@ fn accept_loop(shared: Shared, listener: TcpListener, shutdown: Arc<AtomicBool>)
                 let shared = shared.clone();
                 if std::thread::Builder::new()
                     .name("netd-proxy-conn".to_string())
-                    .spawn(move || shared.serve_conn(stream, peer))
+                    .spawn(move || shared.serve_conn(stream, peer, workspace))
                     .is_err()
                 {
                     eprintln!("netd: failed to spawn proxy connection thread");
@@ -255,6 +285,7 @@ struct Shared {
     observed: Arc<ObservedTable>,
     shutdown: Arc<AtomicBool>,
     counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    resolver: SocketAddr,
 }
 
 /// One connection's verdict: splice it, or answer the denial this way.
@@ -303,8 +334,7 @@ impl Shared {
         }
     }
 
-    fn serve_conn(&self, client: TcpStream, peer: SocketAddr) {
-        let workspace = peer.ip();
+    fn serve_conn(&self, client: TcpStream, peer: SocketAddr, workspace: IpAddr) {
         let Some(policy) = self.policy_for(&workspace) else {
             eprintln!("netd: proxy connection from {workspace} with no policy; closing");
             return;
@@ -326,18 +356,52 @@ impl Shared {
                 return;
             }
         };
-        let Some(original) = original_dst(&client) else {
+        // Provenance picks the mode: REDIRECTed traffic's pre-NAT
+        // destination differs from the local address (transparent);
+        // direct dials report the listener itself (explicit, when the
+        // policy enables it, refused before the peek so a disabled
+        // mode fails fast).
+        let original = original_dst(&client).filter(|orig| Some(*orig) != client.local_addr().ok());
+        if original.is_none() && !policy.compiled.policy.tls.explicit_proxy {
             eprintln!(
-                "netd: proxy connection from {workspace} without an original destination; closing"
+                "netd: direct proxy connection from {workspace} with explicit mode off; closing"
             );
+            self.emit(self.record(
+                &policy,
+                RecordVerdict::Deny,
+                Reason::Default,
+                Some("default".to_string()),
+                None,
+                None,
+                None,
+                None,
+                peer.ip(),
+            ));
+            self.bump(|stats| stats.proxy_denied += 1);
             return;
-        };
+        }
         let (peeked, prefix) = match peek_client(&client, peer) {
             Ok(found) => found,
             Err(prefix) => {
                 // Handshake deadline: enforce refuses (nothing to decide
                 // on); observe-only modes splice blind, flushing whatever
-                // the peek consumed first.
+                // the peek consumed first. Direct dials have nowhere to
+                // splice to, so they refuse in every mode.
+                let Some(dst) = original else {
+                    self.emit(self.record(
+                        &policy,
+                        RecordVerdict::Deny,
+                        Reason::Capacity,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        peer.ip(),
+                    ));
+                    self.bump(|stats| stats.proxy_denied += 1);
+                    return;
+                };
                 if policy.compiled.policy.mode == Mode::Enforce {
                     self.emit(self.record(
                         &policy,
@@ -347,7 +411,7 @@ impl Shared {
                         None,
                         None,
                         None,
-                        Some(original),
+                        Some(dst),
                         peer.ip(),
                     ));
                     self.bump(|stats| stats.proxy_denied += 1);
@@ -361,13 +425,34 @@ impl Shared {
                     None,
                     None,
                     None,
-                    Some(original),
+                    Some(dst),
                     peer.ip(),
                 ));
-                self.splice_uninspected(client, &policy, original, peer, prefix);
+                self.splice_uninspected(client, &policy, dst, peer, prefix);
                 return;
             }
         };
+        match original {
+            Some(dst) => {
+                self.serve_transparent(client, policy, peer, workspace, dst, peeked, prefix);
+            }
+            None => self.serve_explicit(client, policy, peer, workspace, peeked, prefix),
+        }
+    }
+
+    /// One REDIRECTed connection: decide by SNI/Host against the
+    /// workspace policy, then splice upstream or answer the denial.
+    #[allow(clippy::too_many_arguments)]
+    fn serve_transparent(
+        &self,
+        client: TcpStream,
+        policy: Arc<WorkspacePolicy>,
+        peer: SocketAddr,
+        workspace: IpAddr,
+        original: SocketAddr,
+        peeked: Peeked,
+        prefix: Vec<u8>,
+    ) {
         let mut outcome = decide_connection(
             &policy.compiled.policy,
             policy.host_local_allowed,
@@ -440,6 +525,399 @@ impl Shared {
                 answer_deny(client, how, &policy, rule_id.as_deref(), layer, peer.ip());
             }
         }
+    }
+
+    /// One direct-dialed connection (explicit mode): the request names
+    /// its own destination (CONNECT authority, absolute-form URL, or
+    /// origin-form Host). Names resolve through the workspace resolver
+    /// from inside the workspace netns, so the real T2 decides,
+    /// collapses, and grants before the dial; the dial itself still
+    /// faces T1. Denials answer 403 (policy) or 400 (malformed);
+    /// unreachable upstreams answer 502.
+    fn serve_explicit(
+        &self,
+        client: TcpStream,
+        policy: Arc<WorkspacePolicy>,
+        peer: SocketAddr,
+        _workspace: IpAddr,
+        peeked: Peeked,
+        prefix: Vec<u8>,
+    ) {
+        let Peeked::Http(request) = &peeked else {
+            // Direct TLS or unparseable bytes name no destination, in
+            // every mode: refuse.
+            self.emit(self.record(
+                &policy,
+                RecordVerdict::Deny,
+                Reason::UnknownProtocol,
+                None,
+                None,
+                None,
+                None,
+                None,
+                peer.ip(),
+            ));
+            self.bump(|stats| stats.proxy_denied += 1);
+            return;
+        };
+        let soft = policy.compiled.policy.mode != Mode::Enforce;
+        let Some(target) =
+            parse_explicit_target(&request.method, &request.target, request.host.as_deref())
+        else {
+            self.emit(self.record(
+                &policy,
+                RecordVerdict::Deny,
+                Reason::UnknownProtocol,
+                None,
+                None,
+                None,
+                Some(request.method.clone()),
+                None,
+                peer.ip(),
+            ));
+            self.bump(|stats| stats.proxy_denied += 1);
+            answer_bad_request(client);
+            return;
+        };
+        // IP literals skip resolution; the dial faces T1 directly.
+        if let Ok(ip) = target.host.parse::<IpAddr>() {
+            let dst = SocketAddr::new(ip, target.port);
+            let cover = cidr_allows(&policy.compiled.policy, ip);
+            let covered = cover.is_some() || policy.compiled.policy.tls.allow_no_sni;
+            if !covered {
+                self.emit(self.record(
+                    &policy,
+                    if soft {
+                        RecordVerdict::WouldDeny
+                    } else {
+                        RecordVerdict::Deny
+                    },
+                    Reason::NoSni,
+                    None,
+                    None,
+                    None,
+                    Some(request.method.clone()),
+                    Some(dst),
+                    peer.ip(),
+                ));
+                if soft {
+                    self.bump(|stats| stats.proxied += 1);
+                    self.splice_explicit(client, &policy, peer, vec![dst], target.connect, prefix);
+                } else {
+                    self.bump(|stats| stats.proxy_denied += 1);
+                    answer_deny(
+                        client,
+                        explicit_deny_how(
+                            &policy.compiled.policy,
+                            &request.method,
+                            &target.host,
+                            &request.target,
+                        ),
+                        &policy,
+                        None,
+                        None,
+                        peer.ip(),
+                    );
+                }
+                return;
+            }
+            let (rule_id, layer) = cover.map_or((None, None), |(id, layer)| (Some(id), layer));
+            self.emit(self.record(
+                &policy,
+                RecordVerdict::Allow,
+                if rule_id.is_some() {
+                    Reason::Rule
+                } else {
+                    Reason::NoSni
+                },
+                rule_id,
+                layer,
+                None,
+                Some(request.method.clone()),
+                Some(dst),
+                peer.ip(),
+            ));
+            self.bump(|stats| stats.proxied += 1);
+            self.splice_explicit(client, &policy, peer, vec![dst], target.connect, prefix);
+            return;
+        }
+        let name = match normalize_name(&target.host) {
+            Ok(name) => name,
+            Err(_) => {
+                self.emit(self.record(
+                    &policy,
+                    RecordVerdict::Deny,
+                    Reason::UnknownProtocol,
+                    None,
+                    None,
+                    None,
+                    Some(request.method.clone()),
+                    None,
+                    peer.ip(),
+                ));
+                self.bump(|stats| stats.proxy_denied += 1);
+                answer_bad_request(client);
+                return;
+            }
+        };
+        // The name gate pre-checks quickly with correct attribution;
+        // the stub resolution below is authoritative (T2 may still
+        // refuse via collapse, CNAME scan, or rebinding).
+        let admitted = name_admitted(&policy.compiled.policy, &name, &EmptyLists);
+        if admitted.is_none() {
+            let outcome = named_outcome(
+                soft,
+                Decision {
+                    verdict: Verdict::Deny,
+                    reason: Reason::Default,
+                    tier: Tier::T3,
+                    path: Vec::new(),
+                    terminal: Terminal {
+                        rule_id: "default".to_string(),
+                        layer: None,
+                    },
+                    notes: Vec::new(),
+                    normalized: NormalizedView {
+                        host: Some(name.as_str().to_string()),
+                        path: None,
+                        punycode_host: Some(name.as_str().to_string()),
+                    },
+                },
+                Some(target.host.clone()),
+                Some(request.method.clone()),
+                explicit_deny_how(
+                    &policy.compiled.policy,
+                    &request.method,
+                    &target.host,
+                    &request.target,
+                ),
+            );
+            self.emit(self.record(
+                &policy,
+                outcome.record,
+                outcome.reason,
+                outcome.rule_id.clone(),
+                outcome.layer,
+                outcome.name,
+                outcome.method,
+                None,
+                peer.ip(),
+            ));
+            match outcome.verdict {
+                T3Verdict::Splice => {
+                    // Soft mode would splice, but only a resolved
+                    // destination can carry bytes; without one, refuse.
+                    match self.stub_resolve(&policy, &name, target.port) {
+                        addrs if !addrs.is_empty() => {
+                            self.bump(|stats| stats.proxied += 1);
+                            self.splice_explicit(
+                                client,
+                                &policy,
+                                peer,
+                                addrs,
+                                target.connect,
+                                prefix,
+                            );
+                        }
+                        _ => {
+                            self.bump(|stats| stats.proxy_denied += 1);
+                            answer_deny(
+                                client,
+                                explicit_deny_how(
+                                    &policy.compiled.policy,
+                                    &request.method,
+                                    &target.host,
+                                    &request.target,
+                                ),
+                                &policy,
+                                Some("default"),
+                                None,
+                                peer.ip(),
+                            );
+                        }
+                    }
+                }
+                T3Verdict::Deny(how) => {
+                    self.bump(|stats| stats.proxy_denied += 1);
+                    answer_deny(
+                        client,
+                        how,
+                        &policy,
+                        outcome.rule_id.as_deref(),
+                        outcome.layer,
+                        peer.ip(),
+                    );
+                }
+            }
+            return;
+        }
+        let (rule_id, layer) = admitted.expect("name admitted above");
+        let reason = if rule_id == "default" {
+            Reason::Default
+        } else if rule_id.starts_with("list:") {
+            Reason::List
+        } else {
+            Reason::Rule
+        };
+        let addrs = self.stub_resolve(&policy, &name, target.port);
+        if addrs.is_empty() {
+            // T2 refused (collapse, CNAME deny, rebinding): its own
+            // record carries the true reason; here, fall through.
+            self.emit(self.record(
+                &policy,
+                RecordVerdict::Deny,
+                Reason::Default,
+                Some("default".to_string()),
+                None,
+                Some(target.host.clone()),
+                Some(request.method.clone()),
+                None,
+                peer.ip(),
+            ));
+            self.bump(|stats| stats.proxy_denied += 1);
+            answer_deny(
+                client,
+                explicit_deny_how(
+                    &policy.compiled.policy,
+                    &request.method,
+                    &target.host,
+                    &request.target,
+                ),
+                &policy,
+                Some("default"),
+                None,
+                peer.ip(),
+            );
+            return;
+        }
+        self.emit(self.record(
+            &policy,
+            RecordVerdict::Allow,
+            reason,
+            Some(rule_id),
+            layer,
+            Some(target.host.clone()),
+            Some(request.method.clone()),
+            Some(addrs[0]),
+            peer.ip(),
+        ));
+        self.bump(|stats| stats.proxied += 1);
+        self.splice_explicit(client, &policy, peer, addrs, target.connect, prefix);
+    }
+
+    /// Resolve `name` through the workspace resolver from inside the
+    /// workspace netns, returning dialable addresses. The query is a
+    /// real workspace query: T2 decides, collapses, inserts, and logs
+    /// it exactly as if the workload had asked. Empty on any failure.
+    fn stub_resolve(
+        &self,
+        policy: &Arc<WorkspacePolicy>,
+        name: &NormalizedName,
+        port: u16,
+    ) -> Vec<SocketAddr> {
+        let netns = policy
+            .netns
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().and_then(|file| file.try_clone().ok()));
+        let Some(netns) = netns else {
+            return Vec::new();
+        };
+        let resolver = self.resolver;
+        let query_name = name.as_str().to_string();
+        let owned = Arc::clone(policy);
+        let (send, recv) = mpsc::channel();
+        // The join runs on a throwaway thread: `setns` is permanent for
+        // the calling thread, like the listener bind.
+        let joined = std::thread::Builder::new()
+            .name("netd-stub-resolve".to_string())
+            .spawn(move || {
+                let addrs = (|| -> Option<Vec<SocketAddr>> {
+                    // SAFETY: this thread exits right after; the join
+                    // cannot leak anywhere.
+                    if unsafe { libc::setns(netns.as_raw_fd(), 0) } != 0 {
+                        return None;
+                    }
+                    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+                    socket.set_read_timeout(Some(STUB_TIMEOUT)).ok()?;
+                    let mut id_bytes = [0u8; 2];
+                    std::fs::File::open("/dev/urandom")
+                        .ok()?
+                        .read_exact(&mut id_bytes)
+                        .ok()?;
+                    let id = u16::from_be_bytes(id_bytes);
+                    let query = super::dns_wire::build_a_query(&query_name, id)?;
+                    socket.send_to(&query, resolver).ok()?;
+                    let mut response = vec![0u8; 4096];
+                    let (n, _) = socket.recv_from(&mut response).ok()?;
+                    let addrs = super::dns_wire::parse_stub_response(&response[..n], id);
+                    // A sinkhole answer means T2 denied: refuse without
+                    // dialing the operator's sinkhole.
+                    let sinkholed = !addrs.is_empty()
+                        && owned
+                            .compiled
+                            .policy
+                            .dns
+                            .sinkhole_address
+                            .is_some_and(|sink| addrs.iter().all(|addr| IpAddr::V4(*addr) == sink));
+                    if sinkholed {
+                        return None;
+                    }
+                    Some(
+                        addrs
+                            .into_iter()
+                            .map(|addr| SocketAddr::new(IpAddr::V4(addr), port))
+                            .collect(),
+                    )
+                })()
+                .unwrap_or_default();
+                let _ = send.send(addrs);
+            });
+        if joined.is_err() {
+            return Vec::new();
+        }
+        recv.recv_timeout(STUB_TIMEOUT + Duration::from_secs(2))
+            .unwrap_or_default()
+    }
+
+    /// Dial the first reachable candidate and splice. CONNECT consumes
+    /// its head (the tunnel starts after `200`); plain requests flow
+    /// whole, prefix first. All candidates failing answers 502.
+    fn splice_explicit(
+        &self,
+        client: TcpStream,
+        policy: &Arc<WorkspacePolicy>,
+        peer: SocketAddr,
+        addrs: Vec<SocketAddr>,
+        connect: bool,
+        prefix: Vec<u8>,
+    ) {
+        for dst in &addrs {
+            match dial_upstream_with_timeout(policy, *dst, EXPLICIT_DIAL_TIMEOUT) {
+                Ok(upstream) => {
+                    if connect {
+                        let mut client = client;
+                        if client
+                            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                            .is_err()
+                        {
+                            return;
+                        }
+                        // Bytes pipelined with the head belong to the
+                        // tunnel; the peek guarantees the terminator.
+                        let tail = head_end(&prefix).map_or(&[][..], |end| &prefix[end..]);
+                        splice(client, upstream, &self.shutdown, tail);
+                    } else {
+                        splice(client, upstream, &self.shutdown, &prefix);
+                    }
+                    return;
+                }
+                Err(_) => continue,
+            }
+        }
+        eprintln!("netd: explicit dial to {peer} failed for all candidates");
+        self.bump(|stats| stats.upstream_errors += 1);
+        answer_bad_gateway(client);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -656,6 +1134,12 @@ fn decide_connection(
                 },
             }
         }
+        Peeked::Http(request) if request.method.eq_ignore_ascii_case("CONNECT") => {
+            // CONNECT to the transparent listener is rejected: tunnels
+            // are an explicit-mode request (direct dial), never a
+            // REDIRECTed one. Handled exactly like unknown bytes.
+            unknown_outcome(policy, soft, Some(request.method.clone()))
+        }
         Peeked::Http(request) => match request.host.as_deref() {
             None => no_sni_outcome(policy, soft, dst, false),
             Some(host) => match host_name(host) {
@@ -690,31 +1174,7 @@ fn decide_connection(
                 },
             },
         },
-        Peeked::Unknown => {
-            let allow = policy.tls.resolve_unknown(policy.effective_default())
-                == enclave_netpolicy::policy::UnknownProtocol::Allow;
-            if allow || soft {
-                T3Outcome {
-                    verdict: T3Verdict::Splice,
-                    record: soft_record(soft),
-                    reason: Reason::UnknownProtocol,
-                    rule_id: None,
-                    layer: None,
-                    name: None,
-                    method: None,
-                }
-            } else {
-                T3Outcome {
-                    verdict: T3Verdict::Deny(DenyHow::Reset),
-                    record: RecordVerdict::Deny,
-                    reason: Reason::UnknownProtocol,
-                    rule_id: None,
-                    layer: None,
-                    name: None,
-                    method: None,
-                }
-            }
-        }
+        Peeked::Unknown => unknown_outcome(policy, soft, None),
         Peeked::Invalid(_) => {
             if soft {
                 T3Outcome {
@@ -801,6 +1261,38 @@ fn apply_name_gate(
         },
     };
     named_outcome(soft, gated, Some(raw), method, deny)
+}
+
+/// Unknown bytes (and transparent CONNECT, which is rejected the
+/// same way): splice only when allowed or soft, else reset.
+fn unknown_outcome(
+    policy: &enclave_netpolicy::policy::Policy,
+    soft: bool,
+    method: Option<String>,
+) -> T3Outcome {
+    let allow = policy.tls.resolve_unknown(policy.effective_default())
+        == enclave_netpolicy::policy::UnknownProtocol::Allow;
+    if allow || soft {
+        T3Outcome {
+            verdict: T3Verdict::Splice,
+            record: soft_record(soft),
+            reason: Reason::UnknownProtocol,
+            rule_id: None,
+            layer: None,
+            name: None,
+            method,
+        }
+    } else {
+        T3Outcome {
+            verdict: T3Verdict::Deny(DenyHow::Reset),
+            record: RecordVerdict::Deny,
+            reason: Reason::UnknownProtocol,
+            rule_id: None,
+            layer: None,
+            name: None,
+            method,
+        }
+    }
 }
 
 /// A named verdict: allow splices; deny answers per mode.
@@ -962,6 +1454,166 @@ fn host_name(host: &str) -> Option<String> {
     Some(bare.to_string())
 }
 
+/// An explicit request's destination: the host (name or IP literal,
+/// brackets stripped) and port to resolve and dial. `connect` marks
+/// CONNECT tunnels (head consumed, `200` then raw splice) versus
+/// plain requests (whole request forwarded).
+struct ExplicitTarget {
+    host: String,
+    port: u16,
+    connect: bool,
+}
+
+/// Parse an explicit request target. CONNECT takes authority-form
+/// (`host:port`, port required); absolute-form takes `http(s)://`
+/// URLs (default ports by scheme); origin-form (and `OPTIONS *`)
+/// takes the destination from the Host header (default port 80). A
+/// Host header disagreeing with an explicit authority is ambiguity,
+/// not a fallback, so it rejects.
+fn parse_explicit_target(method: &str, target: &str, host: Option<&str>) -> Option<ExplicitTarget> {
+    if method.eq_ignore_ascii_case("CONNECT") {
+        let (name, port) = split_host_port(target, None)?;
+        if let Some(header) = host {
+            let bare = host_name(header)?;
+            if !bare.eq_ignore_ascii_case(&name) {
+                return None;
+            }
+        }
+        return Some(ExplicitTarget {
+            host: name,
+            port,
+            connect: true,
+        });
+    }
+    if let Some(scheme_end) = target.find("://") {
+        let (scheme, rest) = target.split_at(scheme_end);
+        let default = if scheme.eq_ignore_ascii_case("http") {
+            80
+        } else if scheme.eq_ignore_ascii_case("https") {
+            443
+        } else {
+            return None;
+        };
+        let rest = &rest["://".len()..];
+        let authority = match rest.find('/') {
+            Some(index) => &rest[..index],
+            None => rest,
+        };
+        let (name, port) = split_host_port(authority, Some(default))?;
+        if let Some(header) = host {
+            let bare = host_name(header)?;
+            if !bare.eq_ignore_ascii_case(&name) {
+                return None;
+            }
+        }
+        return Some(ExplicitTarget {
+            host: name,
+            port,
+            connect: false,
+        });
+    }
+    if target == "*" || target.starts_with('/') {
+        let header = host?;
+        let bare = host_name(header)?;
+        let (_, port) = split_host_port(header, Some(80))?;
+        return Some(ExplicitTarget {
+            host: bare,
+            port,
+            connect: false,
+        });
+    }
+    None
+}
+
+/// Split `host[:port]`, brackets stripped. `default` fills a missing
+/// port; `None` default requires one (CONNECT). Bare IPv6 without
+/// brackets is ambiguous with `host:port`, so it rejects; bracketed
+/// literals pass through for the IP-literal check downstream.
+fn split_host_port(authority: &str, default: Option<u16>) -> Option<(String, u16)> {
+    if authority.is_empty() {
+        return None;
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        let (inner, port) = rest.split_once(']')?;
+        if inner.is_empty() {
+            return None;
+        }
+        if port.is_empty() {
+            return Some((inner.to_string(), default?));
+        }
+        let digits = port.strip_prefix(':')?;
+        return Some((inner.to_string(), parse_port(digits)?));
+    }
+    match authority.rsplit_once(':') {
+        Some((host, digits)) => {
+            if host.is_empty() || host.contains(':') {
+                return None;
+            }
+            Some((host.to_string(), parse_port(digits)?))
+        }
+        None => Some((authority.to_string(), default?)),
+    }
+}
+
+/// Offset just past the header terminator, mirroring the peek's
+/// done rule (first `\r\n\r\n`). `None` only when the prefix never
+/// held a complete head, which the peek guarantees against.
+fn head_end(prefix: &[u8]) -> Option<usize> {
+    prefix
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|index| index + 4)
+}
+
+fn parse_port(digits: &str) -> Option<u16> {
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let port: u16 = digits.parse().ok()?;
+    if port == 0 {
+        None
+    } else {
+        Some(port)
+    }
+}
+
+/// Explicit-mode policy denial: always the HTTP answer (403 or bare
+/// close per `http`), since the client speaks HTTP by construction.
+/// CONNECT denials label the tunnel target as the request.
+fn explicit_deny_how(
+    policy: &enclave_netpolicy::policy::Policy,
+    method: &str,
+    host: &str,
+    target: &str,
+) -> DenyHow {
+    DenyHow::for_http(policy, method, host, target)
+}
+
+/// Answer a malformed explicit request: plain 400, no policy detail.
+fn answer_bad_request(mut client: TcpStream) {
+    let body = "Bad explicit proxy request\n";
+    let response = format!(
+        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let _ = client.write_all(response.as_bytes());
+    let _ = client.shutdown(std::net::Shutdown::Both);
+}
+
+/// Answer an explicit request whose upstream is unreachable: 502, not
+/// a policy verdict (the decision already allowed).
+fn answer_bad_gateway(mut client: TcpStream) {
+    let body = "Upstream unreachable\n";
+    let response = format!(
+        "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let _ = client.write_all(response.as_bytes());
+    let _ = client.shutdown(std::net::Shutdown::Both);
+}
+
 /// Whether a CIDR-only allow rule covers `ip`: the "destination in
 /// static_allow" half of the no-SNI rule. Rules naming domains cannot
 /// except (nameless access to a named resource needs its name), and
@@ -1081,9 +1733,11 @@ fn set_linger_zero(stream: &TcpStream) {
     }
 }
 
-/// The pre-DNAT destination, recovered from conntrack. `None` when the
-/// socket was never NATed (a direct dial at the listener) or the query
-/// fails: both refuse, since the proxy only serves redirected traffic.
+/// The pre-NAT destination, recovered from conntrack. The query
+/// succeeds even when the socket was never NATed, returning the local
+/// address (proven live: direct dials report the listener itself), so
+/// callers compare against `local_addr`: equal means direct, different
+/// means REDIRECTed. `None` only on query failure.
 fn original_dst(stream: &TcpStream) -> Option<SocketAddr> {
     const SO_ORIGINAL_DST: libc::c_int = 80;
     unsafe {
@@ -1114,6 +1768,14 @@ fn original_dst(stream: &TcpStream) -> Option<SocketAddr> {
 /// [`UPSTREAM_MARK`] so the T3 DNAT skips it instead of looping it back.
 /// A missing netns (DNS-only push, dead runtime) refuses: fail closed.
 fn dial_upstream(policy: &Arc<WorkspacePolicy>, dst: SocketAddr) -> std::io::Result<TcpStream> {
+    dial_upstream_with_timeout(policy, dst, CONNECT_TIMEOUT)
+}
+
+fn dial_upstream_with_timeout(
+    policy: &Arc<WorkspacePolicy>,
+    dst: SocketAddr,
+    timeout: Duration,
+) -> std::io::Result<TcpStream> {
     let netns = policy
         .netns
         .lock()
@@ -1146,7 +1808,7 @@ fn dial_upstream(policy: &Arc<WorkspacePolicy>, dst: SocketAddr) -> std::io::Res
     }
     socket.set_nonblocking(true)?;
     let dst = socket2::SockAddr::from(dst);
-    socket.connect_timeout(&dst, CONNECT_TIMEOUT)?;
+    socket.connect_timeout(&dst, timeout)?;
     socket.set_nonblocking(false)?;
     Ok(socket.into())
 }
@@ -1467,5 +2129,85 @@ mod tests {
         assert_eq!(host_name("example.com."), Some("example.com".to_string()));
         assert_eq!(host_name(""), None);
         assert_eq!(host_name(":8080"), None);
+    }
+
+    fn explicit_target(
+        method: &str,
+        target: &str,
+        host: Option<&str>,
+    ) -> Option<(String, u16, bool)> {
+        parse_explicit_target(method, target, host)
+            .map(|parsed| (parsed.host, parsed.port, parsed.connect))
+    }
+
+    #[test]
+    fn explicit_targets_parse_connect_absolute_and_origin_forms() {
+        // CONNECT takes authority-form with a required port.
+        assert_eq!(
+            explicit_target("CONNECT", "example.com:443", Some("example.com")),
+            Some(("example.com".to_string(), 443, true))
+        );
+        assert_eq!(
+            explicit_target("CONNECT", "example.com:443", None),
+            Some(("example.com".to_string(), 443, true))
+        );
+        assert_eq!(explicit_target("CONNECT", "example.com", None), None);
+        assert_eq!(explicit_target("CONNECT", "example.com:0", None), None);
+        assert_eq!(
+            explicit_target("CONNECT", "example.com:443", Some("other.test")),
+            None
+        );
+        // Absolute-form takes http(s) URLs with default ports.
+        assert_eq!(
+            explicit_target("GET", "http://example.com/a?b=c", Some("example.com")),
+            Some(("example.com".to_string(), 80, false))
+        );
+        assert_eq!(
+            explicit_target("GET", "https://example.com:8443/a", None),
+            Some(("example.com".to_string(), 8443, false))
+        );
+        assert_eq!(explicit_target("GET", "ftp://example.com/a", None), None);
+        assert_eq!(
+            explicit_target("GET", "http://example.com/", Some("other.test")),
+            None
+        );
+        // Origin-form takes the destination from Host.
+        assert_eq!(
+            explicit_target("GET", "/a", Some("example.com")),
+            Some(("example.com".to_string(), 80, false))
+        );
+        assert_eq!(
+            explicit_target("GET", "/a", Some("example.com:8080")),
+            Some(("example.com".to_string(), 8080, false))
+        );
+        assert_eq!(explicit_target("GET", "/a", None), None);
+        assert_eq!(
+            explicit_target("GET", "example.com", Some("example.com")),
+            None
+        );
+        // Bracketed literals pass through; bare v6 is ambiguous.
+        assert_eq!(
+            explicit_target("CONNECT", "[::1]:443", None),
+            Some(("::1".to_string(), 443, true))
+        );
+        assert_eq!(explicit_target("CONNECT", "::1", None), None);
+    }
+
+    #[test]
+    fn transparent_connect_is_rejected_like_unknown_bytes() {
+        let policy = policy(
+            DefaultAction::Deny,
+            vec![raw_rule("web", RuleAction::Allow, &["example.com"], &[])],
+        );
+        let request = Peeked::Http(enclave_netpolicy::peek::HttpRequestLine {
+            method: "CONNECT".to_string(),
+            target: "example.com:443".to_string(),
+            host: Some("example.com".to_string()),
+        });
+        let denied = decide_connection(&policy, false, &request, &dst("93.184.216.34"));
+        assert!(matches!(denied.verdict, T3Verdict::Deny(DenyHow::Reset)));
+        assert_eq!(denied.record, RecordVerdict::Deny);
+        assert_eq!(denied.reason, Reason::UnknownProtocol);
+        assert_eq!(denied.method.as_deref(), Some("CONNECT"));
     }
 }

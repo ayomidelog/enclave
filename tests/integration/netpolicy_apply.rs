@@ -23,7 +23,7 @@ use base64::Engine;
 use enclave_client::Client;
 use enclave_netpolicy::compiler::RawPolicyBundle;
 use enclave_netpolicy::policy::{
-    DefaultAction, DnsPolicy, Layer, Mode, RawIngressPolicy, RawLayerDocument,
+    DefaultAction, DnsPolicy, Layer, Mode, RawIngressPolicy, RawLayerDocument, TlsPolicy,
 };
 use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
 use serde_json::json;
@@ -1156,7 +1156,10 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             },
             response: Default::default(),
             quic: Default::default(),
-            tls: Default::default(),
+            tls: TlsPolicy {
+                explicit_proxy: true,
+                ..TlsPolicy::default()
+            },
         };
         let report: serde_json::Value = client
             .put(
@@ -1238,6 +1241,54 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         assert!(!back.is_empty(), "static-covered no-SNI must splice");
         let back = pipe_to(&client_hello_bytes(None, false), server_ip.as_str(), 443);
         assert!(back.is_empty(), "uncovered no-SNI must close: {back:?}");
+        // CONNECT to the transparent path is rejected, not tunneled.
+        let back = pipe_to(
+            b"CONNECT tls.test:443 HTTP/1.1\r\nHost: tls.test\r\n\r\n",
+            "10.200.0.1",
+            443,
+        );
+        assert!(back.is_empty(), "transparent CONNECT must reset: {back:?}");
+        // Explicit mode on direct dials: CONNECT tunnels after 200 with
+        // pipelined bytes forwarded, denied names 403, absolute-form
+        // GET flows whole.
+        let back = pipe_to(
+            b"CONNECT tls.test:443 HTTP/1.1\r\nHost: tls.test\r\n\r\nPING",
+            "127.0.0.1",
+            8443,
+        );
+        assert!(
+            back.contains("200 Connection Established"),
+            "explicit CONNECT must 200: {back:?}"
+        );
+        assert!(back.contains("PING"), "tunnel must echo: {back:?}");
+        let back = pipe_to(
+            b"CONNECT evil.test:443 HTTP/1.1\r\nHost: evil.test\r\n\r\n",
+            "127.0.0.1",
+            8443,
+        );
+        assert!(
+            back.contains("403 Forbidden"),
+            "explicit CONNECT deny must 403: {back:?}"
+        );
+        assert!(
+            back.contains("Blocked by Enclave"),
+            "explicit deny must render the block page: {back:?}"
+        );
+        let back = pipe_to(
+            b"GET http://tls.test/ HTTP/1.1\r\nHost: tls.test\r\n\r\n",
+            "127.0.0.1",
+            8443,
+        );
+        assert!(
+            back.contains("http://tls.test/"),
+            "absolute-form GET must flow whole: {back:?}"
+        );
+        // Explicit mode injects the proxy variables into execs.
+        let (_, proxy_env) = exec_in(&client, "filed", &["sh", "-c", "echo $HTTP_PROXY"]);
+        assert!(
+            proxy_env.contains("http://127.0.0.1:8443"),
+            "HTTP_PROXY must inject: {proxy_env:?}"
+        );
         let records = t3_records();
         assert!(
             records
@@ -1250,6 +1301,12 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 .iter()
                 .any(|entry| entry["name"] == "evil.test" && entry["verdict"] == "deny"),
             "T3 deny must log: {records:?}"
+        );
+        assert!(
+            records.iter().any(|entry| entry["method"] == "CONNECT"
+                && entry["name"] == "tls.test"
+                && entry["verdict"] == "allow"),
+            "explicit CONNECT allow must log: {records:?}"
         );
 
         // A daemon crash keeps enforcement: runtimes survive with their

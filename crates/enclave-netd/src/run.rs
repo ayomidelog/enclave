@@ -83,12 +83,15 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
         Arc::clone(&observed),
     );
     // Built before the forwarder takes `policies`; served after the pump.
+    // Explicit-mode dials resolve through the same listen address the
+    // workspace resolver serves.
     let proxy = super::proxy::Proxy::new(
         Arc::clone(&policies),
         records_send,
         Arc::clone(&stats),
         Arc::clone(&observed),
         Arc::clone(&shutdown),
+        listen,
     );
     forwarder.set_enforcer(enforcer);
     spawn_op_thread(

@@ -44,6 +44,55 @@ pub fn parse_query(packet: &[u8]) -> Option<Query> {
     Some(Query { id, name, qtype })
 }
 
+/// Build a minimal A-query for `name` with recursion desired. Used by
+/// the explicit proxy's in-netns stub resolver: the query traverses the
+/// real T2, so policy decides, collapses, and grants before the proxy
+/// dials. `None` when the name does not encode (empty label, over-long).
+pub fn build_a_query(name: &str, id: u16) -> Option<Vec<u8>> {
+    let bare = name.strip_suffix('.').unwrap_or(name);
+    if bare.is_empty() || bare.len() > 253 {
+        return None;
+    }
+    let mut packet = Vec::with_capacity(32 + bare.len());
+    packet.extend_from_slice(&id.to_be_bytes());
+    packet.extend_from_slice(&0x0100u16.to_be_bytes());
+    packet.extend_from_slice(&1u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    for label in bare.split('.') {
+        if label.is_empty() || label.len() > 63 || !label.is_ascii() {
+            return None;
+        }
+        packet.push(label.len() as u8);
+        packet.extend_from_slice(label.as_bytes());
+    }
+    packet.push(0);
+    packet.extend_from_slice(&1u16.to_be_bytes());
+    packet.extend_from_slice(&1u16.to_be_bytes());
+    Some(packet)
+}
+
+/// Validate a stub response (our id, QR set, RCODE zero) and collect
+/// its A addresses. Every address was vetted by T2 before the reply,
+/// so no ownership check against the question is needed here.
+pub fn parse_stub_response(packet: &[u8], id: u16) -> Vec<Ipv4Addr> {
+    if packet.len() < 12 {
+        return Vec::new();
+    }
+    if u16::from_be_bytes([packet[0], packet[1]]) != id {
+        return Vec::new();
+    }
+    let flags = u16::from_be_bytes([packet[2], packet[3]]);
+    if flags & 0x8000 == 0 || flags & 0x000f != 0 {
+        return Vec::new();
+    }
+    sniff_a_records(packet)
+        .into_iter()
+        .map(|record| record.address)
+        .collect()
+}
+
 /// Collect the A records in the answer section of a response packet.
 pub fn sniff_a_records(packet: &[u8]) -> Vec<AddressRecord> {
     let mut records = Vec::new();
@@ -617,6 +666,38 @@ mod tests {
         packet.extend_from_slice(name);
         packet.extend_from_slice(&[(qtype >> 8) as u8, qtype as u8, 0x00, 0x01]);
         packet
+    }
+
+    #[test]
+    fn stub_query_builds_and_responses_validate() {
+        let query = build_a_query("example.com", 0x1234).expect("query");
+        let parsed = parse_query(&query).expect("parses");
+        assert_eq!(parsed.id, 0x1234);
+        assert_eq!(parsed.name, "example.com");
+        assert_eq!(parsed.qtype, 1);
+        assert_eq!(u16::from_be_bytes([query[2], query[3]]) & 0x0100, 0x0100);
+        assert!(build_a_query("", 1).is_none());
+        assert!(build_a_query("a..b", 1).is_none());
+
+        // A response with an answer validates and yields its address.
+        let mut response = vec![
+            0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        ];
+        response.extend_from_slice(b"\x07example\x03com\x00\x00\x01\x00\x01");
+        response
+            .extend_from_slice(b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x0a\x00\x00\x07");
+        assert_eq!(
+            parse_stub_response(&response, 0x1234),
+            vec!["10.0.0.7".parse::<Ipv4Addr>().unwrap()]
+        );
+        // Wrong id, not-a-response, and error rcodes yield nothing.
+        assert!(parse_stub_response(&response, 0x1235).is_empty());
+        let mut not_response = response.clone();
+        not_response[2] &= 0x7f;
+        assert!(parse_stub_response(&not_response, 0x1234).is_empty());
+        let mut nx = response.clone();
+        nx[3] = (nx[3] & 0xf0) | 3;
+        assert!(parse_stub_response(&nx, 0x1234).is_empty());
     }
 
     #[test]

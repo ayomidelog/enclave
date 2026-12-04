@@ -99,6 +99,20 @@ fn capabilities() -> Vec<Capability> {
             detail: None,
         },
         Capability {
+            name: "network_sni",
+            available: netd_proxy_available(),
+            missing:
+                "SNI/Host connection enforcement is unavailable; `sni` policies enforce T1/T2 only",
+            detail: None,
+        },
+        Capability {
+            name: "network_explicit_proxy",
+            available: netd_proxy_available(),
+            missing:
+                "explicit proxy mode is unavailable; direct dials to the proxy listener refuse",
+            detail: None,
+        },
+        Capability {
             name: "network_ingress",
             available: crate::network::nft::available(),
             missing: "source-restricted published ports are unavailable",
@@ -142,6 +156,12 @@ pub(crate) fn iptables_available() -> bool {
 /// Policy DNS needs the nft backend (for the port-53 redirect and the
 /// DNS-fed IP sets) and a resolvable `enclave-netd` binary to serve them.
 fn network_dns_available() -> bool {
+    netd_proxy_available()
+}
+
+/// The transparent and explicit proxies ride the same machinery: nft
+/// for REDIRECT plus the filter accept, and the `enclave-netd` binary.
+fn netd_proxy_available() -> bool {
     crate::network::nft::available() && crate::network::netd::netd_binary().is_file()
 }
 

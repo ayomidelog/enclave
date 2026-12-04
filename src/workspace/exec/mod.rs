@@ -110,7 +110,7 @@ pub fn exec_workspace_command_with_options(
     workspace_selector: &str,
     cwd: &str,
     command: &[String],
-    options: WorkspaceExecOptions,
+    mut options: WorkspaceExecOptions,
 ) -> Result<WorkspaceExecResult> {
     if command.is_empty() {
         bail!("workspace exec requires a command");
@@ -149,6 +149,15 @@ pub fn exec_workspace_command_with_options(
     }
 
     let effective_cwd = sanitize_workspace_cwd(cwd);
+    // Explicit proxy variables ride along when the workspace policy
+    // enables the mode; caller-provided values win per name.
+    for (key, value) in crate::network::policy_doc::explicit_proxy_env(std::path::Path::new(
+        &workspace.workspace_path,
+    )) {
+        if !options.env.iter().any(|(existing, _)| existing == &key) {
+            options.env.push((key, value));
+        }
+    }
     let runtime_pid = credentials::running_runtime_pid(&workspace)?;
     // The credentials are resolved and rewritten before the command runs, not
     // only when the workspace started. A workspace outlives the credential it was
