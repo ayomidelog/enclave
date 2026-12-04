@@ -345,6 +345,82 @@ pub fn remove(pid: u32) -> Result<()> {
     );
 }
 
+/// The new-model T1 sets fed by policy DNS (PRD 10.1).
+pub const ALLOWED_V4: &str = "allowed_v4";
+pub const ALLOWED_V6: &str = "allowed_v6";
+
+/// Admit resolved addresses into the workspace's T1 sets.
+///
+/// Each element carries a timeout and an attribution comment (`domain`
+/// plus rule id), so `network explain` and the logs can say why an IP is
+/// reachable. `comment` is author-controlled input (rule ids), so it is
+/// quoted and escaped: an id must never break out of the nft string.
+pub fn admit_addrs(
+    pid: u32,
+    v4: &[std::net::Ipv4Addr],
+    v6: &[std::net::Ipv6Addr],
+    ttl_secs: u64,
+    comment: &str,
+) -> Result<()> {
+    admit_into_set(pid, ALLOWED_V4, v4, ttl_secs, comment)?;
+    admit_into_set(pid, ALLOWED_V6, v6, ttl_secs, comment)?;
+    Ok(())
+}
+
+fn admit_into_set<T: std::fmt::Display>(
+    pid: u32,
+    set: &str,
+    addrs: &[T],
+    ttl_secs: u64,
+    comment: &str,
+) -> Result<()> {
+    if addrs.is_empty() {
+        return Ok(());
+    }
+    let elements = admit_elements_arg(addrs, ttl_secs, comment);
+    HostCommand::new("nft")
+        .args([
+            "add".to_string(),
+            "element".to_string(),
+            "inet".to_string(),
+            TABLE.to_string(),
+            set.to_string(),
+            format!("{{ {elements} }}"),
+        ])
+        .netns(pid)
+        .run_checked()
+        .with_context(|| format!("failed to admit addresses into nft set {set}"))?;
+    Ok(())
+}
+
+/// Render one `add element` set literal: timed, attributed elements.
+fn admit_elements_arg<T: std::fmt::Display>(addrs: &[T], ttl_secs: u64, comment: &str) -> String {
+    let quoted = quote_comment(comment);
+    addrs
+        .iter()
+        .map(|addr| format!("{addr} timeout {ttl_secs}s comment {quoted}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Quote an nft element comment. Backslashes and double quotes escape;
+/// anything else passes through (names and rule ids are printable).
+fn quote_comment(comment: &str) -> String {
+    let mut quoted = String::with_capacity(comment.len() + 2);
+    quoted.push('"');
+    for byte in comment.bytes() {
+        match byte {
+            b'\\' | b'"' => {
+                quoted.push('\\');
+                quoted.push(byte as char);
+            }
+            _ => quoted.push(byte as char),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
 /// Add resolved proxy addresses to one FQDN set with a TTL in seconds.
 pub fn allow_fqdn_ips(pid: u32, set: &str, ips: &[String], ttl_secs: u64) -> Result<()> {
     if ips.is_empty() {

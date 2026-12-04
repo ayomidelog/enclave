@@ -266,7 +266,10 @@ pub struct LayerPolicy {
 }
 
 /// Admin-level switches that validation needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// Serialized across the daemon→netd policy push so both sides compile
+/// with identical flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct AdminFlags {
     pub allow_suffix_wildcards: bool,
 }

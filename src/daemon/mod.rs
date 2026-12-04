@@ -254,6 +254,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         tracing::warn!("failed to load durable job records at startup: {error:#}");
     }
     crate::network::dns_proxy::set_event_broker(services.events.clone());
+    crate::network::netd::set_event_broker(services.events.clone());
     crate::network::set_allow_host_local(config.allow_host_local);
     let state_dir_for_ports = config.state_dir.clone();
     services

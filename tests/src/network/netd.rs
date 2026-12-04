@@ -76,6 +76,304 @@ fn control_connect_gives_up_promptly_on_shutdown() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn gate_fixture() -> InsertionGate {
+    InsertionGate::new()
+}
+
+fn applied_gate(ip: &str, generation: u64) -> InsertionGate {
+    let mut gate = InsertionGate::new();
+    gate.set_applied(ip.parse().unwrap(), generation);
+    gate
+}
+
+fn stub_target() -> InsertTarget {
+    InsertTarget {
+        sandbox: "sb".to_string(),
+        workspace: "ws".to_string(),
+        pid: 424242,
+    }
+}
+
+#[test]
+fn insertions_refuse_without_an_applied_policy() {
+    let mut gate = gate_fixture();
+    let ip = "10.200.9.11".parse().unwrap();
+    let (admitted, reason) = handle_insert(
+        &mut gate,
+        ip,
+        1,
+        "registry.npmjs.org",
+        "npm",
+        &["93.184.216.34".parse().unwrap()],
+        310,
+        &|_| Some(stub_target()),
+        &|_, _, _, _| panic!("exec must not run"),
+    );
+    assert!(!admitted);
+    assert_eq!(reason.as_deref(), Some(Refusal::UnknownWorkspace.reason()));
+}
+
+#[test]
+fn insertions_refuse_a_superseded_generation() {
+    let mut gate = applied_gate("10.200.9.12", 3);
+    let (admitted, reason) = handle_insert(
+        &mut gate,
+        "10.200.9.12".parse().unwrap(),
+        2,
+        "registry.npmjs.org",
+        "npm",
+        &["93.184.216.34".parse().unwrap()],
+        310,
+        &|_| Some(stub_target()),
+        &|_, _, _, _| panic!("exec must not run"),
+    );
+    assert!(!admitted);
+    assert_eq!(reason.as_deref(), Some(Refusal::StaleGeneration.reason()));
+}
+
+#[test]
+fn admissions_reach_exec_with_clamped_ttl_and_attribution() {
+    let mut gate = applied_gate("10.200.9.13", 1);
+    let seen = std::sync::Mutex::new(Vec::new());
+    let (admitted, reason) = handle_insert(
+        &mut gate,
+        "10.200.9.13".parse().unwrap(),
+        1,
+        "registry.npmjs.org",
+        "npm",
+        &["93.184.216.34".parse().unwrap()],
+        99_999,
+        &|_| Some(stub_target()),
+        &|pid, addrs, ttl, comment| {
+            seen.lock()
+                .unwrap()
+                .push((pid, addrs.to_vec(), ttl, comment.to_string()));
+            Ok(())
+        },
+    );
+    assert!(admitted);
+    assert!(reason.is_none());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, 424242);
+    assert_eq!(seen[0].2, MAX_INSERT_TTL_SECS);
+    assert_eq!(seen[0].3, "registry.npmjs.org npm");
+    assert_eq!(
+        gate.counts.get(&"10.200.9.13".parse().unwrap()).copied(),
+        Some(1)
+    );
+}
+
+#[test]
+fn failed_executions_refuse_without_committing_capacity() {
+    let mut gate = applied_gate("10.200.9.14", 1);
+    let (admitted, reason) = handle_insert(
+        &mut gate,
+        "10.200.9.14".parse().unwrap(),
+        1,
+        "registry.npmjs.org",
+        "npm",
+        &["93.184.216.34".parse().unwrap()],
+        310,
+        &|_| Some(stub_target()),
+        &|_, _, _, _| anyhow::bail!("nft is gone"),
+    );
+    assert!(!admitted);
+    assert!(reason.unwrap_or_default().contains("nft insertion failed"));
+    assert!(!gate.counts.contains_key(&"10.200.9.14".parse().unwrap()));
+}
+
+#[test]
+fn oversized_and_empty_insertions_short_circuit() {
+    let mut gate = applied_gate("10.200.9.15", 1);
+    let many = vec!["93.184.216.34".parse().unwrap(); MAX_ADDRS_PER_REQUEST + 1];
+    let (admitted, reason) = handle_insert(
+        &mut gate,
+        "10.200.9.15".parse().unwrap(),
+        1,
+        "x.example",
+        "r",
+        &many,
+        310,
+        &|_| Some(stub_target()),
+        &|_, _, _, _| panic!("exec must not run"),
+    );
+    assert!(!admitted);
+    assert_eq!(reason.as_deref(), Some(Refusal::Oversized.reason()));
+    let (admitted, _) = handle_insert(
+        &mut gate,
+        "10.200.9.15".parse().unwrap(),
+        1,
+        "x.example",
+        "r",
+        &[],
+        310,
+        &|_| panic!("lookup must not run"),
+        &|_, _, _, _| panic!("exec must not run"),
+    );
+    assert!(admitted);
+}
+
+#[test]
+fn rate_limit_trips_on_an_empty_bucket_and_refills() {
+    let mut gate = applied_gate("10.200.9.16", 1);
+    let ip: IpAddr = "10.200.9.16".parse().unwrap();
+    gate.buckets.insert(
+        ip,
+        Bucket {
+            tokens: 0.0,
+            last: Instant::now(),
+        },
+    );
+    let (admitted, reason) = handle_insert(
+        &mut gate,
+        ip,
+        1,
+        "x.example",
+        "r",
+        &["93.184.216.34".parse().unwrap()],
+        310,
+        &|_| Some(stub_target()),
+        &|_, _, _, _| panic!("exec must not run"),
+    );
+    assert!(!admitted);
+    assert_eq!(reason.as_deref(), Some(Refusal::RateLimited.reason()));
+    gate.buckets.insert(
+        ip,
+        Bucket {
+            tokens: 0.0,
+            last: Instant::now() - Duration::from_secs(10),
+        },
+    );
+    let (admitted, _) = handle_insert(
+        &mut gate,
+        ip,
+        1,
+        "x.example",
+        "r",
+        &["93.184.216.34".parse().unwrap()],
+        310,
+        &|_| Some(stub_target()),
+        &|_, _, _, _| Ok(()),
+    );
+    assert!(admitted);
+}
+
+#[test]
+fn capacity_refuses_past_the_cap() {
+    let mut gate = applied_gate("10.200.9.17", 1);
+    let ip: IpAddr = "10.200.9.17".parse().unwrap();
+    gate.commit(ip, SET_CAP_PER_WORKSPACE as usize);
+    let (admitted, reason) = handle_insert(
+        &mut gate,
+        ip,
+        1,
+        "x.example",
+        "r",
+        &["93.184.216.34".parse().unwrap()],
+        310,
+        &|_| Some(stub_target()),
+        &|_, _, _, _| panic!("exec must not run"),
+    );
+    assert!(!admitted);
+    assert_eq!(reason.as_deref(), Some(Refusal::AtCapacity.reason()));
+}
+
+#[test]
+fn clearing_a_policy_releases_the_workspace() {
+    let mut gate = applied_gate("10.200.9.18", 1);
+    gate.clear("10.200.9.18".parse().unwrap());
+    let (admitted, _) = handle_insert(
+        &mut gate,
+        "10.200.9.18".parse().unwrap(),
+        1,
+        "x.example",
+        "r",
+        &["93.184.216.34".parse().unwrap()],
+        310,
+        &|_| Some(stub_target()),
+        &|_, _, _, _| panic!("exec must not run"),
+    );
+    assert!(!admitted);
+}
+
+#[test]
+fn insertion_targets_resolve_from_the_registry() {
+    let dir = temp_dir("target");
+    let sandbox = crate::sandbox::SandboxMetadata {
+        id: "sb-target".to_string(),
+        name: "sb".to_string(),
+        suite: "trixie".to_string(),
+        mirror: "http://mirror".to_string(),
+        bootstrap_method: Default::default(),
+        image: None,
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        sandbox_path: dir.join("sb").to_string_lossy().to_string(),
+        rootfs_path: dir.join("rootfs").to_string_lossy().to_string(),
+        rootfs_lower_path: None,
+        mounted_rootfs_path: String::new(),
+        workspaces_path: String::new(),
+        home_base_path: String::new(),
+        limits: Default::default(),
+        status: Default::default(),
+    };
+    let workspace = crate::workspace::WorkspaceMetadata {
+        id: "ws-target".to_string(),
+        sandbox_id: sandbox.id.clone(),
+        name: "ws".to_string(),
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        last_request_at: None,
+        last_process_activity_at: None,
+        last_auto_snapshot_at: None,
+        last_stopped_at: None,
+        workspace_path: dir.join("ws").to_string_lossy().to_string(),
+        filesystem_path: dir.join("fs").to_string_lossy().to_string(),
+        filesystem_mount_target: "/home".to_string(),
+        home_mount_source_path: None,
+        sandbox_rootfs_path: sandbox.rootfs_path.clone(),
+        overlay_home_base_path: String::new(),
+        overlay_home_upper_path: String::new(),
+        overlay_home_work_path: String::new(),
+        overlay_home_merged_path: String::new(),
+        auth_providers: Vec::new(),
+        owner: None,
+        env_tokens: Vec::new(),
+        published_ports: Vec::new(),
+        status: crate::workspace::WorkspaceStatus::Running,
+        runtime_pid: Some(424242),
+        runtime_starttime_ticks: None,
+        namespace_refs: Default::default(),
+        keep_running: false,
+        idle_stop_after_secs: None,
+        destroy_after_secs: None,
+        clear_tmp_on_restart: false,
+        limits: crate::workspace::WorkspaceLimits::default(),
+        assigned_ip: Some("10.200.9.19".to_string()),
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
+    };
+    crate::registry::with_registry_mut(&dir, |registry| {
+        registry.sandboxes.insert(
+            sandbox.id.clone(),
+            crate::registry::RegistrySandbox {
+                metadata: sandbox.clone(),
+                workspaces: [(workspace.id.clone(), workspace.clone())]
+                    .into_iter()
+                    .collect(),
+            },
+        );
+        Ok(())
+    })
+    .expect("write fixture registry");
+
+    let target = resolve_insertion_target(&dir, "10.200.9.19".parse().unwrap()).expect("resolves");
+    assert_eq!(target.pid, 424242);
+    assert_eq!(target.workspace, "ws");
+    assert!(resolve_insertion_target(&dir, "10.200.9.200".parse().unwrap()).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn ensure_rejects_a_missing_binary_without_spawning() {
     let dir = temp_dir("missing");

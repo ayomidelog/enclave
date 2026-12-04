@@ -2,12 +2,14 @@
 //!
 //! `netd` handles untrusted bytes — DNS packets today, TLS ClientHello and
 //! HTTP tomorrow — so it runs isolated from the daemon and talks to it over
-//! a narrow Unix-socket control channel. N0 runs it as a monitor-only DNS
-//! forwarder: every query is forwarded upstream untouched and logged, never
-//! blocked.
+//! a narrow Unix-socket control channel. Workspaces without a pushed
+//! policy resolve unfiltered (monitored, never blocked); workspaces with
+//! one are evaluated at T2 with answer post-processing and daemon-admitted
+//! T1 set insertion.
 
 pub mod control;
 pub mod dns_wire;
+pub mod enforce;
 pub mod forwarder;
 pub mod record;
 pub mod run;

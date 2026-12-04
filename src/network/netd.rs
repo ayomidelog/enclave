@@ -7,8 +7,9 @@
 //! not up yet. `shutdown` stops the child so no resolver is orphaned
 //! holding the DNS port.
 
+use std::collections::HashMap;
 use std::io::BufReader;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -20,6 +21,8 @@ use anyhow::{bail, Context, Result};
 use enclave_netd::control::{
     connect, read_line, send_line, DaemonToNetd, NetdToDaemon, READY_TIMEOUT,
 };
+use enclave_netpolicy::compiler::RawPolicyBundle;
+use enclave_netpolicy::policy::AdminFlags;
 
 use super::decision_log;
 use super::ipam::NETD_IP;
@@ -33,6 +36,19 @@ const ENSURE_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_RETRY: Duration = Duration::from_millis(50);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(8);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// Most T1 set entries one workspace may hold (PRD 10.2). Past this,
+/// insertions refuse and resolutions fail closed with SERVFAIL.
+const SET_CAP_PER_WORKSPACE: u64 = 65_536;
+/// Insertion request rate per workspace: sustained rate and burst.
+const INSERT_RATE_PER_SEC: f64 = 200.0;
+const INSERT_BURST: f64 = 1000.0;
+/// Most addresses one insertion request may carry. Answers are bounded by
+/// packet size, so anything past this is a misbehaving `netd`, not DNS.
+const MAX_ADDRS_PER_REQUEST: usize = 1024;
+/// Daemon-side clamp on insertion TTLs: the effective max plus grace.
+const MAX_INSERT_TTL_SECS: u64 = 3610;
+/// Capacity events are loud by design, but not 200 times a second.
+const CAPACITY_EVENT_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How to reach and launch one `netd` generation.
 pub struct NetdOptions {
@@ -48,6 +64,7 @@ struct SupervisorState {
     shutdown: Arc<AtomicBool>,
     child: Option<Child>,
     control_write: Option<UnixStream>,
+    broker: Option<Arc<crate::daemon::events::EventBroker>>,
 }
 
 impl SupervisorState {
@@ -58,6 +75,7 @@ impl SupervisorState {
             shutdown: Arc::new(AtomicBool::new(false)),
             child: None,
             control_write: None,
+            broker: None,
         }
     }
 }
@@ -70,6 +88,251 @@ fn state() -> &'static Mutex<SupervisorState> {
 
 fn lock() -> std::sync::MutexGuard<'static, SupervisorState> {
     state().lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// Hand the supervisor the daemon's event broker. Called once at daemon
+/// startup, next to the legacy proxy's own broker handoff.
+pub fn set_event_broker(broker: Arc<crate::daemon::events::EventBroker>) {
+    lock().broker = Some(broker);
+}
+
+/// The daemon side of the narrow set-insertion channel (PRD 10.2, N1.3).
+///
+/// `netd` holds no `CAP_NET_ADMIN`: every T1 set insertion round-trips
+/// here, where the daemon validates the workspace, the policy generation,
+/// the rate, and the capacity before running one `nft add element`. The
+/// production gate lives in a global; the logic takes `&mut` so tests
+/// drive their own gate without touching supervision state.
+struct InsertionGate {
+    /// Policy generation most recently pushed per workspace IP.
+    applied: HashMap<IpAddr, u64>,
+    buckets: HashMap<IpAddr, Bucket>,
+    /// Entries admitted per IP since the policy was (re)applied. Monotonic
+    /// within a generation: the kernel expires entries the counter cannot
+    /// see, so this over-counts (fail-closed) until Slice D reconciles it
+    /// against the kernel and resets on apply.
+    counts: HashMap<IpAddr, u64>,
+    capacity_events: HashMap<IpAddr, Instant>,
+}
+
+struct Bucket {
+    tokens: f64,
+    last: Instant,
+}
+
+impl InsertionGate {
+    fn new() -> Self {
+        Self {
+            applied: HashMap::new(),
+            buckets: HashMap::new(),
+            counts: HashMap::new(),
+            capacity_events: HashMap::new(),
+        }
+    }
+
+    // First caller is the live-apply path (N1-D), next to `set_policy`.
+    #[allow(dead_code)]
+    fn set_applied(&mut self, workspace: IpAddr, generation: u64) {
+        self.applied.insert(workspace, generation);
+        self.buckets.remove(&workspace);
+        self.counts.remove(&workspace);
+    }
+
+    fn clear(&mut self, workspace: IpAddr) {
+        self.applied.remove(&workspace);
+        self.buckets.remove(&workspace);
+        self.counts.remove(&workspace);
+        self.capacity_events.remove(&workspace);
+    }
+
+    fn check_generation(&self, workspace: IpAddr, generation: u64) -> Result<(), Refusal> {
+        match self.applied.get(&workspace) {
+            None => Err(Refusal::UnknownWorkspace),
+            Some(applied) if *applied == generation => Ok(()),
+            Some(_) => Err(Refusal::StaleGeneration),
+        }
+    }
+
+    fn consume_rate(&mut self, workspace: IpAddr) -> Result<(), Refusal> {
+        let now = Instant::now();
+        let bucket = self.buckets.entry(workspace).or_insert(Bucket {
+            tokens: INSERT_BURST,
+            last: now,
+        });
+        let elapsed = now.duration_since(bucket.last).as_secs_f64();
+        bucket.tokens = (bucket.tokens + elapsed * INSERT_RATE_PER_SEC).min(INSERT_BURST);
+        bucket.last = now;
+        if bucket.tokens < 1.0 {
+            return Err(Refusal::RateLimited);
+        }
+        bucket.tokens -= 1.0;
+        Ok(())
+    }
+
+    fn check_cap(&self, workspace: IpAddr, addrs: usize) -> Result<(), Refusal> {
+        let held = self.counts.get(&workspace).copied().unwrap_or(0);
+        if held + addrs as u64 > SET_CAP_PER_WORKSPACE {
+            return Err(Refusal::AtCapacity);
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self, workspace: IpAddr, addrs: usize) {
+        *self.counts.entry(workspace).or_insert(0) += addrs as u64;
+    }
+
+    /// Whether a capacity event for this workspace is due (throttled).
+    fn capacity_event_due(&mut self, workspace: IpAddr) -> bool {
+        let now = Instant::now();
+        match self.capacity_events.get(&workspace) {
+            Some(last) if now.duration_since(*last) < CAPACITY_EVENT_INTERVAL => false,
+            _ => {
+                self.capacity_events.insert(workspace, now);
+                true
+            }
+        }
+    }
+}
+
+/// Where an admitted insertion executes: the workspace netns by pid.
+struct InsertTarget {
+    sandbox: String,
+    workspace: String,
+    pid: u32,
+}
+
+/// Executes one admitted insertion: pid, addresses, ttl, comment.
+type InsertExec<'a> = &'a dyn Fn(u32, &[IpAddr], u64, &str) -> Result<()>;
+
+/// One validated insertion: workspace, generation, name, rule, addresses.
+#[allow(clippy::too_many_arguments)]
+fn handle_insert(
+    gate: &mut InsertionGate,
+    workspace_ip: IpAddr,
+    generation: u64,
+    name: &str,
+    rule: &str,
+    addrs: &[IpAddr],
+    ttl_secs: u64,
+    lookup: &dyn Fn(IpAddr) -> Option<InsertTarget>,
+    exec: InsertExec<'_>,
+) -> (bool, Option<String>) {
+    if addrs.is_empty() {
+        return (true, None);
+    }
+    if addrs.len() > MAX_ADDRS_PER_REQUEST {
+        return (false, Some(Refusal::Oversized.reason().to_string()));
+    }
+    if let Err(refusal) = gate.check_generation(workspace_ip, generation) {
+        return (false, Some(refusal.reason().to_string()));
+    }
+    let Some(target) = lookup(workspace_ip) else {
+        return (false, Some(Refusal::UnknownWorkspace.reason().to_string()));
+    };
+    if let Err(refusal) = gate.consume_rate(workspace_ip) {
+        tracing::warn!("insertion rate exceeded for workspace {workspace_ip}");
+        return (false, Some(refusal.reason().to_string()));
+    }
+    if let Err(refusal) = gate.check_cap(workspace_ip, addrs.len()) {
+        if gate.capacity_event_due(workspace_ip) {
+            publish_capacity_event(
+                &target,
+                gate.counts.get(&workspace_ip).copied().unwrap_or(0),
+            );
+        }
+        return (false, Some(refusal.reason().to_string()));
+    }
+    let ttl = ttl_secs.clamp(1, MAX_INSERT_TTL_SECS);
+    let comment = format!("{name} {rule}");
+    if let Err(error) = exec(target.pid, addrs, ttl, &comment) {
+        tracing::warn!("nft insertion for {workspace_ip} failed: {error:#}");
+        return (false, Some(format!("nft insertion failed: {error:#}")));
+    }
+    gate.commit(workspace_ip, addrs.len());
+    (true, None)
+}
+
+/// Resolve a querier IP to its running workspace, mirroring the legacy
+/// proxy's source-IP attribution: the registry names the address holder.
+fn resolve_insertion_target(state_dir: &Path, workspace_ip: IpAddr) -> Option<InsertTarget> {
+    let wanted = workspace_ip.to_string();
+    crate::registry::with_registry(state_dir, |registry| {
+        let mut hit = None;
+        for sandbox in registry.sandboxes.values() {
+            for workspace in sandbox.workspaces.values() {
+                if workspace.assigned_ip.as_deref() == Some(wanted.as_str()) {
+                    if let Some(pid) = workspace.runtime_pid {
+                        hit = Some(InsertTarget {
+                            sandbox: sandbox.metadata.name.clone(),
+                            workspace: workspace.name.clone(),
+                            pid,
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+        Ok(hit)
+    })
+    .ok()?
+}
+
+/// Execute one admitted insertion against the workspace netns.
+fn exec_insertion(pid: u32, addrs: &[IpAddr], ttl_secs: u64, comment: &str) -> Result<()> {
+    let mut v4 = Vec::new();
+    let mut v6 = Vec::new();
+    for addr in addrs {
+        match addr {
+            IpAddr::V4(addr) => v4.push(*addr),
+            IpAddr::V6(addr) => v6.push(*addr),
+        }
+    }
+    super::nft::admit_addrs(pid, &v4, &v6, ttl_secs, comment)
+}
+
+fn publish_capacity_event(target: &InsertTarget, held: u64) {
+    let broker = lock().broker.clone();
+    let Some(broker) = broker else {
+        return;
+    };
+    broker.publish(
+        enclave_protocol::EventType::NetworkSetCapacityHigh,
+        Some(target.sandbox.clone()),
+        Some(target.workspace.clone()),
+        None,
+        serde_json::json!({ "held": held, "cap": SET_CAP_PER_WORKSPACE }),
+    );
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    UnknownWorkspace,
+    StaleGeneration,
+    RateLimited,
+    AtCapacity,
+    Oversized,
+}
+
+impl Refusal {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::UnknownWorkspace => "no policy applied for this workspace",
+            Self::StaleGeneration => "insertion is for a superseded policy generation",
+            Self::RateLimited => "insertion rate exceeded",
+            Self::AtCapacity => "workspace T1 set is at capacity",
+            Self::Oversized => "insertion carries too many addresses",
+        }
+    }
+}
+
+static GATE: OnceLock<Mutex<InsertionGate>> = OnceLock::new();
+
+fn gate() -> &'static Mutex<InsertionGate> {
+    GATE.get_or_init(|| Mutex::new(InsertionGate::new()))
+}
+
+fn gate_lock() -> std::sync::MutexGuard<'static, InsertionGate> {
+    gate().lock().unwrap_or_else(|error| error.into_inner())
 }
 
 /// Locate the `enclave-netd` binary: explicit override, beside the current
@@ -209,6 +472,61 @@ pub fn ensure_running_with(state_dir: &Path, options: NetdOptions) -> Result<()>
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Push one workspace's enforcing policy to `netd`, starting supervision
+/// when needed. The caller pre-compiles the bundle (the apply path does):
+/// `netd` recompiles with the same flags and enforces what it compiled.
+/// Records the generation so insertions from anything older refuse.
+#[allow(dead_code)]
+pub fn set_policy(
+    state_dir: &Path,
+    workspace_ip: IpAddr,
+    generation: u64,
+    bundle: RawPolicyBundle,
+    admin: AdminFlags,
+    ipv6_egress: bool,
+) -> Result<()> {
+    ensure_running(state_dir)?;
+    send_op(&DaemonToNetd::SetPolicy {
+        workspace_ip,
+        generation,
+        bundle,
+        admin,
+        ipv6_egress,
+        host_local_allowed: super::allow_host_local(),
+    })?;
+    gate_lock().set_applied(workspace_ip, generation);
+    Ok(())
+}
+
+/// Drop one workspace's policy from `netd` and the insertion gate. The
+/// gate clears first, so insertions stop admitting even when `netd` is
+/// already gone; a send failure then only logs, because a restarted `netd`
+/// comes back with an empty table anyway.
+pub fn remove_policy(workspace_ip: IpAddr) {
+    gate_lock().clear(workspace_ip);
+    if let Err(error) = send_op(&DaemonToNetd::RemovePolicy { workspace_ip }) {
+        tracing::debug!("netd policy removal for {workspace_ip} did not send: {error:#}");
+    }
+}
+
+/// Send one op to the current generation. Fails loud when no generation
+/// is up: callers must not mistake a dropped policy push for enforcement.
+fn send_op(op: &DaemonToNetd) -> Result<()> {
+    let mut guard = lock();
+    let Some(control) = guard.control_write.as_mut() else {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkEnforcerUnavailable,
+            "enclave-netd is not running",
+        ));
+    };
+    send_line(control, op).map_err(|error| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkEnforcerUnavailable,
+            format!("enclave-netd control write failed: {error:#}"),
+        )
+    })
 }
 
 /// Stop supervision and the child. Bounded by [`SHUTDOWN_GRACE`]; the
@@ -357,6 +675,46 @@ fn pump(state_dir: &Path, reader: &mut BufReader<UnixStream>, shutdown: &Arc<Ato
                     records_dropped = stats.records_dropped,
                     "enclave-netd generation ended"
                 );
+            }
+            Ok(NetdToDaemon::InsertAddrs {
+                id,
+                workspace_ip,
+                generation,
+                name,
+                rule,
+                addrs,
+                ttl_secs,
+            }) => {
+                let (admitted, reason) = handle_insert(
+                    &mut gate_lock(),
+                    workspace_ip,
+                    generation,
+                    &name,
+                    &rule,
+                    &addrs,
+                    ttl_secs,
+                    &|ip| resolve_insertion_target(state_dir, ip),
+                    &exec_insertion,
+                );
+                let result = DaemonToNetd::InsertResult {
+                    id,
+                    admitted,
+                    reason,
+                };
+                if let Err(error) = send_op(&result) {
+                    tracing::warn!("insertion verdict did not send: {error:#}");
+                }
+            }
+            Ok(NetdToDaemon::PolicyRejected {
+                workspace_ip,
+                error,
+            }) => {
+                // The daemon pre-compiles every push, so a rejection means
+                // version skew with the `netd` binary. Insertions stop
+                // admitting for the workspace; the nft layer still holds
+                // whatever it was last told, and the error is loud.
+                gate_lock().clear(workspace_ip);
+                tracing::error!("enclave-netd rejected the policy for {workspace_ip}: {error}");
             }
             Ok(NetdToDaemon::Ready { .. }) => {}
             Err(error) => tracing::warn!("bad netd control line: {error}"),

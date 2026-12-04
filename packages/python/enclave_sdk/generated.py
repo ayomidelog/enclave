@@ -82,6 +82,11 @@ EventType = Literal[
     "port_closed",
     "cleanup_incomplete",
     "network_denied",
+    "network_policy_applied",
+    "network_policy_apply_failed",
+    "network_mode_changed",
+    "network_set_capacity_high",
+    "network_flows_revoked",
     "stream_gap",
     "lease_acquired",
     "lease_released",
@@ -90,4 +95,4 @@ EventType = Literal[
 ]
 
 ERROR_CODES: tuple[str, ...] = ('DAEMON_ABSENT', 'DAEMON_STARTING', 'DAEMON_BUSY', 'DAEMON_DRAINING', 'DAEMON_WEDGED', 'STATE_LOCK_HELD', 'QUEUE_FULL', 'RATE_LIMITED', 'PERMISSION_DENIED', 'UNAUTHENTICATED', 'POLICY_DENIED', 'PROJECT_FORBIDDEN', 'SANDBOX_NOT_FOUND', 'SANDBOX_ALREADY_EXISTS', 'SANDBOX_ALREADY_RUNNING', 'SANDBOX_NOT_RUNNING', 'SANDBOX_BUSY', 'SANDBOX_AT_CAPACITY', 'WORKSPACE_NOT_FOUND', 'WORKSPACE_ALREADY_EXISTS', 'WORKSPACE_ALREADY_RUNNING', 'WORKSPACE_STOPPED', 'WORKSPACE_STARTING', 'WORKSPACE_STOPPING', 'WORKSPACE_PAUSED', 'WORKSPACE_AT_CAPACITY', 'WORKSPACE_QUOTA_TOO_SMALL', 'WORKSPACE_CGROUP_BUSY', 'RESTART_REQUIRED', 'EXEC_TIMEOUT', 'EXEC_CANCELLED', 'EXEC_OUTPUT_LIMIT', 'PROCESS_NOT_FOUND', 'INVALID_CWD', 'INVALID_SIGNAL', 'PATH_NOT_FOUND', 'PATH_EXISTS', 'PATH_NOT_ALLOWED', 'NOT_A_DIRECTORY', 'DISK_QUOTA_EXCEEDED', 'OPERATION_NOT_FOUND', 'OPERATION_TIMEOUT', 'OPERATION_DECLINED', 'OPERATION_IN_PROGRESS', 'OPERATION_CANCELLED', 'IDEMPOTENCY_CONFLICT', 'INVALID_ARGUMENT', 'UNSUPPORTED_CAPABILITY', 'UNSUPPORTED_SCHEMA_VERSION', 'PAYLOAD_TOO_LARGE', 'TEMPLATE_NOT_FOUND', 'SNAPSHOT_NOT_FOUND', 'SNAPSHOT_IN_USE', 'CLONE_SOURCE_BUSY', 'NETWORK_POLICY_INVALID', 'NETWORK_POLICY_UNSUPPORTED', 'NETWORK_POLICY_APPLY_FAILED', 'NETWORK_ENFORCER_UNAVAILABLE', 'PLUGIN_UNAVAILABLE', 'PROJECT_BUSY', 'RUNTIME_VERIFICATION_FAILED', 'STREAM_INTERRUPTED', 'CLEANUP_INCOMPLETE', 'INTERNAL',)
-EVENT_TYPES: tuple[str, ...] = ('daemon_state_changed', 'sandbox_state_changed', 'workspace_state_changed', 'operation_started', 'operation_phase', 'operation_finished', 'workspace_idle_stop', 'workspace_retention_destroy', 'resource_limit_hit', 'port_published', 'port_closed', 'cleanup_incomplete', 'network_denied', 'stream_gap', 'lease_acquired', 'lease_released', 'lease_expired', 'startup_repair',)
+EVENT_TYPES: tuple[str, ...] = ('daemon_state_changed', 'sandbox_state_changed', 'workspace_state_changed', 'operation_started', 'operation_phase', 'operation_finished', 'workspace_idle_stop', 'workspace_retention_destroy', 'resource_limit_hit', 'port_published', 'port_closed', 'cleanup_incomplete', 'network_denied', 'network_policy_applied', 'network_policy_apply_failed', 'network_mode_changed', 'network_set_capacity_high', 'network_flows_revoked', 'stream_gap', 'lease_acquired', 'lease_released', 'lease_expired', 'startup_repair',)

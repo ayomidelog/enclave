@@ -16,6 +16,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use anyhow::Context;
 
 use super::control::{bind, read_line, send_line, DaemonToNetd, ForwarderStats, NetdToDaemon};
+use super::enforce::{complete_insert, Enforcer, InsertClient, PendingInserts, PolicyTable};
 use super::forwarder::{Forwarder, RECORD_CHANNEL_CAP};
 use super::record::DecisionRecord;
 
@@ -25,11 +26,13 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
     let shutdown = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(Mutex::new(ForwarderStats::default()));
     let (records_send, records_recv) = mpsc::sync_channel(RECORD_CHANNEL_CAP);
+    let policies: PolicyTable = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let pending: PendingInserts = Arc::new(Mutex::new(std::collections::HashMap::new()));
 
-    let forwarder = Forwarder::new(
+    let mut forwarder = Forwarder::new(
         listen,
         upstreams,
-        records_send,
+        records_send.clone(),
         Arc::clone(&stats),
         Arc::clone(&shutdown),
     );
@@ -50,20 +53,40 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
         .set_nonblocking(false)
         .context("netd: cannot set control blocking")?;
 
-    let mut writer = control
-        .try_clone()
-        .context("netd: cannot clone control stream")?;
-    send_line(
-        &mut writer,
-        &NetdToDaemon::Ready {
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            pid: std::process::id(),
-            dns: bound,
-        },
-    )
-    .context("netd: cannot report ready")?;
+    let writer = Arc::new(Mutex::new(
+        control
+            .try_clone()
+            .context("netd: cannot clone control stream")?,
+    ));
+    {
+        let mut writer = writer
+            .lock()
+            .map_err(|_| anyhow::anyhow!("netd: control writer poisoned"))?;
+        send_line(
+            &mut writer,
+            &NetdToDaemon::Ready {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                pid: std::process::id(),
+                dns: bound,
+            },
+        )
+        .context("netd: cannot report ready")?;
+    }
 
-    spawn_op_thread(control, Arc::clone(&shutdown))?;
+    let enforcer = Enforcer::new(
+        Arc::clone(&policies),
+        InsertClient::new(Arc::clone(&writer), Arc::clone(&pending)),
+        records_send,
+        Arc::clone(&stats),
+    );
+    forwarder.set_enforcer(enforcer);
+    spawn_op_thread(
+        control,
+        Arc::clone(&shutdown),
+        policies,
+        pending,
+        Arc::clone(&writer),
+    )?;
     let pump = spawn_pump(writer, records_recv, Arc::clone(&stats))?;
 
     forwarder.serve_on(udp, tcp)?;
@@ -98,6 +121,9 @@ fn await_daemon(listener: &std::os::unix::net::UnixListener) -> anyhow::Result<U
 fn spawn_op_thread(
     control: UnixStream,
     shutdown: Arc<AtomicBool>,
+    policies: PolicyTable,
+    pending: PendingInserts,
+    writer: Arc<Mutex<UnixStream>>,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
     let mut reader = BufReader::new(control);
     std::thread::Builder::new()
@@ -109,6 +135,32 @@ fn spawn_op_thread(
                         eprintln!("netd: shutdown requested");
                         shutdown.store(true, Ordering::Relaxed);
                         return;
+                    }
+                    Ok(DaemonToNetd::SetPolicy {
+                        workspace_ip,
+                        generation,
+                        bundle,
+                        admin,
+                        ipv6_egress,
+                        host_local_allowed,
+                    }) => apply_policy(
+                        &policies,
+                        &writer,
+                        workspace_ip,
+                        generation,
+                        bundle,
+                        admin,
+                        ipv6_egress,
+                        host_local_allowed,
+                    ),
+                    Ok(DaemonToNetd::RemovePolicy { workspace_ip }) => {
+                        if let Ok(mut table) = policies.lock() {
+                            table.remove(&workspace_ip);
+                        }
+                        eprintln!("netd: policy removed for {workspace_ip}");
+                    }
+                    Ok(DaemonToNetd::InsertResult { id, admitted, .. }) => {
+                        complete_insert(&pending, id, admitted);
                     }
                     Err(error) => eprintln!("netd: ignoring bad control line: {error}"),
                 },
@@ -127,8 +179,48 @@ fn spawn_op_thread(
         .map_err(|error| anyhow::anyhow!("netd: cannot spawn control thread: {error}"))
 }
 
+/// Compile and install one workspace's policy. A bundle that does not
+/// compile is reported back and the previous policy stays in force; the
+/// daemon always pre-compiles, so this only fires on version skew.
+#[allow(clippy::too_many_arguments)]
+fn apply_policy(
+    policies: &PolicyTable,
+    writer: &Arc<Mutex<UnixStream>>,
+    workspace_ip: std::net::IpAddr,
+    generation: u64,
+    bundle: enclave_netpolicy::compiler::RawPolicyBundle,
+    admin: enclave_netpolicy::policy::AdminFlags,
+    ipv6_egress: bool,
+    host_local_allowed: bool,
+) {
+    match enclave_netpolicy::compiler::compile(bundle, admin) {
+        Ok(compiled) => {
+            let workspace = super::enforce::WorkspacePolicy {
+                generation,
+                compiled,
+                ipv6_egress,
+                host_local_allowed,
+            };
+            if let Ok(mut table) = policies.lock() {
+                table.insert(workspace_ip, Arc::new(workspace));
+            }
+            eprintln!("netd: policy installed for {workspace_ip} (generation {generation})");
+        }
+        Err(error) => {
+            eprintln!("netd: rejecting policy for {workspace_ip}: {error}");
+            let message = NetdToDaemon::PolicyRejected {
+                workspace_ip,
+                error: error.to_string(),
+            };
+            if let Ok(mut writer) = writer.lock() {
+                let _ = send_line(&mut writer, &message);
+            }
+        }
+    }
+}
+
 fn spawn_pump(
-    mut writer: UnixStream,
+    writer: Arc<Mutex<UnixStream>>,
     records: mpsc::Receiver<DecisionRecord>,
     stats: Arc<Mutex<ForwarderStats>>,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
@@ -136,12 +228,20 @@ fn spawn_pump(
         .name("netd-pump".to_string())
         .spawn(move || {
             for record in records {
-                if send_line(&mut writer, &NetdToDaemon::Record(Box::new(record))).is_err() {
+                let sent = writer
+                    .lock()
+                    .map(|mut writer| {
+                        send_line(&mut writer, &NetdToDaemon::Record(Box::new(record))).is_ok()
+                    })
+                    .unwrap_or(false);
+                if !sent {
                     break;
                 }
             }
             let snapshot = stats.lock().map(|stats| stats.clone()).unwrap_or_default();
-            let _ = send_line(&mut writer, &NetdToDaemon::Stats(snapshot));
+            if let Ok(mut writer) = writer.lock() {
+                let _ = send_line(&mut writer, &NetdToDaemon::Stats(snapshot));
+            }
         })
         .map_err(|error| anyhow::anyhow!("netd: cannot spawn record pump: {error}"))
 }

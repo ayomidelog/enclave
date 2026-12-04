@@ -1,0 +1,1807 @@
+//! Policy-enforcing DNS evaluation (PRD 9, N1.1).
+//!
+//! Workspaces with a pushed policy resolve through [`Enforcer::handle`]:
+//! the queried name is decided at T2, denied names answer per `on_deny`,
+//! and allowed names forward upstream with answer post-processing
+//! (rebinding filter, CNAME deny-scan, TTL clamp, ECH strip). Admitted
+//! addresses reach the T1 sets through [`InsertClient`]; `netd` relays an
+//! answer only after the daemon admits its addresses, and fails closed
+//! (SERVFAIL) on refusal or timeout. Workspaces without a policy never
+//! reach this module: the forwarder serves them unfiltered as before.
+
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use enclave_netpolicy::decide::{
+    decide, matches_deny, Decision, EmptyLists, Reason, RequestCtx, Tier, Verdict,
+};
+use enclave_netpolicy::name::{normalize_name, NormalizedName};
+use enclave_netpolicy::policy::{CnameMode, Mode, OnDeny};
+use enclave_netpolicy::rule::{Action, Protocol};
+
+use super::control::{send_line, ForwarderStats, NetdToDaemon, INSERT_TIMEOUT};
+use super::dns_wire;
+use super::forwarder::{forward_tcp, forward_udp};
+use super::record::{DecisionRecord, RecordVerdict};
+
+/// Effective TTL bounds (PRD 9.4): the cache, the wire answer, and the T1
+/// set timeout all derive from `clamp(upstream_ttl, MIN, MAX)`, so a client
+/// never holds an address longer than the packet layer admits it.
+pub const MIN_TTL_SECS: u32 = 30;
+pub const MAX_TTL_SECS: u32 = 3600;
+/// Grace past the effective TTL on T1 set entries, so a connection that
+/// starts as an entry expires still finds it.
+pub const SET_GRACE_SECS: u64 = 10;
+/// Cap on cached answers across all workspaces; FIFO with lazy deletion.
+pub const CACHE_CAP: usize = 4096;
+/// Negative-cache TTL when the authority section carries no usable SOA.
+const NEGATIVE_DEFAULT_SECS: u64 = 60;
+/// How long a follower waits for the leader's upstream answer before
+/// querying itself. Covers the upstream timeout plus post-processing.
+const FLIGHT_WAIT: Duration = Duration::from_secs(8);
+/// Longest CNAME chain followed before the scan stops (loops).
+const MAX_CNAME_HOPS: usize = 16;
+/// Upstream list for policies without explicit upstreams comes from the
+/// forwarder; a policy never sends upstream traffic from a workspace.
+const DNS_PORT: u16 = 53;
+
+/// One workspace's enforcing policy, as pushed by the daemon.
+pub struct WorkspacePolicy {
+    pub generation: u64,
+    pub compiled: enclave_netpolicy::compiler::CompiledPolicy,
+    pub ipv6_egress: bool,
+    pub host_local_allowed: bool,
+}
+
+/// Enforcing policies by workspace source IP. Values are shared so the
+/// per-query lookup clones an `Arc`, never a policy.
+pub type PolicyTable = Arc<Mutex<HashMap<IpAddr, Arc<WorkspacePolicy>>>>;
+
+/// Outstanding insertion verdicts, completed by the op thread.
+pub type PendingInserts = Arc<Mutex<HashMap<u64, mpsc::SyncSender<bool>>>>;
+
+/// Complete one insertion request from the op thread. Unknown ids are late
+/// duplicates after a timeout: harmless, dropped.
+pub fn complete_insert(pending: &PendingInserts, id: u64, admitted: bool) {
+    let sender = pending
+        .lock()
+        .map(|mut guard| guard.remove(&id))
+        .unwrap_or(None);
+    if let Some(sender) = sender {
+        let _ = sender.try_send(admitted);
+    }
+}
+
+/// The daemon round-trip for T1 set insertions.
+///
+/// Each request carries a unique id multiplexed over the single control
+/// connection; the op thread routes insertion verdicts back through
+/// [`complete_insert`]. Timeout or a dead control channel reads as
+/// refusal: the caller fails the resolution closed.
+#[derive(Clone)]
+pub struct InsertClient {
+    writer: Arc<Mutex<UnixStream>>,
+    pending: PendingInserts,
+    next_id: Arc<AtomicU64>,
+}
+
+impl InsertClient {
+    pub fn new(writer: Arc<Mutex<UnixStream>>, pending: PendingInserts) -> Self {
+        Self {
+            writer,
+            pending,
+            next_id: Arc::new(AtomicU64::new(1)),
+        }
+    }
+
+    /// Ask the daemon to admit `addrs` for `name` for `ttl_secs`. Returns
+    /// whether the daemon admitted them (never errors: every failure mode
+    /// is a refusal, and the caller fails closed).
+    pub fn request(
+        &self,
+        workspace_ip: IpAddr,
+        generation: u64,
+        name: &str,
+        rule: &str,
+        addrs: &[IpAddr],
+        ttl_secs: u64,
+    ) -> bool {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (send, recv) = mpsc::sync_channel(1);
+        if self
+            .pending
+            .lock()
+            .map(|mut guard| guard.insert(id, send))
+            .is_err()
+        {
+            return false;
+        }
+        let message = NetdToDaemon::InsertAddrs {
+            id,
+            workspace_ip,
+            generation,
+            name: name.to_string(),
+            rule: rule.to_string(),
+            addrs: addrs.to_vec(),
+            ttl_secs,
+        };
+        let sent = self
+            .writer
+            .lock()
+            .map(|mut writer| send_line(&mut writer, &message).is_ok())
+            .unwrap_or(false);
+        if !sent {
+            complete_insert(&self.pending, id, false);
+            return false;
+        }
+        let admitted = recv.recv_timeout(INSERT_TIMEOUT).unwrap_or(false);
+        complete_insert(&self.pending, id, false);
+        admitted
+    }
+}
+
+#[derive(Hash, PartialEq, Eq, Clone)]
+struct CacheKey {
+    workspace: IpAddr,
+    generation: u64,
+    name: String,
+    qtype: u16,
+}
+
+struct CacheEntry {
+    response: Vec<u8>,
+    answers: Vec<String>,
+    expires: Instant,
+}
+
+struct CacheInner {
+    map: HashMap<CacheKey, CacheEntry>,
+    order: VecDeque<CacheKey>,
+}
+
+/// Bounded answer cache. Keys carry the workspace IP and the policy
+/// generation, so neither a policy change nor a second workspace can read
+/// another policy's answers. Stored responses are templates: each serve
+/// rewrites the query id for the waiting querier.
+pub struct DnsCache {
+    inner: Mutex<CacheInner>,
+}
+
+impl DnsCache {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(CacheInner {
+                map: HashMap::new(),
+                order: VecDeque::new(),
+            }),
+        }
+    }
+
+    fn get(&self, key: &CacheKey) -> Option<(Vec<u8>, Vec<String>)> {
+        let mut inner = self.inner.lock().ok()?;
+        let entry = inner.map.get(key)?;
+        if entry.expires <= Instant::now() {
+            inner.map.remove(key);
+            return None;
+        }
+        Some((entry.response.clone(), entry.answers.clone()))
+    }
+
+    fn put(&self, key: CacheKey, response: Vec<u8>, answers: Vec<String>, ttl_secs: u64) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        if inner.map.len() >= CACHE_CAP && !inner.map.contains_key(&key) {
+            let now = Instant::now();
+            inner.map.retain(|_, entry| entry.expires > now);
+            while inner.map.len() >= CACHE_CAP {
+                let Some(oldest) = inner.order.pop_front() else {
+                    break;
+                };
+                inner.map.remove(&oldest);
+            }
+        }
+        inner.order.push_back(key.clone());
+        inner.map.insert(
+            key,
+            CacheEntry {
+                response,
+                answers,
+                expires: Instant::now() + Duration::from_secs(ttl_secs.max(1)),
+            },
+        );
+    }
+}
+
+impl Default for DnsCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+type FlightKey = CacheKey;
+
+struct Flight {
+    state: Mutex<Option<Option<Vec<u8>>>>,
+    cv: Condvar,
+}
+
+/// In-flight deduplication: identical concurrent queries share one
+/// upstream round-trip. The leader runs the full pipeline (forward,
+/// post-process, insert, cache); followers wait for the final bytes and
+/// rewrite the query id. A follower that times out queries itself rather
+/// than hanging on a stuck leader.
+pub struct InFlight {
+    map: Mutex<HashMap<FlightKey, Arc<Flight>>>,
+}
+
+impl InFlight {
+    pub fn new() -> Self {
+        Self {
+            map: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Join the flight for `key`: `None` means lead it, `Some` means follow.
+    fn join(&self, key: &FlightKey) -> Option<Arc<Flight>> {
+        let mut map = self.map.lock().ok()?;
+        if let Some(flight) = map.get(key) {
+            return Some(Arc::clone(flight));
+        }
+        let flight = Arc::new(Flight {
+            state: Mutex::new(None),
+            cv: Condvar::new(),
+        });
+        map.insert(key.clone(), Arc::clone(&flight));
+        None
+    }
+
+    /// Land a flight: wake followers with the final bytes (`None` on
+    /// failure, in which case followers query themselves).
+    fn land(&self, key: &FlightKey, response: Option<Vec<u8>>) {
+        let flight = self.map.lock().ok().and_then(|mut map| map.remove(key));
+        if let Some(flight) = flight {
+            if let Ok(mut state) = flight.state.lock() {
+                *state = Some(response);
+            }
+            flight.cv.notify_all();
+        }
+    }
+}
+
+impl Default for InFlight {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Policy-enforcing DNS evaluation for workspaces with a pushed policy.
+#[derive(Clone)]
+pub struct Enforcer {
+    policies: PolicyTable,
+    inserts: InsertClient,
+    cache: Arc<DnsCache>,
+    flights: Arc<InFlight>,
+    records: mpsc::SyncSender<DecisionRecord>,
+    stats: Arc<Mutex<ForwarderStats>>,
+}
+
+impl Enforcer {
+    pub fn new(
+        policies: PolicyTable,
+        inserts: InsertClient,
+        records: mpsc::SyncSender<DecisionRecord>,
+        stats: Arc<Mutex<ForwarderStats>>,
+    ) -> Self {
+        Self {
+            policies,
+            inserts,
+            cache: Arc::new(DnsCache::new()),
+            flights: Arc::new(InFlight::new()),
+            records,
+            stats,
+        }
+    }
+
+    /// The enforcing policy for a querier, if the daemon pushed one.
+    pub fn policy_for(&self, querier: &IpAddr) -> Option<Arc<WorkspacePolicy>> {
+        self.policies.lock().ok()?.get(querier).cloned()
+    }
+
+    /// Evaluate one query under `policy`. `None` means drop it (malformed,
+    /// or the packet is not a query at all).
+    pub fn handle(
+        &self,
+        packet: &[u8],
+        peer: SocketAddr,
+        transport: Protocol,
+        upstreams: &[SocketAddr],
+        policy: &Arc<WorkspacePolicy>,
+    ) -> Option<Vec<u8>> {
+        let query = dns_wire::parse_query(packet)?;
+        if dns_wire::question_count(packet) != Some(1) {
+            return dns_wire::formerr_response(packet);
+        }
+        let name = match normalize_name(&query.name) {
+            Ok(name) => name,
+            Err(_) => {
+                return self.answer_invalid_name(packet, peer, transport, &query.name, policy)
+            }
+        };
+        if query.qtype == dns_wire::RTYPE_AAAA && !policy.ipv6_egress {
+            return self.answer_suppressed_aaaa(packet, peer, transport, &name, policy);
+        }
+        // EDNS queries bypass the cache and flights: a cached template has
+        // no OPT record to echo, and sharing one across buffer sizes would
+        // answer some queriers with bytes their buffer did not allow.
+        if has_additional(packet) {
+            return self.resolve(
+                packet, peer, transport, upstreams, policy, &query, &name, None,
+            );
+        }
+        let key = CacheKey {
+            workspace: peer.ip(),
+            generation: policy.generation,
+            name: name.as_str().to_string(),
+            qtype: query.qtype,
+        };
+        if let Some((template, answers)) = self.cache.get(&key) {
+            self.bump(|stats| stats.cache_hits += 1);
+            let decision = self.decide_name(policy, &name);
+            let response = with_id(&template, query.id);
+            self.emit_cached(policy, peer, transport, &query, &name, &decision, answers);
+            return Some(response);
+        }
+        if let Some(flight) = self.flights.join(&key) {
+            let waited = Instant::now();
+            if let Some(landed) = wait_flight(&flight) {
+                self.bump(|stats| stats.cache_hits += 1);
+                let decision = self.decide_name(policy, &name);
+                let waited_ms = waited.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+                self.emit_followed(
+                    policy,
+                    peer,
+                    transport,
+                    &query,
+                    &name,
+                    &decision,
+                    landed_answers(&landed),
+                    Some(waited_ms),
+                );
+                return Some(with_id(&landed, query.id));
+            }
+            return self.resolve(
+                packet, peer, transport, upstreams, policy, &query, &name, None,
+            );
+        }
+        let response = self.resolve(
+            packet,
+            peer,
+            transport,
+            upstreams,
+            policy,
+            &query,
+            &name,
+            Some(&key),
+        );
+        self.flights.land(&key, response.clone());
+        response
+    }
+
+    /// The full pipeline for one query: decide, forward, post-process,
+    /// insert, cache. `cache_key` stores the final answer on success.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve(
+        &self,
+        packet: &[u8],
+        peer: SocketAddr,
+        transport: Protocol,
+        upstreams: &[SocketAddr],
+        policy: &Arc<WorkspacePolicy>,
+        query: &dns_wire::Query,
+        name: &NormalizedName,
+        cache_key: Option<&CacheKey>,
+    ) -> Option<Vec<u8>> {
+        let decision = self.decide_name(policy, name);
+        if decision.verdict == Verdict::Deny
+            && enforce_deny(policy.compiled.policy.mode, decision.reason)
+        {
+            return self.answer_denied(packet, peer, transport, query, name, policy, &decision);
+        }
+        let would_deny = decision.verdict == Verdict::Deny;
+        let started = Instant::now();
+        let selected = select_upstreams(&policy.compiled.policy.dns.upstream, upstreams);
+        let mut upstream_answer = None;
+        let mut used = selected.first().copied();
+        for upstream in &selected {
+            let attempt = match transport {
+                Protocol::Tcp => forward_tcp(packet, *upstream),
+                _ => forward_udp(packet, *upstream),
+            };
+            if attempt.is_some() {
+                used = Some(*upstream);
+                upstream_answer = attempt;
+                break;
+            }
+        }
+        let Some(answer) = upstream_answer else {
+            self.bump(|stats| stats.upstream_errors += 1);
+            let response = dns_wire::server_failure(packet)?;
+            self.emit(
+                policy,
+                peer,
+                transport,
+                query,
+                name,
+                &decision,
+                soft_verdict(would_deny),
+                Vec::new(),
+                used,
+                Some(started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64),
+            );
+            return Some(response);
+        };
+        self.post_process(
+            packet, peer, transport, policy, query, name, &decision, would_deny, answer, used,
+            started, cache_key,
+        )
+    }
+
+    /// Check an upstream answer and either relay it (after insertion) or
+    /// fail it closed. Every exit emits exactly one record.
+    #[allow(clippy::too_many_arguments)]
+    fn post_process(
+        &self,
+        packet: &[u8],
+        peer: SocketAddr,
+        transport: Protocol,
+        policy: &Arc<WorkspacePolicy>,
+        query: &dns_wire::Query,
+        name: &NormalizedName,
+        decision: &Decision,
+        would_deny: bool,
+        answer: Vec<u8>,
+        used: Option<SocketAddr>,
+        started: Instant,
+        cache_key: Option<&CacheKey>,
+    ) -> Option<Vec<u8>> {
+        let elapsed_ms = Some(started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64);
+        let Some(records) = dns_wire::parse_answers(&answer) else {
+            self.bump(|stats| stats.upstream_errors += 1);
+            let response = dns_wire::server_failure(packet)?;
+            self.emit(
+                policy,
+                peer,
+                transport,
+                query,
+                name,
+                decision,
+                soft_verdict(would_deny),
+                Vec::new(),
+                used,
+                elapsed_ms,
+            );
+            return Some(response);
+        };
+        let mut would_deny = would_deny;
+        if let Some((rule_id, layer, reason)) = self.scan_cname_chain(policy, name, &records) {
+            if enforce_deny(policy.compiled.policy.mode, reason) {
+                return self.answer_chain_denied(
+                    packet,
+                    peer,
+                    transport,
+                    query,
+                    name,
+                    policy,
+                    (rule_id, layer, reason),
+                    used,
+                    elapsed_ms,
+                );
+            }
+            would_deny = true;
+        }
+        let mut addrs = answer_addresses(&records);
+        addrs.extend(https_hint_addresses(&records));
+        addrs.sort();
+        addrs.dedup();
+        for addr in &addrs {
+            if dns_wire::is_special_answer_ip(addr)
+                && !rebinding_excepted(&policy.compiled.policy, name, *addr)
+            {
+                self.bump(|stats| stats.denied_rebinding += 1);
+                let response = dns_wire::server_failure(packet)?;
+                self.emit_reason(
+                    policy,
+                    peer,
+                    transport,
+                    query.qtype,
+                    name.as_str(),
+                    RecordVerdict::Deny,
+                    Reason::RebindingBlocked,
+                    "builtin:rebinding".to_string(),
+                    None,
+                    Vec::new(),
+                    used,
+                    elapsed_ms,
+                );
+                return Some(response);
+            }
+        }
+        let effective = effective_ttl(&records, &answer);
+        let mut relayed = dns_wire::clamp_answer_ttls(&answer, MIN_TTL_SECS, MAX_TTL_SECS)?;
+        if policy.compiled.policy.dns.strip_ech {
+            if let Some((stripped, did)) = dns_wire::strip_ech(&relayed) {
+                if did {
+                    self.bump(|stats| stats.ech_stripped += 1);
+                }
+                relayed = stripped;
+            }
+        }
+        if !addrs.is_empty() {
+            let admitted = self.inserts.request(
+                peer.ip(),
+                policy.generation,
+                name.as_str(),
+                &decision.terminal.rule_id,
+                &addrs,
+                effective + SET_GRACE_SECS,
+            );
+            if !admitted {
+                self.bump(|stats| stats.insert_refused += 1);
+                let response = dns_wire::server_failure(packet)?;
+                self.emit_reason(
+                    policy,
+                    peer,
+                    transport,
+                    query.qtype,
+                    name.as_str(),
+                    RecordVerdict::Deny,
+                    Reason::Capacity,
+                    decision.terminal.rule_id.clone(),
+                    decision.terminal.layer,
+                    Vec::new(),
+                    used,
+                    elapsed_ms,
+                );
+                return Some(response);
+            }
+        }
+        let answer_strings: Vec<String> = addrs.iter().map(ToString::to_string).collect();
+        if let Some(key) = cache_key {
+            self.cache.put(
+                key.clone(),
+                relayed.clone(),
+                answer_strings.clone(),
+                effective,
+            );
+        }
+        self.emit(
+            policy,
+            peer,
+            transport,
+            query,
+            name,
+            decision,
+            soft_verdict(would_deny),
+            answer_strings,
+            used,
+            elapsed_ms,
+        );
+        Some(relayed)
+    }
+
+    fn decide_name(&self, policy: &WorkspacePolicy, name: &NormalizedName) -> Decision {
+        decide(
+            &policy.compiled.policy,
+            &RequestCtx {
+                tier: Tier::T2,
+                protocol: None,
+                dst_ip: None,
+                dst_port: None,
+                name: Some(name.clone()),
+                url: None,
+                method: None,
+                host_local_allowed: policy.host_local_allowed,
+            },
+            &EmptyLists,
+        )
+    }
+
+    /// Scan the CNAME chain starting at the queried name. Returns the
+    /// denying rule attribution when the chain fails the policy's CNAME
+    /// mode: chain-aware scans deny rules and lists only (CDN targets need
+    /// no separate allow); strict requires every member to be allowed.
+    fn scan_cname_chain(
+        &self,
+        policy: &WorkspacePolicy,
+        name: &NormalizedName,
+        records: &[dns_wire::AnswerRecord],
+    ) -> Option<(String, Option<enclave_netpolicy::policy::Layer>, Reason)> {
+        let mut current = name.as_str().to_string();
+        for _ in 0..MAX_CNAME_HOPS {
+            let Some(next) = records
+                .iter()
+                .find(|record| record.rtype == dns_wire::RTYPE_CNAME && record.owner == current)
+                .and_then(|record| record.cname_target.clone())
+            else {
+                break;
+            };
+            let Ok(target) = normalize_name(&next) else {
+                return Some(("builtin:invalid-name".to_string(), None, Reason::Builtin));
+            };
+            let ctx = RequestCtx {
+                tier: Tier::T2,
+                protocol: None,
+                dst_ip: None,
+                dst_port: None,
+                name: Some(target),
+                url: None,
+                method: None,
+                host_local_allowed: policy.host_local_allowed,
+            };
+            match policy.compiled.policy.dns.cname {
+                CnameMode::ChainAware => {
+                    if let Some((id, layer)) =
+                        matches_deny(&policy.compiled.policy, &ctx, &EmptyLists)
+                    {
+                        let reason = if id.starts_with("list:") {
+                            Reason::List
+                        } else {
+                            Reason::Rule
+                        };
+                        return Some((id, Some(layer), reason));
+                    }
+                }
+                CnameMode::Strict => {
+                    let decision = decide(&policy.compiled.policy, &ctx, &EmptyLists);
+                    if decision.verdict != Verdict::Allow {
+                        return Some((
+                            decision.terminal.rule_id,
+                            decision.terminal.layer,
+                            decision.reason,
+                        ));
+                    }
+                }
+            }
+            current = next;
+        }
+        None
+    }
+
+    /// A name that cannot normalize is denied in every mode: it matches no
+    /// pattern, so no rule can have admitted it knowingly.
+    fn answer_invalid_name(
+        &self,
+        packet: &[u8],
+        peer: SocketAddr,
+        transport: Protocol,
+        raw: &str,
+        policy: &WorkspacePolicy,
+    ) -> Option<Vec<u8>> {
+        self.bump(|stats| stats.denied_policy += 1);
+        let query = dns_wire::parse_query(packet)?;
+        let response = deny_response(packet, &policy.compiled.policy.dns)?;
+        self.emit_reason(
+            policy,
+            peer,
+            transport,
+            query.qtype,
+            raw,
+            RecordVerdict::Deny,
+            Reason::Builtin,
+            "builtin:invalid-name".to_string(),
+            None,
+            Vec::new(),
+            None,
+            None,
+        );
+        Some(response)
+    }
+
+    /// A denied name answers per `on_deny`. Reached only for hard denies;
+    /// monitor and learn modes reroute soft denies through the allow path.
+    #[allow(clippy::too_many_arguments)]
+    fn answer_denied(
+        &self,
+        packet: &[u8],
+        peer: SocketAddr,
+        transport: Protocol,
+        query: &dns_wire::Query,
+        name: &NormalizedName,
+        policy: &WorkspacePolicy,
+        decision: &Decision,
+    ) -> Option<Vec<u8>> {
+        self.bump(|stats| stats.denied_policy += 1);
+        let response = deny_response(packet, &policy.compiled.policy.dns)?;
+        self.emit(
+            policy,
+            peer,
+            transport,
+            query,
+            name,
+            decision,
+            RecordVerdict::Deny,
+            Vec::new(),
+            None,
+            None,
+        );
+        Some(response)
+    }
+
+    /// A CNAME chain that fails the policy answers like a denied name, and
+    /// attributes the chain member's rule rather than the queried name's.
+    #[allow(clippy::too_many_arguments)]
+    fn answer_chain_denied(
+        &self,
+        packet: &[u8],
+        peer: SocketAddr,
+        transport: Protocol,
+        query: &dns_wire::Query,
+        name: &NormalizedName,
+        policy: &WorkspacePolicy,
+        denied: (String, Option<enclave_netpolicy::policy::Layer>, Reason),
+        used: Option<SocketAddr>,
+        elapsed_ms: Option<u64>,
+    ) -> Option<Vec<u8>> {
+        self.bump(|stats| stats.denied_policy += 1);
+        let (rule_id, layer, reason) = denied;
+        let response = deny_response(packet, &policy.compiled.policy.dns)?;
+        self.emit_reason(
+            policy,
+            peer,
+            transport,
+            query.qtype,
+            name.as_str(),
+            RecordVerdict::Deny,
+            reason,
+            rule_id,
+            layer,
+            Vec::new(),
+            used,
+            elapsed_ms,
+        );
+        Some(response)
+    }
+
+    /// AAAA queries for workspaces without IPv6 egress answer empty
+    /// NOERROR: the name is allowed, the family is unusable, and the client
+    /// falls back to A without delay.
+    fn answer_suppressed_aaaa(
+        &self,
+        packet: &[u8],
+        peer: SocketAddr,
+        transport: Protocol,
+        name: &NormalizedName,
+        policy: &WorkspacePolicy,
+    ) -> Option<Vec<u8>> {
+        let query = dns_wire::parse_query(packet)?;
+        let decision = self.decide_name(policy, name);
+        let response = dns_wire::empty_noerror(packet)?;
+        let verdict = match decision.verdict {
+            Verdict::Deny if enforce_deny(policy.compiled.policy.mode, decision.reason) => {
+                return self
+                    .answer_denied(packet, peer, transport, &query, name, policy, &decision);
+            }
+            Verdict::Deny => RecordVerdict::WouldDeny,
+            Verdict::Allow => RecordVerdict::Allow,
+        };
+        self.emit(
+            policy,
+            peer,
+            transport,
+            &query,
+            name,
+            &decision,
+            verdict,
+            Vec::new(),
+            None,
+            None,
+        );
+        Some(response)
+    }
+
+    /// Emit a record for a decision carried through from `decide`.
+    #[allow(clippy::too_many_arguments)]
+    fn emit(
+        &self,
+        policy: &WorkspacePolicy,
+        peer: SocketAddr,
+        transport: Protocol,
+        query: &dns_wire::Query,
+        name: &NormalizedName,
+        decision: &Decision,
+        verdict: RecordVerdict,
+        answers: Vec<String>,
+        used: Option<SocketAddr>,
+        upstream_ms: Option<u64>,
+    ) {
+        self.emit_reason(
+            policy,
+            peer,
+            transport,
+            query.qtype,
+            name.as_str(),
+            verdict,
+            decision.reason,
+            decision.terminal.rule_id.clone(),
+            decision.terminal.layer,
+            answers,
+            used,
+            upstream_ms,
+        );
+    }
+
+    /// Emit a record for a follower served from a landed flight. The
+    /// decision is re-evaluated (cheap) so the record carries this query's
+    /// attribution rather than the leader's.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_followed(
+        &self,
+        policy: &WorkspacePolicy,
+        peer: SocketAddr,
+        transport: Protocol,
+        query: &dns_wire::Query,
+        name: &NormalizedName,
+        decision: &Decision,
+        answers: Vec<String>,
+        waited_ms: Option<u64>,
+    ) {
+        let verdict = match decision.verdict {
+            Verdict::Allow => RecordVerdict::Allow,
+            Verdict::Deny if enforce_deny(policy.compiled.policy.mode, decision.reason) => {
+                RecordVerdict::Deny
+            }
+            Verdict::Deny => RecordVerdict::WouldDeny,
+        };
+        self.emit(
+            policy, peer, transport, query, name, decision, verdict, answers, None, waited_ms,
+        );
+    }
+
+    /// Emit a record for a cached answer. Denies are never cached, so a
+    /// deny decision here is always a soft monitor/learn `would_deny`.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_cached(
+        &self,
+        policy: &WorkspacePolicy,
+        peer: SocketAddr,
+        transport: Protocol,
+        query: &dns_wire::Query,
+        name: &NormalizedName,
+        decision: &Decision,
+        answers: Vec<String>,
+    ) {
+        let verdict = match decision.verdict {
+            Verdict::Allow => RecordVerdict::Allow,
+            Verdict::Deny => RecordVerdict::WouldDeny,
+        };
+        self.emit(
+            policy, peer, transport, query, name, decision, verdict, answers, None, None,
+        );
+    }
+
+    /// Emit a record with explicit attribution, for post-decision failures
+    /// (rebinding, capacity) whose reason is not the name's decision.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_reason(
+        &self,
+        policy: &WorkspacePolicy,
+        peer: SocketAddr,
+        transport: Protocol,
+        qtype: u16,
+        name: &str,
+        verdict: RecordVerdict,
+        reason: Reason,
+        rule_id: String,
+        layer: Option<enclave_netpolicy::policy::Layer>,
+        answers: Vec<String>,
+        used: Option<SocketAddr>,
+        upstream_ms: Option<u64>,
+    ) {
+        let record = DecisionRecord {
+            seq: None,
+            ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            project: None,
+            sandbox: None,
+            workspace: None,
+            tier: Tier::T2,
+            verdict,
+            mode: policy.compiled.policy.mode,
+            reason,
+            rule_id: Some(rule_id),
+            layer,
+            list: None,
+            protocol: Some(transport),
+            dst_ip: used.map(|upstream| upstream.ip()),
+            dst_port: used.map(|upstream| upstream.port()),
+            name: Some(name.to_string()),
+            qtype: Some(qtype),
+            answers,
+            client_ip: Some(peer.ip()),
+            upstream_ms,
+            url: None,
+            method: None,
+            bytes_out: None,
+            bytes_in: None,
+            duration_ms: None,
+            policy_generation: Some(policy.generation),
+            operation_id: None,
+        };
+        if self.records.try_send(record).is_err() {
+            self.bump(|stats| stats.records_dropped += 1);
+        }
+    }
+
+    fn bump(&self, update: impl FnOnce(&mut ForwarderStats)) {
+        if let Ok(mut stats) = self.stats.lock() {
+            update(&mut stats);
+        }
+    }
+}
+
+/// Whether a deny with `reason` is enforced under `mode`. Monitor and
+/// learn allow everything except hardcoded protections, logging the rest
+/// as `would_deny`.
+fn enforce_deny(mode: Mode, reason: Reason) -> bool {
+    mode == Mode::Enforce || reason == Reason::Builtin
+}
+
+/// The record verdict for a relayed answer: `would_deny` when a soft
+/// (monitor/learn) deny was overridden on the name or the chain.
+fn soft_verdict(would_deny: bool) -> RecordVerdict {
+    if would_deny {
+        RecordVerdict::WouldDeny
+    } else {
+        RecordVerdict::Allow
+    }
+}
+
+/// Addresses a follower reports: re-read from the landed bytes so the
+/// record matches what the follower was actually sent.
+fn landed_answers(landed: &[u8]) -> Vec<String> {
+    let mut answers = Vec::new();
+    if let Some(records) = dns_wire::parse_answers(landed) {
+        answers.extend(answer_addresses(&records).iter().map(ToString::to_string));
+        answers.extend(
+            https_hint_addresses(&records)
+                .iter()
+                .map(ToString::to_string),
+        );
+    }
+    answers
+}
+
+/// Answer a denied name per the policy's `on_deny`. Sinkhole without a
+/// configured address falls back to NXDOMAIN; the daemon rejects such a
+/// policy at apply time, so this is unreachable defense in depth.
+fn deny_response(packet: &[u8], dns: &enclave_netpolicy::policy::DnsPolicy) -> Option<Vec<u8>> {
+    match dns.on_deny {
+        OnDeny::Nxdomain => dns_wire::nxdomain_response(packet),
+        OnDeny::Refused => dns_wire::refused_response(packet),
+        OnDeny::Sinkhole => match dns.sinkhole_address {
+            Some(addr) => dns_wire::sinkhole_response(packet, addr),
+            None => dns_wire::nxdomain_response(packet),
+        },
+    }
+}
+
+/// Whether the packet carries an additional section (EDNS OPT lives here).
+fn has_additional(packet: &[u8]) -> bool {
+    packet.len() >= 12 && u16::from_be_bytes([packet[10], packet[11]]) > 0
+}
+
+/// Rewrite the query id of a shared response template for one waiter.
+fn with_id(template: &[u8], id: u16) -> Vec<u8> {
+    let mut response = template.to_vec();
+    if response.len() >= 2 {
+        response[0..2].copy_from_slice(&id.to_be_bytes());
+    }
+    response
+}
+
+/// Wait for a flight to land. `None` means the leader failed or the wait
+/// timed out, and the caller queries itself.
+fn wait_flight(flight: &Flight) -> Option<Vec<u8>> {
+    let mut state = flight.state.lock().ok()?;
+    let deadline = Instant::now() + FLIGHT_WAIT;
+    loop {
+        if let Some(landed) = state.clone() {
+            return landed;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        let (guard, _) = flight
+            .cv
+            .wait_timeout(state, deadline - now)
+            .unwrap_or_else(|poison| poison.into_inner());
+        state = guard;
+    }
+}
+
+/// Upstream resolvers for one query: the policy's explicit list wins,
+/// otherwise the forwarder's host-derived defaults.
+fn select_upstreams(policy: &[IpAddr], defaults: &[SocketAddr]) -> Vec<SocketAddr> {
+    if policy.is_empty() {
+        return defaults.to_vec();
+    }
+    policy
+        .iter()
+        .map(|ip| SocketAddr::new(*ip, DNS_PORT))
+        .collect()
+}
+
+/// A and AAAA addresses across the answer section.
+fn answer_addresses(records: &[dns_wire::AnswerRecord]) -> Vec<IpAddr> {
+    let mut addrs = Vec::new();
+    for record in records {
+        match record.rtype {
+            dns_wire::RTYPE_A if record.rdata.len() == 4 => {
+                addrs.push(IpAddr::V4(std::net::Ipv4Addr::new(
+                    record.rdata[0],
+                    record.rdata[1],
+                    record.rdata[2],
+                    record.rdata[3],
+                )));
+            }
+            dns_wire::RTYPE_AAAA if record.rdata.len() == 16 => {
+                let mut octets = [0u8; 16];
+                octets.copy_from_slice(&record.rdata);
+                addrs.push(IpAddr::V6(std::net::Ipv6Addr::from(octets)));
+            }
+            _ => {}
+        }
+    }
+    addrs
+}
+
+/// Address hints across the answer section's HTTPS/SVCB records.
+fn https_hint_addresses(records: &[dns_wire::AnswerRecord]) -> Vec<IpAddr> {
+    let mut addrs = Vec::new();
+    for record in records {
+        if let Some(hints) = record.https.as_ref() {
+            addrs.extend(hints.v4.iter().map(|ip| IpAddr::V4(*ip)));
+            addrs.extend(hints.v6.iter().map(|ip| IpAddr::V6(*ip)));
+        }
+    }
+    addrs
+}
+
+/// The effective TTL of an answer: the tightest clamped answer TTL, or
+/// the clamped SOA minimum for answers without records.
+fn effective_ttl(records: &[dns_wire::AnswerRecord], answer: &[u8]) -> u64 {
+    if records.is_empty() {
+        let negative = dns_wire::soa_minimum(answer).unwrap_or(NEGATIVE_DEFAULT_SECS as u32);
+        return u64::from(negative.clamp(MIN_TTL_SECS, MAX_TTL_SECS));
+    }
+    records
+        .iter()
+        .map(|record| u64::from(record.ttl.clamp(MIN_TTL_SECS, MAX_TTL_SECS)))
+        .min()
+        .unwrap_or(MIN_TTL_SECS as u64)
+}
+
+/// Whether `addr` in an answer for `name` is covered by an allow rule
+/// that explicitly lists its CIDR: the rebinding exception. URL rules
+/// cannot except (their conditions are unevaluated at T2), and list
+/// contents join this scan with N3.
+fn rebinding_excepted(
+    policy: &enclave_netpolicy::policy::Policy,
+    name: &NormalizedName,
+    addr: IpAddr,
+) -> bool {
+    policy.layers.values().any(|layer| {
+        layer.rules.iter().any(|rule| {
+            rule.action == Action::Allow
+                && rule.urls.is_empty()
+                && rule.cidrs.iter().any(|cidr| cidr.contains(addr))
+                && (rule.domains.is_empty()
+                    || rule.domains.iter().any(|pattern| pattern.matches(name)))
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::collections::BTreeMap;
+    use std::io::BufReader;
+    use std::net::UdpSocket;
+
+    use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
+    use enclave_netpolicy::policy::{
+        AdminFlags, DefaultAction, DnsPolicy, Layer, RawLayerDocument,
+    };
+    use enclave_netpolicy::rule::RawRule;
+
+    use super::super::control::{read_line, DaemonToNetd};
+
+    const WORKSPACE: &str = "10.200.0.10";
+
+    fn allow_rule(id: &str, domains: &[&str]) -> RawRule {
+        RawRule {
+            id: Some(id.to_string()),
+            action: Action::Allow,
+            domains: domains.iter().map(ToString::to_string).collect(),
+            urls: Vec::new(),
+            cidrs: Vec::new(),
+            ports: Vec::new(),
+            protocol: None,
+            methods: Vec::new(),
+            enforcement: None,
+            comment: None,
+            expires_at: None,
+            labels: BTreeMap::new(),
+        }
+    }
+
+    fn deny_rule(id: &str, domains: &[&str]) -> RawRule {
+        let mut rule = allow_rule(id, domains);
+        rule.action = Action::Deny;
+        rule
+    }
+
+    fn allow_cidrs(id: &str, domains: &[&str], cidrs: &[&str]) -> RawRule {
+        let mut rule = allow_rule(id, domains);
+        rule.cidrs = cidrs.iter().map(ToString::to_string).collect();
+        rule
+    }
+
+    fn bundle(
+        mode: Mode,
+        default: DefaultAction,
+        rules: Vec<RawRule>,
+        dns: DnsPolicy,
+    ) -> RawPolicyBundle {
+        let mut layers = BTreeMap::new();
+        layers.insert(
+            Layer::Workspace,
+            RawLayerDocument {
+                default: Some(default),
+                rules,
+                lists: Vec::new(),
+                ceiling: None,
+            },
+        );
+        RawPolicyBundle {
+            layers,
+            mode,
+            enforcement: enclave_netpolicy::rule::EnforcementLevel::Ip,
+            dns,
+            response: enclave_netpolicy::policy::ResponsePolicy::default(),
+            quic: enclave_netpolicy::policy::QuicPolicy::default(),
+        }
+    }
+
+    fn workspace_policy(bundle: RawPolicyBundle, generation: u64) -> Arc<WorkspacePolicy> {
+        let compiled = compile(bundle, AdminFlags::default()).expect("test bundle compiles");
+        Arc::new(WorkspacePolicy {
+            generation,
+            compiled,
+            ipv6_egress: false,
+            host_local_allowed: false,
+        })
+    }
+
+    /// A fake daemon: admits or refuses every insertion, recording requests.
+    struct FakeDaemon {
+        requests: mpsc::Receiver<NetdToDaemon>,
+        _thread: std::thread::JoinHandle<()>,
+    }
+
+    fn fake_daemon(admit: bool) -> (UnixStream, FakeDaemon) {
+        let (client, server) = UnixStream::pair().expect("socketpair");
+        let (send, requests) = mpsc::sync_channel(32);
+        let thread = std::thread::spawn(move || {
+            let mut reader = BufReader::new(server.try_clone().expect("clone"));
+            let mut writer = server;
+            while let Ok(Some(line)) = read_line(&mut reader) {
+                let Ok(parsed @ NetdToDaemon::InsertAddrs { id, .. }) =
+                    serde_json::from_str::<NetdToDaemon>(&line)
+                else {
+                    continue;
+                };
+                let _ = send.send(parsed);
+                let _ = send_line(
+                    &mut writer,
+                    &DaemonToNetd::InsertResult {
+                        id,
+                        admitted: admit,
+                        reason: if admit {
+                            None
+                        } else {
+                            Some("test refuses".to_string())
+                        },
+                    },
+                );
+            }
+        });
+        (
+            client,
+            FakeDaemon {
+                requests,
+                _thread: thread,
+            },
+        )
+    }
+
+    struct Harness {
+        enforcer: Enforcer,
+        records: mpsc::Receiver<DecisionRecord>,
+        upstream_queries: mpsc::Receiver<Vec<u8>>,
+        _upstream: std::thread::JoinHandle<()>,
+        daemon: FakeDaemon,
+        upstreams: Vec<SocketAddr>,
+        policy: Arc<WorkspacePolicy>,
+    }
+
+    /// Scripted upstream: answers every query with `answers` appended to
+    /// the echoed question, recording what it received.
+    fn harness(
+        bundle: RawPolicyBundle,
+        generation: u64,
+        answers: Vec<Vec<u8>>,
+        admit: bool,
+    ) -> Harness {
+        harness_with(bundle, generation, answers, Vec::new(), 0, admit)
+    }
+
+    fn harness_with(
+        bundle: RawPolicyBundle,
+        generation: u64,
+        answers: Vec<Vec<u8>>,
+        authority: Vec<Vec<u8>>,
+        rcode: u8,
+        admit: bool,
+    ) -> Harness {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("bind upstream");
+        let upstream_addr = socket.local_addr().expect("upstream addr");
+        let (query_send, upstream_queries) = mpsc::sync_channel(32);
+        let upstream = std::thread::spawn(move || {
+            let mut buffer = vec![0u8; 4096];
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("timeout");
+            while let Ok((length, peer)) = socket.recv_from(&mut buffer) {
+                let _ = query_send.send(buffer[..length].to_vec());
+                let mut response = Vec::from(&buffer[..length]);
+                response[2] = 0x81;
+                response[3] = 0x80 | (rcode & 0x0f);
+                response[7] = answers.len() as u8;
+                response[9] = authority.len() as u8;
+                for record in answers.iter().chain(authority.iter()) {
+                    response.extend_from_slice(record);
+                }
+                let _ = socket.send_to(&response, peer);
+            }
+        });
+
+        let policy = workspace_policy(bundle, generation);
+        let mut table = HashMap::new();
+        table.insert(WORKSPACE.parse().unwrap(), Arc::clone(&policy));
+        let policies: PolicyTable = Arc::new(Mutex::new(table));
+        let (client, daemon) = fake_daemon(admit);
+        let pending: PendingInserts = Arc::new(Mutex::new(HashMap::new()));
+        // A shim op thread routes the fake daemon's replies into the
+        // pending map, the way the real op thread routes InsertResult.
+        let pending_route = Arc::clone(&pending);
+        let reader = client.try_clone().expect("clone client");
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(reader);
+            while let Ok(Some(line)) = read_line(&mut reader) {
+                if let Ok(DaemonToNetd::InsertResult { id, admitted, .. }) =
+                    serde_json::from_str::<DaemonToNetd>(&line)
+                {
+                    complete_insert(&pending_route, id, admitted);
+                }
+            }
+        });
+        let inserts = InsertClient::new(Arc::new(Mutex::new(client)), pending);
+        let (records_send, records) = mpsc::sync_channel(32);
+        let enforcer = Enforcer::new(
+            policies,
+            inserts,
+            records_send,
+            Arc::new(Mutex::new(ForwarderStats::default())),
+        );
+        Harness {
+            enforcer,
+            records,
+            upstream_queries,
+            _upstream: upstream,
+            daemon,
+            upstreams: vec![upstream_addr],
+            policy,
+        }
+    }
+
+    fn query_packet(id: u16, name: &[u8], qtype: u16) -> Vec<u8> {
+        let mut packet = vec![
+            (id >> 8) as u8,
+            id as u8,
+            0x01,
+            0x00,
+            0x00,
+            0x01,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+        ];
+        packet.extend_from_slice(name);
+        packet.extend_from_slice(&[(qtype >> 8) as u8, qtype as u8, 0x00, 0x01]);
+        packet
+    }
+
+    fn rr(owner: &[u8], rtype: u16, ttl: u32, rdata: &[u8]) -> Vec<u8> {
+        let mut record = Vec::from(owner);
+        record.extend_from_slice(&rtype.to_be_bytes());
+        record.extend_from_slice(&[0x00, 0x01]);
+        record.extend_from_slice(&ttl.to_be_bytes());
+        record.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        record.extend_from_slice(rdata);
+        record
+    }
+
+    fn peer() -> SocketAddr {
+        format!("{WORKSPACE}:5353").parse().unwrap()
+    }
+
+    fn ask(harness: &Harness, id: u16, name: &[u8], qtype: u16) -> Option<Vec<u8>> {
+        harness.enforcer.handle(
+            &query_packet(id, name, qtype),
+            peer(),
+            Protocol::Udp,
+            &harness.upstreams,
+            &harness.policy,
+        )
+    }
+
+    fn next_record(harness: &Harness) -> DecisionRecord {
+        harness
+            .records
+            .recv_timeout(Duration::from_secs(5))
+            .expect("one record")
+    }
+
+    fn allowlist_bundle() -> RawPolicyBundle {
+        bundle(
+            Mode::Enforce,
+            DefaultAction::Deny,
+            vec![allow_rule("npm", &["registry.npmjs.org"])],
+            DnsPolicy::default(),
+        )
+    }
+
+    fn a_answer(ip: [u8; 4], ttl: u32) -> Vec<u8> {
+        rr(&[0xc0, 0x0c], dns_wire::RTYPE_A, ttl, &ip)
+    }
+
+    #[test]
+    fn allowed_names_forward_insert_and_relay() {
+        let harness = harness(
+            allowlist_bundle(),
+            1,
+            vec![a_answer([93, 184, 216, 34], 300)],
+            true,
+        );
+        let response =
+            ask(&harness, 0x1001, b"\x08registry\x05npmjs\x03org\x00", 1).expect("relayed");
+        assert_eq!(&response[0..2], &[0x10, 0x01]);
+        assert_eq!(response[3] & 0x0f, 0);
+        harness
+            .upstream_queries
+            .recv_timeout(Duration::from_secs(5))
+            .expect("upstream hit");
+        match harness
+            .daemon
+            .requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("insert requested")
+        {
+            NetdToDaemon::InsertAddrs {
+                name,
+                rule,
+                addrs,
+                ttl_secs,
+                ..
+            } => {
+                assert_eq!(name, "registry.npmjs.org");
+                assert_eq!(rule, "npm");
+                assert_eq!(addrs, vec!["93.184.216.34".parse::<IpAddr>().unwrap()]);
+                assert_eq!(ttl_secs, 310);
+            }
+            other => panic!("expected insert, got {other:?}"),
+        }
+        let record = next_record(&harness);
+        assert_eq!(record.verdict, RecordVerdict::Allow);
+        assert_eq!(record.rule_id.as_deref(), Some("npm"));
+        assert_eq!(record.answers, vec!["93.184.216.34".to_string()]);
+        assert_eq!(record.policy_generation, Some(1));
+    }
+
+    #[test]
+    fn denied_names_answer_nxdomain_without_upstreaming() {
+        let harness = harness(
+            allowlist_bundle(),
+            1,
+            vec![a_answer([93, 184, 216, 34], 300)],
+            true,
+        );
+        let response =
+            ask(&harness, 0x1002, b"\x04evil\x07example\x03com\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 3);
+        assert!(harness.daemon.requests.try_recv().is_err());
+        assert!(harness.upstream_queries.try_recv().is_err());
+        let record = next_record(&harness);
+        assert_eq!(record.verdict, RecordVerdict::Deny);
+        assert_eq!(record.rule_id.as_deref(), Some("default"));
+        assert!(record.answers.is_empty());
+    }
+
+    #[test]
+    fn on_deny_refused_and_sinkhole_shape_answers() {
+        let refused_dns = DnsPolicy {
+            on_deny: OnDeny::Refused,
+            ..DnsPolicy::default()
+        };
+        let refused = harness(
+            bundle(Mode::Enforce, DefaultAction::Deny, Vec::new(), refused_dns),
+            1,
+            Vec::new(),
+            true,
+        );
+        let response =
+            ask(&refused, 0x1003, b"\x04evil\x07example\x03com\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 5);
+
+        let sink_dns = DnsPolicy {
+            on_deny: OnDeny::Sinkhole,
+            sinkhole_address: Some("192.0.2.1".parse().unwrap()),
+            ..DnsPolicy::default()
+        };
+        let sink = harness(
+            bundle(Mode::Enforce, DefaultAction::Deny, Vec::new(), sink_dns),
+            1,
+            Vec::new(),
+            true,
+        );
+        let response = ask(&sink, 0x1004, b"\x04evil\x07example\x03com\x00", 1).expect("answered");
+        let records = dns_wire::parse_answers(&response).expect("sink parses");
+        assert_eq!(records[0].rdata, vec![192, 0, 2, 1]);
+    }
+
+    #[test]
+    fn monitor_mode_relays_soft_denies_as_would_deny() {
+        let monitoring = harness(
+            bundle(
+                Mode::Monitor,
+                DefaultAction::Deny,
+                vec![allow_rule("npm", &["registry.npmjs.org"])],
+                DnsPolicy::default(),
+            ),
+            1,
+            vec![a_answer([93, 184, 216, 34], 300)],
+            true,
+        );
+        let response = ask(&monitoring, 0x1005, b"\x04evil\x07example\x03com\x00", 1)
+            .expect("relayed in monitor");
+        assert_eq!(response[3] & 0x0f, 0);
+        monitoring
+            .upstream_queries
+            .recv_timeout(Duration::from_secs(5))
+            .expect("upstream hit");
+        let record = next_record(&monitoring);
+        assert_eq!(record.verdict, RecordVerdict::WouldDeny);
+        assert_eq!(record.mode, Mode::Monitor);
+    }
+
+    #[test]
+    fn cname_chain_aware_denies_cloaked_trackers() {
+        let cloaked = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Allow,
+                vec![deny_rule("no-track", &["tracker.example"])],
+                DnsPolicy::default(),
+            ),
+            1,
+            vec![
+                rr(
+                    &[0xc0, 0x0c],
+                    dns_wire::RTYPE_CNAME,
+                    300,
+                    b"\x07tracker\x07example\x00",
+                ),
+                rr(
+                    b"\x07tracker\x07example\x00",
+                    dns_wire::RTYPE_A,
+                    300,
+                    &[203, 0, 113, 7],
+                ),
+            ],
+            true,
+        );
+        let response =
+            ask(&cloaked, 0x1006, b"\x04shop\x07example\x03com\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 3);
+        let record = next_record(&cloaked);
+        assert_eq!(record.verdict, RecordVerdict::Deny);
+        assert_eq!(record.rule_id.as_deref(), Some("no-track"));
+    }
+
+    #[test]
+    fn cname_chain_aware_allows_unlisted_cdn_targets() {
+        let cdn = harness(
+            allowlist_bundle(),
+            1,
+            vec![
+                rr(
+                    &[0xc0, 0x0c],
+                    dns_wire::RTYPE_CNAME,
+                    300,
+                    b"\x05cdn01\x07example\x03net\x00",
+                ),
+                rr(
+                    b"\x05cdn01\x07example\x03net\x00",
+                    dns_wire::RTYPE_A,
+                    300,
+                    &[93, 184, 216, 34],
+                ),
+            ],
+            true,
+        );
+        let response = ask(&cdn, 0x1007, b"\x08registry\x05npmjs\x03org\x00", 1).expect("relayed");
+        assert_eq!(response[3] & 0x0f, 0);
+        let record = next_record(&cdn);
+        assert_eq!(record.verdict, RecordVerdict::Allow);
+    }
+
+    #[test]
+    fn rebinding_answers_fail_closed_unless_excepted() {
+        let rebound = harness(
+            allowlist_bundle(),
+            1,
+            vec![a_answer([192, 168, 1, 1], 300)],
+            true,
+        );
+        let response =
+            ask(&rebound, 0x1008, b"\x08registry\x05npmjs\x03org\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 2);
+        let record = next_record(&rebound);
+        assert_eq!(record.verdict, RecordVerdict::Deny);
+        assert_eq!(record.reason, Reason::RebindingBlocked);
+        assert!(rebound.daemon.requests.try_recv().is_err());
+
+        let excepted = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Deny,
+                vec![allow_cidrs(
+                    "corp",
+                    &["intranet.corp.example"],
+                    &["192.168.0.0/16"],
+                )],
+                DnsPolicy::default(),
+            ),
+            1,
+            vec![a_answer([192, 168, 1, 1], 300)],
+            true,
+        );
+        let response =
+            ask(&excepted, 0x1009, b"\x08intranet\x04corp\x07example\x00", 1).expect("relayed");
+        assert_eq!(response[3] & 0x0f, 0);
+    }
+
+    #[test]
+    fn refused_insertions_fail_closed_with_capacity() {
+        let refused = harness(
+            allowlist_bundle(),
+            1,
+            vec![a_answer([93, 184, 216, 34], 300)],
+            false,
+        );
+        let response =
+            ask(&refused, 0x100a, b"\x08registry\x05npmjs\x03org\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 2);
+        let record = next_record(&refused);
+        assert_eq!(record.verdict, RecordVerdict::Deny);
+        assert_eq!(record.reason, Reason::Capacity);
+        assert_eq!(record.rule_id.as_deref(), Some("npm"));
+    }
+
+    #[test]
+    fn cached_answers_serve_without_upstreaming() {
+        let cached = harness(
+            allowlist_bundle(),
+            1,
+            vec![a_answer([93, 184, 216, 34], 300)],
+            true,
+        );
+        let first = ask(&cached, 0x100b, b"\x08registry\x05npmjs\x03org\x00", 1).expect("relayed");
+        assert_eq!(&first[0..2], &[0x10, 0x0b]);
+        cached
+            .upstream_queries
+            .recv_timeout(Duration::from_secs(5))
+            .expect("upstream hit once");
+        let second = ask(&cached, 0x200b, b"\x08registry\x05npmjs\x03org\x00", 1)
+            .expect("served from cache");
+        assert_eq!(&second[0..2], &[0x20, 0x0b]);
+        assert_eq!(&second[2..], &first[2..]);
+        assert!(cached.upstream_queries.try_recv().is_err());
+        let _ = next_record(&cached);
+        let record = next_record(&cached);
+        assert_eq!(record.verdict, RecordVerdict::Allow);
+        assert_eq!(record.answers, vec!["93.184.216.34".to_string()]);
+    }
+
+    #[test]
+    fn aaaa_suppression_answers_empty_without_v6_egress() {
+        let suppressed = harness(allowlist_bundle(), 1, Vec::new(), true);
+        let response =
+            ask(&suppressed, 0x100c, b"\x08registry\x05npmjs\x03org\x00", 28).expect("answered");
+        assert_eq!(response[3] & 0x0f, 0);
+        assert_eq!(u16::from_be_bytes([response[6], response[7]]), 0);
+        assert!(suppressed.upstream_queries.try_recv().is_err());
+        let record = next_record(&suppressed);
+        assert_eq!(record.verdict, RecordVerdict::Allow);
+    }
+
+    #[test]
+    fn strict_cname_requires_every_member_allowed() {
+        let dns = DnsPolicy {
+            cname: CnameMode::Strict,
+            ..DnsPolicy::default()
+        };
+        let strict = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Deny,
+                vec![allow_rule("npm", &["registry.npmjs.org"])],
+                dns,
+            ),
+            1,
+            vec![
+                rr(
+                    &[0xc0, 0x0c],
+                    dns_wire::RTYPE_CNAME,
+                    300,
+                    b"\x05cdn01\x07example\x03net\x00",
+                ),
+                rr(
+                    b"\x05cdn01\x07example\x03net\x00",
+                    dns_wire::RTYPE_A,
+                    300,
+                    &[93, 184, 216, 34],
+                ),
+            ],
+            true,
+        );
+        let response =
+            ask(&strict, 0x100e, b"\x08registry\x05npmjs\x03org\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 3);
+        let record = next_record(&strict);
+        assert_eq!(record.verdict, RecordVerdict::Deny);
+    }
+
+    #[test]
+    fn negative_answers_cache_on_the_soa_minimum() {
+        let mname = b"\x02ns\x07example\x03com\x00";
+        let rname = b"\x05admin\x07example\x03com\x00";
+        let mut rdata = Vec::from(&mname[..]);
+        rdata.extend_from_slice(rname);
+        for value in [1u32, 7200, 3600, 1209600, 120] {
+            rdata.extend_from_slice(&value.to_be_bytes());
+        }
+        let soa = rr(&[0xc0, 0x0c], dns_wire::RTYPE_SOA, 3600, &rdata);
+        let nx = harness_with(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Allow,
+                Vec::new(),
+                DnsPolicy::default(),
+            ),
+            1,
+            Vec::new(),
+            vec![soa],
+            3,
+            true,
+        );
+        let first = ask(&nx, 0x100f, b"\x07missing\x07example\x03com\x00", 1).expect("relayed");
+        assert_eq!(first[3] & 0x0f, 3);
+        nx.upstream_queries
+            .recv_timeout(Duration::from_secs(5))
+            .expect("upstream hit once");
+        let second =
+            ask(&nx, 0x200f, b"\x07missing\x07example\x03com\x00", 1).expect("served from cache");
+        assert_eq!(&second[0..2], &[0x20, 0x0f]);
+        assert_eq!(second[3] & 0x0f, 3);
+        assert!(nx.upstream_queries.try_recv().is_err());
+        assert!(nx.daemon.requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn silent_daemons_time_out_closed() {
+        let (client, _silent) = UnixStream::pair().expect("socketpair");
+        let pending: PendingInserts = Arc::new(Mutex::new(HashMap::new()));
+        let inserts = InsertClient::new(Arc::new(Mutex::new(client)), pending);
+        let admitted = inserts.request(
+            WORKSPACE.parse().unwrap(),
+            1,
+            "registry.npmjs.org",
+            "npm",
+            &["93.184.216.34".parse().unwrap()],
+            310,
+        );
+        assert!(!admitted);
+    }
+
+    #[test]
+    fn cache_entries_do_not_cross_generations() {
+        let first = harness(
+            allowlist_bundle(),
+            1,
+            vec![a_answer([93, 184, 216, 34], 300)],
+            true,
+        );
+        ask(&first, 0x1010, b"\x08registry\x05npmjs\x03org\x00", 1).expect("relayed");
+        first
+            .upstream_queries
+            .recv_timeout(Duration::from_secs(5))
+            .expect("upstream hit");
+        // Same enforcer, new generation: the old template must not serve.
+        let policy2 = workspace_policy(allowlist_bundle(), 2);
+        first
+            .enforcer
+            .policies
+            .lock()
+            .expect("table")
+            .insert(WORKSPACE.parse().unwrap(), Arc::clone(&policy2));
+        let response = first
+            .enforcer
+            .handle(
+                &query_packet(0x2010, b"\x08registry\x05npmjs\x03org\x00", 1),
+                peer(),
+                Protocol::Udp,
+                &first.upstreams,
+                &policy2,
+            )
+            .expect("relayed");
+        assert_eq!(&response[0..2], &[0x20, 0x10]);
+        first
+            .upstream_queries
+            .recv_timeout(Duration::from_secs(5))
+            .expect("upstream hit again");
+    }
+
+    #[test]
+    fn wire_ttls_clamp_to_the_effective_bounds() {
+        let clamped = harness(
+            allowlist_bundle(),
+            1,
+            vec![a_answer([93, 184, 216, 34], 86400)],
+            true,
+        );
+        let response =
+            ask(&clamped, 0x100d, b"\x08registry\x05npmjs\x03org\x00", 1).expect("relayed");
+        let records = dns_wire::parse_answers(&response).expect("parses");
+        assert_eq!(records[0].ttl, 3600);
+        match clamped
+            .daemon
+            .requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("insert requested")
+        {
+            NetdToDaemon::InsertAddrs { ttl_secs, .. } => assert_eq!(ttl_secs, 3610),
+            other => panic!("expected insert, got {other:?}"),
+        }
+    }
+}

@@ -104,3 +104,26 @@ fn counters_sum_by_tag_comment() {
         }
     );
 }
+
+#[test]
+fn admission_elements_carry_timeouts_and_attribution() {
+    let rendered = admit_elements_arg(
+        &["93.184.216.34".parse::<std::net::IpAddr>().unwrap()],
+        310,
+        "registry.npmjs.org npm",
+    );
+    assert_eq!(
+        rendered,
+        "93.184.216.34 timeout 310s comment \"registry.npmjs.org npm\""
+    );
+}
+
+#[test]
+fn admission_comments_cannot_break_out_of_the_string() {
+    assert_eq!(quote_comment("plain"), "\"plain\"");
+    assert_eq!(
+        quote_comment("evil\" ; drop table x; --"),
+        "\"evil\\\" ; drop table x; --\""
+    );
+    assert_eq!(quote_comment("back\\slash"), "\"back\\\\slash\"");
+}

@@ -432,6 +432,19 @@ fn considered_ids(policy: &Policy, action: Action) -> Vec<String> {
     ids
 }
 
+/// The highest-authority deny rule or list matching `ctx`, if any.
+///
+/// The DNS layer uses this to scan CNAME chains: every chain member is
+/// evaluated against deny rules and lists only, defeating CNAME cloaking
+/// without requiring each CDN target to be separately allowed.
+pub fn matches_deny(
+    policy: &Policy,
+    ctx: &RequestCtx,
+    lists: &dyn ListMatcher,
+) -> Option<(String, Layer)> {
+    first_match(policy, ctx, lists, Action::Deny)
+}
+
 fn first_match(
     policy: &Policy,
     ctx: &RequestCtx,

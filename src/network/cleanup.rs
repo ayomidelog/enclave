@@ -54,6 +54,12 @@ impl NetworkCleanupReport {
 }
 
 pub fn teardown_workspace_network(assigned_ip: &str, workspace_id: &str) -> NetworkCleanupReport {
+    // A stopped workspace answers no queries, so its policy leaves `netd`
+    // and the insertion gate here rather than lingering for the address's
+    // next holder. Unconditional: workspaces without a policy are a no-op.
+    if let Ok(ip) = assigned_ip.parse() {
+        super::netd::remove_policy(ip);
+    }
     let mut report = NetworkCleanupReport {
         workspace_id: workspace_id.to_string(),
         assigned_ip: assigned_ip.to_string(),

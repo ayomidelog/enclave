@@ -2,26 +2,58 @@
 //!
 //! `netd` binds the socket; the daemon connects once and holds the
 //! connection for the process lifetime. The daemon sends `{op}` lines,
-//! `netd` replies with `{msg}` lines. N0 needs no workspace registration:
-//! records carry the querier's source IP and the daemon attributes them.
+//! `netd` replies with `{msg}` lines. Records and insertion requests carry
+//! the querier's source IP and the daemon attributes them; `netd` holds no
+//! `CAP_NET_ADMIN`, so every nft set insertion round-trips through the
+//! daemon for validation.
 
 use std::io::{BufRead, BufReader, Write};
+use std::net::IpAddr;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::Duration;
 
+use enclave_netpolicy::compiler::RawPolicyBundle;
+use enclave_netpolicy::policy::AdminFlags;
 use serde::{Deserialize, Serialize};
 
 use super::record::DecisionRecord;
 
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long `netd` waits for an insertion verdict before failing the
+/// resolution closed (SERVFAIL) rather than relaying an unadmitted answer.
+pub const INSERT_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Daemon → `netd`. N0 needs only shutdown: liveness is the child's
-/// exit status, and richer health checks arrive with N2 supervision.
+/// Daemon → `netd`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum DaemonToNetd {
     Shutdown,
+    /// Install (or replace) one workspace's enforcing policy, keyed by the
+    /// workspace's source IP. `netd` compiles the bundle itself so the
+    /// decision engine it enforces is the one it evaluated.
+    SetPolicy {
+        workspace_ip: IpAddr,
+        generation: u64,
+        bundle: RawPolicyBundle,
+        admin: AdminFlags,
+        /// Whether the workspace has IPv6 egress. Without it, AAAA queries
+        /// answer empty NOERROR instead of upstreaming an unusable family.
+        ipv6_egress: bool,
+        /// Daemon config: loopback reachable despite hardcoded protections.
+        host_local_allowed: bool,
+    },
+    /// Drop one workspace's policy; its queries forward unfiltered again.
+    RemovePolicy {
+        workspace_ip: IpAddr,
+    },
+    /// Verdict on one [`NetdToDaemon::InsertAddrs`] request.
+    InsertResult {
+        id: u64,
+        admitted: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
 }
 
 /// `netd` → daemon.
@@ -35,6 +67,24 @@ pub enum NetdToDaemon {
     },
     Record(Box<DecisionRecord>),
     Stats(ForwarderStats),
+    /// Ask the daemon to admit resolved addresses into the workspace's T1
+    /// sets. `netd` relays the answer only after an admitting
+    /// [`DaemonToNetd::InsertResult`]; refusal or timeout fails closed.
+    InsertAddrs {
+        id: u64,
+        workspace_ip: IpAddr,
+        generation: u64,
+        name: String,
+        rule: String,
+        addrs: Vec<IpAddr>,
+        ttl_secs: u64,
+    },
+    /// A pushed policy did not compile (version skew: the daemon always
+    /// pre-compiles). The previous policy, if any, stays in force.
+    PolicyRejected {
+        workspace_ip: IpAddr,
+        error: String,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +96,21 @@ pub struct ForwarderStats {
     /// Records dropped because the daemon was not consuming (bounded
     /// channel): DNS keeps working, observability degrades loudly.
     pub records_dropped: u64,
+    /// Queries answered from the policy cache without upstreaming.
+    #[serde(default)]
+    pub cache_hits: u64,
+    /// Queries denied by workspace policy.
+    #[serde(default)]
+    pub denied_policy: u64,
+    /// Answers dropped for carrying special (rebinding) addresses.
+    #[serde(default)]
+    pub denied_rebinding: u64,
+    /// Answers failed closed because the daemon refused set insertion.
+    #[serde(default)]
+    pub insert_refused: u64,
+    /// HTTPS/SVCB answers forwarded with ECH stripped.
+    #[serde(default)]
+    pub ech_stripped: u64,
 }
 
 /// Bind the control socket, replacing a stale one from a dead `netd`.
@@ -124,5 +189,80 @@ mod tests {
         assert!(matches!(decoded, NetdToDaemon::Record(_)));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn policy_and_insertion_messages_round_trip() {
+        use enclave_netpolicy::compiler::RawPolicyBundle;
+        use enclave_netpolicy::policy::{AdminFlags, DnsPolicy, Mode, QuicPolicy, ResponsePolicy};
+        use enclave_netpolicy::rule::EnforcementLevel;
+
+        let bundle = RawPolicyBundle {
+            layers: std::collections::BTreeMap::new(),
+            mode: Mode::Enforce,
+            enforcement: EnforcementLevel::Ip,
+            dns: DnsPolicy::default(),
+            response: ResponsePolicy::default(),
+            quic: QuicPolicy::default(),
+        };
+        let set = DaemonToNetd::SetPolicy {
+            workspace_ip: "10.200.0.10".parse().unwrap(),
+            generation: 7,
+            bundle,
+            admin: AdminFlags::default(),
+            ipv6_egress: false,
+            host_local_allowed: false,
+        };
+        let rendered = serde_json::to_string(&set).expect("serialize");
+        assert!(rendered.contains("\"op\":\"set_policy\""));
+        let decoded: DaemonToNetd = serde_json::from_str(&rendered).expect("decode");
+        assert_eq!(decoded, set);
+
+        let remove = DaemonToNetd::RemovePolicy {
+            workspace_ip: "10.200.0.10".parse().unwrap(),
+        };
+        let rendered = serde_json::to_string(&remove).expect("serialize");
+        assert!(rendered.contains("\"op\":\"remove_policy\""));
+        assert_eq!(
+            serde_json::from_str::<DaemonToNetd>(&rendered).expect("decode"),
+            remove
+        );
+
+        let result = DaemonToNetd::InsertResult {
+            id: 3,
+            admitted: false,
+            reason: Some("at capacity".to_string()),
+        };
+        let rendered = serde_json::to_string(&result).expect("serialize");
+        assert_eq!(
+            serde_json::from_str::<DaemonToNetd>(&rendered).expect("decode"),
+            result
+        );
+
+        let insert = NetdToDaemon::InsertAddrs {
+            id: 3,
+            workspace_ip: "10.200.0.10".parse().unwrap(),
+            generation: 7,
+            name: "registry.npmjs.org".to_string(),
+            rule: "npm".to_string(),
+            addrs: vec!["93.184.216.34".parse().unwrap()],
+            ttl_secs: 310,
+        };
+        let rendered = serde_json::to_string(&insert).expect("serialize");
+        assert!(rendered.contains("\"msg\":\"insert_addrs\""));
+        assert_eq!(
+            serde_json::from_str::<NetdToDaemon>(&rendered).expect("decode"),
+            insert
+        );
+
+        let rejected = NetdToDaemon::PolicyRejected {
+            workspace_ip: "10.200.0.10".parse().unwrap(),
+            error: "boom".to_string(),
+        };
+        let rendered = serde_json::to_string(&rejected).expect("serialize");
+        assert_eq!(
+            serde_json::from_str::<NetdToDaemon>(&rendered).expect("decode"),
+            rejected
+        );
     }
 }

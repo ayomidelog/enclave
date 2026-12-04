@@ -32,6 +32,7 @@ pub struct Forwarder {
     records: mpsc::SyncSender<DecisionRecord>,
     stats: Arc<Mutex<ForwarderStats>>,
     shutdown: Arc<AtomicBool>,
+    enforcer: Option<super::enforce::Enforcer>,
 }
 
 impl Forwarder {
@@ -48,7 +49,14 @@ impl Forwarder {
             records,
             stats,
             shutdown,
+            enforcer: None,
         }
+    }
+
+    /// Attach policy enforcement: queries from workspaces with a pushed
+    /// policy evaluate at T2, while everyone else forwards unfiltered.
+    pub fn set_enforcer(&mut self, enforcer: super::enforce::Enforcer) {
+        self.enforcer = Some(enforcer);
     }
 
     /// Bind the UDP and TCP sockets. Binding happens before the control
@@ -93,6 +101,7 @@ impl Forwarder {
             records: self.records.clone(),
             stats: Arc::clone(&self.stats),
             shutdown: Arc::clone(&self.shutdown),
+            enforcer: self.enforcer.clone(),
         }
     }
 
@@ -125,6 +134,7 @@ struct Shared {
     records: mpsc::SyncSender<DecisionRecord>,
     stats: Arc<Mutex<ForwarderStats>>,
     shutdown: Arc<AtomicBool>,
+    enforcer: Option<super::enforce::Enforcer>,
 }
 
 impl Shared {
@@ -180,7 +190,8 @@ impl Shared {
 
     /// Parse, forward, relay, and log one query. `None` means drop it: the
     /// packet was malformed (answered never) or every upstream failed and
-    /// not even SERVFAIL could be built.
+    /// not even SERVFAIL could be built. Queries from workspaces with a
+    /// pushed policy divert to the enforcer before anything else.
     fn handle_query(
         &self,
         packet: &[u8],
@@ -188,6 +199,11 @@ impl Shared {
         transport: Protocol,
     ) -> Option<Vec<u8>> {
         self.bump(|stats| stats.queries += 1);
+        if let Some(enforcer) = self.enforcer.as_ref() {
+            if let Some(policy) = enforcer.policy_for(&peer.ip()) {
+                return enforcer.handle(packet, peer, transport, &self.upstreams, &policy);
+            }
+        }
         let Some(query) = dns_wire::parse_query(packet) else {
             self.count_malformed();
             return None;
@@ -266,7 +282,7 @@ fn reuse_socket(kind: socket2::Type, addr: SocketAddr) -> anyhow::Result<socket2
     Ok(socket)
 }
 
-fn forward_udp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
+pub(crate) fn forward_udp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
     // Connected: ICMP refusal surfaces immediately instead of lingering to
@@ -285,7 +301,7 @@ fn forward_udp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
     }
 }
 
-fn forward_tcp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
+pub(crate) fn forward_tcp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
     let mut stream = TcpStream::connect_timeout(&upstream, UPSTREAM_TIMEOUT).ok()?;
     stream.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
     stream
