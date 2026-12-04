@@ -157,11 +157,12 @@ impl UrlPattern {
 }
 
 fn scheme_matches(pattern: Scheme, request: RequestScheme) -> bool {
-    match (pattern, request) {
-        (Scheme::Http, RequestScheme::Http) | (Scheme::Https, RequestScheme::Https) => true,
-        (Scheme::Any, _) => true,
-        _ => false,
-    }
+    matches!(
+        (pattern, request),
+        (Scheme::Http, RequestScheme::Http)
+            | (Scheme::Https, RequestScheme::Https)
+            | (Scheme::Any, _)
+    )
 }
 
 fn port_matches(
