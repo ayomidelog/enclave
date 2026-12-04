@@ -7,6 +7,7 @@ use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
 use enclave_netpolicy::decide::{decide, EmptyLists, RequestCtx, Tier, Verdict};
 use enclave_netpolicy::name::normalize_name;
 use enclave_netpolicy::policy::{AdminFlags, DefaultAction, Mode};
+use sha2::Digest;
 
 use crate::network::policy::WorkspaceNetworkPolicy;
 use crate::network::policy_doc::{self, AppliedBackend, AppliedPolicy, PresetRef};
@@ -226,6 +227,143 @@ pub fn clear_netpolicy_doc(
         "policy_after": "none",
     }));
     Ok(serde_json::json!({"cleared": true, "running": metadata.status.is_running()}))
+}
+
+/// Read-modify-write one stored document: load (requiring it), mutate the
+/// bundle, store (validating and bumping the generation), and apply live.
+/// Preset provenance survives mutation: it records where the document came
+/// from, not byte-equality with the preset.
+fn mutate_netpolicy_doc(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    what: &str,
+    mutate: impl FnOnce(&mut RawPolicyBundle) -> Result<()>,
+) -> Result<serde_json::Value> {
+    crate::operation::check_cancelled()?;
+    let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let workspace_path = Path::new(&metadata.workspace_path);
+    let existing = policy_doc::read_doc(workspace_path)?.ok_or_else(|| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyInvalid,
+            format!(
+                "workspace '{workspace_selector}' has no new-model network policy; set one before {what}"
+            ),
+        )
+    })?;
+    let mut bundle = existing.bundle.clone();
+    mutate(&mut bundle)?;
+    let doc = policy_doc::store_doc(
+        workspace_path,
+        bundle,
+        existing.preset.clone(),
+        AdminFlags::default(),
+    )?;
+    let report = apply_netpolicy_doc(state_dir, &metadata, &doc)?;
+    crate::operation::set_audit_details(serde_json::json!({
+        "policy_before": existing.generation.to_string(),
+        "policy_after": report.get("generation"),
+    }));
+    Ok(report)
+}
+
+/// Append a rule to the stored document's workspace layer. A missing id is
+/// generated from the rule content; a duplicate id refuses.
+pub fn add_netpolicy_rule(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    mut rule: enclave_netpolicy::rule::RawRule,
+) -> Result<serde_json::Value> {
+    mutate_netpolicy_doc(
+        state_dir,
+        sandbox_selector,
+        workspace_selector,
+        "adding rules",
+        |bundle| {
+            if rule.id.as_deref().is_none_or(|id| id.is_empty()) {
+                rule.id = Some(format!("rule-{}", short_rule_hash(&rule)));
+            }
+            let id = rule.id.clone().unwrap_or_default();
+            let layer = bundle
+                .layers
+                .entry(enclave_netpolicy::policy::Layer::Workspace)
+                .or_insert_with(|| enclave_netpolicy::policy::RawLayerDocument {
+                    default: None,
+                    rules: Vec::new(),
+                    lists: Vec::new(),
+                    ceiling: None,
+                    ingress: Default::default(),
+                });
+            if layer
+                .rules
+                .iter()
+                .any(|existing| existing.id.as_deref() == Some(id.as_str()))
+            {
+                bail!("rule '{id}' already exists; remove it before re-adding");
+            }
+            layer.rules.push(rule.clone());
+            Ok(())
+        },
+    )
+}
+
+/// Remove a rule by id from the stored document's workspace layer.
+pub fn remove_netpolicy_rule(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    id: &str,
+) -> Result<serde_json::Value> {
+    mutate_netpolicy_doc(
+        state_dir,
+        sandbox_selector,
+        workspace_selector,
+        "removing rules",
+        |bundle| {
+            let Some(layer) = bundle
+                .layers
+                .get_mut(&enclave_netpolicy::policy::Layer::Workspace)
+            else {
+                bail!("rule '{id}' does not exist");
+            };
+            let before = layer.rules.len();
+            layer.rules.retain(|rule| rule.id.as_deref() != Some(id));
+            if layer.rules.len() == before {
+                bail!("rule '{id}' does not exist");
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Switch the stored document's mode (enforce, monitor, or learn).
+pub fn set_netpolicy_mode(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    mode: Mode,
+) -> Result<serde_json::Value> {
+    mutate_netpolicy_doc(
+        state_dir,
+        sandbox_selector,
+        workspace_selector,
+        "switching modes",
+        |bundle| {
+            bundle.mode = mode;
+            Ok(())
+        },
+    )
+}
+
+/// Eight hex digits over the rule JSON: stable for identical rules, so a
+/// retried add without an id offers the same id (and the duplicate check
+/// refuses it) instead of piling up copies.
+fn short_rule_hash(rule: &enclave_netpolicy::rule::RawRule) -> String {
+    let json = serde_json::to_string(rule).unwrap_or_default();
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(json.as_bytes());
+    format!("{:x}", hasher.finalize())[..8].to_string()
 }
 
 /// Where one application lands: the workspace directory, its live

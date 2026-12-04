@@ -33,6 +33,9 @@ use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
 /// Fake upstream address: loopback, off the beaten path of stub resolvers.
 const FAKE_UPSTREAM: &str = "127.0.0.2";
 const FAKE_NAME: &str = "svc.test";
+/// A name the fake answers with public IP space (no rebinding trip).
+const PUB_NAME: &str = "pub.test";
+const PUB_ADDR: &str = "8.8.8.8";
 
 fn netd_binary() -> String {
     let path = env!("CARGO_BIN_EXE_enclave-netd");
@@ -133,7 +136,12 @@ fn deny_all_bundle_with_ingress(ingress: RawIngressPolicy) -> RawPolicyBundle {
         layers,
         mode: Mode::Enforce,
         enforcement: EnforcementLevel::Ip,
-        dns: DnsPolicy::default(),
+        // Later generations re-admit the name, so the resolver must keep
+        // pointing at the fake upstream rather than real DNS.
+        dns: DnsPolicy {
+            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+            ..DnsPolicy::default()
+        },
         response: Default::default(),
         quic: Default::default(),
     }
@@ -162,26 +170,32 @@ fn extract_address(nslookup: &str) -> String {
         .unwrap_or_else(|| panic!("an answer address in:\n{nslookup}"))
 }
 
-/// A fake upstream answering one A name. Runs until `stop` flips.
+/// A fake upstream answering A queries: the policy name gets `answer`
+/// (workspace-RFC1918, exercising the rebinding path), every other name
+/// gets `public_answer`. Runs until `stop` flips.
 struct FakeUpstream {
     stop: Arc<AtomicBool>,
+    queries: Arc<std::sync::atomic::AtomicUsize>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl FakeUpstream {
-    fn start(answer: std::net::Ipv4Addr) -> Self {
+    fn start(answer: std::net::Ipv4Addr, public_answer: std::net::Ipv4Addr) -> Self {
         let socket = UdpSocket::bind((FAKE_UPSTREAM, 53)).expect("bind fake upstream");
         socket
             .set_read_timeout(Some(Duration::from_millis(200)))
             .expect("timeout");
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
+        let queries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&queries);
         let thread = std::thread::spawn(move || {
             let mut buffer = vec![0u8; 512];
             while !flag.load(Ordering::Relaxed) {
                 let Ok((length, peer)) = socket.recv_from(&mut buffer) else {
                     continue;
                 };
+                count.fetch_add(1, Ordering::Relaxed);
                 if length < 12 {
                     continue;
                 }
@@ -196,6 +210,31 @@ impl FakeUpstream {
                     continue;
                 }
                 let qtype = u16::from_be_bytes([buffer[end - 4], buffer[end - 3]]);
+                // Decode the QNAME (lowercased, trailing dot) to pick the
+                // answer address; the bounds were validated above.
+                let question = &buffer[12..end - 5];
+                let mut qname = Vec::new();
+                let mut at = 0usize;
+                while at < question.len() && question[at] != 0 {
+                    let length = question[at] as usize;
+                    at += 1;
+                    if at + length > question.len() {
+                        break;
+                    }
+                    qname.extend(
+                        question[at..at + length]
+                            .iter()
+                            .map(|b| b.to_ascii_lowercase()),
+                    );
+                    qname.push(b'.');
+                    at += length;
+                }
+                let wanted = format!("{FAKE_NAME}.").into_bytes();
+                let ip = if qname == wanted {
+                    answer
+                } else {
+                    public_answer
+                };
                 let mut response = Vec::from(&buffer[..2]);
                 response.extend_from_slice(&[0x81, 0x80, 0x00, 0x01]);
                 if qtype == 1 {
@@ -205,7 +244,7 @@ impl FakeUpstream {
                     response.extend_from_slice(&[0x00, 0x01, 0x00, 0x01]);
                     response.extend_from_slice(&60u32.to_be_bytes());
                     response.extend_from_slice(&[0x00, 0x04]);
-                    response.extend_from_slice(&answer.octets());
+                    response.extend_from_slice(&ip.octets());
                 } else {
                     response.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
                     response.extend_from_slice(&buffer[12..end]);
@@ -215,8 +254,13 @@ impl FakeUpstream {
         });
         Self {
             stop,
+            queries,
             thread: Some(thread),
         }
+    }
+
+    fn query_count(&self) -> usize {
+        self.queries.load(Ordering::Relaxed)
     }
 }
 
@@ -367,7 +411,10 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let (server_ip, _) = workspace_record(&state, "server");
         let (app_ip, app_pid) = workspace_record(&state, "app");
         assert_ne!(server_ip, app_ip);
-        let _upstream = FakeUpstream::start(server_ip.parse().expect("server ip"));
+        let upstream = FakeUpstream::start(
+            server_ip.parse().expect("server ip"),
+            "8.8.8.8".parse().expect("public ip"),
+        );
 
         // Apply a default-deny document allowing the one name.
         let bundle = allow_bundle(FAKE_NAME, FAKE_UPSTREAM.parse().unwrap(), "10.200.0.0/24");
@@ -393,15 +440,35 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             rendered.contains(&server_ip) && rendered.contains(FAKE_NAME),
             "insertion must land attributed: {rendered}"
         );
-        // ...and denied names fail closed without upstreaming.
+        // ...and unlisted names fail closed by collapse: the mixed
+        // rule's CIDR is unknowable before resolution, so the name
+        // decision forwards provisionally (upstream sees the query) and
+        // the public answer collapses to NXDOMAIN with no T1 insert.
         let (denied_ok, denied) = exec_in(&client, "app", &["busybox", "nslookup", "evil.invalid"]);
         assert!(!denied_ok, "denied name must fail: {denied}");
+        assert!(
+            denied.contains("NXDOMAIN"),
+            "collapse must NXDOMAIN: {denied}"
+        );
+        assert!(
+            upstream.query_count() >= 2,
+            "the collapse must forward first"
+        );
+        let listed = nft_json(
+            app_pid,
+            &["list", "set", "inet", "enclave_ws", "allowed_v4_0"],
+        )
+        .expect("rule set must exist after collapse");
+        let rendered = serde_json::to_string(&listed).expect("render");
+        assert!(
+            !rendered.contains("8.8.8.8"),
+            "collapsed answers must not insert: {rendered}"
+        );
 
         // The log attributes both verdicts to the workspace and the rule.
-        // Read from the shared JSONL file: the serving ring is per-process
-        // memory, and this test supervises netd itself, so the daemon's
-        // ring cannot see these records (the HTTP layer is covered by the
-        // monitor test, where the daemon supervises).
+        // Read from the shared JSONL file the daemon's ring spills: every
+        // set went over HTTP, so the daemon supervises netd and ingests
+        // its records here.
         let log_path = state.join("network").join("decisions.log");
         let mut entries = Vec::new();
         for line in std::fs::read_to_string(&log_path)
@@ -652,6 +719,86 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             Duration::from_secs(2),
         );
         assert!(direct.is_err(), "direct ingress must drop, not answer");
+
+        // Rule surgery: adding the name back re-admits it live...
+        let report: serde_json::Value = client
+            .post(
+                "/v1/sandboxes/netpol/workspaces/app/network/rules",
+                Some(&json!({
+                    "rule": {
+                        "id": "e2e-allow",
+                        "action": "allow",
+                        "domains": [FAKE_NAME],
+                        "cidrs": ["10.200.0.0/24"],
+                    },
+                })),
+            )
+            .expect("add rule");
+        assert_eq!(report["generation"], 5);
+        let (readmitted, output) = exec_in(&client, "app", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(readmitted, "added rule must re-admit: {output}");
+
+        // ...the show path exposes stored, effective, and report views...
+        let shown: serde_json::Value = client
+            .get("/v1/sandboxes/netpol/workspaces/app/network?effective=1&report=1")
+            .expect("show full");
+        assert_eq!(shown["policy"]["generation"], 5);
+        assert!(
+            shown["policy"]["rules"]
+                .as_array()
+                .is_some_and(|rules| { rules.iter().any(|rule| rule["id"] == "e2e-allow") }),
+            "stored rules must list the addition: {shown}"
+        );
+        assert!(
+            shown["effective"]["rules"]
+                .as_array()
+                .is_some_and(|rules| { rules.iter().any(|rule| rule["id"] == "e2e-allow") }),
+            "effective rules must list the addition: {shown}"
+        );
+        assert!(
+            shown["report"]["digest"].is_string(),
+            "report must carry a digest: {shown}"
+        );
+
+        // ...removing it denies again...
+        let report: serde_json::Value = client
+            .delete("/v1/sandboxes/netpol/workspaces/app/network/rules/e2e-allow")
+            .expect("remove rule");
+        assert_eq!(report["generation"], 6);
+        let (denied_ok, _) = exec_in(&client, "app", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(!denied_ok, "removed rule must deny");
+
+        // ...and monitor mode observes without denying policy: a public
+        // name relays and logs would_deny, while the hardcoded
+        // rebinding protection holds even in monitor.
+        let report: serde_json::Value = client
+            .post(
+                "/v1/sandboxes/netpol/workspaces/app/network/mode",
+                Some(&json!({ "mode": "monitor" })),
+            )
+            .expect("set mode");
+        assert_eq!(report["generation"], 7);
+        let shown: serde_json::Value = client
+            .get("/v1/sandboxes/netpol/workspaces/app/network")
+            .expect("show mode");
+        assert_eq!(shown["policy"]["mode"], "monitor");
+        let (monitored, output) = exec_in(&client, "app", &["busybox", "nslookup", PUB_NAME]);
+        assert!(monitored, "monitor must relay: {output}");
+        assert_eq!(extract_address(&output), PUB_ADDR);
+        let (rebound, rebound_out) = exec_in(&client, "app", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(
+            !rebound && rebound_out.contains("SERVFAIL"),
+            "rebinding must hold in monitor: {rebound_out}"
+        );
+        let log_path = state.join("network").join("decisions.log");
+        let logged = std::fs::read_to_string(&log_path).expect("read decision log");
+        assert!(
+            logged.lines().any(|line| {
+                let entry: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+                entry["name"] == PUB_NAME && entry["verdict"] == "would_deny"
+            }),
+            "monitor must log would_deny: {logged}"
+        );
     }));
 
     client

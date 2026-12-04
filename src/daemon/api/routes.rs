@@ -108,6 +108,9 @@ pub(super) enum Route {
     WorkspaceNetworkSummary(String, String),
     WorkspaceNetworkLog(String, String),
     WorkspaceNetworkMonitor(String, String),
+    WorkspaceNetworkRulesAdd(String, String),
+    WorkspaceNetworkRuleRemove(String, String, String),
+    WorkspaceNetworkMode(String, String),
     NetworkValidate,
     NetworkExplain,
     NetworkLog,
@@ -456,6 +459,26 @@ impl Route {
                 decode(sandbox),
                 decode(workspace),
             )),
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "network", "rules"]) => {
+                Ok(Self::WorkspaceNetworkRulesAdd(
+                    decode(sandbox),
+                    decode(workspace),
+                ))
+            }
+            (
+                Method::Delete,
+                ["sandboxes", sandbox, "workspaces", workspace, "network", "rules", id],
+            ) => Ok(Self::WorkspaceNetworkRuleRemove(
+                decode(sandbox),
+                decode(workspace),
+                decode(id),
+            )),
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "network", "mode"]) => {
+                Ok(Self::WorkspaceNetworkMode(
+                    decode(sandbox),
+                    decode(workspace),
+                ))
+            }
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "processes"]) => {
                 Ok(Self::Processes(decode(sandbox), decode(workspace)))
             }
@@ -608,6 +631,9 @@ impl Route {
             Self::WorkspaceNetworkGet(_, _) => "workspace.status",
             Self::WorkspaceNetworkSet(_, _) => "workspace.update",
             Self::WorkspaceNetworkMonitor(_, _) => "workspace.update",
+            Self::WorkspaceNetworkRulesAdd(_, _)
+            | Self::WorkspaceNetworkRuleRemove(_, _, _)
+            | Self::WorkspaceNetworkMode(_, _) => "workspace.update",
             Self::WorkspaceNetworkSummary(_, _) | Self::WorkspaceNetworkLog(_, _) => {
                 "workspace.status"
             }
@@ -694,6 +720,9 @@ impl Route {
             | Self::WorkspaceNetworkSummary(_, _)
             | Self::WorkspaceNetworkLog(_, _)
             | Self::WorkspaceNetworkMonitor(_, _)
+            | Self::WorkspaceNetworkRulesAdd(_, _)
+            | Self::WorkspaceNetworkRuleRemove(_, _, _)
+            | Self::WorkspaceNetworkMode(_, _)
             | Self::WorkspaceRuntime(_, _) => Target::Workspace,
             Self::Operations
             | Self::Operation(_)
@@ -737,6 +766,9 @@ impl Route {
             | Self::WorkspaceNetworkSummary(sandbox, _)
             | Self::WorkspaceNetworkLog(sandbox, _)
             | Self::WorkspaceNetworkMonitor(sandbox, _)
+            | Self::WorkspaceNetworkRulesAdd(sandbox, _)
+            | Self::WorkspaceNetworkRuleRemove(sandbox, _, _)
+            | Self::WorkspaceNetworkMode(sandbox, _)
             | Self::WorkspaceRuntime(sandbox, _) => Some(sandbox),
             _ => None,
         }
@@ -768,6 +800,9 @@ impl Route {
             | Self::WorkspaceNetworkSummary(_, workspace)
             | Self::WorkspaceNetworkLog(_, workspace)
             | Self::WorkspaceNetworkMonitor(_, workspace)
+            | Self::WorkspaceNetworkRulesAdd(_, workspace)
+            | Self::WorkspaceNetworkRuleRemove(_, workspace, _)
+            | Self::WorkspaceNetworkMode(_, workspace)
             | Self::WorkspaceRuntime(_, workspace) => Some(workspace),
             _ => None,
         }
@@ -846,6 +881,9 @@ impl Route {
                 )
                 | Self::WorkspaceNetworkSet(_, _)
                 | Self::WorkspaceNetworkMonitor(_, _)
+                | Self::WorkspaceNetworkRulesAdd(_, _)
+                | Self::WorkspaceNetworkRuleRemove(_, _, _)
+                | Self::WorkspaceNetworkMode(_, _)
                 | Self::SnapshotImportStream(_, _)
                 | Self::Up
                 | Self::Down
@@ -1010,6 +1048,9 @@ impl Route {
             Self::WorkspaceNetworkGet(_, _) => "workspace.network.get",
             Self::WorkspaceNetworkSet(_, _) => "workspace.network.set",
             Self::WorkspaceNetworkMonitor(_, _) => "workspace.network.monitor",
+            Self::WorkspaceNetworkRulesAdd(_, _) => "workspace.network.rules.add",
+            Self::WorkspaceNetworkRuleRemove(_, _, _) => "workspace.network.rules.remove",
+            Self::WorkspaceNetworkMode(_, _) => "workspace.network.mode",
             Self::WorkspaceNetworkSummary(_, _) => "workspace.network.summary",
             Self::WorkspaceNetworkLog(_, _) => "workspace.network.log",
             Self::NetworkValidate => "network.validate",

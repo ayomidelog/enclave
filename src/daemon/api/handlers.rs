@@ -547,13 +547,23 @@ pub(super) fn execute(
             "workspace.runtime",
             json!({ "sandbox": sandbox, "workspace": workspace }),
         ),
-        Route::WorkspaceNetworkGet(sandbox, workspace) => env.call(
-            Target::Workspace,
-            Some(sandbox),
-            Some(workspace),
-            "workspace.network.get",
-            json!({ "sandbox": sandbox, "workspace": workspace }),
-        ),
+        Route::WorkspaceNetworkGet(sandbox, workspace) => {
+            let effective = request
+                .query
+                .get("effective")
+                .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes"));
+            let report = request
+                .query
+                .get("report")
+                .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes"));
+            env.call(
+                Target::Workspace,
+                Some(sandbox),
+                Some(workspace),
+                "workspace.network.get",
+                json!({ "sandbox": sandbox, "workspace": workspace, "effective": effective, "report": report }),
+            )
+        }
         Route::WorkspaceNetworkSet(sandbox, workspace) => {
             // A new-model document travels as `body.policy` so the legacy
             // `network` field keeps its shape; the dispatch layer branches
@@ -639,6 +649,33 @@ pub(super) fn execute(
                 Some(workspace),
                 "workspace.network.monitor",
                 json!({ "sandbox": sandbox, "workspace": workspace, "on": on }),
+            )
+        }
+        Route::WorkspaceNetworkRulesAdd(sandbox, workspace) => {
+            let rule = body.get("rule").cloned().unwrap_or(Value::Null);
+            env.call(
+                Target::Workspace,
+                Some(sandbox),
+                Some(workspace),
+                "workspace.network.rules.add",
+                json!({ "sandbox": sandbox, "workspace": workspace, "rule": rule }),
+            )
+        }
+        Route::WorkspaceNetworkRuleRemove(sandbox, workspace, id) => env.call(
+            Target::Workspace,
+            Some(sandbox),
+            Some(workspace),
+            "workspace.network.rules.remove",
+            json!({ "sandbox": sandbox, "workspace": workspace, "rule_id": id }),
+        ),
+        Route::WorkspaceNetworkMode(sandbox, workspace) => {
+            let mode = body.get("mode").cloned().unwrap_or(Value::Null);
+            env.call(
+                Target::Workspace,
+                Some(sandbox),
+                Some(workspace),
+                "workspace.network.mode",
+                json!({ "sandbox": sandbox, "workspace": workspace, "mode": mode }),
             )
         }
         Route::SnapshotDiff(sandbox, workspace) => {

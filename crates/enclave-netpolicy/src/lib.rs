@@ -11,6 +11,7 @@ pub mod decide;
 pub mod name;
 pub mod pattern;
 pub mod policy;
+pub mod policy_file;
 pub mod preset;
 pub mod psl;
 pub mod rule;

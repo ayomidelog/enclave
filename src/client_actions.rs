@@ -220,6 +220,15 @@ fn route_workspace_action(action: &str, params: &Value) -> Result<(HttpCall, Ada
         "workspace.network.monitor" => {
             post(&format!("{}/network/monitor", base()?), params.clone())
         }
+        "workspace.network.rules.add" => {
+            post(&format!("{}/network/rules", base()?), params.clone())
+        }
+        "workspace.network.rules.remove" => delete(&format!(
+            "{}/network/rules/{}",
+            base()?,
+            segment(&required(params, "rule_id")?)
+        )),
+        "workspace.network.mode" => post(&format!("{}/network/mode", base()?), params.clone()),
         "network.log" => get(
             "/v1/network/log",
             query(

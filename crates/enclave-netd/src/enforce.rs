@@ -17,7 +17,8 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use enclave_netpolicy::decide::{
-    decide, matches_deny, Decision, EmptyLists, Reason, RequestCtx, Tier, Verdict,
+    collapse_with_answers, decide, matches_deny, Decision, EmptyLists, Reason, RequestCtx, Tier,
+    Verdict,
 };
 use enclave_netpolicy::name::{normalize_name, NormalizedName};
 use enclave_netpolicy::policy::{CnameMode, Mode, OnDeny};
@@ -529,6 +530,32 @@ impl Enforcer {
                     elapsed_ms,
                 );
                 return Some(response);
+            }
+        }
+        // Answer-time collapse: the name decision may have granted through
+        // matchers it could not evaluate yet (CIDRs, URLs). Re-run it with
+        // each answer address known; the first address that stops granting
+        // collapses the relay before anything inserts or caches. Soft modes
+        // record the collapse as would_deny and relay, like a name deny.
+        if decision.verdict == Verdict::Allow {
+            let prototype = RequestCtx {
+                tier: Tier::T2,
+                protocol: None,
+                dst_ip: None,
+                dst_port: None,
+                name: Some(name.clone()),
+                url: None,
+                method: None,
+                host_local_allowed: policy.host_local_allowed,
+            };
+            if let Some(collapsed) =
+                collapse_with_answers(&policy.compiled.policy, &prototype, &addrs, &EmptyLists)
+            {
+                if enforce_deny(policy.compiled.policy.mode, collapsed.reason) {
+                    return self
+                        .answer_denied(packet, peer, transport, query, name, policy, &collapsed);
+                }
+                would_deny = true;
             }
         }
         let effective = effective_ttl(&records, &answer);
@@ -1435,6 +1462,69 @@ mod tests {
         assert_eq!(record.rule_id.as_deref(), Some("npm"));
         assert_eq!(record.answers, vec!["93.184.216.34".to_string()]);
         assert_eq!(record.policy_generation, Some(1));
+    }
+
+    #[test]
+    fn provisional_allows_collapse_when_no_rule_covers_the_answer() {
+        // Mixed rule: the name leg misses and the CIDR leg is Unknown at
+        // T2, so the name decision forwards provisionally...
+        let mut rule = allow_rule("web", &["svc.test"]);
+        rule.cidrs = vec!["10.200.0.0/24".to_string()];
+        let denied = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Deny,
+                vec![rule],
+                DnsPolicy::default(),
+            ),
+            1,
+            vec![a_answer([8, 8, 8, 8], 300)],
+            true,
+        );
+        let response = ask(&denied, 0x2001, b"\x04evil\x07invalid\x00", 1).expect("answered");
+        // ...the forward completes the knowledge (upstream sees it)...
+        denied
+            .upstream_queries
+            .recv_timeout(Duration::from_secs(5))
+            .expect("upstream hit");
+        // ...and the public answer collapses to NXDOMAIN with no insert.
+        assert_eq!(response[3] & 0x0f, 3);
+        assert!(denied.daemon.requests.try_recv().is_err());
+        let record = next_record(&denied);
+        assert_eq!(record.verdict, RecordVerdict::Deny);
+        assert_eq!(record.rule_id.as_deref(), Some("default"));
+
+        // An in-rule answer stands: relayed and inserted.
+        let mut rule = allow_rule("web", &["svc.test"]);
+        rule.cidrs = vec!["10.200.0.0/24".to_string()];
+        let allowed = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Deny,
+                vec![rule],
+                DnsPolicy::default(),
+            ),
+            1,
+            vec![a_answer([10, 200, 0, 10], 300)],
+            true,
+        );
+        let response = ask(&allowed, 0x2002, b"\x03svc\x04test\x00", 1).expect("relayed");
+        assert_eq!(response[3] & 0x0f, 0);
+        match allowed
+            .daemon
+            .requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("insert requested")
+        {
+            NetdToDaemon::InsertAddrs {
+                name, rule, addrs, ..
+            } => {
+                assert_eq!(name, "svc.test");
+                assert_eq!(rule.as_deref(), Some("web"));
+                assert_eq!(addrs, vec!["10.200.0.10".parse::<IpAddr>().unwrap()]);
+            }
+            other => panic!("expected insert, got {other:?}"),
+        }
     }
 
     #[test]

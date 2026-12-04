@@ -445,6 +445,35 @@ pub fn matches_deny(
     first_match(policy, ctx, lists, Action::Deny)
 }
 
+/// Answer-time collapse (T2): a name decision that granted provisionally
+/// — through `Unknown` matchers it could not evaluate yet — is re-run
+/// with each answer address known. The first address whose full decision
+/// denies collapses the relay; `None` means every address still grants
+/// and the relay stands.
+///
+/// This is the "later tiers re-evaluate" half of the three-valued design:
+/// without it, any allow rule carrying a CIDR or URL matcher would admit
+/// every name at T2 (its unknowable matchers grant `Unknown`), insert the
+/// public answers into T1, and open the packet path despite default-deny.
+/// Monotonicity holds: decided legs never flip, so only provisional
+/// grants can collapse, never expand.
+pub fn collapse_with_answers(
+    policy: &Policy,
+    ctx: &RequestCtx,
+    addrs: &[IpAddr],
+    lists: &dyn ListMatcher,
+) -> Option<Decision> {
+    for addr in addrs {
+        let mut full = ctx.clone();
+        full.dst_ip = Some(*addr);
+        let decision = decide(policy, &full, lists);
+        if decision.verdict == Verdict::Deny {
+            return Some(decision);
+        }
+    }
+    None
+}
+
 fn first_match(
     policy: &Policy,
     ctx: &RequestCtx,
@@ -877,6 +906,87 @@ mod tests {
         let ceilinged = decide(&policy, &ctx("x.other.org"), &lists);
         assert_eq!(ceilinged.verdict, Verdict::Deny);
         assert_eq!(ceilinged.reason, Reason::Ceiling);
+    }
+
+    fn cidr_rule(id: &str, action: Action, domains: &[&str], cidrs: &[&str]) -> RawRule {
+        let mut rule = raw_rule(id, action, domains);
+        rule.cidrs = cidrs.iter().map(|cidr| cidr.to_string()).collect();
+        rule
+    }
+
+    #[test]
+    fn collapse_denies_foreign_names_with_out_of_rule_answers() {
+        let policy = workspace_policy(
+            vec![cidr_rule(
+                "web",
+                Action::Allow,
+                &["svc.test"],
+                &["10.200.0.0/24"],
+            )],
+            DefaultAction::Deny,
+        );
+        let lists = EmptyLists;
+        // The name decision grants provisionally (the CIDR is unknowable
+        // before resolution)...
+        let provisional = decide(&policy, &ctx("evil.invalid"), &lists);
+        assert_eq!(provisional.verdict, Verdict::Allow);
+        // ...but a public answer no rule covers collapses the relay...
+        let public: IpAddr = "8.8.8.8".parse().unwrap();
+        let collapsed = collapse_with_answers(&policy, &ctx("evil.invalid"), &[public], &lists)
+            .expect("must collapse");
+        assert_eq!(collapsed.verdict, Verdict::Deny);
+        assert_eq!(collapsed.reason, Reason::Default);
+        // ...while an in-rule answer stands.
+        let lan: IpAddr = "10.200.0.10".parse().unwrap();
+        assert!(collapse_with_answers(&policy, &ctx("evil.invalid"), &[lan], &lists).is_none());
+        // The listed name relays whatever its answers are (OR semantics:
+        // the domain leg matched, so the CIDR leg cannot collapse it).
+        assert!(collapse_with_answers(&policy, &ctx("svc.test"), &[public], &lists).is_none());
+        assert!(collapse_with_answers(&policy, &ctx("svc.test"), &[lan], &lists).is_none());
+    }
+
+    #[test]
+    fn collapse_enforces_pure_cidr_and_deny_rules() {
+        let policy = workspace_policy(
+            vec![
+                cidr_rule("lan", Action::Allow, &[], &["10.20.0.0/16"]),
+                cidr_rule("no-doh", Action::Deny, &[], &["8.8.8.8/32"]),
+            ],
+            DefaultAction::Allow,
+        );
+        let lists = EmptyLists;
+        let lan: IpAddr = "10.20.1.9".parse().unwrap();
+        let public: IpAddr = "1.1.1.1".parse().unwrap();
+        let doh: IpAddr = "8.8.8.8".parse().unwrap();
+        // Pure CIDR allows need an in-range answer; anything else falls to
+        // the default (allow here, so the relay stands but unattributed).
+        assert!(collapse_with_answers(&policy, &ctx("anything.test"), &[lan], &lists).is_none());
+        assert!(collapse_with_answers(&policy, &ctx("anything.test"), &[public], &lists).is_none());
+        // A deny CIDR fires once its address is known.
+        let collapsed = collapse_with_answers(&policy, &ctx("anything.test"), &[doh], &lists)
+            .expect("deny must fire");
+        assert_eq!(collapsed.verdict, Verdict::Deny);
+        assert_eq!(collapsed.terminal.rule_id, "no-doh");
+    }
+
+    #[test]
+    fn collapse_needs_no_addresses_to_stand_and_denies_one_bad_apple() {
+        let policy = workspace_policy(
+            vec![cidr_rule(
+                "web",
+                Action::Allow,
+                &["svc.test"],
+                &["10.200.0.0/24"],
+            )],
+            DefaultAction::Deny,
+        );
+        let lists = EmptyLists;
+        assert!(collapse_with_answers(&policy, &ctx("evil.invalid"), &[], &lists).is_none());
+        let public: IpAddr = "8.8.8.8".parse().unwrap();
+        let lan: IpAddr = "10.200.0.10".parse().unwrap();
+        assert!(
+            collapse_with_answers(&policy, &ctx("evil.invalid"), &[lan, public], &lists).is_some()
+        );
     }
 
     /// Tiers with more context can only narrow: for a fixed name, IP, port,

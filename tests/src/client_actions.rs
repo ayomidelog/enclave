@@ -188,6 +188,7 @@ fn every_dispatched_action_has_a_route() {
         "name": "n",
         "version": "v",
         "snapshot": "snap",
+        "rule_id": "r",
         "from": "a",
         "to": "b",
     });
@@ -264,6 +265,9 @@ fn every_dispatched_action_has_a_route() {
         "workspace.network.set",
         "workspace.network.summary",
         "workspace.network.log",
+        "workspace.network.rules.add",
+        "workspace.network.rules.remove",
+        "workspace.network.mode",
         "workspace.port.list",
         "workspace.port.publish",
         "workspace.port.unpublish",

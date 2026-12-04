@@ -61,6 +61,9 @@ pub(super) enum Action {
     WorkspaceNetworkSummary,
     WorkspaceNetworkLog,
     WorkspaceNetworkMonitor,
+    WorkspaceNetworkRulesAdd,
+    WorkspaceNetworkRuleRemove,
+    WorkspaceNetworkMode,
     WorkspaceResize,
     WorkspaceExec,
     /// Stop the command a workspace is currently running.
@@ -139,6 +142,9 @@ impl Action {
                 | Self::WorkspaceUpdate
                 | Self::WorkspaceNetworkSet
                 | Self::WorkspaceNetworkMonitor
+                | Self::WorkspaceNetworkRulesAdd
+                | Self::WorkspaceNetworkRuleRemove
+                | Self::WorkspaceNetworkMode
                 | Self::WorkspaceResize
                 | Self::WorkspaceRestore
                 | Self::WorkspaceSnapshot
@@ -226,6 +232,9 @@ impl Action {
             "workspace.network.summary" => Self::WorkspaceNetworkSummary,
             "workspace.network.log" => Self::WorkspaceNetworkLog,
             "workspace.network.monitor" => Self::WorkspaceNetworkMonitor,
+            "workspace.network.rules.add" => Self::WorkspaceNetworkRulesAdd,
+            "workspace.network.rules.remove" => Self::WorkspaceNetworkRuleRemove,
+            "workspace.network.mode" => Self::WorkspaceNetworkMode,
             "workspace.resize" => Self::WorkspaceResize,
             "workspace.exec" => Self::WorkspaceExec,
             "workspace.exec.cancel" => Self::WorkspaceExecCancel,

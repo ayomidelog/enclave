@@ -47,6 +47,54 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_get(
         if let Some(drift) = crate::network::policy_doc::preset_drift(&doc) {
             value["preset_drift"] = serde_json::to_value(drift)?;
         }
+        let layer = doc
+            .bundle
+            .layers
+            .get(&enclave_netpolicy::policy::Layer::Workspace);
+        value["policy"] = serde_json::json!({
+            "generation": doc.generation,
+            "preset": doc.preset,
+            "mode": doc.bundle.mode,
+            "default": layer.and_then(|layer| layer.default),
+            "rules": layer.map(|layer| layer.rules.clone()).unwrap_or_default(),
+            "ingress": layer.map(|layer| &layer.ingress),
+        });
+        value["applied"] = match crate::network::policy_doc::read_applied(workspace_path)? {
+            Some(applied) => serde_json::to_value(applied)?,
+            None => Value::Null,
+        };
+        if params
+            .get("effective")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || params
+                .get("report")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        {
+            let compiled = enclave_netpolicy::compiler::compile(
+                doc.bundle.clone(),
+                enclave_netpolicy::policy::AdminFlags::default(),
+            )
+            .map_err(|error| anyhow::anyhow!("stored policy no longer compiles: {error}"))?;
+            if params
+                .get("effective")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                value["effective"] = serde_json::json!({
+                    "default": compiled.policy.effective_default(),
+                    "rules": compiled.report.rules,
+                });
+            }
+            if params
+                .get("report")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                value["report"] = serde_json::to_value(compiled.report)?;
+            }
+        }
     }
     Ok(value)
 }
@@ -129,4 +177,49 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_set(
     };
     workspace::set_workspace_network_policy(&config.state_dir, sandbox, workspace, &policy)?;
     Ok(serde_json::to_value(policy)?)
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_rules_add(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let rule: enclave_netpolicy::rule::RawRule = serde_json::from_value(
+        params
+            .get("rule")
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("missing 'rule'"))?,
+    )
+    .map_err(|error| anyhow::anyhow!("invalid 'rule': {error}"))?;
+    workspace::add_netpolicy_rule(&config.state_dir, sandbox, workspace, rule)
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_rule_remove(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let id = require_param_str(params, &["rule_id", "id"])?;
+    workspace::remove_netpolicy_rule(&config.state_dir, sandbox, workspace, id)
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_mode(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let mode = match params.get("mode").and_then(Value::as_str) {
+        Some("enforce") => enclave_netpolicy::policy::Mode::Enforce,
+        Some("monitor") => enclave_netpolicy::policy::Mode::Monitor,
+        Some("learn") => enclave_netpolicy::policy::Mode::Learn,
+        Some(other) => anyhow::bail!("mode must be enforce, monitor, or learn, found '{other}'"),
+        None => anyhow::bail!("missing 'mode'"),
+    };
+    workspace::set_netpolicy_mode(&config.state_dir, sandbox, workspace, mode)
 }
