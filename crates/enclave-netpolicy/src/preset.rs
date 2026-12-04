@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 
 use super::compiler::RawPolicyBundle;
 use super::policy::{
-    DefaultAction, DnsPolicy, Layer, Mode, QuicPolicy, RawLayerDocument, ResponsePolicy,
+    DefaultAction, DnsPolicy, Layer, Mode, QuicPolicy, RawIngressPolicy, RawLayerDocument,
+    ResponsePolicy,
 };
 use super::rule::{Action, EnforcementLevel, PortSpecWire, Protocol, RawRule};
 
@@ -125,6 +126,7 @@ fn workspace_layer(
             rules,
             lists: Vec::new(),
             ceiling: None,
+            ingress: RawIngressPolicy::default(),
         },
     );
     layers

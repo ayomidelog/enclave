@@ -2,7 +2,9 @@ use super::*;
 
 use std::collections::BTreeMap;
 
-use enclave_netpolicy::policy::{AdminFlags, DefaultAction, DnsPolicy, Mode, RawLayerDocument};
+use enclave_netpolicy::policy::{
+    AdminFlags, DefaultAction, DnsPolicy, Mode, RawIngressPolicy, RawLayerDocument,
+};
 use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
 
 fn raw_rule(id: &str) -> RawRule {
@@ -31,6 +33,7 @@ fn bundle(rules: Vec<RawRule>) -> RawPolicyBundle {
             rules,
             lists: Vec::new(),
             ceiling: None,
+            ingress: RawIngressPolicy::default(),
         },
     );
     RawPolicyBundle {
@@ -101,6 +104,7 @@ fn validation_rejects_future_phases_and_bad_bundles() {
             rules: Vec::new(),
             lists: Vec::new(),
             ceiling: None,
+            ingress: RawIngressPolicy::default(),
         },
     );
     assert!(validate_for_apply(&system, admin).is_err());

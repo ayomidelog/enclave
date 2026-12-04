@@ -1,5 +1,7 @@
 use super::*;
-use enclave_netpolicy::policy::{DefaultAction, DnsPolicy, Layer, RawLayerDocument};
+use enclave_netpolicy::policy::{
+    DefaultAction, DnsPolicy, Layer, RawIngressPolicy, RawLayerDocument,
+};
 use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
 
 fn temp_workspace(case: &str) -> PathBuf {
@@ -40,6 +42,7 @@ fn raw_bundle(default: DefaultAction, rules: Vec<RawRule>) -> RawPolicyBundle {
             rules,
             lists: Vec::new(),
             ceiling: None,
+            ingress: RawIngressPolicy::default(),
         },
     );
     RawPolicyBundle {

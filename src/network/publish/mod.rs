@@ -65,6 +65,8 @@ mod publisher;
 use publisher::publish_bind_error;
 pub use publisher::{PortPublisher, PublishedPortOwner};
 
+pub(crate) use filter::ingress_denied_total;
+
 #[cfg(test)]
 use proxy::{copy_until_shutdown, ConnectionActivity};
 

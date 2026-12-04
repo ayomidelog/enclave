@@ -246,6 +246,58 @@ impl Ceiling {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RawIngressPolicy {
+    #[serde(default)]
+    pub allow_from: Vec<String>,
+    #[serde(default)]
+    pub deny_from: Vec<String>,
+}
+
+impl RawIngressPolicy {
+    fn is_empty(&self) -> bool {
+        self.allow_from.is_empty() && self.deny_from.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IngressPolicy {
+    pub allow_from: Vec<CidrRule>,
+    pub deny_from: Vec<CidrRule>,
+}
+
+impl IngressPolicy {
+    pub fn parse(raw: RawIngressPolicy) -> Result<Self, PolicyError> {
+        let mut allow_from = Vec::with_capacity(raw.allow_from.len());
+        for cidr in &raw.allow_from {
+            allow_from.push(CidrRule::parse(cidr).map_err(PolicyError::Cidr)?);
+        }
+        let mut deny_from = Vec::with_capacity(raw.deny_from.len());
+        for cidr in &raw.deny_from {
+            deny_from.push(CidrRule::parse(cidr).map_err(PolicyError::Cidr)?);
+        }
+        Ok(Self {
+            allow_from,
+            deny_from,
+        })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.allow_from.is_empty() && self.deny_from.is_empty()
+    }
+
+    /// Whether `peer` may reach a published port: an explicit deny wins,
+    /// a non-empty allow list admits only its members, and an empty
+    /// policy admits everyone (the loopback-only bind default keeps that
+    /// posture host-local).
+    pub fn admits(&self, peer: IpAddr) -> bool {
+        if self.deny_from.iter().any(|cidr| cidr.contains(peer)) {
+            return false;
+        }
+        self.allow_from.is_empty() || self.allow_from.iter().any(|cidr| cidr.contains(peer))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RawLayerDocument {
     #[serde(default)]
     pub default: Option<DefaultAction>,
@@ -255,6 +307,8 @@ pub struct RawLayerDocument {
     pub lists: Vec<RawListReference>,
     #[serde(default)]
     pub ceiling: Option<RawCeiling>,
+    #[serde(default, skip_serializing_if = "RawIngressPolicy::is_empty")]
+    pub ingress: RawIngressPolicy,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -263,6 +317,7 @@ pub struct LayerPolicy {
     pub rules: Vec<Rule>,
     pub lists: Vec<ListReference>,
     pub ceiling: Option<Ceiling>,
+    pub ingress: IngressPolicy,
 }
 
 /// Admin-level switches that validation needs.
@@ -283,6 +338,10 @@ impl LayerPolicy {
     ) -> Result<Self, PolicyError> {
         if raw.ceiling.is_some() && !matches!(layer, Layer::System | Layer::Project) {
             return Err(PolicyError::CeilingBelowProject(layer));
+        }
+        let ingress_empty = raw.ingress.allow_from.is_empty() && raw.ingress.deny_from.is_empty();
+        if !ingress_empty && !matches!(layer, Layer::Workspace) {
+            return Err(PolicyError::IngressAboveWorkspace(layer));
         }
         let mut rules = Vec::with_capacity(raw.rules.len());
         for (index, raw_rule) in raw.rules.into_iter().enumerate() {
@@ -310,11 +369,13 @@ impl LayerPolicy {
             .map(Ceiling::parse)
             .transpose()?
             .filter(|ceiling| !ceiling.is_empty());
+        let ingress = IngressPolicy::parse(raw.ingress)?;
         Ok(Self {
             default: raw.default,
             rules,
             lists,
             ceiling,
+            ingress,
         })
     }
 
@@ -398,6 +459,7 @@ pub enum PolicyError {
     Cidr(super::cidr::CidrError),
     BadListReference(String),
     CeilingBelowProject(Layer),
+    IngressAboveWorkspace(Layer),
     EnforcementBelowPolicy {
         layer: Layer,
         index: usize,
@@ -423,6 +485,9 @@ impl fmt::Display for PolicyError {
             }
             Self::CeilingBelowProject(layer) => {
                 write!(f, "ceilings are system/project only, not {layer:?}")
+            }
+            Self::IngressAboveWorkspace(layer) => {
+                write!(f, "ingress is workspace only, not {layer:?}")
             }
             Self::EnforcementBelowPolicy { layer, index } => write!(
                 f,
@@ -579,5 +644,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!(empty.effective_default(), DefaultAction::Deny);
+    }
+
+    fn ingress(allow_from: &[&str], deny_from: &[&str]) -> IngressPolicy {
+        IngressPolicy::parse(RawIngressPolicy {
+            allow_from: allow_from.iter().map(|cidr| cidr.to_string()).collect(),
+            deny_from: deny_from.iter().map(|cidr| cidr.to_string()).collect(),
+        })
+        .expect("valid ingress")
+    }
+
+    #[test]
+    fn ingress_deny_wins_allow_list_admits_members_empty_admits() {
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        let lan: IpAddr = "10.9.8.7".parse().unwrap();
+        assert!(ingress(&[], &[]).admits(loopback));
+        assert!(ingress(&["127.0.0.0/8"], &[]).admits(loopback));
+        assert!(!ingress(&["127.0.0.0/8"], &[]).admits(lan));
+        assert!(!ingress(&[], &["127.0.0.1/32"]).admits(loopback));
+        assert!(ingress(&[], &["127.0.0.1/32"]).admits(lan));
+        // An explicit deny beats a covering allow.
+        assert!(!ingress(&["127.0.0.0/8"], &["127.0.0.1"]).admits(loopback));
+    }
+
+    #[test]
+    fn ingress_rejects_unparsable_cidrs() {
+        let raw = RawIngressPolicy {
+            allow_from: vec!["999.0.0.0/8".to_string()],
+            deny_from: Vec::new(),
+        };
+        assert!(matches!(
+            IngressPolicy::parse(raw),
+            Err(PolicyError::Cidr(_))
+        ));
+    }
+
+    #[test]
+    fn ingress_above_the_workspace_layer_rejects() {
+        let layer = RawLayerDocument {
+            ingress: RawIngressPolicy {
+                allow_from: vec!["10.0.0.0/8".to_string()],
+                deny_from: Vec::new(),
+            },
+            ..RawLayerDocument::default()
+        };
+        let error =
+            LayerPolicy::parse(layer, Layer::System, EnforcementLevel::Sni, admin()).unwrap_err();
+        assert!(matches!(
+            error,
+            PolicyError::IngressAboveWorkspace(Layer::System)
+        ));
+        let bare = RawLayerDocument::default();
+        assert!(LayerPolicy::parse(bare, Layer::System, EnforcementLevel::Sni, admin()).is_ok());
     }
 }

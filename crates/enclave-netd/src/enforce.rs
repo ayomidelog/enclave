@@ -1124,7 +1124,7 @@ mod tests {
 
     use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
     use enclave_netpolicy::policy::{
-        AdminFlags, DefaultAction, DnsPolicy, Layer, RawLayerDocument,
+        AdminFlags, DefaultAction, DnsPolicy, Layer, RawIngressPolicy, RawLayerDocument,
     };
     use enclave_netpolicy::rule::RawRule;
 
@@ -1175,6 +1175,7 @@ mod tests {
                 rules,
                 lists: Vec::new(),
                 ceiling: None,
+                ingress: RawIngressPolicy::default(),
             },
         );
         RawPolicyBundle {

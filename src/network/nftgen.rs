@@ -641,6 +641,31 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
         }
     }
     script.push_str("\t}\n");
+    // The only legitimate door into the namespace is the daemon's
+    // published-port proxy, which enters over loopback after evaluating
+    // the workspace ingress section; direct arrivals (host included)
+    // drop. Monitor and learn stay observation-only and skip the chain.
+    if enforcing {
+        render_input(script, input);
+    }
+}
+
+/// Input chain: loopback and replies pass, everything else drops counted.
+/// With v6 egress, neighbor discovery and router advertisements pass too,
+/// or SLAAC breaks under the drop.
+fn render_input(script: &mut String, input: &GenInput<'_>) {
+    script.push_str(&format!(
+        "\tchain in {{\n\t\ttype filter hook input priority 0; policy drop;\n\
+         \t\tiifname \"lo\" counter accept comment \"{ALLOW_TAG}\"\n\
+         \t\tct state established,related counter accept comment \"{ALLOW_TAG}\"\n\
+         \t\tct state invalid counter drop comment \"{DENY_TAG}\"\n"
+    ));
+    if input.ipv6_egress {
+        script.push_str(&format!(
+            "\t\ticmpv6 type {{ nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, nd-redirect }} counter accept comment \"{ALLOW_TAG}\"\n"
+        ));
+    }
+    script.push_str(&format!("\t\tcounter drop comment \"{DENY_TAG}\"\n\t}}\n"));
 }
 
 /// One rule's verdict lines: its dynamic sets and static sets under each

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
 use enclave_netpolicy::policy::{
-    AdminFlags, DefaultAction, DnsPolicy, Mode, QuicPolicy, RawLayerDocument, ResponsePolicy,
-    TcpResponse,
+    AdminFlags, DefaultAction, DnsPolicy, Mode, QuicPolicy, RawIngressPolicy, RawLayerDocument,
+    ResponsePolicy, TcpResponse,
 };
 use enclave_netpolicy::rule::{EnforcementLevel, PortSpecWire, RawRule};
 
@@ -51,6 +51,7 @@ fn bundle_full(
             rules,
             lists: Vec::new(),
             ceiling: None,
+            ingress: RawIngressPolicy::default(),
         },
     );
     RawPolicyBundle {
@@ -562,6 +563,40 @@ fn legacy_translation_covers_cidrs_and_rejects_the_rest() {
     let legacy = legacy_fallback(&policy, false).expect("translates");
     assert_eq!(legacy.default, PolicyDefault::Allow);
     assert_eq!(legacy.egress.len(), 1);
+}
+
+#[test]
+fn input_chain_closes_direct_ingress_under_enforce_only() {
+    let enforcing = compiled(bundle(Mode::Enforce, DefaultAction::Deny, Vec::new()));
+    let script = ruleset(&input(&enforcing));
+    assert!(
+        script.contains("type filter hook input priority 0; policy drop;"),
+        "{script}"
+    );
+    assert!(script.contains("iifname \"lo\" counter accept"), "{script}");
+    assert!(
+        script.contains("ct state established,related counter accept"),
+        "{script}"
+    );
+    for mode in [Mode::Monitor, Mode::Learn] {
+        let observing = compiled(bundle(mode, DefaultAction::Deny, Vec::new()));
+        let script = ruleset(&input(&observing));
+        assert!(!script.contains("hook input"), "{script}");
+    }
+}
+
+#[test]
+fn input_chain_keeps_neighbor_discovery_with_v6_egress() {
+    let policy = compiled(bundle(Mode::Enforce, DefaultAction::Deny, Vec::new()));
+    let v4 = ruleset(&input(&policy));
+    assert!(!v4.contains("nd-neighbor-solicit"), "{v4}");
+    let v6 = ruleset(&GenInput {
+        policy: &policy,
+        netd_ip: "10.200.0.2".parse().unwrap(),
+        ipv6_egress: true,
+        host_local_allowed: false,
+    });
+    assert!(v6.contains("nd-neighbor-solicit"), "{v6}");
 }
 
 #[test]

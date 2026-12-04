@@ -406,7 +406,7 @@ fn digest_bundle(bundle: &RawPolicyBundle) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::{DefaultAction, Mode, RawLayerDocument};
+    use crate::policy::{DefaultAction, Mode, RawIngressPolicy, RawLayerDocument};
     use crate::rule::RawRule;
     use std::collections::BTreeMap;
 
@@ -419,6 +419,7 @@ mod tests {
                 rules,
                 lists: Vec::new(),
                 ceiling: None,
+                ingress: RawIngressPolicy::default(),
             },
         );
         RawPolicyBundle {
@@ -497,6 +498,7 @@ mod tests {
                     domains: vec!["**.example.com".to_string()],
                     cidrs: Vec::new(),
                 }),
+                ingress: RawIngressPolicy::default(),
             },
         );
         layers.insert(
@@ -506,6 +508,7 @@ mod tests {
                 rules: vec![raw_rule("wide", &["**.other.org"])],
                 lists: Vec::new(),
                 ceiling: None,
+                ingress: RawIngressPolicy::default(),
             },
         );
         let bundle = RawPolicyBundle {

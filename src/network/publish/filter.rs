@@ -4,16 +4,34 @@
 //! network namespace sees the daemon's loopback connection rather than the
 //! original peer. The workspace ingress policy is therefore evaluated here
 //! against the peer address before the connection is proxied.
+//!
+//! New-model workspaces (`netpolicy.json` present) evaluate the document's
+//! workspace-layer ingress section; everyone else keeps the legacy rules.
+//! Denials bump a daemon-wide counter the network summary reports.
 
 use std::net::IpAddr;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::network::policy::WorkspaceNetworkPolicy;
+
+static INGRESS_DENIED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// Denied published-port connections since daemon start, both models.
+pub(crate) fn ingress_denied_total() -> u64 {
+    INGRESS_DENIED_TOTAL.load(Ordering::Relaxed)
+}
 
 pub(super) fn allow(workspace_path: Option<&Path>, peer: IpAddr, workspace_port: u16) -> bool {
     let Some(workspace_path) = workspace_path else {
         return true;
     };
+    if let Some(admitted) = allow_new_model(workspace_path, peer) {
+        if !admitted {
+            INGRESS_DENIED_TOTAL.fetch_add(1, Ordering::Relaxed);
+        }
+        return admitted;
+    }
     let policy = match WorkspaceNetworkPolicy::read(workspace_path) {
         Ok(policy) => policy,
         Err(error) => {
@@ -21,10 +39,50 @@ pub(super) fn allow(workspace_path: Option<&Path>, peer: IpAddr, workspace_port:
                 path = %workspace_path.display(),
                 "failed to read network policy for a published port; denying the connection: {error:#}"
             );
+            INGRESS_DENIED_TOTAL.fetch_add(1, Ordering::Relaxed);
             return false;
         }
     };
-    allow_policy(&policy, peer, workspace_port)
+    let admitted = allow_policy(&policy, peer, workspace_port);
+    if !admitted {
+        INGRESS_DENIED_TOTAL.fetch_add(1, Ordering::Relaxed);
+    }
+    admitted
+}
+
+/// The new-model verdict, or `None` when the workspace has no document
+/// and the legacy rules own the decision. A present-but-unusable
+/// document denies: ingress must fail closed.
+fn allow_new_model(workspace_path: &Path, peer: IpAddr) -> Option<bool> {
+    let doc = match crate::network::policy_doc::read_doc(workspace_path) {
+        Ok(doc) => doc?,
+        Err(error) => {
+            tracing::warn!(
+                path = %workspace_path.display(),
+                "failed to read new-model policy for a published port; denying the connection: {error:#}"
+            );
+            return Some(false);
+        }
+    };
+    // A document without a workspace layer carries no ingress section,
+    // which admits; the document still owns the workspace, so the legacy
+    // rules below never run for it.
+    let raw = doc
+        .bundle
+        .layers
+        .get(&enclave_netpolicy::policy::Layer::Workspace)
+        .map(|layer| layer.ingress.clone())
+        .unwrap_or_default();
+    match enclave_netpolicy::policy::IngressPolicy::parse(raw) {
+        Ok(ingress) => Some(ingress.admits(peer)),
+        Err(error) => {
+            tracing::warn!(
+                path = %workspace_path.display(),
+                "new-model ingress section does not parse; denying the connection: {error}"
+            );
+            Some(false)
+        }
+    }
 }
 
 fn allow_policy(policy: &WorkspaceNetworkPolicy, peer: IpAddr, workspace_port: u16) -> bool {

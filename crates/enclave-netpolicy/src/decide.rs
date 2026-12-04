@@ -689,7 +689,7 @@ mod tests {
     use crate::name::normalize_name;
     use crate::policy::{
         AdminFlags, DefaultAction, DnsPolicy, LayerPolicy, Mode, Policy, QuicPolicy,
-        RawLayerDocument, ResponsePolicy,
+        RawIngressPolicy, RawLayerDocument, ResponsePolicy,
     };
     use crate::rule::EnforcementLevel;
     use crate::rule::RawRule;
@@ -718,6 +718,7 @@ mod tests {
                 rules,
                 lists: Vec::new(),
                 ceiling: None,
+                ingress: RawIngressPolicy::default(),
             },
             Layer::Workspace,
             EnforcementLevel::Sni,
@@ -834,6 +835,7 @@ mod tests {
                     domains: vec!["**.example.com".to_string()],
                     cidrs: Vec::new(),
                 }),
+                ingress: RawIngressPolicy::default(),
             },
             Layer::System,
             EnforcementLevel::Sni,
@@ -846,6 +848,7 @@ mod tests {
                 rules: vec![raw_rule("wide-allow", Action::Allow, &["**.other.org"])],
                 lists: Vec::new(),
                 ceiling: None,
+                ingress: RawIngressPolicy::default(),
             },
             Layer::Workspace,
             EnforcementLevel::Sni,
@@ -951,6 +954,7 @@ mod tests {
                             rules,
                             lists: Vec::new(),
                             ceiling: None,
+                            ingress: RawIngressPolicy::default(),
                         },
                         Layer::Workspace,
                         EnforcementLevel::Sni,

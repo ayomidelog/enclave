@@ -50,6 +50,7 @@ pub fn network_summary(
             "allowed_bytes": counters.allowed_bytes,
             "denied_packets": counters.denied_packets,
             "denied_bytes": counters.denied_bytes,
+            "ingress_denied": crate::network::publish::ingress_denied_total(),
         },
     }))
 }
