@@ -15,6 +15,18 @@
       "types": "./dist/vitest.d.ts",
       "import": "./dist/vitest.js"
     },
+    "./jest": {
+      "types": "./dist/jest.d.ts",
+      "import": "./dist/jest.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js"
+    },
+    "./shard": {
+      "types": "./dist/shard.d.ts",
+      "import": "./dist/shard.js"
+    },
     "./fake": {
       "types": "./dist/fake.d.ts",
       "import": "./dist/fake.js"
