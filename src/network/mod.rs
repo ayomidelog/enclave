@@ -8,10 +8,13 @@ pub mod ipam;
 pub mod nat;
 pub mod netd;
 pub mod nft;
-// First caller is the live-apply path (N1-D), next to `netd::set_policy`.
+// First caller is the live-apply path (N1-D3), next to `netd::set_policy`.
 #[allow(dead_code)]
 pub mod nftgen;
+// First caller is the live-apply path (N1-D3), next to `netd::set_policy`.
 pub mod policy;
+#[allow(dead_code)]
+pub mod policy_doc;
 pub mod publish;
 pub mod teardown;
 pub mod veth;

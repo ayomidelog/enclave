@@ -75,7 +75,9 @@ pub enum NetdToDaemon {
         workspace_ip: IpAddr,
         generation: u64,
         name: String,
-        rule: String,
+        /// Attributing rule, or `None` when the default admitted the name
+        /// (the daemon's shared default sets take those addresses).
+        rule: Option<String>,
         addrs: Vec<IpAddr>,
         ttl_secs: u64,
     },
@@ -244,7 +246,7 @@ mod tests {
             workspace_ip: "10.200.0.10".parse().unwrap(),
             generation: 7,
             name: "registry.npmjs.org".to_string(),
-            rule: "npm".to_string(),
+            rule: Some("npm".to_string()),
             addrs: vec!["93.184.216.34".parse().unwrap()],
             ttl_secs: 310,
         };

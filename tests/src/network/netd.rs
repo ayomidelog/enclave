@@ -80,9 +80,13 @@ fn gate_fixture() -> InsertionGate {
     InsertionGate::new()
 }
 
-fn applied_gate(ip: &str, generation: u64) -> InsertionGate {
+fn applied_gate(ip: &str, generation: u64, rules: &[&str]) -> InsertionGate {
     let mut gate = InsertionGate::new();
-    gate.set_applied(ip.parse().unwrap(), generation);
+    gate.set_applied(
+        ip.parse().unwrap(),
+        generation,
+        rules.iter().map(ToString::to_string).collect(),
+    );
     gate
 }
 
@@ -103,11 +107,11 @@ fn insertions_refuse_without_an_applied_policy() {
         ip,
         1,
         "registry.npmjs.org",
-        "npm",
+        Some("npm"),
         &["93.184.216.34".parse().unwrap()],
         310,
         &|_| Some(stub_target()),
-        &|_, _, _, _| panic!("exec must not run"),
+        &|_, _, _, _, _, _| panic!("exec must not run"),
     );
     assert!(!admitted);
     assert_eq!(reason.as_deref(), Some(Refusal::UnknownWorkspace.reason()));
@@ -115,17 +119,17 @@ fn insertions_refuse_without_an_applied_policy() {
 
 #[test]
 fn insertions_refuse_a_superseded_generation() {
-    let mut gate = applied_gate("10.200.9.12", 3);
+    let mut gate = applied_gate("10.200.9.12", 3, &["npm", "r"]);
     let (admitted, reason) = handle_insert(
         &mut gate,
         "10.200.9.12".parse().unwrap(),
         2,
         "registry.npmjs.org",
-        "npm",
+        Some("npm"),
         &["93.184.216.34".parse().unwrap()],
         310,
         &|_| Some(stub_target()),
-        &|_, _, _, _| panic!("exec must not run"),
+        &|_, _, _, _, _, _| panic!("exec must not run"),
     );
     assert!(!admitted);
     assert_eq!(reason.as_deref(), Some(Refusal::StaleGeneration.reason()));
@@ -133,21 +137,26 @@ fn insertions_refuse_a_superseded_generation() {
 
 #[test]
 fn admissions_reach_exec_with_clamped_ttl_and_attribution() {
-    let mut gate = applied_gate("10.200.9.13", 1);
+    let mut gate = applied_gate("10.200.9.13", 1, &["npm", "r"]);
     let seen = std::sync::Mutex::new(Vec::new());
     let (admitted, reason) = handle_insert(
         &mut gate,
         "10.200.9.13".parse().unwrap(),
         1,
         "registry.npmjs.org",
-        "npm",
+        Some("npm"),
         &["93.184.216.34".parse().unwrap()],
         99_999,
         &|_| Some(stub_target()),
-        &|pid, addrs, ttl, comment| {
-            seen.lock()
-                .unwrap()
-                .push((pid, addrs.to_vec(), ttl, comment.to_string()));
+        &|pid, set_v4, set_v6, addrs, ttl, comment| {
+            seen.lock().unwrap().push((
+                pid,
+                set_v4.to_string(),
+                set_v6.to_string(),
+                addrs.to_vec(),
+                ttl,
+                comment.to_string(),
+            ));
             Ok(())
         },
     );
@@ -156,8 +165,10 @@ fn admissions_reach_exec_with_clamped_ttl_and_attribution() {
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].0, 424242);
-    assert_eq!(seen[0].2, MAX_INSERT_TTL_SECS);
-    assert_eq!(seen[0].3, "registry.npmjs.org npm");
+    assert_eq!(seen[0].1, "allowed_v4_0");
+    assert_eq!(seen[0].2, "allowed_v6_0");
+    assert_eq!(seen[0].4, MAX_INSERT_TTL_SECS);
+    assert_eq!(seen[0].5, "registry.npmjs.org npm");
     assert_eq!(
         gate.counts.get(&"10.200.9.13".parse().unwrap()).copied(),
         Some(1)
@@ -165,18 +176,58 @@ fn admissions_reach_exec_with_clamped_ttl_and_attribution() {
 }
 
 #[test]
+fn unknown_rules_refuse_and_defaults_map_to_shared_sets() {
+    let mut gate = applied_gate("10.200.9.20", 1, &["npm"]);
+    let (admitted, reason) = handle_insert(
+        &mut gate,
+        "10.200.9.20".parse().unwrap(),
+        1,
+        "registry.npmjs.org",
+        Some("ghost"),
+        &["93.184.216.34".parse().unwrap()],
+        310,
+        &|_| Some(stub_target()),
+        &|_, _, _, _, _, _| panic!("exec must not run"),
+    );
+    assert!(!admitted);
+    assert_eq!(reason.as_deref(), Some(Refusal::UnknownRule.reason()));
+    let seen = std::sync::Mutex::new(Vec::new());
+    let (admitted, _) = handle_insert(
+        &mut gate,
+        "10.200.9.20".parse().unwrap(),
+        1,
+        "example.com",
+        None,
+        &["93.184.216.34".parse().unwrap()],
+        310,
+        &|_| Some(stub_target()),
+        &|pid, set_v4, set_v6, _, _, _| {
+            seen.lock()
+                .unwrap()
+                .push((pid, set_v4.to_string(), set_v6.to_string()));
+            Ok(())
+        },
+    );
+    assert!(admitted);
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        &[(424242, "allowed_v4".to_string(), "allowed_v6".to_string())]
+    );
+}
+
+#[test]
 fn failed_executions_refuse_without_committing_capacity() {
-    let mut gate = applied_gate("10.200.9.14", 1);
+    let mut gate = applied_gate("10.200.9.14", 1, &["npm", "r"]);
     let (admitted, reason) = handle_insert(
         &mut gate,
         "10.200.9.14".parse().unwrap(),
         1,
         "registry.npmjs.org",
-        "npm",
+        Some("npm"),
         &["93.184.216.34".parse().unwrap()],
         310,
         &|_| Some(stub_target()),
-        &|_, _, _, _| anyhow::bail!("nft is gone"),
+        &|_, _, _, _, _, _| anyhow::bail!("nft is gone"),
     );
     assert!(!admitted);
     assert!(reason.unwrap_or_default().contains("nft insertion failed"));
@@ -185,18 +236,18 @@ fn failed_executions_refuse_without_committing_capacity() {
 
 #[test]
 fn oversized_and_empty_insertions_short_circuit() {
-    let mut gate = applied_gate("10.200.9.15", 1);
+    let mut gate = applied_gate("10.200.9.15", 1, &["npm", "r"]);
     let many = vec!["93.184.216.34".parse().unwrap(); MAX_ADDRS_PER_REQUEST + 1];
     let (admitted, reason) = handle_insert(
         &mut gate,
         "10.200.9.15".parse().unwrap(),
         1,
         "x.example",
-        "r",
+        Some("r"),
         &many,
         310,
         &|_| Some(stub_target()),
-        &|_, _, _, _| panic!("exec must not run"),
+        &|_, _, _, _, _, _| panic!("exec must not run"),
     );
     assert!(!admitted);
     assert_eq!(reason.as_deref(), Some(Refusal::Oversized.reason()));
@@ -205,18 +256,18 @@ fn oversized_and_empty_insertions_short_circuit() {
         "10.200.9.15".parse().unwrap(),
         1,
         "x.example",
-        "r",
+        Some("r"),
         &[],
         310,
         &|_| panic!("lookup must not run"),
-        &|_, _, _, _| panic!("exec must not run"),
+        &|_, _, _, _, _, _| panic!("exec must not run"),
     );
     assert!(admitted);
 }
 
 #[test]
 fn rate_limit_trips_on_an_empty_bucket_and_refills() {
-    let mut gate = applied_gate("10.200.9.16", 1);
+    let mut gate = applied_gate("10.200.9.16", 1, &["npm", "r"]);
     let ip: IpAddr = "10.200.9.16".parse().unwrap();
     gate.buckets.insert(
         ip,
@@ -230,11 +281,11 @@ fn rate_limit_trips_on_an_empty_bucket_and_refills() {
         ip,
         1,
         "x.example",
-        "r",
+        Some("r"),
         &["93.184.216.34".parse().unwrap()],
         310,
         &|_| Some(stub_target()),
-        &|_, _, _, _| panic!("exec must not run"),
+        &|_, _, _, _, _, _| panic!("exec must not run"),
     );
     assert!(!admitted);
     assert_eq!(reason.as_deref(), Some(Refusal::RateLimited.reason()));
@@ -250,18 +301,18 @@ fn rate_limit_trips_on_an_empty_bucket_and_refills() {
         ip,
         1,
         "x.example",
-        "r",
+        Some("r"),
         &["93.184.216.34".parse().unwrap()],
         310,
         &|_| Some(stub_target()),
-        &|_, _, _, _| Ok(()),
+        &|_, _, _, _, _, _| Ok(()),
     );
     assert!(admitted);
 }
 
 #[test]
 fn capacity_refuses_past_the_cap() {
-    let mut gate = applied_gate("10.200.9.17", 1);
+    let mut gate = applied_gate("10.200.9.17", 1, &["npm", "r"]);
     let ip: IpAddr = "10.200.9.17".parse().unwrap();
     gate.commit(ip, SET_CAP_PER_WORKSPACE as usize);
     let (admitted, reason) = handle_insert(
@@ -269,11 +320,11 @@ fn capacity_refuses_past_the_cap() {
         ip,
         1,
         "x.example",
-        "r",
+        Some("r"),
         &["93.184.216.34".parse().unwrap()],
         310,
         &|_| Some(stub_target()),
-        &|_, _, _, _| panic!("exec must not run"),
+        &|_, _, _, _, _, _| panic!("exec must not run"),
     );
     assert!(!admitted);
     assert_eq!(reason.as_deref(), Some(Refusal::AtCapacity.reason()));
@@ -281,18 +332,18 @@ fn capacity_refuses_past_the_cap() {
 
 #[test]
 fn clearing_a_policy_releases_the_workspace() {
-    let mut gate = applied_gate("10.200.9.18", 1);
+    let mut gate = applied_gate("10.200.9.18", 1, &["npm", "r"]);
     gate.clear("10.200.9.18".parse().unwrap());
     let (admitted, _) = handle_insert(
         &mut gate,
         "10.200.9.18".parse().unwrap(),
         1,
         "x.example",
-        "r",
+        Some("r"),
         &["93.184.216.34".parse().unwrap()],
         310,
         &|_| Some(stub_target()),
-        &|_, _, _, _| panic!("exec must not run"),
+        &|_, _, _, _, _, _| panic!("exec must not run"),
     );
     assert!(!admitted);
 }

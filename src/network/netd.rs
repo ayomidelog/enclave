@@ -104,15 +104,22 @@ pub fn set_event_broker(broker: Arc<crate::daemon::events::EventBroker>) {
 /// production gate lives in a global; the logic takes `&mut` so tests
 /// drive their own gate without touching supervision state.
 struct InsertionGate {
-    /// Policy generation most recently pushed per workspace IP.
-    applied: HashMap<IpAddr, u64>,
+    /// Policy most recently pushed per workspace IP.
+    applied: HashMap<IpAddr, AppliedInfo>,
     buckets: HashMap<IpAddr, Bucket>,
     /// Entries admitted per IP since the policy was (re)applied. Monotonic
     /// within a generation: the kernel expires entries the counter cannot
-    /// see, so this over-counts (fail-closed) until Slice D reconciles it
-    /// against the kernel and resets on apply.
+    /// see, so this over-counts (fail-closed) until the reconciler reads
+    /// the kernel truth back.
     counts: HashMap<IpAddr, u64>,
     capacity_events: HashMap<IpAddr, Instant>,
+}
+
+/// What one workspace currently enforces: the generation `netd` must
+/// quote, and the rule ids in generator order for set attribution.
+struct AppliedInfo {
+    generation: u64,
+    rule_ids: Vec<String>,
 }
 
 struct Bucket {
@@ -132,8 +139,14 @@ impl InsertionGate {
 
     // First caller is the live-apply path (N1-D), next to `set_policy`.
     #[allow(dead_code)]
-    fn set_applied(&mut self, workspace: IpAddr, generation: u64) {
-        self.applied.insert(workspace, generation);
+    fn set_applied(&mut self, workspace: IpAddr, generation: u64, rule_ids: Vec<String>) {
+        self.applied.insert(
+            workspace,
+            AppliedInfo {
+                generation,
+                rule_ids,
+            },
+        );
         self.buckets.remove(&workspace);
         self.counts.remove(&workspace);
     }
@@ -148,9 +161,26 @@ impl InsertionGate {
     fn check_generation(&self, workspace: IpAddr, generation: u64) -> Result<(), Refusal> {
         match self.applied.get(&workspace) {
             None => Err(Refusal::UnknownWorkspace),
-            Some(applied) if *applied == generation => Ok(()),
+            Some(applied) if applied.generation == generation => Ok(()),
             Some(_) => Err(Refusal::StaleGeneration),
         }
+    }
+
+    /// Map `netd`'s rule attribution to a generator index. `None` (the
+    /// decision came from the default) maps to the shared default sets.
+    fn rule_index(&self, workspace: IpAddr, rule: Option<&str>) -> Result<Option<usize>, Refusal> {
+        let Some(rule) = rule else {
+            return Ok(None);
+        };
+        let Some(applied) = self.applied.get(&workspace) else {
+            return Err(Refusal::UnknownWorkspace);
+        };
+        applied
+            .rule_ids
+            .iter()
+            .position(|id| id == rule)
+            .map(Some)
+            .ok_or(Refusal::UnknownRule)
     }
 
     fn consume_rate(&mut self, workspace: IpAddr) -> Result<(), Refusal> {
@@ -201,8 +231,9 @@ struct InsertTarget {
     pid: u32,
 }
 
-/// Executes one admitted insertion: pid, addresses, ttl, comment.
-type InsertExec<'a> = &'a dyn Fn(u32, &[IpAddr], u64, &str) -> Result<()>;
+/// Executes one admitted insertion: pid, v4/v6 sets, addresses, ttl,
+/// comment.
+type InsertExec<'a> = &'a dyn Fn(u32, &str, &str, &[IpAddr], u64, &str) -> Result<()>;
 
 /// One validated insertion: workspace, generation, name, rule, addresses.
 #[allow(clippy::too_many_arguments)]
@@ -211,7 +242,7 @@ fn handle_insert(
     workspace_ip: IpAddr,
     generation: u64,
     name: &str,
-    rule: &str,
+    rule: Option<&str>,
     addrs: &[IpAddr],
     ttl_secs: u64,
     lookup: &dyn Fn(IpAddr) -> Option<InsertTarget>,
@@ -226,6 +257,10 @@ fn handle_insert(
     if let Err(refusal) = gate.check_generation(workspace_ip, generation) {
         return (false, Some(refusal.reason().to_string()));
     }
+    let rule_index = match gate.rule_index(workspace_ip, rule) {
+        Ok(index) => index,
+        Err(refusal) => return (false, Some(refusal.reason().to_string())),
+    };
     let Some(target) = lookup(workspace_ip) else {
         return (false, Some(Refusal::UnknownWorkspace.reason().to_string()));
     };
@@ -243,8 +278,9 @@ fn handle_insert(
         return (false, Some(refusal.reason().to_string()));
     }
     let ttl = ttl_secs.clamp(1, MAX_INSERT_TTL_SECS);
-    let comment = format!("{name} {rule}");
-    if let Err(error) = exec(target.pid, addrs, ttl, &comment) {
+    let (set_v4, set_v6) = super::nftgen::insertion_sets(rule_index);
+    let comment = format!("{name} {}", rule.unwrap_or("default"));
+    if let Err(error) = exec(target.pid, &set_v4, &set_v6, addrs, ttl, &comment) {
         tracing::warn!("nft insertion for {workspace_ip} failed: {error:#}");
         return (false, Some(format!("nft insertion failed: {error:#}")));
     }
@@ -278,7 +314,14 @@ fn resolve_insertion_target(state_dir: &Path, workspace_ip: IpAddr) -> Option<In
 }
 
 /// Execute one admitted insertion against the workspace netns.
-fn exec_insertion(pid: u32, addrs: &[IpAddr], ttl_secs: u64, comment: &str) -> Result<()> {
+fn exec_insertion(
+    pid: u32,
+    set_v4: &str,
+    set_v6: &str,
+    addrs: &[IpAddr],
+    ttl_secs: u64,
+    comment: &str,
+) -> Result<()> {
     let mut v4 = Vec::new();
     let mut v6 = Vec::new();
     for addr in addrs {
@@ -287,7 +330,7 @@ fn exec_insertion(pid: u32, addrs: &[IpAddr], ttl_secs: u64, comment: &str) -> R
             IpAddr::V6(addr) => v6.push(*addr),
         }
     }
-    super::nft::admit_addrs(pid, &v4, &v6, ttl_secs, comment)
+    super::nft::admit_addrs(pid, set_v4, set_v6, &v4, &v6, ttl_secs, comment)
 }
 
 fn publish_capacity_event(target: &InsertTarget, held: u64) {
@@ -308,6 +351,7 @@ fn publish_capacity_event(target: &InsertTarget, held: u64) {
 enum Refusal {
     UnknownWorkspace,
     StaleGeneration,
+    UnknownRule,
     RateLimited,
     AtCapacity,
     Oversized,
@@ -318,6 +362,7 @@ impl Refusal {
         match self {
             Self::UnknownWorkspace => "no policy applied for this workspace",
             Self::StaleGeneration => "insertion is for a superseded policy generation",
+            Self::UnknownRule => "insertion names a rule the applied policy does not know",
             Self::RateLimited => "insertion rate exceeded",
             Self::AtCapacity => "workspace T1 set is at capacity",
             Self::Oversized => "insertion carries too many addresses",
@@ -486,6 +531,7 @@ pub fn set_policy(
     bundle: RawPolicyBundle,
     admin: AdminFlags,
     ipv6_egress: bool,
+    rule_ids: Vec<String>,
 ) -> Result<()> {
     ensure_running(state_dir)?;
     send_op(&DaemonToNetd::SetPolicy {
@@ -496,7 +542,7 @@ pub fn set_policy(
         ipv6_egress,
         host_local_allowed: super::allow_host_local(),
     })?;
-    gate_lock().set_applied(workspace_ip, generation);
+    gate_lock().set_applied(workspace_ip, generation, rule_ids);
     Ok(())
 }
 
@@ -690,7 +736,7 @@ fn pump(state_dir: &Path, reader: &mut BufReader<UnixStream>, shutdown: &Arc<Ato
                     workspace_ip,
                     generation,
                     &name,
-                    &rule,
+                    rule.as_deref(),
                     &addrs,
                     ttl_secs,
                     &|ip| resolve_insertion_target(state_dir, ip),

@@ -106,7 +106,7 @@ impl InsertClient {
         workspace_ip: IpAddr,
         generation: u64,
         name: &str,
-        rule: &str,
+        rule: Option<&str>,
         addrs: &[IpAddr],
         ttl_secs: u64,
     ) -> bool {
@@ -125,7 +125,7 @@ impl InsertClient {
             workspace_ip,
             generation,
             name: name.to_string(),
-            rule: rule.to_string(),
+            rule: rule.map(str::to_string),
             addrs: addrs.to_vec(),
             ttl_secs,
         };
@@ -545,11 +545,16 @@ impl Enforcer {
         // define no per-rule sets, so inserting would only fail closed on
         // missing sets and break the observation the mode exists for.
         if !addrs.is_empty() && policy.compiled.policy.mode == Mode::Enforce {
+            // The default admits without a rule; anything else carries
+            // the terminal rule's id. The discriminator is the reason, so
+            // a user rule literally named "default" still maps by id.
+            let rule = (decision.reason != Reason::Default)
+                .then_some(decision.terminal.rule_id.as_str());
             let admitted = self.inserts.request(
                 peer.ip(),
                 policy.generation,
                 name.as_str(),
-                &decision.terminal.rule_id,
+                rule,
                 &addrs,
                 effective + SET_GRACE_SECS,
             );
@@ -1418,7 +1423,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(name, "registry.npmjs.org");
-                assert_eq!(rule, "npm");
+                assert_eq!(rule.as_deref(), Some("npm"));
                 assert_eq!(addrs, vec!["93.184.216.34".parse::<IpAddr>().unwrap()]);
                 assert_eq!(ttl_secs, 310);
             }
@@ -1429,6 +1434,32 @@ mod tests {
         assert_eq!(record.rule_id.as_deref(), Some("npm"));
         assert_eq!(record.answers, vec!["93.184.216.34".to_string()]);
         assert_eq!(record.policy_generation, Some(1));
+    }
+
+    #[test]
+    fn default_allowed_names_insert_without_a_rule() {
+        let open = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Allow,
+                Vec::new(),
+                DnsPolicy::default(),
+            ),
+            1,
+            vec![a_answer([93, 184, 216, 34], 300)],
+            true,
+        );
+        let response = ask(&open, 0x1011, b"\x07example\x03com\x00", 1).expect("relayed");
+        assert_eq!(response[3] & 0x0f, 0);
+        match open
+            .daemon
+            .requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("insert requested")
+        {
+            NetdToDaemon::InsertAddrs { rule, .. } => assert_eq!(rule, None),
+            other => panic!("expected insert, got {other:?}"),
+        }
     }
 
     #[test]
@@ -1744,7 +1775,7 @@ mod tests {
             WORKSPACE.parse().unwrap(),
             1,
             "registry.npmjs.org",
-            "npm",
+            Some("npm"),
             &["93.184.216.34".parse().unwrap()],
             310,
         );

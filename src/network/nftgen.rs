@@ -135,6 +135,19 @@ pub fn apply(pid: u32, script: &str) -> Result<()> {
 /// denies, URL denies, port-qualified ICMP denies) are skipped: the engine
 /// does not fire them at T1 either, so rendering nothing mirrors it.
 fn footprints(policy: &Policy) -> Vec<RuleFootprint> {
+    let mut footprints = Vec::new();
+    for (index, rule) in ordered_rules(policy).iter().enumerate() {
+        if let Some(footprint) = footprint(index, rule) {
+            footprints.push(footprint);
+        }
+    }
+    footprints
+}
+
+/// Every rule in render order: denies first across all layers, then
+/// allows; within an action, layer authority then document order. The
+/// generator and the insertion mapping both walk this, so indices agree.
+fn ordered_rules(policy: &Policy) -> Vec<&Rule> {
     let mut ordered = Vec::new();
     for action in [Action::Deny, Action::Allow] {
         for layer in [
@@ -153,13 +166,7 @@ fn footprints(policy: &Policy) -> Vec<RuleFootprint> {
             }
         }
     }
-    let mut footprints = Vec::new();
-    for (index, rule) in ordered.iter().enumerate() {
-        if let Some(footprint) = footprint(index, rule) {
-            footprints.push(footprint);
-        }
-    }
-    footprints
+    ordered
 }
 
 fn footprint(index: usize, rule: &Rule) -> Option<RuleFootprint> {
@@ -257,6 +264,179 @@ fn dynamic_set(family: &str, index: usize) -> String {
     format!("allowed_{family}_{index}")
 }
 
+/// Rule ids in generator order (denies first across layers). The insertion
+/// gate maps `netd`'s rule attribution to per-rule sets through this:
+/// position `i` feeds `allowed_v4_{i}`/`allowed_v6_{i}`. Includes rules
+/// with no T1 footprint; their indices simply never receive insertions.
+pub fn rule_ids_in_order(policy: &Policy) -> Vec<String> {
+    ordered_rules(policy)
+        .iter()
+        .map(|rule| rule.id.clone())
+        .collect()
+}
+
+/// The dynamic sets one insertion lands in: the rule's per-rule sets, or
+/// the shared default sets when the decision came from the default.
+pub fn insertion_sets(rule_index: Option<usize>) -> (String, String) {
+    match rule_index {
+        Some(index) => (dynamic_set("v4", index), dynamic_set("v6", index)),
+        None => ("allowed_v4".to_string(), "allowed_v6".to_string()),
+    }
+}
+
+/// Translate a CIDRs-only policy for hosts without nft (PRD 25.1), where
+/// the old iptables backend enforces it. Anything richer — domains, urls,
+/// port ranges, icmp — fails loud with `NETWORK_POLICY_UNSUPPORTED`
+/// instead of silently weakening. Honest degradations, each documented:
+/// DNS stays plain (CIDR rules need no resolver, and legacy backends
+/// cannot redirect port 53); v6 CIDRs are skipped (N1 workspaces are
+/// v4-only, so no v6 packet exists to match); TCP denials drop where nft
+/// would reset.
+pub fn legacy_fallback(
+    policy: &Policy,
+    host_local_allowed: bool,
+) -> Result<super::policy::WorkspaceNetworkPolicy> {
+    use super::policy::{EgressAction, EgressRule, PolicyDefault};
+    // Hardcoded protections first (beneath policy), mirroring the nft
+    // static_deny sets; the v4 list only, for the v4-only backend.
+    let (hardcoded_v4, _) = hardcoded_cidrs(host_local_allowed);
+    let mut egress = vec![EgressRule {
+        action: EgressAction::Deny,
+        to: hardcoded_v4.iter().map(ToString::to_string).collect(),
+        ports: Vec::new(),
+        protocol: None,
+    }];
+    // Monitor and learn observe without enforcing: hardcoded only, and
+    // the orchestrator pairs this with the N0 monitor resolver. The
+    // default below opens to allow to match the nft accept chain.
+    let enforcing = policy.mode == Mode::Enforce;
+    if !enforcing {
+        return Ok(super::policy::WorkspaceNetworkPolicy {
+            preset: None,
+            default: super::policy::PolicyDefault::Allow,
+            egress,
+            ingress: Vec::new(),
+            dns: super::policy::NetworkDnsPolicy {
+                mode: super::policy::DnsMode::Host,
+                servers: Vec::new(),
+                log_queries: false,
+            },
+            limits: Default::default(),
+        });
+    }
+    for rule in ordered_rules(policy) {
+        if !rule.domains.is_empty() || !rule.urls.is_empty() {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyUnsupported,
+                format!(
+                    "rule '{}' needs DNS-fed sets, which require the nft backend",
+                    rule.id
+                ),
+            ));
+        }
+        if rule.protocol == Some(Protocol::Icmp) {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyUnsupported,
+                format!(
+                    "rule '{}' matches icmp, which the legacy backend cannot express",
+                    rule.id
+                ),
+            ));
+        }
+        let mut ports = Vec::new();
+        for range in &rule.ports {
+            if range.start != range.end {
+                return Err(crate::error::coded(
+                    crate::error::ErrorCode::NetworkPolicyUnsupported,
+                    format!(
+                        "rule '{}' uses a port range, which the legacy backend cannot express",
+                        rule.id
+                    ),
+                ));
+            }
+            ports.push(range.start);
+        }
+        let action = match rule.action {
+            Action::Allow => EgressAction::Allow,
+            Action::Deny => EgressAction::Deny,
+        };
+        // v4 only: a rule with no v4 CIDR is vacuous here, and emitting it
+        // with an empty destination would mistranslate to match-all.
+        let to: Vec<String> = rule
+            .cidrs
+            .iter()
+            .filter(|cidr| !cidr.is_ipv6())
+            .map(|cidr| cidr.as_cidr())
+            .collect();
+        if to.is_empty() {
+            continue;
+        }
+        match rule.protocol {
+            None | Some(Protocol::Any) if ports.is_empty() => egress.push(EgressRule {
+                action,
+                to,
+                ports: Vec::new(),
+                protocol: None,
+            }),
+            None | Some(Protocol::Any) => {
+                for protocol in ["tcp", "udp"] {
+                    egress.push(EgressRule {
+                        action,
+                        to: to.clone(),
+                        ports: ports.clone(),
+                        protocol: Some(protocol.to_string()),
+                    });
+                }
+            }
+            Some(Protocol::Tcp) => egress.push(EgressRule {
+                action,
+                to,
+                ports,
+                protocol: Some("tcp".to_string()),
+            }),
+            Some(Protocol::Udp) => egress.push(EgressRule {
+                action,
+                to,
+                ports,
+                protocol: Some("udp".to_string()),
+            }),
+            Some(Protocol::Icmp) => unreachable!("rejected above"),
+        }
+    }
+    // Protocol drops last, so explicit allows win — mirroring the nft
+    // order. An empty destination with a port renders as a bare port
+    // match, which is exactly a protocol drop.
+    egress.push(EgressRule {
+        action: EgressAction::Deny,
+        to: Vec::new(),
+        ports: vec![853],
+        protocol: Some("tcp".to_string()),
+    });
+    if policy.quic.mode == QuicMode::Block {
+        egress.push(EgressRule {
+            action: EgressAction::Deny,
+            to: Vec::new(),
+            ports: vec![443],
+            protocol: Some("udp".to_string()),
+        });
+    }
+    Ok(super::policy::WorkspaceNetworkPolicy {
+        preset: None,
+        default: match policy.effective_default() {
+            DefaultAction::Allow => PolicyDefault::Allow,
+            DefaultAction::Deny => PolicyDefault::Deny,
+        },
+        egress,
+        ingress: Vec::new(),
+        dns: super::policy::NetworkDnsPolicy {
+            mode: super::policy::DnsMode::Host,
+            servers: Vec::new(),
+            log_queries: false,
+        },
+        limits: Default::default(),
+    })
+}
+
 fn static_set(action: Action, family: &str, index: usize) -> String {
     let side = match action {
         Action::Allow => "allow",
@@ -297,6 +477,20 @@ fn render_sets(script: &mut String, footprints: &[RuleFootprint], input: &GenInp
                 "\tset {} {{\n\t\ttype {addr};\n\t\tflags interval;\n\t\telements = {{ {} }};\n\t}}\n",
                 static_set(footprint.action, family, footprint.index),
                 cidrs.join(", "),
+            ));
+        }
+    }
+    // Shared sets for default-allowed resolutions: decisions from the
+    // default carry no rule, so their addresses land here under an
+    // unqualified accept. Only default-allow enforcing policies define
+    // them; anything else would leave them unreferenced.
+    if input.policy.mode == Mode::Enforce
+        && input.policy.effective_default() == DefaultAction::Allow
+    {
+        let (shared_v4, shared_v6) = insertion_sets(None);
+        for (set, addr) in [(&shared_v4, "ipv4_addr"), (&shared_v6, "ipv6_addr")] {
+            script.push_str(&format!(
+                "\tset {set} {{\n\t\ttype {addr};\n\t\tflags timeout;\n\t\tsize {DYNAMIC_SET_SIZE};\n\t}}\n"
             ));
         }
     }
@@ -407,8 +601,10 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
         for footprint in footprints {
             render_footprint(script, footprint);
         }
-        // Protocol drops sit after the allows so an explicit rule for the
-        // port still wins; the default verdict below catches the rest.
+        // Protocol drops sit after the explicit allows so a rule naming
+        // the port still wins, but before the default accepts below: the
+        // default is not explicit allowance, so insertion status must not
+        // change DoT/QUIC/DoH treatment.
         script.push_str(&format!(
             "\t\ttcp dport 853 counter drop comment \"{DENY_TAG}\"\n"
         ));
@@ -421,6 +617,13 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
             "\t\tip daddr @doh_v4 tcp dport 443 counter drop comment \"{DENY_TAG}\"\n\
              \t\tip6 daddr @doh_v6 tcp dport 443 counter drop comment \"{DENY_TAG}\"\n"
         ));
+        if policy.effective_default() == DefaultAction::Allow {
+            let (shared_v4, shared_v6) = insertion_sets(None);
+            script.push_str(&format!(
+                "\t\tip daddr @{shared_v4} counter accept comment \"{ALLOW_TAG}\"\n\
+                 \t\tip6 daddr @{shared_v6} counter accept comment \"{ALLOW_TAG}\"\n"
+            ));
+        }
     }
     match (enforcing, policy.effective_default()) {
         (true, DefaultAction::Deny) => {

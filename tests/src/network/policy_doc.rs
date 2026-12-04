@@ -1,0 +1,179 @@
+use super::*;
+
+use std::collections::BTreeMap;
+
+use enclave_netpolicy::policy::{AdminFlags, DefaultAction, DnsPolicy, Mode, RawLayerDocument};
+use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
+
+fn raw_rule(id: &str) -> RawRule {
+    RawRule {
+        id: Some(id.to_string()),
+        action: Action::Allow,
+        domains: vec!["example.com".to_string()],
+        urls: Vec::new(),
+        cidrs: Vec::new(),
+        ports: Vec::new(),
+        protocol: None,
+        methods: Vec::new(),
+        enforcement: None,
+        comment: None,
+        expires_at: None,
+        labels: BTreeMap::new(),
+    }
+}
+
+fn bundle(rules: Vec<RawRule>) -> RawPolicyBundle {
+    let mut layers = BTreeMap::new();
+    layers.insert(
+        Layer::Workspace,
+        RawLayerDocument {
+            default: Some(DefaultAction::Deny),
+            rules,
+            lists: Vec::new(),
+            ceiling: None,
+        },
+    );
+    RawPolicyBundle {
+        layers,
+        mode: Mode::Enforce,
+        enforcement: EnforcementLevel::Ip,
+        dns: DnsPolicy::default(),
+        response: Default::default(),
+        quic: Default::default(),
+    }
+}
+
+fn workspace_dir(case: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("enclave-policy-doc-{case}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    dir
+}
+
+#[test]
+fn absent_documents_read_as_none() {
+    let dir = workspace_dir("absent");
+    assert!(read_doc(&dir).expect("read").is_none());
+    assert!(read_applied(&dir).expect("read").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stored_documents_bump_the_generation() {
+    let dir = workspace_dir("gen");
+    let first = store_doc(
+        &dir,
+        bundle(vec![raw_rule("a")]),
+        None,
+        AdminFlags::default(),
+    )
+    .expect("store");
+    assert_eq!(first.generation, 1);
+    let preset = PresetRef {
+        name: "git-hosts".to_string(),
+        version: 1,
+    };
+    let second = store_doc(
+        &dir,
+        bundle(vec![raw_rule("a"), raw_rule("b")]),
+        Some(preset.clone()),
+        AdminFlags::default(),
+    )
+    .expect("store");
+    assert_eq!(second.generation, 2);
+    assert_eq!(second.preset, Some(preset));
+    let reread = read_doc(&dir).expect("read").expect("present");
+    assert_eq!(reread.generation, 2);
+    assert_eq!(reread.bundle.layers[&Layer::Workspace].rules.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn validation_rejects_future_phases_and_bad_bundles() {
+    let admin = AdminFlags::default();
+    // System layers belong to N5.
+    let mut system = bundle(vec![raw_rule("a")]);
+    system.layers.insert(
+        Layer::System,
+        RawLayerDocument {
+            default: None,
+            rules: Vec::new(),
+            lists: Vec::new(),
+            ceiling: None,
+        },
+    );
+    assert!(validate_for_apply(&system, admin).is_err());
+    // Lists belong to N3.
+    let mut listed = bundle(vec![raw_rule("a")]);
+    listed.layers.get_mut(&Layer::Workspace).unwrap().lists =
+        vec![enclave_netpolicy::policy::RawListReference {
+            reference: "ads@latest".to_string(),
+            action: Action::Deny,
+            exceptions: Vec::new(),
+        }];
+    assert!(validate_for_apply(&listed, admin).is_err());
+    // Expiry belongs to N3.
+    let mut expiring = raw_rule("a");
+    expiring.expires_at = Some("2030-01-01T00:00:00Z".to_string());
+    assert!(validate_for_apply(&bundle(vec![expiring]), admin).is_err());
+    // Sinkhole without an address is invalid until N2.
+    let mut sinkhole = bundle(vec![raw_rule("a")]);
+    sinkhole.dns.on_deny = enclave_netpolicy::policy::OnDeny::Sinkhole;
+    assert!(validate_for_apply(&sinkhole, admin).is_err());
+    // Upstream loops back into netd.
+    let mut looping = bundle(vec![raw_rule("a")]);
+    looping.dns.upstream = vec![super::super::ipam::NETD_IP.parse().unwrap()];
+    assert!(validate_for_apply(&looping, admin).is_err());
+    // Uncompilable bundles fail.
+    let mut bad = raw_rule("a");
+    bad.domains = vec!["*.com".to_string()];
+    assert!(validate_for_apply(&bundle(vec![bad]), admin).is_err());
+    // The sound bundle passes.
+    assert!(validate_for_apply(&bundle(vec![raw_rule("a")]), admin).is_ok());
+}
+
+#[test]
+fn clearing_removes_both_files() {
+    let dir = workspace_dir("clear");
+    store_doc(
+        &dir,
+        bundle(vec![raw_rule("a")]),
+        None,
+        AdminFlags::default(),
+    )
+    .expect("store");
+    write_applied(
+        &dir,
+        &AppliedPolicy {
+            generation: 1,
+            bundle_digest: "abc".to_string(),
+            ruleset_digest: "def".to_string(),
+            rule_ids: vec!["a".to_string()],
+            mode: Mode::Enforce,
+            backend: AppliedBackend::Nft,
+            applied_at: "2026-01-01T00:00:00Z".to_string(),
+        },
+    )
+    .expect("applied");
+    assert!(read_applied(&dir).expect("read").is_some());
+    let cleared = clear_doc(&dir).expect("clear").expect("was present");
+    assert_eq!(cleared.generation, 1);
+    assert!(read_doc(&dir).expect("read").is_none());
+    assert!(read_applied(&dir).expect("read").is_none());
+    assert!(clear_doc(&dir).expect("clear again").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dynamic_sets_follow_domain_and_url_matchers() {
+    assert!(needs_dynamic_sets(&bundle(vec![raw_rule("a")])));
+    let mut cidrs = raw_rule("c");
+    cidrs.domains.clear();
+    cidrs.cidrs = vec!["10.0.0.0/8".to_string()];
+    assert!(!needs_dynamic_sets(&bundle(vec![cidrs])));
+    let mut urls = raw_rule("u");
+    urls.domains.clear();
+    urls.urls = vec!["https://example.com/a/**".to_string()];
+    assert!(needs_dynamic_sets(&bundle(vec![urls])));
+}

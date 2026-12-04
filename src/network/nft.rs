@@ -345,10 +345,6 @@ pub fn remove(pid: u32) -> Result<()> {
     );
 }
 
-/// The new-model T1 sets fed by policy DNS (PRD 10.1).
-pub const ALLOWED_V4: &str = "allowed_v4";
-pub const ALLOWED_V6: &str = "allowed_v6";
-
 /// Admit resolved addresses into the workspace's T1 sets.
 ///
 /// Each element carries a timeout and an attribution comment (`domain`
@@ -357,13 +353,15 @@ pub const ALLOWED_V6: &str = "allowed_v6";
 /// quoted and escaped: an id must never break out of the nft string.
 pub fn admit_addrs(
     pid: u32,
+    set_v4: &str,
+    set_v6: &str,
     v4: &[std::net::Ipv4Addr],
     v6: &[std::net::Ipv6Addr],
     ttl_secs: u64,
     comment: &str,
 ) -> Result<()> {
-    admit_into_set(pid, ALLOWED_V4, v4, ttl_secs, comment)?;
-    admit_into_set(pid, ALLOWED_V6, v6, ttl_secs, comment)?;
+    admit_into_set(pid, set_v4, v4, ttl_secs, comment)?;
+    admit_into_set(pid, set_v6, v6, ttl_secs, comment)?;
     Ok(())
 }
 

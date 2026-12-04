@@ -1,0 +1,229 @@
+//! New-model policy documents and applied state, one pair per workspace.
+//!
+//! `netpolicy.json` is the source of truth the operator (or Enclavefile)
+//! writes: a workspace-layer bundle, an optional preset provenance, and a
+//! generation that increments on every mutation. `netpolicy-applied.json`
+//! is derived state the apply path rewrites: what generation is live in
+//! the kernel and `netd`, with the digests the reconciler re-verifies and
+//! the rule order the insertion gate maps attribution through.
+//!
+//! Absence of the document means the old model owns the workspace: nothing
+//! here runs, and behavior is byte-identical to before the document
+//! existed (PRD 25.1).
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
+use enclave_netpolicy::policy::{AdminFlags, Layer, Mode};
+use serde::{Deserialize, Serialize};
+
+/// The workspace policy document.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolicyDocument {
+    pub bundle: RawPolicyBundle,
+    /// Which preset this document was created from, when any. Preset
+    /// contents evolve; the recorded version is what drift reports
+    /// compare against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<PresetRef>,
+    /// Mutation counter: 1 for the first write, plus one per mutation.
+    /// `netd` and the insertion gate treat it as the policy epoch.
+    pub generation: u64,
+}
+
+/// Preset provenance: name plus the content version it was taken from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresetRef {
+    pub name: String,
+    pub version: u32,
+}
+
+/// What the apply path last installed for a workspace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppliedPolicy {
+    pub generation: u64,
+    /// Digest of the bundle that produced this application.
+    pub bundle_digest: String,
+    /// Digest of the installed nft script (`legacy` on old backends).
+    pub ruleset_digest: String,
+    /// Rule ids in generator order (denies first); the insertion gate
+    /// maps `netd`'s rule attribution to per-rule sets through this.
+    pub rule_ids: Vec<String>,
+    pub mode: Mode,
+    pub backend: AppliedBackend,
+    pub applied_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppliedBackend {
+    Nft,
+    Legacy,
+}
+
+pub fn doc_path(workspace_path: &Path) -> PathBuf {
+    workspace_path.join("netpolicy.json")
+}
+
+pub fn applied_path(workspace_path: &Path) -> PathBuf {
+    workspace_path.join("netpolicy-applied.json")
+}
+
+fn lock_path(workspace_path: &Path) -> PathBuf {
+    workspace_path.join("netpolicy.lock")
+}
+
+/// Read the workspace document, or `None` when the old model owns it.
+pub fn read_doc(workspace_path: &Path) -> Result<Option<PolicyDocument>> {
+    let path = doc_path(workspace_path);
+    match std::fs::read(&path) {
+        Ok(raw) => {
+            let doc: PolicyDocument = serde_json::from_slice(&raw)
+                .with_context(|| format!("failed to parse {}", path.display()))?;
+            Ok(Some(doc))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+    }
+}
+
+/// Read the last applied state, or `None` when nothing applied yet.
+pub fn read_applied(workspace_path: &Path) -> Result<Option<AppliedPolicy>> {
+    let path = applied_path(workspace_path);
+    match std::fs::read(&path) {
+        Ok(raw) => {
+            let applied: AppliedPolicy = serde_json::from_slice(&raw)
+                .with_context(|| format!("failed to parse {}", path.display()))?;
+            Ok(Some(applied))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+    }
+}
+
+pub fn write_applied(workspace_path: &Path, applied: &AppliedPolicy) -> Result<()> {
+    let path = applied_path(workspace_path);
+    crate::fsutil::write_file_atomic(&path, &serde_json::to_vec_pretty(applied)?, 0o600)
+        .with_context(|| format!("failed to write {}", path.display()))
+}
+
+/// Validate a bundle for N1 application: it must compile, stay within
+/// the workspace layer, and use nothing a later phase owns. Every
+/// rejection names its phase so the operator knows what will unlock it.
+pub fn validate_for_apply(bundle: &RawPolicyBundle, admin: AdminFlags) -> Result<()> {
+    for layer in bundle.layers.keys() {
+        if !matches!(layer, Layer::Workspace) {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyInvalid,
+                format!(
+                    "layer '{layer:?}' is governed by N5 layer APIs, not the workspace document"
+                ),
+            ));
+        }
+    }
+    for layer_doc in bundle.layers.values() {
+        if !layer_doc.lists.is_empty() {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyUnsupported,
+                "list references arrive with N3 feeds; inline the rules instead",
+            ));
+        }
+        for rule in &layer_doc.rules {
+            if rule.expires_at.is_some() {
+                return Err(crate::error::coded(
+                    crate::error::ErrorCode::NetworkPolicyUnsupported,
+                    format!(
+                        "rule '{}' sets expires_at, and temporary rules arrive with N3",
+                        rule.id.as_deref().unwrap_or("?")
+                    ),
+                ));
+            }
+        }
+    }
+    if bundle.dns.on_deny == enclave_netpolicy::policy::OnDeny::Sinkhole
+        && bundle.dns.sinkhole_address.is_none()
+    {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyInvalid,
+            "on_deny = sinkhole needs an explicit sinkhole_address until N2 ships the block-page proxy",
+        ));
+    }
+    let netd_loop: std::net::IpAddr = super::ipam::NETD_IP
+        .parse()
+        .expect("netd IP is a valid address");
+    if bundle
+        .dns
+        .upstream
+        .iter()
+        .any(|upstream| *upstream == netd_loop)
+    {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyInvalid,
+            format!("dns.upstream must not contain the netd address {netd_loop} (forwarding loop)"),
+        ));
+    }
+    compile(bundle.clone(), admin).map_err(|error| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyInvalid,
+            error.to_string(),
+        )
+    })?;
+    Ok(())
+}
+
+/// Store a new document generation under a workspace lock, so concurrent
+/// mutations serialize instead of losing each other's generation bump.
+/// Returns the stored document.
+pub fn store_doc(
+    workspace_path: &Path,
+    bundle: RawPolicyBundle,
+    preset: Option<PresetRef>,
+    admin: AdminFlags,
+) -> Result<PolicyDocument> {
+    validate_for_apply(&bundle, admin)?;
+    crate::fsutil::with_file_lock(&lock_path(workspace_path), || {
+        let generation = read_doc(workspace_path)?
+            .map(|doc| doc.generation.saturating_add(1))
+            .unwrap_or(1)
+            .max(1);
+        let doc = PolicyDocument {
+            bundle,
+            preset,
+            generation,
+        };
+        let path = doc_path(workspace_path);
+        crate::fsutil::write_file_atomic(&path, &serde_json::to_vec_pretty(&doc)?, 0o600)
+            .with_context(|| format!("failed to write {}", path.display()))?;
+        Ok(doc)
+    })
+}
+
+/// Remove the document and its applied state, returning the document that
+/// was there. The caller stops enforcement (revert to the old model).
+pub fn clear_doc(workspace_path: &Path) -> Result<Option<PolicyDocument>> {
+    crate::fsutil::with_file_lock(&lock_path(workspace_path), || {
+        let doc = read_doc(workspace_path)?;
+        for path in [doc_path(workspace_path), applied_path(workspace_path)] {
+            match std::fs::remove_file(&path) {
+                Ok(()) | Err(_) => {}
+            }
+        }
+        Ok(doc)
+    })
+}
+
+/// Whether the bundle names any domain or URL matcher (and therefore
+/// needs DNS-fed dynamic sets, which only the nft backend provides).
+pub fn needs_dynamic_sets(bundle: &RawPolicyBundle) -> bool {
+    bundle.layers.values().any(|layer| {
+        layer
+            .rules
+            .iter()
+            .any(|rule| !rule.domains.is_empty() || !rule.urls.is_empty())
+    })
+}
+
+#[cfg(test)]
+#[path = "../../tests/src/network/policy_doc.rs"]
+mod tests;
