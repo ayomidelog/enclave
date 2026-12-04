@@ -88,6 +88,50 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             description: "allow workspace DNS proxy queries over TCP",
             host_local_protection: false,
         },
+        // Same hole for the monitor resolver: workspaces opt into it per
+        // workspace, but the address must be reachable from the bridge for
+        // any of them. Listed with the other DNS accepts, above the LOCAL
+        // drop, for the same reason.
+        BridgeRuleSpec {
+            table: "filter",
+            chain: "INPUT",
+            insert_first: true,
+            matches: &[
+                "-d",
+                ipam::NETD_CIDR,
+                "-i",
+                BRIDGE_NAME,
+                "-p",
+                "udp",
+                "-m",
+                "udp",
+                "--dport",
+                "53",
+            ],
+            target: "ACCEPT",
+            description: "allow workspace monitor DNS queries over UDP",
+            host_local_protection: false,
+        },
+        BridgeRuleSpec {
+            table: "filter",
+            chain: "INPUT",
+            insert_first: true,
+            matches: &[
+                "-d",
+                ipam::NETD_CIDR,
+                "-i",
+                BRIDGE_NAME,
+                "-p",
+                "tcp",
+                "-m",
+                "tcp",
+                "--dport",
+                "53",
+            ],
+            target: "ACCEPT",
+            description: "allow workspace monitor DNS queries over TCP",
+            host_local_protection: false,
+        },
         BridgeRuleSpec {
             table: "filter",
             chain: "FORWARD",

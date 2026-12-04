@@ -1,4 +1,4 @@
-//! `enclave-netd`: monitor-only DNS forwarder (N0 skeleton).
+//! The `enclave-netd` server loop, shared by the shipped binary.
 //!
 //! Startup order is the contract: bind DNS first, then accept the daemon on
 //! the control socket and report `Ready` — so `Ready` means queries are
@@ -9,51 +9,37 @@
 use std::io::BufReader;
 use std::net::SocketAddr;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
 use anyhow::Context;
-use clap::Parser;
-use enclave_netd::control::{
-    bind, read_line, send_line, DaemonToNetd, ForwarderStats, NetdToDaemon,
-};
-use enclave_netd::forwarder::{Forwarder, RECORD_CHANNEL_CAP};
 
-#[derive(Debug, Parser)]
-#[command(name = "enclave-netd", version)]
-struct Args {
-    /// Address to serve DNS on (UDP and TCP port 53).
-    #[arg(long, default_value = "10.200.0.2:53")]
-    listen: SocketAddr,
-    /// Upstream resolvers, tried in order. Repeat for failover.
-    #[arg(long, required = true)]
-    upstream: Vec<SocketAddr>,
-    /// Control socket path the daemon connects to.
-    #[arg(long)]
-    control: PathBuf,
-}
+use super::control::{bind, read_line, send_line, DaemonToNetd, ForwarderStats, NetdToDaemon};
+use super::forwarder::{Forwarder, RECORD_CHANNEL_CAP};
+use super::record::DecisionRecord;
 
-fn main() -> anyhow::Result<()> {
-    let args = Args::parse();
+/// Serve DNS on `listen`, forwarding to `upstreams`, until the daemon says
+/// otherwise. Returns when shutdown completes.
+pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> anyhow::Result<()> {
     let shutdown = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(Mutex::new(ForwarderStats::default()));
     let (records_send, records_recv) = mpsc::sync_channel(RECORD_CHANNEL_CAP);
 
     let forwarder = Forwarder::new(
-        args.listen,
-        args.upstream,
+        listen,
+        upstreams,
         records_send,
         Arc::clone(&stats),
         Arc::clone(&shutdown),
     );
     let (udp, tcp) = forwarder
         .bind()
-        .with_context(|| format!("netd: cannot bind DNS on {}", args.listen))?;
+        .with_context(|| format!("netd: cannot bind DNS on {listen}"))?;
     let bound = udp.local_addr()?;
 
-    let listener = bind(&args.control)
-        .with_context(|| format!("netd: cannot bind control {}", args.control.display()))?;
+    let listener = bind(control)
+        .with_context(|| format!("netd: cannot bind control {}", control.display()))?;
     listener
         .set_nonblocking(true)
         .context("netd: cannot set control nonblocking")?;
@@ -72,6 +58,7 @@ fn main() -> anyhow::Result<()> {
         &NetdToDaemon::Ready {
             version: env!("CARGO_PKG_VERSION").to_string(),
             pid: std::process::id(),
+            dns: bound,
         },
     )
     .context("netd: cannot report ready")?;
@@ -142,7 +129,7 @@ fn spawn_op_thread(
 
 fn spawn_pump(
     mut writer: UnixStream,
-    records: mpsc::Receiver<enclave_netd::record::DecisionRecord>,
+    records: mpsc::Receiver<DecisionRecord>,
     stats: Arc<Mutex<ForwarderStats>>,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()

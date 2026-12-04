@@ -107,8 +107,11 @@ pub(super) enum Route {
     WorkspaceNetworkSet(String, String),
     WorkspaceNetworkSummary(String, String),
     WorkspaceNetworkLog(String, String),
+    WorkspaceNetworkMonitor(String, String),
     NetworkValidate,
     NetworkExplain,
+    NetworkLog,
+    NetworkSummary,
     WorkspaceRuntime(String, String),
     Up,
     Down,
@@ -446,6 +449,13 @@ impl Route {
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "network", "log"]) => Ok(
                 Self::WorkspaceNetworkLog(decode(sandbox), decode(workspace)),
             ),
+            (
+                Method::Post,
+                ["sandboxes", sandbox, "workspaces", workspace, "network", "monitor"],
+            ) => Ok(Self::WorkspaceNetworkMonitor(
+                decode(sandbox),
+                decode(workspace),
+            )),
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "processes"]) => {
                 Ok(Self::Processes(decode(sandbox), decode(workspace)))
             }
@@ -494,6 +504,8 @@ impl Route {
             ),
             (Method::Post, ["network", "validate"]) => Ok(Self::NetworkValidate),
             (Method::Post, ["network", "explain"]) => Ok(Self::NetworkExplain),
+            (Method::Get, ["network", "log"]) => Ok(Self::NetworkLog),
+            (Method::Get, ["network", "summary"]) => Ok(Self::NetworkSummary),
             (Method::Post, ["up"]) => Ok(Self::Up),
             (Method::Post, ["down"]) => Ok(Self::Down),
             (Method::Post, ["doctor"]) => Ok(Self::Doctor),
@@ -595,11 +607,14 @@ impl Route {
             Self::StatsStream(_, _) => "workspace.status",
             Self::WorkspaceNetworkGet(_, _) => "workspace.status",
             Self::WorkspaceNetworkSet(_, _) => "workspace.update",
+            Self::WorkspaceNetworkMonitor(_, _) => "workspace.update",
             Self::WorkspaceNetworkSummary(_, _) | Self::WorkspaceNetworkLog(_, _) => {
                 "workspace.status"
             }
             Self::NetworkValidate => "network.validate",
             Self::NetworkExplain => "network.explain",
+            Self::NetworkLog => "network.read",
+            Self::NetworkSummary => "network.read",
             Self::WorkspaceRuntime(_, _) => "workspace.status",
             Self::Processes(_, _) | Self::Process(_, _, _) | Self::Jobs(_, _) => "workspace.status",
             Self::ProcessesAll => "process.list",
@@ -678,6 +693,7 @@ impl Route {
             | Self::WorkspaceNetworkSet(_, _)
             | Self::WorkspaceNetworkSummary(_, _)
             | Self::WorkspaceNetworkLog(_, _)
+            | Self::WorkspaceNetworkMonitor(_, _)
             | Self::WorkspaceRuntime(_, _) => Target::Workspace,
             Self::Operations
             | Self::Operation(_)
@@ -720,6 +736,7 @@ impl Route {
             | Self::WorkspaceNetworkSet(sandbox, _)
             | Self::WorkspaceNetworkSummary(sandbox, _)
             | Self::WorkspaceNetworkLog(sandbox, _)
+            | Self::WorkspaceNetworkMonitor(sandbox, _)
             | Self::WorkspaceRuntime(sandbox, _) => Some(sandbox),
             _ => None,
         }
@@ -750,6 +767,7 @@ impl Route {
             | Self::WorkspaceNetworkSet(_, workspace)
             | Self::WorkspaceNetworkSummary(_, workspace)
             | Self::WorkspaceNetworkLog(_, workspace)
+            | Self::WorkspaceNetworkMonitor(_, workspace)
             | Self::WorkspaceRuntime(_, workspace) => Some(workspace),
             _ => None,
         }
@@ -827,6 +845,7 @@ impl Route {
                         | WorkspaceAction::ExecCancel
                 )
                 | Self::WorkspaceNetworkSet(_, _)
+                | Self::WorkspaceNetworkMonitor(_, _)
                 | Self::SnapshotImportStream(_, _)
                 | Self::Up
                 | Self::Down
@@ -990,10 +1009,13 @@ impl Route {
             Self::SnapshotImportStream(_, _) => "workspace.snapshot.import",
             Self::WorkspaceNetworkGet(_, _) => "workspace.network.get",
             Self::WorkspaceNetworkSet(_, _) => "workspace.network.set",
+            Self::WorkspaceNetworkMonitor(_, _) => "workspace.network.monitor",
             Self::WorkspaceNetworkSummary(_, _) => "workspace.network.summary",
             Self::WorkspaceNetworkLog(_, _) => "workspace.network.log",
             Self::NetworkValidate => "network.validate",
             Self::NetworkExplain => "network.explain",
+            Self::NetworkLog => "network.log",
+            Self::NetworkSummary => "network.summary",
             Self::WorkspaceRuntime(_, _) => "workspace.runtime",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",

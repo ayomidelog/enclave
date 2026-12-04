@@ -5,6 +5,51 @@
 
 use super::*;
 
+pub(super) fn dispatch_network_log(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let verdict = params
+        .get("verdict")
+        .and_then(Value::as_str)
+        .map(crate::network::decision_log::parse_verdict)
+        .transpose()
+        .map_err(|message| anyhow::anyhow!("{message}"))?;
+    let entries = crate::network::decision_log::read_recent(
+        &config.state_dir,
+        params.get("sandbox").and_then(Value::as_str),
+        params.get("workspace").and_then(Value::as_str),
+        verdict,
+        params.get("since_seq").and_then(Value::as_u64).unwrap_or(0),
+        params.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize,
+    );
+    let name = params.get("name").and_then(Value::as_str);
+    let entries: Vec<Value> = entries
+        .into_iter()
+        .filter(|entry| {
+            name.is_none_or(|pattern| {
+                crate::network::decision_log::matches_name(entry.name.as_deref(), pattern)
+            })
+        })
+        .map(|entry| serde_json::to_value(entry).unwrap_or(Value::Null))
+        .collect();
+    Ok(serde_json::json!({ "entries": entries }))
+}
+
+pub(super) fn dispatch_network_summary(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let entries = crate::network::decision_log::read_recent(
+        &config.state_dir,
+        params.get("sandbox").and_then(Value::as_str),
+        params.get("workspace").and_then(Value::as_str),
+        None,
+        0,
+        usize::MAX,
+    );
+    let top = params
+        .get("top")
+        .and_then(Value::as_u64)
+        .unwrap_or(20)
+        .clamp(1, 200) as usize;
+    Ok(crate::network::decision_log::summarize(&entries, top))
+}
+
 pub(super) fn dispatch_daemon_health(
     config: &DaemonConfig,
     services: &crate::daemon::services::DaemonServices,

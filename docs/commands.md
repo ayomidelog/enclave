@@ -186,6 +186,23 @@ shared projects store them under
 `<state-dir>/projects/<project>/templates/<name>/<version>/`, and commands
 resolve the template in the selected project.
 
+## Network Policy
+
+```bash
+enclave network validate --file policy.toml
+enclave network explain --file policy.toml registry.npmjs.org --port 443
+enclave network explain --file policy.toml https://github.com/ayomidelog/enclave --method GET
+enclave network monitor <sandbox> <workspace> on|off
+enclave network log [workspace] [--sandbox S] [--verdict allow|deny|would_deny] [--name '*.example.com'] [--since-seq N] [--limit N]
+enclave network summary [workspace] [--sandbox S] [--top N]
+```
+
+`validate` and `explain` work offline against a policy file: no daemon, no
+privileges. `monitor on` points one workspace's resolver at the monitor DNS
+forwarder, which relays every query untouched and logs the names it sees;
+`monitor off` restores the plain resolver. Nothing is ever blocked in monitor
+mode. `log` and `summary` read the decision log the forwarder feeds.
+
 ## Workspace Network Policy
 
 ```bash

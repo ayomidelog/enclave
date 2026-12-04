@@ -606,6 +606,20 @@ pub(super) fn execute(
         }
         Route::NetworkValidate => super::network::validate(body),
         Route::NetworkExplain => super::network::explain(body),
+        Route::NetworkLog => super::network::log(&env.config.state_dir, &request.query),
+        Route::NetworkSummary => super::network::summary(&env.config.state_dir, &request.query),
+        Route::WorkspaceNetworkMonitor(sandbox, workspace) => {
+            // Passed through untouched: a missing `on` must fail, never
+            // silently default (especially not to off).
+            let on = body.get("on").cloned().unwrap_or(Value::Null);
+            env.call(
+                Target::Workspace,
+                Some(sandbox),
+                Some(workspace),
+                "workspace.network.monitor",
+                json!({ "sandbox": sandbox, "workspace": workspace, "on": on }),
+            )
+        }
         Route::SnapshotDiff(sandbox, workspace) => {
             let from = request
                 .query

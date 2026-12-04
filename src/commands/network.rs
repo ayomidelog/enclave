@@ -13,14 +13,143 @@ use enclave_netpolicy::policy::AdminFlags;
 use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::json;
 
-use super::{emit_json, is_json};
-use crate::cli::{NetworkCommands, NetworkExplainArgs, NetworkValidateArgs};
+use super::{emit_json, is_json, send_managed};
+use crate::cli::{
+    NetworkCommands, NetworkExplainArgs, NetworkLogArgs, NetworkMonitorArgs, NetworkSummaryArgs,
+    NetworkValidateArgs,
+};
 
-pub(crate) fn run_network_command(command: NetworkCommands) -> Result<()> {
+pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Result<()> {
     match command {
         NetworkCommands::Validate(args) => run_validate(args),
         NetworkCommands::Explain(args) => run_explain(args),
+        NetworkCommands::Monitor(args) => run_monitor(socket, args),
+        NetworkCommands::Log(args) => run_log(socket, args),
+        NetworkCommands::Summary(args) => run_summary(socket, args),
     }
+}
+
+fn run_monitor(socket: &Path, args: NetworkMonitorArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "workspace.network.monitor",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+            "on": args.state == "on",
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let on = response
+        .get("monitor")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(args.state == "on");
+    let resolver = response
+        .get("resolver")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("?");
+    if on {
+        println!(
+            "monitor DNS enabled for {}/{} (resolver {resolver})",
+            args.sandbox, args.workspace
+        );
+    } else {
+        println!(
+            "monitor DNS disabled for {}/{}",
+            args.sandbox, args.workspace
+        );
+    }
+    Ok(())
+}
+
+fn run_log(socket: &Path, args: NetworkLogArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.log",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+            "verdict": args.verdict,
+            "name": args.name,
+            "since_seq": args.since_seq,
+            "limit": args.limit,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let entries = response
+        .get("entries")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if entries.is_empty() {
+        println!("no decision log entries");
+        return Ok(());
+    }
+    let mut ordered = entries;
+    ordered.sort_by_key(|entry| entry.get("seq").and_then(serde_json::Value::as_u64));
+    for entry in &ordered {
+        println!("{}", render_log_entry(entry));
+    }
+    Ok(())
+}
+
+fn render_log_entry(entry: &serde_json::Value) -> String {
+    let get = |key: &str| entry.get(key).and_then(serde_json::Value::as_str);
+    format!(
+        "{} {} {} {} {}",
+        get("ts").unwrap_or("?"),
+        get("tier").unwrap_or("?"),
+        get("verdict").unwrap_or("?"),
+        get("name").unwrap_or("?"),
+        get("workspace").unwrap_or("-"),
+    )
+}
+
+fn run_summary(socket: &Path, args: NetworkSummaryArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.summary",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+            "top": args.top,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let get = |key: &str| response.get(key).and_then(serde_json::Value::as_u64);
+    println!(
+        "{} decisions ({} allowed, {} denied, {} would-deny)",
+        get("total").unwrap_or(0),
+        get("allowed").unwrap_or(0),
+        get("denied").unwrap_or(0),
+        get("would_deny").unwrap_or(0),
+    );
+    if let Some(names) = response
+        .get("top_names")
+        .and_then(serde_json::Value::as_array)
+    {
+        for name in names {
+            println!(
+                "  {} x{} ({} denied)",
+                name.get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("?"),
+                name.get("count")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+                name.get("denied")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn run_validate(args: NetworkValidateArgs) -> Result<()> {

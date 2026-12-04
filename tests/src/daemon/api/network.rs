@@ -1,5 +1,8 @@
 use super::*;
 
+use enclave_netd::record::{DecisionRecord, RecordVerdict};
+use enclave_netpolicy::rule::Protocol;
+
 const POLICY: &str = r#"{
   "layers": {
     "workspace": {
@@ -230,4 +233,79 @@ fn explain_evaluates_url_targets_at_t4() {
     }))
     .expect("explain succeeds");
     assert_eq!(denied["decision"]["verdict"], json!("deny"));
+}
+
+fn log_fixture(workspace: &str) {
+    // The singleton store is shared across tests in this binary; unique
+    // workspace names isolate each test's window.
+    let dir = std::env::temp_dir();
+    let mut allow = DecisionRecord::monitor_dns(
+        "log-a.example".to_string(),
+        1,
+        "10.200.0.10".parse().unwrap(),
+        Protocol::Udp,
+        "1.1.1.1:53".parse().unwrap(),
+    );
+    allow.workspace = Some(workspace.to_string());
+    let mut deny = DecisionRecord::monitor_dns(
+        "log-b.example".to_string(),
+        1,
+        "10.200.0.10".parse().unwrap(),
+        Protocol::Udp,
+        "1.1.1.1:53".parse().unwrap(),
+    );
+    deny.workspace = Some(workspace.to_string());
+    deny.verdict = RecordVerdict::Deny;
+    deny.rule_id = Some("block-b".to_string());
+    decision_log::ingest(&dir, allow).expect("ingest");
+    decision_log::ingest(&dir, deny).expect("ingest");
+}
+
+fn log_query(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+        .collect()
+}
+
+#[test]
+fn log_lists_and_filters_entries() {
+    let workspace = format!("log-ws-{}", std::process::id());
+    log_fixture(&workspace);
+    let dir = std::env::temp_dir();
+
+    let listed = log(&dir, &log_query(&[("workspace", &workspace)])).expect("log");
+    assert_eq!(listed["entries"].as_array().expect("entries").len(), 2);
+
+    let denies = log(
+        &dir,
+        &log_query(&[("workspace", &workspace), ("verdict", "deny")]),
+    )
+    .expect("log");
+    let denies = denies["entries"].as_array().expect("entries");
+    assert_eq!(denies.len(), 1);
+    assert_eq!(denies[0]["name"], json!("log-b.example"));
+
+    let suffix = log(
+        &dir,
+        &log_query(&[("workspace", &workspace), ("name", "*.example")]),
+    )
+    .expect("log");
+    assert_eq!(suffix["entries"].as_array().expect("entries").len(), 2);
+
+    let error = log(&dir, &log_query(&[("verdict", "maybe")])).expect_err("bad verdict");
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+}
+
+#[test]
+fn summary_aggregates_the_window() {
+    let workspace = format!("sum-ws-{}", std::process::id());
+    log_fixture(&workspace);
+    let dir = std::env::temp_dir();
+    let summarized = summary(&dir, &log_query(&[("workspace", &workspace)])).expect("summary");
+    assert_eq!(summarized["total"], 2);
+    assert_eq!(summarized["allowed"], 1);
+    assert_eq!(summarized["denied"], 1);
+    assert_eq!(summarized["top_names"].as_array().expect("names").len(), 2);
+    assert_eq!(summarized["rules"][0]["rule_id"], json!("block-b"));
 }

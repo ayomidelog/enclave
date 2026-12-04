@@ -72,6 +72,20 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_log(
     workspace::network_log(&config.state_dir, sandbox, workspace, verdict, since, limit)
 }
 
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_monitor(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let on = params
+        .get("on")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| anyhow::anyhow!("missing boolean 'on'"))?;
+    workspace::set_network_monitor(&config.state_dir, sandbox, workspace, on)
+}
+
 pub(in crate::daemon::dispatch) fn dispatch_workspace_network_set(
     params: &Value,
     config: &DaemonConfig,

@@ -128,6 +128,7 @@ pub fn launch_workspace_runtime(
         reserved_ip,
         &workspace_rootfs,
         &workspace_snapshot.id,
+        std::path::Path::new(&workspace_snapshot.workspace_path),
         &network_policy,
     );
     let assigned_ip = match assigned_ip {

@@ -466,10 +466,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "clap",
  "enclave-netpolicy",
  "serde",
  "serde_json",
+ "socket2",
 ]
 
 [[package]]

@@ -32,7 +32,8 @@ use action::Action;
 
 use daemon_handlers::{
     dispatch_audit_list, dispatch_audit_verify, dispatch_daemon_doctor,
-    dispatch_daemon_doctor_repair, dispatch_daemon_health, dispatch_init, dispatch_shutdown,
+    dispatch_daemon_doctor_repair, dispatch_daemon_health, dispatch_init, dispatch_network_log,
+    dispatch_network_summary, dispatch_shutdown,
 };
 use params::{
     parse_cleanup_mode, parse_optional_bool_field, parse_optional_disk_bytes,
@@ -80,9 +81,9 @@ use workspace_handlers::{
     dispatch_workspace_cp, dispatch_workspace_create, dispatch_workspace_exec,
     dispatch_workspace_exec_cancel, dispatch_workspace_jobs_list, dispatch_workspace_list,
     dispatch_workspace_logs, dispatch_workspace_network_get, dispatch_workspace_network_log,
-    dispatch_workspace_network_set, dispatch_workspace_network_summary, dispatch_workspace_resize,
-    dispatch_workspace_start_many, dispatch_workspace_target, dispatch_workspace_update,
-    dispatch_workspace_wipe,
+    dispatch_workspace_network_monitor, dispatch_workspace_network_set,
+    dispatch_workspace_network_summary, dispatch_workspace_resize, dispatch_workspace_start_many,
+    dispatch_workspace_target, dispatch_workspace_update, dispatch_workspace_wipe,
 };
 
 /// Route one request to the handler for its action.
@@ -116,6 +117,8 @@ pub(crate) fn dispatch(
     match action {
         Action::Ping => Ok(json!({"status": "pong"})),
         Action::DaemonHealth => dispatch_daemon_health(config, services),
+        Action::NetworkLog => dispatch_network_log(&request.params, config),
+        Action::NetworkSummary => dispatch_network_summary(&request.params, config),
         Action::AuditList => dispatch_audit_list(&request.params, services),
         Action::AuditVerify => dispatch_audit_verify(services),
         Action::PluginList => Ok(serde_json::to_value(crate::plugin::list(
@@ -206,6 +209,9 @@ pub(crate) fn dispatch(
             dispatch_workspace_network_summary(&request.params, config)
         }
         Action::WorkspaceNetworkLog => dispatch_workspace_network_log(&request.params, config),
+        Action::WorkspaceNetworkMonitor => {
+            dispatch_workspace_network_monitor(&request.params, config)
+        }
         Action::WorkspaceResize => {
             dispatch_workspace_resize(&request.params, config, port_publisher)
         }

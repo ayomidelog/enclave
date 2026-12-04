@@ -6,6 +6,7 @@
 //! do" — the same question the offline CLI answers, through the same
 //! [`enclave_netpolicy`] engine, so online and offline can never disagree.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use enclave_netpolicy::compiler::{compile, CompileError, Diagnostic, RawPolicyBundle, Severity};
@@ -14,6 +15,8 @@ use enclave_netpolicy::policy::AdminFlags;
 use enclave_protocol::{ApiError, ErrorCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+
+use crate::network::decision_log;
 
 /// `POST /v1/network/validate`: compile only; always succeeds at the HTTP
 /// layer. A present-but-broken policy is a report (`valid: false`), not a
@@ -116,6 +119,72 @@ pub(super) fn explain(body: &Value) -> Result<Value, ApiError> {
         "decision": decision,
         "policy_digest": compiled.report.digest,
     }))
+}
+
+/// `GET /v1/network/log`: decision records newest-first.
+///
+/// Query: `workspace`, `verdict` (allow|deny|would_deny), `name` (exact or
+/// `*.suffix`), `since_seq`, `limit`. Reads the in-memory ring; history
+/// beyond it lives in the JSONL file the ring spilled.
+pub(super) fn log(
+    state_dir: &std::path::Path,
+    query: &BTreeMap<String, String>,
+) -> Result<Value, ApiError> {
+    let verdict = query
+        .get("verdict")
+        .map(String::as_str)
+        .map(|raw| {
+            decision_log::parse_verdict(raw)
+                .map_err(|message| ApiError::new(ErrorCode::InvalidArgument, message))
+        })
+        .transpose()?;
+    let entries = decision_log::read_recent(
+        state_dir,
+        query.get("sandbox").map(String::as_str),
+        query.get("workspace").map(String::as_str),
+        verdict,
+        query
+            .get("since_seq")
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0),
+        query
+            .get("limit")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(100),
+    );
+    let name = query.get("name").map(String::as_str);
+    let entries: Vec<Value> = entries
+        .into_iter()
+        .filter(|entry| {
+            name.is_none_or(|pattern| decision_log::matches_name(entry.name.as_deref(), pattern))
+        })
+        .map(|entry| serde_json::to_value(entry).unwrap_or(Value::Null))
+        .collect();
+    Ok(json!({ "entries": entries }))
+}
+
+/// `GET /v1/network/summary`: aggregates over the in-memory window.
+///
+/// Query: `workspace`, `top` (default 20). Rule hit counts are empty until
+/// enforcement attributes rules (N1); monitor records carry none.
+pub(super) fn summary(
+    state_dir: &std::path::Path,
+    query: &BTreeMap<String, String>,
+) -> Result<Value, ApiError> {
+    let entries = decision_log::read_recent(
+        state_dir,
+        query.get("sandbox").map(String::as_str),
+        query.get("workspace").map(String::as_str),
+        None,
+        0,
+        usize::MAX,
+    );
+    let top = query
+        .get("top")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(20)
+        .clamp(1, 200);
+    Ok(decision_log::summarize(&entries, top))
 }
 
 /// The policy document travels as `body.policy`; a bare bundle (no wrapper)

@@ -7,6 +7,10 @@ pub const SUBNET_PREFIX: [u8; 3] = [10, 200, 0];
 pub const GATEWAY_IP: &str = "10.200.0.1";
 pub const GATEWAY_CIDR: &str = "10.200.0.1/32";
 pub const SUBNET_CIDR: &str = "10.200.0.0/24";
+/// Second infrastructure address on the workspace subnet: the resolver
+/// address workspaces in monitor mode point at (`enclave-netd`).
+pub const NETD_IP: &str = "10.200.0.2";
+pub const NETD_CIDR: &str = "10.200.0.2/32";
 
 const POOL_START: u8 = 10;
 

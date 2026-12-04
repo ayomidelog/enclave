@@ -45,7 +45,10 @@ pub use daemon::{DrainArgs, RunArgs, StartArgs};
 pub use dev::DevArgs;
 pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use migrate::{MigrateCheckArgs, MigrateCommands};
-pub use network::{NetworkCommands, NetworkExplainArgs, NetworkValidateArgs};
+pub use network::{
+    NetworkCommands, NetworkExplainArgs, NetworkLogArgs, NetworkMonitorArgs, NetworkSummaryArgs,
+    NetworkValidateArgs,
+};
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,
 };

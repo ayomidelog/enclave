@@ -119,7 +119,8 @@ pub use cleanup::{recovery_details, CleanupMode, RetainedResource};
 pub use clone::{clone_count, clone_workspace, CloneOptions};
 pub use network_policy::{network_log, network_summary, set_workspace_network_policy};
 pub(crate) use network_policy::{
-    reapply_workspace_network_policy, set_workspace_network_policy_committed,
+    network_monitor_enabled, reapply_workspace_network_policy, set_network_monitor,
+    set_workspace_network_policy_committed,
 };
 pub use snapshot::{
     diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,

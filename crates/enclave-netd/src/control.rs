@@ -28,7 +28,11 @@ pub enum DaemonToNetd {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "msg", rename_all = "snake_case")]
 pub enum NetdToDaemon {
-    Ready { version: String, pid: u32 },
+    Ready {
+        version: String,
+        pid: u32,
+        dns: std::net::SocketAddr,
+    },
     Record(Box<DecisionRecord>),
     Stats(ForwarderStats),
 }
@@ -46,6 +50,9 @@ pub struct ForwarderStats {
 
 /// Bind the control socket, replacing a stale one from a dead `netd`.
 pub fn bind(path: &Path) -> anyhow::Result<UnixListener> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     if path.exists() {
         std::fs::remove_file(path)?;
     }

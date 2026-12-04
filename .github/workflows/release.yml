@@ -119,9 +119,14 @@ jobs:
         run: |
           set -euo pipefail
           binary=target/${{ matrix.target }}/release/enclave
+          netd=target/${{ matrix.target }}/release/enclave-netd
           test -f "$binary"
-          cp "$binary" ${{ matrix.archive }}
-          tar -czf ${{ matrix.archive }}.tar.gz ${{ matrix.archive }}
+          test -f "$netd"
+          rm -rf stage
+          mkdir -p stage
+          cp "$binary" stage/enclave
+          cp "$netd" stage/enclave-netd
+          tar -czf ${{ matrix.archive }}.tar.gz -C stage enclave enclave-netd
           sha256sum ${{ matrix.archive }}.tar.gz >${{ matrix.archive }}.tar.gz.sha256
 
       # The signature is what proves the archive came from this repository; the

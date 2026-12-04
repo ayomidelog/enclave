@@ -32,6 +32,7 @@ mod lifecycle;
 mod mcp_smoke;
 mod metrics;
 mod mtls;
+mod netd_monitor;
 mod network_ceiling;
 mod network_collision;
 mod network_enforcement;

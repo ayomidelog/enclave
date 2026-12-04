@@ -54,6 +54,22 @@ fn parses_the_control_surface() {
         Route::parse(Method::Post, "/v1/network/explain").unwrap(),
         Route::NetworkExplain
     );
+    assert_eq!(
+        Route::parse(Method::Get, "/v1/network/log").unwrap(),
+        Route::NetworkLog
+    );
+    assert_eq!(
+        Route::parse(Method::Get, "/v1/network/summary").unwrap(),
+        Route::NetworkSummary
+    );
+    assert_eq!(
+        Route::parse(
+            Method::Post,
+            "/v1/sandboxes/demo/workspaces/app/network/monitor"
+        )
+        .unwrap(),
+        Route::WorkspaceNetworkMonitor("demo".into(), "app".into())
+    );
 }
 
 #[test]

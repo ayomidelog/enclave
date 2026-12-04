@@ -58,6 +58,17 @@ fn provision_proxy_resolv_conf_points_at_the_gateway() {
 }
 
 #[test]
+fn provision_netd_resolv_conf_points_at_the_monitor() {
+    let rootfs = temp_rootfs("dns-netd");
+    dns_impl::provision_netd_resolv_conf(&rootfs, "10.200.0.2").expect("provision netd dns");
+
+    let resolv = fs::read_to_string(rootfs.join("etc").join("resolv.conf"))
+        .expect("read provisioned resolv.conf");
+    assert!(resolv.contains("monitor DNS (enclave-netd)"), "{resolv}");
+    assert!(resolv.contains("nameserver 10.200.0.2"), "{resolv}");
+}
+
+#[test]
 fn provision_etc_hosts_creates_missing_hosts_file() {
     let rootfs = temp_rootfs("hosts-provision");
     dns_impl::provision_etc_hosts(&rootfs).expect("provision /etc/hosts");

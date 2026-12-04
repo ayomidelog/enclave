@@ -6,6 +6,8 @@ INSTALL_DIR="/usr/local/bin"
 CARGO_BIN_DIR="${CARGO_HOME:-$HOME/.cargo}/bin"
 USER_BIN_PATH="$CARGO_BIN_DIR/enclave"
 SYSTEM_BIN_PATH="$INSTALL_DIR/enclave"
+USER_NETD_PATH="$CARGO_BIN_DIR/enclave-netd"
+SYSTEM_NETD_PATH="$INSTALL_DIR/enclave-netd"
 
 log_info() {
   echo "[install] $*"
@@ -35,24 +37,32 @@ log_info "Step 2/5: Building Enclave (release)"
 cargo build --release --manifest-path "$REPO_DIR/Cargo.toml"
 
 RELEASE_BIN="$REPO_DIR/target/release/enclave"
+RELEASE_NETD="$REPO_DIR/target/release/enclave-netd"
 if [ ! -x "$RELEASE_BIN" ]; then
   log_error "build finished but $RELEASE_BIN is missing"
   exit 1
 fi
+if [ ! -x "$RELEASE_NETD" ]; then
+  log_error "build finished but $RELEASE_NETD is missing"
+  exit 1
+fi
 
-log_info "Step 3/5: Installing user binary"
+log_info "Step 3/5: Installing user binaries"
 mkdir -p "$CARGO_BIN_DIR"
 install -m 0755 "$RELEASE_BIN" "$USER_BIN_PATH"
-log_info "Installed user binary: $USER_BIN_PATH"
+install -m 0755 "$RELEASE_NETD" "$USER_NETD_PATH"
+log_info "Installed user binaries: $USER_BIN_PATH $USER_NETD_PATH"
 
 SYSTEM_INSTALLED=0
-log_info "Step 4/5: Installing system binary for sudo usage"
+log_info "Step 4/5: Installing system binaries for sudo usage"
 if [ -w "$INSTALL_DIR" ] || [ "$(id -u)" -eq 0 ]; then
   install -m 0755 "$RELEASE_BIN" "$SYSTEM_BIN_PATH"
+  install -m 0755 "$RELEASE_NETD" "$SYSTEM_NETD_PATH"
   SYSTEM_INSTALLED=1
 elif command -v sudo >/dev/null 2>&1; then
   log_info "Running as non-root; attempting sudo install to $SYSTEM_BIN_PATH"
-  if sudo install -m 0755 "$RELEASE_BIN" "$SYSTEM_BIN_PATH"; then
+  if sudo install -m 0755 "$RELEASE_BIN" "$SYSTEM_BIN_PATH" \
+      && sudo install -m 0755 "$RELEASE_NETD" "$SYSTEM_NETD_PATH"; then
     SYSTEM_INSTALLED=1
   else
     log_warn "failed to install $SYSTEM_BIN_PATH; sudo enclave may not work"
@@ -62,7 +72,7 @@ else
 fi
 
 if [ "$SYSTEM_INSTALLED" -eq 1 ]; then
-  log_info "Installed system binary: $SYSTEM_BIN_PATH"
+  log_info "Installed system binaries: $SYSTEM_BIN_PATH $SYSTEM_NETD_PATH"
 fi
 
 log_info "Step 5/5: Installation complete"

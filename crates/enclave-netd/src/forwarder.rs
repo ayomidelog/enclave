@@ -53,11 +53,15 @@ impl Forwarder {
 
     /// Bind the UDP and TCP sockets. Binding happens before the control
     /// channel reports ready, so `Ready` means DNS is actually up.
+    /// `SO_REUSEADDR` lets a restarted `netd` reclaim the port while the
+    /// previous generation's connections drain.
     pub fn bind(&self) -> anyhow::Result<(UdpSocket, TcpListener)> {
-        let udp = UdpSocket::bind(self.listen)?;
+        let udp = reuse_socket(socket2::Type::DGRAM, self.listen)?;
+        let udp = UdpSocket::from(udp);
         udp.set_read_timeout(Some(POLL_INTERVAL))?;
         let bound = udp.local_addr()?;
-        let tcp = TcpListener::bind(bound)?;
+        let tcp = reuse_socket(socket2::Type::STREAM, bound)?;
+        let tcp = TcpListener::from(tcp);
         tcp.set_nonblocking(true)?;
         Ok((udp, tcp))
     }
@@ -247,6 +251,21 @@ impl Shared {
     }
 }
 
+fn reuse_socket(kind: socket2::Type, addr: SocketAddr) -> anyhow::Result<socket2::Socket> {
+    let domain = if addr.is_ipv4() {
+        socket2::Domain::IPV4
+    } else {
+        socket2::Domain::IPV6
+    };
+    let socket = socket2::Socket::new(domain, kind, None)?;
+    socket.set_reuse_address(true)?;
+    socket.bind(&addr.into())?;
+    if kind == socket2::Type::STREAM {
+        socket.listen(128)?;
+    }
+    Ok(socket)
+}
+
 fn forward_udp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
@@ -367,6 +386,41 @@ mod tests {
         assert_eq!(record.answers, vec!["93.184.216.34".to_string()]);
         assert!(record.upstream_ms.is_some());
         upstream_thread.join().expect("upstream exits");
+    }
+
+    #[test]
+    fn restarted_generations_reclaim_the_port_during_drain() {
+        let (first, _) = test_forwarder(vec!["127.0.0.1:53".parse().unwrap()]);
+        let (udp, tcp) = first.bind().expect("first bind");
+        let addr = udp.local_addr().expect("bound addr");
+        // A connection closed server-first leaves the 4-tuple in TIME_WAIT;
+        // rebinding the listener port must still succeed.
+        let client = TcpStream::connect(addr).expect("connect");
+        // The listener is nonblocking; poll for the pending connection.
+        let mut server = None;
+        for _ in 0..100 {
+            match tcp.accept() {
+                Ok((stream, _)) => {
+                    server = Some(stream);
+                    break;
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        let server = server.expect("accept");
+        drop(server);
+        drop(client);
+        drop((udp, tcp));
+        let (send, _) = mpsc::sync_channel(1);
+        let second = Forwarder::new(
+            addr,
+            Vec::new(),
+            send,
+            Arc::new(Mutex::new(ForwarderStats::default())),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (udp, _) = second.bind().expect("rebind during drain");
+        assert_eq!(udp.local_addr().expect("addr").port(), addr.port());
     }
 
     #[test]

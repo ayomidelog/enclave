@@ -428,6 +428,7 @@ fn finish_shutdown(
             );
         }
     }
+    crate::network::netd::shutdown();
 }
 
 fn serve(

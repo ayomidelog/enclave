@@ -2,6 +2,8 @@
 pub(super) enum Action {
     Ping,
     DaemonHealth,
+    NetworkLog,
+    NetworkSummary,
     AuditList,
     AuditVerify,
     PluginList,
@@ -58,6 +60,7 @@ pub(super) enum Action {
     WorkspaceNetworkSet,
     WorkspaceNetworkSummary,
     WorkspaceNetworkLog,
+    WorkspaceNetworkMonitor,
     WorkspaceResize,
     WorkspaceExec,
     /// Stop the command a workspace is currently running.
@@ -135,6 +138,7 @@ impl Action {
                 | Self::WorkspaceRemove
                 | Self::WorkspaceUpdate
                 | Self::WorkspaceNetworkSet
+                | Self::WorkspaceNetworkMonitor
                 | Self::WorkspaceResize
                 | Self::WorkspaceRestore
                 | Self::WorkspaceSnapshot
@@ -168,6 +172,8 @@ impl Action {
         let action = match raw {
             "ping" => Self::Ping,
             "daemon.health" => Self::DaemonHealth,
+            "network.log" => Self::NetworkLog,
+            "network.summary" => Self::NetworkSummary,
             "audit.list" => Self::AuditList,
             "audit.verify" => Self::AuditVerify,
             "plugin.list" => Self::PluginList,
@@ -219,6 +225,7 @@ impl Action {
             "workspace.network.set" => Self::WorkspaceNetworkSet,
             "workspace.network.summary" => Self::WorkspaceNetworkSummary,
             "workspace.network.log" => Self::WorkspaceNetworkLog,
+            "workspace.network.monitor" => Self::WorkspaceNetworkMonitor,
             "workspace.resize" => Self::WorkspaceResize,
             "workspace.exec" => Self::WorkspaceExec,
             "workspace.exec.cancel" => Self::WorkspaceExecCancel,

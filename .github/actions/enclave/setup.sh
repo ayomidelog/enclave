@@ -46,7 +46,13 @@ curl -fsSL --retry 3 --proto '=https' -o "$archive.sha256" "$base/enclave-linux-
   sha256sum -c "enclave-linux-x86_64.tar.gz.sha256"
 )
 tar -xzf "$archive" -C "$temp"
-install -m 0755 "$temp/enclave-linux-x86_64" "$prefix/bin/enclave"
+if [ -f "$temp/enclave" ]; then
+  install -m 0755 "$temp/enclave" "$prefix/bin/enclave"
+  install -m 0755 "$temp/enclave-netd" "$prefix/bin/enclave-netd"
+else
+  # Releases before network monitoring shipped one file under the archive name.
+  install -m 0755 "$temp/enclave-linux-x86_64" "$prefix/bin/enclave"
+fi
 "$prefix/bin/enclave" --version
 
 echo "$prefix/bin" >>"${GITHUB_PATH:-/dev/null}"

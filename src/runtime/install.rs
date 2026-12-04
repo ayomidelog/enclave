@@ -101,6 +101,10 @@ fn install_into(
     let binary = staging.join("enclave");
     if is_tar_gzip(&archive)? {
         extract_binary(&archive, &binary)?;
+        let netd = staging.join("enclave-netd");
+        if extract_named(&archive, "enclave-netd", &netd)? {
+            set_executable(&netd)?;
+        }
     } else {
         fs::copy(&archive, &binary)
             .with_context(|| format!("failed to copy {}", archive.display()))?;
@@ -192,6 +196,37 @@ fn extract_binary(archive: &Path, destination: &Path) -> Result<()> {
         return Ok(());
     }
     bail!("runtime archive does not contain the enclave binary")
+}
+
+/// Extract one named file from the archive. Returns whether it was found;
+/// releases that predate network monitoring have no `enclave-netd`.
+fn extract_named(archive: &Path, name: &str, destination: &Path) -> Result<bool> {
+    let file =
+        File::open(archive).with_context(|| format!("failed to open {}", archive.display()))?;
+    let mut tar = tar::Archive::new(GzDecoder::new(file));
+    for entry in tar.entries().context("failed to read runtime archive")? {
+        let mut entry = entry.context("failed to read runtime archive entry")?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let entry_name = entry
+            .path()
+            .context("invalid runtime archive path")?
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if entry_name != name {
+            continue;
+        }
+        let mut output = File::create(destination)
+            .with_context(|| format!("failed to create {}", destination.display()))?;
+        std::io::copy(&mut entry, &mut output)
+            .with_context(|| format!("failed to extract {name}"))?;
+        output.flush()?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn set_executable(path: &Path) -> Result<()> {

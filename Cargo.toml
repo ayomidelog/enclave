@@ -56,6 +56,7 @@ depends = "util-linux, iproute2, iptables, e2fsprogs"
 recommends = "debootstrap"
 assets = [
     ["target/release/enclave", "/usr/bin/", "755"],
+    ["target/release/enclave-netd", "/usr/bin/", "755"],
 ]
 maintainer-scripts = "packaging/debian"
 
@@ -69,6 +70,7 @@ restart-after-upgrade = true
 [package.metadata.generate-rpm]
 assets = [
     { source = "target/release/enclave", dest = "/usr/bin/enclave", mode = "755" },
+    { source = "target/release/enclave-netd", dest = "/usr/bin/enclave-netd", mode = "755" },
     { source = "packaging/enclave.service", dest = "/usr/lib/systemd/system/enclave.service", mode = "644" },
     { source = "packaging/enclave.sysusers", dest = "/usr/lib/sysusers.d/enclave.conf", mode = "644" },
 ]

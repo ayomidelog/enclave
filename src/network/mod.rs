@@ -1,10 +1,12 @@
 pub mod bridge;
 mod cleanup;
+pub mod decision_log;
 pub mod dns;
 pub mod dns_proxy;
 pub(crate) mod fqdn;
 pub mod ipam;
 pub mod nat;
+pub mod netd;
 pub mod nft;
 pub mod policy;
 pub mod publish;
@@ -82,6 +84,7 @@ pub fn setup_reserved_workspace_network(
     reserved_ip: &str,
     workspace_rootfs: &Path,
     workspace_id: &str,
+    workspace_path: &Path,
     policy: &policy::WorkspaceNetworkPolicy,
 ) -> Result<String> {
     // The bridge and the NAT rules are shared by every workspace, so this is a
@@ -102,6 +105,7 @@ pub fn setup_reserved_workspace_network(
         reserved_ip,
         workspace_rootfs,
         workspace_id,
+        workspace_path,
         policy,
     )?;
     Ok(reserved_ip.to_string())
@@ -113,6 +117,7 @@ fn attach_workspace_network(
     ip: &str,
     workspace_rootfs: &Path,
     workspace_id: &str,
+    workspace_path: &Path,
     policy: &policy::WorkspaceNetworkPolicy,
 ) -> Result<()> {
     let host_octet = ipam::parse_host_octet(ip).expect("allocate_ip returned invalid IP");
@@ -143,6 +148,11 @@ fn attach_workspace_network(
         if nft::available() && nft::requires_proxy(policy) {
             dns::provision_proxy_resolv_conf(workspace_rootfs, ipam::GATEWAY_IP)
                 .with_context(|| "failed to provision proxy DNS for workspace")?;
+        } else if crate::workspace::network_monitor_enabled(workspace_path) {
+            netd::ensure_running(state_dir)
+                .with_context(|| "failed to start monitor DNS for workspace")?;
+            dns::provision_netd_resolv_conf(workspace_rootfs, ipam::NETD_IP)
+                .with_context(|| "failed to provision monitor DNS for workspace")?;
         } else {
             dns::provision_resolv_conf(workspace_rootfs)
                 .with_context(|| "failed to provision DNS for workspace")?;

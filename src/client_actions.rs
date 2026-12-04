@@ -217,6 +217,27 @@ fn route_workspace_action(action: &str, params: &Value) -> Result<(HttpCall, Ada
             &format!("{}/network/log", base()?),
             query(params, &["verdict", "since_seq", "limit"]),
         ),
+        "workspace.network.monitor" => {
+            post(&format!("{}/network/monitor", base()?), params.clone())
+        }
+        "network.log" => get(
+            "/v1/network/log",
+            query(
+                params,
+                &[
+                    "sandbox",
+                    "workspace",
+                    "verdict",
+                    "name",
+                    "since_seq",
+                    "limit",
+                ],
+            ),
+        ),
+        "network.summary" => get(
+            "/v1/network/summary",
+            query(params, &["sandbox", "workspace", "top"]),
+        ),
         "workspace.port.list" => get(&format!("{}/ports", base()?), None),
         "workspace.port.publish" => post(&format!("{}/ports", base()?), params.clone()),
         "workspace.port.unpublish" => {

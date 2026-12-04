@@ -1,0 +1,284 @@
+//! The decision log store: ring buffer plus durable JSONL sink.
+//!
+//! The `netd` supervisor ingests records here. Ingest stamps attribution
+//! the enforcer cannot know: a daemon-wide sequence number and the
+//! sandbox/workspace that own the querier's source IP. Reads serve
+//! `network log` newest-first; the JSONL file keeps history across daemon
+//! restarts with coarse rotation (one backup generation).
+
+use std::collections::{HashMap, VecDeque};
+use std::io::Write;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+use enclave_netd::record::{DecisionRecord, RecordVerdict};
+
+/// Parse a `verdict` filter value. Both the HTTP and dispatch frontends
+/// share this so they reject the same strings.
+pub fn parse_verdict(raw: &str) -> Result<RecordVerdict, String> {
+    match raw {
+        "allow" => Ok(RecordVerdict::Allow),
+        "deny" => Ok(RecordVerdict::Deny),
+        "would_deny" => Ok(RecordVerdict::WouldDeny),
+        other => Err(format!(
+            "verdict must be allow, deny, or would_deny (found '{other}')"
+        )),
+    }
+}
+
+/// Exact names match exactly; a leading `*.` matches the apex and below.
+pub fn matches_name(name: Option<&str>, pattern: &str) -> bool {
+    let Some(name) = name else {
+        return false;
+    };
+    match pattern.strip_prefix("*.") {
+        Some(suffix) => name == suffix || name.ends_with(&format!(".{suffix}")),
+        None => name == pattern,
+    }
+}
+
+/// Aggregate one window of records: verdict totals, top names, rule hits.
+/// Rule hits are empty until enforcement attributes rules (N1).
+pub fn summarize(records: &[DecisionRecord], top: usize) -> serde_json::Value {
+    let mut by_name: std::collections::BTreeMap<String, (u64, u64)> =
+        std::collections::BTreeMap::new();
+    let mut by_rule: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    let (mut allowed, mut denied, mut would_deny) = (0u64, 0u64, 0u64);
+    for entry in records {
+        match entry.verdict {
+            RecordVerdict::Allow => allowed += 1,
+            RecordVerdict::Deny => denied += 1,
+            RecordVerdict::WouldDeny => would_deny += 1,
+        }
+        if let Some(name) = entry.name.as_deref() {
+            let slot = by_name.entry(name.to_string()).or_insert((0, 0));
+            slot.0 += 1;
+            if entry.verdict == RecordVerdict::Deny {
+                slot.1 += 1;
+            }
+        }
+        if let Some(rule) = entry.rule_id.as_deref() {
+            *by_rule.entry(rule.to_string()).or_insert(0) += 1;
+        }
+    }
+    let mut top_names: Vec<serde_json::Value> = by_name
+        .iter()
+        .map(|(name, (count, denied))| {
+            serde_json::json!({
+                "name": name,
+                "count": count,
+                "allowed": count - denied,
+                "denied": denied,
+            })
+        })
+        .collect();
+    top_names.sort_by(|left, right| {
+        right["count"]
+            .as_u64()
+            .cmp(&left["count"].as_u64())
+            .then_with(|| left["name"].as_str().cmp(&right["name"].as_str()))
+    });
+    top_names.truncate(top.max(1));
+    let mut rules: Vec<serde_json::Value> = by_rule
+        .iter()
+        .map(|(rule, hits)| serde_json::json!({ "rule_id": rule, "hits": hits }))
+        .collect();
+    rules.sort_by(|left, right| {
+        right["hits"]
+            .as_u64()
+            .cmp(&left["hits"].as_u64())
+            .then_with(|| left["rule_id"].as_str().cmp(&right["rule_id"].as_str()))
+    });
+    serde_json::json!({
+        "total": records.len(),
+        "allowed": allowed,
+        "denied": denied,
+        "would_deny": would_deny,
+        "top_names": top_names,
+        "rules": rules,
+    })
+}
+
+const RING_CAP: usize = 4096;
+const ROTATE_BYTES: u64 = 64 * 1024 * 1024;
+const ATTRIBUTION_TTL_SECS: u64 = 30;
+
+/// A store instance. The daemon uses the module singleton ([`ingest`],
+/// [`read_recent`]); tests build throwaway instances over temp paths.
+pub struct DecisionStore {
+    path: PathBuf,
+    ring_cap: usize,
+    rotate_bytes: u64,
+    ring: VecDeque<DecisionRecord>,
+    next_seq: u64,
+}
+
+impl DecisionStore {
+    pub fn open(path: PathBuf, ring_cap: usize, rotate_bytes: u64) -> Self {
+        Self {
+            path,
+            ring_cap,
+            rotate_bytes,
+            ring: VecDeque::new(),
+            next_seq: 1,
+        }
+    }
+
+    /// Stamp `seq`, push to the ring, and append to the JSONL file.
+    /// Attribution fields must already be filled by the caller.
+    pub fn push(&mut self, mut record: DecisionRecord) -> anyhow::Result<u64> {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        record.seq = Some(seq);
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        rotate_if_needed(&self.path, self.rotate_bytes)?;
+        let mut line = serde_json::to_vec(&record)?;
+        line.push(b'\n');
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        file.write_all(&line)?;
+        self.ring.push_back(record);
+        while self.ring.len() > self.ring_cap {
+            self.ring.pop_front();
+        }
+        Ok(seq)
+    }
+
+    /// Newest-first, filtered by sandbox, workspace name, and verdict.
+    pub fn read(
+        &self,
+        sandbox: Option<&str>,
+        workspace: Option<&str>,
+        verdict: Option<RecordVerdict>,
+        since_seq: u64,
+        limit: usize,
+    ) -> Vec<DecisionRecord> {
+        self.ring
+            .iter()
+            .rev()
+            .filter(|entry| entry.seq.unwrap_or(0) > since_seq)
+            .filter(|entry| sandbox.is_none_or(|name| entry.sandbox.as_deref() == Some(name)))
+            .filter(|entry| workspace.is_none_or(|name| entry.workspace.as_deref() == Some(name)))
+            .filter(|entry| verdict.is_none_or(|verdict| entry.verdict == verdict))
+            .take(limit.max(1))
+            .cloned()
+            .collect()
+    }
+}
+
+fn rotate_if_needed(path: &Path, rotate_bytes: u64) -> anyhow::Result<()> {
+    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    if size < rotate_bytes {
+        return Ok(());
+    }
+    let backup = path.with_extension("log.1");
+    let _ = std::fs::remove_file(&backup);
+    std::fs::rename(path, &backup)?;
+    Ok(())
+}
+
+struct Attribution {
+    sandbox: String,
+    workspace: String,
+    fetched_at: Instant,
+}
+
+struct StoreState {
+    store: DecisionStore,
+    state_dir: PathBuf,
+    attribution: HashMap<IpAddr, Attribution>,
+}
+
+static STATE: OnceLock<Mutex<StoreState>> = OnceLock::new();
+
+fn state_for(state_dir: &Path) -> &'static Mutex<StoreState> {
+    STATE.get_or_init(|| {
+        Mutex::new(StoreState {
+            store: DecisionStore::open(
+                state_dir.join("network").join("decisions.log"),
+                RING_CAP,
+                ROTATE_BYTES,
+            ),
+            state_dir: state_dir.to_path_buf(),
+            attribution: HashMap::new(),
+        })
+    })
+}
+
+fn lock(state_dir: &Path) -> std::sync::MutexGuard<'static, StoreState> {
+    state_for(state_dir)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+/// Ingest one record from `netd`: attribute, sequence, store.
+pub fn ingest(state_dir: &Path, mut record: DecisionRecord) -> anyhow::Result<u64> {
+    let mut guard = lock(state_dir);
+    if let Some(client) = record.client_ip {
+        if let Some(names) = attribute(&mut guard, client) {
+            record.sandbox = Some(names.0);
+            record.workspace = Some(names.1);
+        }
+    }
+    guard.store.push(record)
+}
+
+/// Read stored records newest-first. `state_dir` selects the singleton on
+/// first use; later calls with a different dir keep the original store.
+pub fn read_recent(
+    state_dir: &Path,
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+    verdict: Option<RecordVerdict>,
+    since_seq: u64,
+    limit: usize,
+) -> Vec<DecisionRecord> {
+    lock(state_dir)
+        .store
+        .read(sandbox, workspace, verdict, since_seq, limit)
+}
+
+fn attribute(state: &mut StoreState, client: IpAddr) -> Option<(String, String)> {
+    if let Some(cached) = state.attribution.get(&client) {
+        if cached.fetched_at.elapsed().as_secs() < ATTRIBUTION_TTL_SECS {
+            return Some((cached.sandbox.clone(), cached.workspace.clone()));
+        }
+    }
+    // The registry is keyed by sandbox, but only the workspace record knows
+    // its assigned IP, so attribution scans for the matching address. The
+    // 30s cache above keeps this off the per-query hot path. Project stays
+    // unset: project membership lives in the catalog, not the registry, and
+    // catalog attribution arrives with N5 governance.
+    let found = crate::registry::with_registry(&state.state_dir, |registry| {
+        let mut hit = None;
+        for sandbox in registry.sandboxes.values() {
+            for workspace in sandbox.workspaces.values() {
+                if workspace.assigned_ip.as_deref() == Some(&client.to_string()) {
+                    hit = Some((sandbox.metadata.name.clone(), workspace.name.clone()));
+                    break;
+                }
+            }
+        }
+        Ok(hit)
+    })
+    .ok()??;
+    state.attribution.insert(
+        client,
+        Attribution {
+            sandbox: found.0.clone(),
+            workspace: found.1.clone(),
+            fetched_at: Instant::now(),
+        },
+    );
+    Some(found)
+}
+
+#[cfg(test)]
+#[path = "../../tests/src/network/decision_log.rs"]
+mod tests;
