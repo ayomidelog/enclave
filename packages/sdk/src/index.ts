@@ -24,6 +24,16 @@ export {
 } from "./errors.js";
 export type { ApiErrorPayload, RetryOptions } from "./errors.js";
 export { Transport, newIdempotencyKey } from "./transport.js";
+export { parseTlsAddress, tlsEndpoint, tlsFromEnv } from "./remote.js";
+export type { RemoteOptions, TlsOptions } from "./remote.js";
+export {
+  SshTunnel,
+  parseSshUrl,
+  splitHostPort,
+  sshArgs,
+  sshFromEnv,
+} from "./ssh.js";
+export type { SshOptions, SshUrl } from "./ssh.js";
 export { ExecStream, openExecStream } from "./exec-stream.js";
 export { FrameStream, openFrameStream } from "./frame-stream.js";
 export type { FramedMessage } from "./frame-stream.js";

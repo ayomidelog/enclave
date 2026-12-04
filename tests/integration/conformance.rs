@@ -1,12 +1,24 @@
 //! The language-neutral v1 conformance fixtures against a live daemon.
+//!
+//! The fixtures run twice: once over the Unix socket and once over mutual
+//! TLS, through the same raw request bytes. The TLS leg uses its own minimal
+//! rustls client rather than the SDK so the suite stays an independent
+//! implementation of the protocol.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{BufReader, Read, Write};
+use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use enclave_protocol::frame::{Frame, FrameType};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::{json, Value};
 
 use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
@@ -22,8 +34,168 @@ fn conformance_fixtures_pass_against_a_live_daemon() {
     prepare_cached_rootfs(&state, "bookworm");
     let mut daemon = TestDaemon::new(&state, &socket_dir);
     daemon.start();
-    let socket = socket_dir.join("manager.sock");
+    let endpoint = Endpoint::Unix(socket_dir.join("manager.sock"));
+    run_all_fixtures(&endpoint);
+    drop(daemon);
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and OpenSSL command-line tools"]
+fn conformance_fixtures_pass_over_mutual_tls() {
+    if !root_only() {
+        return;
+    }
+    let state = state_dir("enclave-conformance-tls");
+    let socket_dir = state_dir("enclave-conformance-tls-socket");
+    let cert_dir = state_dir("enclave-conformance-tls-certs");
+    let certs = Certificates::generate(&cert_dir);
+    prepare_cached_rootfs(&state, "bookworm");
+    let port = free_port();
+    let bind = format!("127.0.0.1:{port}");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start_with_args(&[
+        "--tls-bind",
+        &bind,
+        "--tls-cert",
+        certs.server_cert.to_str().expect("server cert path"),
+        "--tls-key",
+        certs.server_key.to_str().expect("server key path"),
+        "--tls-client-ca",
+        certs.ca.to_str().expect("client CA path"),
+        "--tls-principal",
+        "root=0",
+    ]);
+    let endpoint = Endpoint::Tls(TlsEndpoint {
+        address: bind,
+        ca: certs.ca.clone(),
+        cert: certs.client_cert.clone(),
+        key: certs.client_key.clone(),
+        server_name: "localhost".to_string(),
+    });
+    run_all_fixtures(&endpoint);
+    drop(daemon);
+    let _ = std::fs::remove_dir_all(socket_dir);
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(cert_dir);
+}
+
+/// Either transport the fixtures can run over.
+enum Endpoint {
+    Unix(PathBuf),
+    Tls(TlsEndpoint),
+}
+
+struct TlsEndpoint {
+    address: String,
+    ca: PathBuf,
+    cert: PathBuf,
+    key: PathBuf,
+    server_name: String,
+}
+
+/// One connection's byte stream on either transport.
+enum Stream {
+    Unix(UnixStream),
+    Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
+}
+
+impl Read for Stream {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Unix(stream) => stream.read(buffer),
+            Self::Tls(stream) => stream.read(buffer),
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Unix(stream) => stream.write(buffer),
+            Self::Tls(stream) => stream.write(buffer),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Unix(stream) => stream.flush(),
+            Self::Tls(stream) => stream.flush(),
+        }
+    }
+}
+
+impl Stream {
+    fn connect(endpoint: &Endpoint) -> Self {
+        match endpoint {
+            Endpoint::Unix(path) => Self::Unix(UnixStream::connect(path).expect("connect daemon")),
+            Endpoint::Tls(tls) => Self::Tls(Box::new(tls_connect(tls))),
+        }
+    }
+
+    fn set_timeouts(&self, timeout: Duration) {
+        match self {
+            Self::Unix(stream) => {
+                stream
+                    .set_read_timeout(Some(timeout))
+                    .expect("read timeout");
+                stream
+                    .set_write_timeout(Some(timeout))
+                    .expect("write timeout");
+            }
+            Self::Tls(stream) => {
+                stream
+                    .sock
+                    .set_read_timeout(Some(timeout))
+                    .expect("read timeout");
+                stream
+                    .sock
+                    .set_write_timeout(Some(timeout))
+                    .expect("write timeout");
+            }
+        }
+    }
+}
+
+/// A minimal TLS 1.3 client for the suite: strict server verification and
+/// a client certificate, like any remote caller.
+fn tls_connect(tls: &TlsEndpoint) -> StreamOwned<ClientConnection, TcpStream> {
+    let reader = BufReader::new(File::open(&tls.ca).expect("open TLS CA"));
+    let ca = CertificateDer::pem_reader_iter(reader)
+        .collect::<Result<Vec<_>, _>>()
+        .expect("read TLS CA");
+    let mut roots = RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(ca);
+    assert!(added > 0, "TLS CA holds no usable certificates");
+    let reader = BufReader::new(File::open(&tls.cert).expect("open TLS client cert"));
+    let certs = CertificateDer::pem_reader_iter(reader)
+        .collect::<Result<Vec<_>, _>>()
+        .expect("read TLS client cert");
+    let reader = BufReader::new(File::open(&tls.key).expect("open TLS client key"));
+    let key = PrivateKeyDer::from_pem_reader(reader).expect("read TLS client key");
+    let config = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_client_auth_cert(certs, key)
+        .expect("valid TLS client identity");
+    let server_name = ServerName::try_from(tls.server_name.clone()).expect("valid TLS server name");
+    let tcp = TcpStream::connect(&tls.address).expect("connect TLS daemon");
+    tcp.set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("TLS read timeout");
+    tcp.set_write_timeout(Some(Duration::from_secs(10)))
+        .expect("TLS write timeout");
+    let mut stream = StreamOwned::new(
+        ClientConnection::new(Arc::new(config), server_name).expect("start TLS"),
+        tcp,
+    );
+    while stream.conn.is_handshaking() {
+        let StreamOwned { conn, sock } = &mut stream;
+        conn.complete_io(sock).expect("TLS handshake");
+    }
+    stream
+}
+
+fn run_all_fixtures(endpoint: &Endpoint) {
     let fixtures_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("conformance/v1");
     let mut fixtures = std::fs::read_dir(&fixtures_dir)
         .expect("read conformance fixtures")
@@ -41,28 +213,30 @@ fn conformance_fixtures_pass_against_a_live_daemon() {
         match fixture_value.get("steps").and_then(Value::as_array) {
             Some(steps) => {
                 for step in steps {
-                    run_step(&socket, step, &mut variables, &fixture);
+                    run_step(endpoint, step, &mut variables, &fixture);
                 }
             }
-            None => run_step(&socket, &fixture_value, &mut variables, &fixture),
+            None => run_step(endpoint, &fixture_value, &mut variables, &fixture),
         }
     }
-
-    let _ = std::fs::remove_dir_all(state);
-    let _ = std::fs::remove_dir_all(socket_dir);
 }
 
-fn run_step(socket: &Path, step: &Value, variables: &mut BTreeMap<String, String>, fixture: &Path) {
+fn run_step(
+    endpoint: &Endpoint,
+    step: &Value,
+    variables: &mut BTreeMap<String, String>,
+    fixture: &Path,
+) {
     if let Some(events) = step.get("events") {
-        run_event_step(socket, events, variables, fixture);
+        run_event_step(endpoint, events, variables, fixture);
         return;
     }
     if let Some(frames) = step.get("frames") {
-        run_frame_step(socket, frames, fixture);
+        run_frame_step(endpoint, frames, fixture);
         return;
     }
     let request = substitute(step.get("request").expect("request"), variables);
-    let (status, body) = send(socket, &request);
+    let (status, body) = send(endpoint, &request);
     let expect = step.get("expect").expect("expect");
     assert_eq!(
         status,
@@ -118,7 +292,7 @@ fn run_step(socket: &Path, step: &Value, variables: &mut BTreeMap<String, String
 }
 
 fn run_event_step(
-    socket: &Path,
+    endpoint: &Endpoint,
     events: &Value,
     variables: &mut BTreeMap<String, String>,
     fixture: &Path,
@@ -126,10 +300,8 @@ fn run_event_step(
     let path = events["path"].as_str().expect("events path");
     let timeout = Duration::from_millis(events["timeout_ms"].as_u64().unwrap_or(10_000));
     let deadline = Instant::now() + timeout;
-    let mut stream = UnixStream::connect(socket).expect("connect event stream");
-    stream
-        .set_read_timeout(Some(Duration::from_millis(200)))
-        .expect("event read timeout");
+    let mut stream = Stream::connect(endpoint);
+    stream.set_timeouts(Duration::from_millis(200));
     let request = format!(
         "GET {path} HTTP/1.1\r\nHost: enclave\r\nEnclave-Protocol: 1\r\nConnection: close\r\n\r\n"
     );
@@ -137,7 +309,7 @@ fn run_event_step(
         .write_all(request.as_bytes())
         .expect("write event request");
     if let Some(trigger) = events.get("trigger") {
-        run_step(socket, trigger, variables, fixture);
+        run_step(endpoint, trigger, variables, fixture);
     }
     let expected = events["expect"]
         .as_array()
@@ -180,7 +352,7 @@ fn run_event_step(
     }
 }
 
-fn run_frame_step(socket: &Path, frames: &Value, fixture: &Path) {
+fn run_frame_step(endpoint: &Endpoint, frames: &Value, fixture: &Path) {
     let sandbox = frames["sandbox"].as_str().expect("frames sandbox");
     let workspace = frames["workspace"].as_str().expect("frames workspace");
     let body = json!({
@@ -189,10 +361,8 @@ fn run_frame_step(socket: &Path, frames: &Value, fixture: &Path) {
     });
     let path = format!("/v1/sandboxes/{sandbox}/workspaces/{workspace}/exec/stream");
     let timeout = Duration::from_millis(frames["timeout_ms"].as_u64().unwrap_or(10_000));
-    let mut stream = UnixStream::connect(socket).expect("connect frame stream");
-    stream
-        .set_read_timeout(Some(timeout))
-        .expect("frame read timeout");
+    let mut stream = Stream::connect(endpoint);
+    stream.set_timeouts(timeout);
     let raw_body = body.to_string();
     let request = format!(
         "POST {path} HTTP/1.1\r\nHost: enclave\r\nUpgrade: enclave-stream/1\r\nConnection: Upgrade\r\nContent-Length: {}\r\n\r\n{}",
@@ -295,11 +465,9 @@ fn substitute(value: &Value, variables: &BTreeMap<String, String>) -> Value {
     }
 }
 
-fn send(socket: &Path, request: &Value) -> (u16, Value) {
-    let mut stream = UnixStream::connect(socket).expect("connect daemon");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .expect("read timeout");
+fn send(endpoint: &Endpoint, request: &Value) -> (u16, Value) {
+    let mut stream = Stream::connect(endpoint);
+    stream.set_timeouts(Duration::from_secs(10));
     let method = request["method"].as_str().expect("method");
     let path = request["path"].as_str().expect("path");
     let mut raw = format!("{method} {path} HTTP/1.1\r\nHost: enclave\r\n");
@@ -347,4 +515,132 @@ fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
         };
     }
     Some(current)
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind a free port")
+        .local_addr()
+        .expect("read the free port")
+        .port()
+}
+
+struct Certificates {
+    ca: PathBuf,
+    server_cert: PathBuf,
+    server_key: PathBuf,
+    client_cert: PathBuf,
+    client_key: PathBuf,
+}
+
+impl Certificates {
+    fn generate(dir: &Path) -> Self {
+        std::fs::create_dir_all(dir).expect("create certificate directory");
+        let ca_key = dir.join("ca.key");
+        let ca = dir.join("ca.crt");
+        run_openssl(&[
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            ca_key.to_str().expect("CA key path"),
+            "-out",
+            ca.to_str().expect("CA path"),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=Enclave Test CA",
+        ]);
+
+        let server_key = dir.join("server.key");
+        let server_csr = dir.join("server.csr");
+        let server_cert = dir.join("server.crt");
+        run_openssl(&[
+            "req",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            server_key.to_str().expect("server key path"),
+            "-out",
+            server_csr.to_str().expect("server csr path"),
+            "-subj",
+            "/CN=localhost",
+        ]);
+        let server_ext = dir.join("server.ext");
+        std::fs::write(
+            &server_ext,
+            "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n",
+        )
+        .expect("write server extensions");
+        sign(&ca, &ca_key, &server_csr, &server_cert, &server_ext);
+
+        let client_key = dir.join("client.key");
+        let client_csr = dir.join("client.csr");
+        let client_cert = dir.join("client.crt");
+        run_openssl(&[
+            "req",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            client_key.to_str().expect("client key path"),
+            "-out",
+            client_csr.to_str().expect("client csr path"),
+            "-subj",
+            "/CN=root",
+        ]);
+        let client_ext = dir.join("client.ext");
+        std::fs::write(&client_ext, "extendedKeyUsage=clientAuth\n")
+            .expect("write client extensions");
+        sign(&ca, &ca_key, &client_csr, &client_cert, &client_ext);
+        Self {
+            ca,
+            server_cert,
+            server_key,
+            client_cert,
+            client_key,
+        }
+    }
+}
+
+fn sign(ca: &Path, ca_key: &Path, csr: &Path, cert: &Path, ext: &Path) {
+    let serial = ca.with_extension("srl");
+    let mut args = vec![
+        "x509",
+        "-req",
+        "-in",
+        csr.to_str().expect("csr path"),
+        "-CA",
+        ca.to_str().expect("CA path"),
+        "-CAkey",
+        ca_key.to_str().expect("CA key path"),
+        "-out",
+        cert.to_str().expect("cert path"),
+        "-days",
+        "1",
+        "-extfile",
+        ext.to_str().expect("extension path"),
+    ];
+    if serial.exists() {
+        args.extend(["-CAserial", serial.to_str().expect("serial path")]);
+    } else {
+        args.push("-CAcreateserial");
+    }
+    run_openssl(&args);
+}
+
+fn run_openssl(args: &[&str]) {
+    let output = Command::new("openssl")
+        .args(args)
+        .output()
+        .expect("run openssl");
+    assert!(
+        output.status.success(),
+        "openssl {args:?} failed: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

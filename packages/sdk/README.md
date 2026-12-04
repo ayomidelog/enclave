@@ -59,3 +59,35 @@ messages are consumed. Use `exec` for a buffered, scrubbed result.
 
 Requirements: Node 18+, a running Enclave daemon, and access to its Unix
 socket. The SDK has no runtime dependencies.
+
+## Remote daemons
+
+Pass `remote` to reach a daemon over TLS 1.3 instead of the Unix socket,
+with a client certificate, a bearer token, or both:
+
+```ts
+import fs from "node:fs";
+
+const enc = await Enclave.connect({
+  remote: {
+    address: "build-01:7443",
+    ca: fs.readFileSync("server-ca.pem"),
+    cert: fs.readFileSync("client.pem"),
+    key: fs.readFileSync("client-key.pem"),
+    // token: process.env.ENCLAVE_TOKEN,
+  },
+});
+```
+
+Without a TLS listener, forward the remote socket over SSH. Establish one
+tunnel and share it; `await using` closes it:
+
+```ts
+import { Enclave, SshTunnel } from "@enclave/sdk";
+
+await using tunnel = await SshTunnel.establish({
+  destination: "deploy@build-01",
+  remoteSocket: "/run/enclave/manager.sock",
+});
+const enc = await Enclave.connect({ socketPath: tunnel.path() });
+```

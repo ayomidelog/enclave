@@ -72,3 +72,31 @@ messages are consumed. Use `exec` for a buffered, scrubbed result.
 
 Requires Python 3.10+ and a running Enclave daemon. The client uses only the
 standard library and has no runtime dependencies.
+
+## Remote daemons
+
+Pass `remote` to reach a daemon over TLS 1.3 instead of the Unix socket,
+with a client certificate, a bearer token, or both:
+
+```python
+from enclave_sdk import Enclave, RemoteOptions
+
+with open("server-ca.pem", "rb") as handle:
+    ca = handle.read()
+
+enc = Enclave.connect(
+    remote=RemoteOptions(address="build-01:7443", ca=ca, token="enk_...")
+)
+```
+
+Without a TLS listener, forward the remote socket over SSH. Establish one
+tunnel and share it; the context manager closes it:
+
+```python
+from enclave_sdk import Enclave, SshOptions, SshTunnel
+
+with SshTunnel.establish(
+    SshOptions(destination="deploy@build-01", remote_socket="/run/enclave/manager.sock")
+) as tunnel:
+    enc = Enclave.connect(socket_path=tunnel.path)
+```

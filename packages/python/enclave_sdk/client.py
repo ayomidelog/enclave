@@ -9,6 +9,7 @@ from typing import Any, Iterator
 from .errors import EnclaveConnectionError, EnclaveError
 from .exec_stream import ExecStream
 from .frame_stream import FrameStream
+from .remote import RemoteOptions
 from .models import (
     Change,
     EnsureResult,
@@ -73,9 +74,12 @@ class Enclave:
         timeout: float = 300.0,
         client_name: str | None = None,
         project: str | None = None,
+        remote: RemoteOptions | None = None,
     ) -> "Enclave":
         import os
 
+        if socket_path is not None and remote is not None:
+            raise ValueError("connect takes either socket_path or remote, not both")
         path = (
             socket_path
             or os.environ.get("ENCLAVE_SOCKET")
@@ -90,6 +94,8 @@ class Enclave:
             timeout=timeout,
             client_name=client_name or "enclave-sdk-python/0.1.0",
             project=project,
+            tls=remote,
+            token=remote.token if remote is not None else None,
         )
         enclave = cls(transport)
         enclave.info()
@@ -386,7 +392,7 @@ class Workspace:
             + query({"path": path, "follow": str(follow).lower(), "offset": offset}),
             method="GET",
         )
-        return FrameStream(sock, head, self.transport.socket_path)
+        return FrameStream(sock, head, self.transport.peer)
 
     def stream_logs(
         self, follow: bool = False, tail: int | None = None
@@ -396,14 +402,14 @@ class Workspace:
             + query({"follow": str(follow).lower(), "tail": tail}),
             method="GET",
         )
-        return FrameStream(sock, head, self.transport.socket_path)
+        return FrameStream(sock, head, self.transport.peer)
 
     def stream_stats(self, interval_ms: int = 1000) -> FrameStream:
         sock, head, _ = self.transport.upgrade(
             f"{self.base}/stats/stream" + query({"interval_ms": interval_ms}),
             method="GET",
         )
-        return FrameStream(sock, head, self.transport.socket_path)
+        return FrameStream(sock, head, self.transport.peer)
 
     def exec_stream(
         self,
@@ -427,7 +433,7 @@ class Workspace:
             },
         )
         return ExecStream(
-            sock, head, headers.get("enclave-job-id", ""), self.transport.socket_path
+            sock, head, headers.get("enclave-job-id", ""), self.transport.peer
         )
 
     def exec(
@@ -512,7 +518,7 @@ class Workspace:
             + query({"offset": offset}),
             method="GET",
         )
-        return FrameStream(sock, head, self.transport.socket_path)
+        return FrameStream(sock, head, self.transport.peer)
 
     def upload_chunk(
         self,

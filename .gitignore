@@ -10,4 +10,6 @@ extensions/*/dist/
 
 __pycache__/
 *.py[cod]
+.venv/
+*.egg-info/
 examples/typescript/node_modules/

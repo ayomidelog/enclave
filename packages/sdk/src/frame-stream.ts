@@ -7,6 +7,7 @@ import {
   EnclaveError,
   EnclaveProtocolError,
 } from "./errors.js";
+import { requestTarget, type TlsOptions } from "./remote.js";
 import { segment } from "./transport.js";
 
 const UPGRADE_PROTOCOL = "enclave-stream/1";
@@ -44,6 +45,8 @@ interface OpenOptions {
   socketPath: string;
   clientName: string;
   project?: string;
+  tls?: TlsOptions;
+  token?: string;
   path: string;
   signal?: AbortSignal;
 }
@@ -250,15 +253,17 @@ export function openFrameStream(options: OpenOptions): Promise<FrameStream> {
         stream.cancel();
       }
     };
-    const request = http.request(
+    const target = requestTarget(options.tls, options.socketPath);
+    const peer = options.tls === undefined ? options.socketPath : options.tls.address;
+    const request = target.request(
       {
-        socketPath: options.socketPath,
+        ...target.options,
         path: options.path,
         method: "GET",
-        agent: false,
         headers: {
           "Enclave-Protocol": "1",
           "Enclave-Client": options.clientName,
+          ...(options.token === undefined ? {} : { Authorization: `Bearer ${options.token}` }),
           ...(options.project === undefined ? {} : { "Enclave-Project": options.project }),
           Upgrade: UPGRADE_PROTOCOL,
           Connection: "Upgrade",
@@ -322,12 +327,12 @@ export function openFrameStream(options: OpenOptions): Promise<FrameStream> {
         );
         return;
       }
-      stream = new FrameStream(socket, head, options.socketPath);
+      stream = new FrameStream(socket, head, peer);
       options.signal?.addEventListener("abort", onAbort, { once: true });
       resolve(stream);
     });
     request.on("error", (error) =>
-      reject(new EnclaveConnectionError(options.socketPath, error)),
+      reject(new EnclaveConnectionError(peer, error)),
     );
     if (options.signal !== undefined) {
       if (options.signal.aborted) {

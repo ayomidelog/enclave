@@ -1,4 +1,5 @@
 import { EnclaveConnectionError, EnclaveError } from "./errors.js";
+import type { RemoteOptions } from "./remote.js";
 import { openExecStream } from "./exec-stream.js";
 import { openFrameStream, workspaceStreamPath } from "./frame-stream.js";
 import type { FrameStream } from "./frame-stream.js";
@@ -383,6 +384,8 @@ export class WorkspaceResource {
       socketPath: this.transport.socketPath,
       clientName: this.transport.clientName,
       ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
+      ...(this.transport.tls === undefined ? {} : { tls: this.transport.tls }),
+      ...(this.transport.token === undefined ? {} : { token: this.transport.token }),
       path: `${workspaceStreamPath(this.sandboxName, this.name)}/files/stream${suffix}`,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -396,6 +399,8 @@ export class WorkspaceResource {
       socketPath: this.transport.socketPath,
       clientName: this.transport.clientName,
       ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
+      ...(this.transport.tls === undefined ? {} : { tls: this.transport.tls }),
+      ...(this.transport.token === undefined ? {} : { token: this.transport.token }),
       path: `${workspaceStreamPath(this.sandboxName, this.name)}/logs/stream${suffix}`,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -409,6 +414,8 @@ export class WorkspaceResource {
       socketPath: this.transport.socketPath,
       clientName: this.transport.clientName,
       ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
+      ...(this.transport.tls === undefined ? {} : { tls: this.transport.tls }),
+      ...(this.transport.token === undefined ? {} : { token: this.transport.token }),
       path: `${workspaceStreamPath(this.sandboxName, this.name)}/stats/stream${suffix}`,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -419,6 +426,8 @@ export class WorkspaceResource {
       socketPath: this.transport.socketPath,
       clientName: this.transport.clientName,
       ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
+      ...(this.transport.tls === undefined ? {} : { tls: this.transport.tls }),
+      ...(this.transport.token === undefined ? {} : { token: this.transport.token }),
       sandbox: this.sandboxName,
       workspace: this.name,
       argv,
@@ -645,6 +654,8 @@ export class SnapshotsResource {
       socketPath: this.transport.socketPath,
       clientName: this.transport.clientName,
       ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
+      ...(this.transport.tls === undefined ? {} : { tls: this.transport.tls }),
+      ...(this.transport.token === undefined ? {} : { token: this.transport.token }),
       path: `${this.base}/${segment(name)}/archive${suffix}`,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -889,6 +900,7 @@ export interface ConnectOptions {
   clientName?: string;
   timeoutMs?: number;
   project?: string;
+  remote?: RemoteOptions;
 }
 
 export function defaultSocketPath(): string {
@@ -902,11 +914,28 @@ export function defaultSocketPath(): string {
 
 export class Enclave {
   static async connect(options: ConnectOptions = {}): Promise<Enclave> {
+    if (options.socketPath !== undefined && options.remote !== undefined) {
+      throw new Error("connect takes either socketPath or remote, not both");
+    }
     const transport = new Transport({
       socketPath: options.socketPath ?? defaultSocketPath(),
       ...(options.clientName !== undefined ? { clientName: options.clientName } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       ...(options.project !== undefined ? { project: options.project } : {}),
+      ...(options.remote === undefined
+        ? {}
+        : {
+            tls: {
+              address: options.remote.address,
+              ca: options.remote.ca,
+              ...(options.remote.cert === undefined ? {} : { cert: options.remote.cert }),
+              ...(options.remote.key === undefined ? {} : { key: options.remote.key }),
+              ...(options.remote.serverName === undefined
+                ? {}
+                : { serverName: options.remote.serverName }),
+            },
+            ...(options.remote.token === undefined ? {} : { token: options.remote.token }),
+          }),
     });
     const enclave = new Enclave(transport);
     await enclave.info();

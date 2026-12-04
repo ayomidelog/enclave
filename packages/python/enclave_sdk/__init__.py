@@ -14,6 +14,8 @@ from .models import (
     WorkspaceInfo,
 )
 from .transport import UnixHTTPConnection
+from .remote import RemoteOptions, TlsOptions, parse_tls_address, tls_from_env
+from .ssh import SshOptions, SshTunnel, SshUrl, parse_ssh_url, split_host_port, ssh_from_env
 
 __all__ = [
     "BoundLease",
@@ -38,4 +40,14 @@ __all__ = [
     "SandboxInfo",
     "WorkspaceInfo",
     "SpawnedEnclave",
+    "RemoteOptions",
+    "TlsOptions",
+    "parse_tls_address",
+    "tls_from_env",
+    "SshOptions",
+    "SshTunnel",
+    "SshUrl",
+    "parse_ssh_url",
+    "split_host_port",
+    "ssh_from_env",
 ]

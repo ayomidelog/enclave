@@ -8,6 +8,7 @@ from typing import Any, Iterator
 from urllib.parse import quote, urlencode
 
 from .errors import EnclaveConnectionError, EnclaveError, EnclaveProtocolError
+from .remote import parse_tls_address, ssl_context, tls_from_env, tls_server_name, TlsOptions
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -23,6 +24,29 @@ class UnixHTTPConnection(http.client.HTTPConnection):
         except OSError as error:
             self.sock.close()
             raise EnclaveConnectionError(self.socket_path, error) from error
+
+
+class TlsHTTPConnection(http.client.HTTPSConnection):
+    """An HTTPS connection that verifies a configured server name.
+
+    The daemon is usually reached by IP while its certificate names a host,
+    so the handshake verifies the override rather than the dial address.
+    """
+
+    def __init__(
+        self, host: str, port: int, server_name: str, timeout: float, context
+    ):
+        super().__init__(host, port, context=context, timeout=timeout)
+        self._server_name = server_name
+
+    def connect(self) -> None:
+        http.client.HTTPConnection.connect(self)
+        try:
+            self.sock = self._context.wrap_socket(self.sock, server_hostname=self._server_name)
+        except OSError as error:
+            if self.sock is not None:
+                self.sock.close()
+            raise EnclaveConnectionError(f"{self.host}:{self.port}", error) from error
 
 
 def segment(value: str) -> str:
@@ -41,11 +65,68 @@ class Transport:
         client_name: str = "enclave-sdk-python/0.1.0",
         timeout: float = 300.0,
         project: str | None = None,
+        tls: TlsOptions | None = None,
+        token: str | None = None,
     ):
         self.socket_path = socket_path
         self.client_name = client_name
         self.timeout = timeout
         self.project = project if project is not None else os.environ.get("ENCLAVE_PROJECT")
+        from_env = tls_from_env() if tls is None else None
+        self.tls = tls if tls is not None else from_env
+        picked = token or (from_env.token if from_env is not None else None)
+        picked = picked or os.environ.get("ENCLAVE_TOKEN")
+        self.token = picked or None
+        self._context = None
+        if self.tls is not None:
+            self._context = ssl_context(self.tls)
+
+    @property
+    def peer(self) -> str:
+        """Where reads fail from: the TLS address when remote, else the socket."""
+        return self.tls.address if self.tls is not None else self.socket_path
+
+    def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if self.token is not None:
+            headers["Authorization"] = f"Bearer {self.token}"
+        if self.project is not None:
+            headers["Enclave-Project"] = self.project
+        if extra:
+            headers.update(extra)
+        return headers
+
+    def _connection(self) -> http.client.HTTPConnection:
+        if self.tls is None or self._context is None:
+            return UnixHTTPConnection(self.socket_path, timeout=self.timeout)
+        host, port = parse_tls_address(self.tls.address)
+        return TlsHTTPConnection(
+            host, port, tls_server_name(self.tls), self.timeout, self._context
+        )
+
+    def _dial(self) -> socket.socket:
+        """Open a connected socket: the Unix path, or TLS-wrapped TCP."""
+        if self.tls is None or self._context is None:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(self.timeout)
+            try:
+                sock.connect(self.socket_path)
+            except OSError as error:
+                sock.close()
+                raise EnclaveConnectionError(self.socket_path, error) from error
+            return sock
+        host, port = parse_tls_address(self.tls.address)
+        try:
+            raw = socket.create_connection((host, port), timeout=self.timeout)
+        except OSError as error:
+            raise EnclaveConnectionError(self.tls.address, error) from error
+        try:
+            wrapped = self._context.wrap_socket(raw, server_hostname=tls_server_name(self.tls))
+        except OSError as error:
+            raw.close()
+            raise EnclaveConnectionError(self.tls.address, error) from error
+        wrapped.settimeout(self.timeout)
+        return wrapped
 
     def request_json(
         self,
@@ -67,18 +148,21 @@ class Transport:
     ) -> tuple[int, bytes]:
         if body is not None and not isinstance(body, bytes):
             body = json.dumps(body).encode()
-        headers = {
-            "Enclave-Protocol": "1",
-            "Enclave-Client": self.client_name,
-            "Content-Type": content_type,
-            "Content-Length": str(len(body or b"")),
-            "Connection": "close",
-        }
-        if idempotency_key is not None:
-            headers["Idempotency-Key"] = idempotency_key
-        if self.project is not None:
-            headers["Enclave-Project"] = self.project
-        connection = UnixHTTPConnection(self.socket_path, timeout=self.timeout)
+        headers = self._headers(
+            {
+                "Enclave-Protocol": "1",
+                "Enclave-Client": self.client_name,
+                "Content-Type": content_type,
+                "Content-Length": str(len(body or b"")),
+                "Connection": "close",
+                **(
+                    {"Idempotency-Key": idempotency_key}
+                    if idempotency_key is not None
+                    else {}
+                ),
+            }
+        )
+        connection = self._connection()
         try:
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
@@ -89,17 +173,17 @@ class Transport:
 
     def request_held(
         self, method: str, path: str, body: Any | None = None
-    ) -> tuple[Any, UnixHTTPConnection]:
+    ) -> tuple[Any, http.client.HTTPConnection]:
         payload = None if body is None else json.dumps(body).encode()
-        headers = {
-            "Enclave-Protocol": "1",
-            "Enclave-Client": self.client_name,
-            "Content-Type": "application/json",
-            "Content-Length": str(len(payload or b"")),
-        }
-        if self.project is not None:
-            headers["Enclave-Project"] = self.project
-        connection = UnixHTTPConnection(self.socket_path, timeout=self.timeout)
+        headers = self._headers(
+            {
+                "Enclave-Protocol": "1",
+                "Enclave-Client": self.client_name,
+                "Content-Type": "application/json",
+                "Content-Length": str(len(payload or b"")),
+            }
+        )
+        connection = self._connection()
         try:
             connection.request(method, path, body=payload, headers=headers)
             response = connection.getresponse()
@@ -116,17 +200,13 @@ class Transport:
         method: str = "POST",
     ) -> tuple[socket.socket, bytes, dict[str, str]]:
         payload = json.dumps(body).encode() if body is not None else b""
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(self.timeout)
-        try:
-            sock.connect(self.socket_path)
-        except OSError as error:
-            sock.close()
-            raise EnclaveConnectionError(self.socket_path, error) from error
+        sock = self._dial()
         request = (
             f"{method} {path} HTTP/1.1\r\nHost: enclave\r\n"
             f"Enclave-Protocol: 1\r\nEnclave-Client: {self.client_name}\r\n"
         )
+        if self.token is not None:
+            request += f"Authorization: Bearer {self.token}\r\n"
         if self.project is not None:
             request += f"Enclave-Project: {self.project}\r\n"
         request += "Upgrade: enclave-stream/1\r\nConnection: Upgrade\r\n"
@@ -171,20 +251,17 @@ class Transport:
             raise
 
     def stream(self, method: str, path: str) -> Iterator[bytes]:
-        connection = UnixHTTPConnection(self.socket_path, timeout=self.timeout)
+        connection = self._connection()
         connection.request(
             method,
             path,
-            headers={
-                "Enclave-Protocol": "1",
-                "Enclave-Client": self.client_name,
-                "Accept": "text/event-stream",
-                **(
-                    {"Enclave-Project": self.project}
-                    if self.project is not None
-                    else {}
-                ),
-            },
+            headers=self._headers(
+                {
+                    "Enclave-Protocol": "1",
+                    "Enclave-Client": self.client_name,
+                    "Accept": "text/event-stream",
+                }
+            ),
         )
         response = connection.getresponse()
         try:

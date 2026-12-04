@@ -7,6 +7,7 @@ import {
   EnclaveError,
   EnclaveProtocolError,
 } from "./errors.js";
+import { requestTarget, type TlsOptions } from "./remote.js";
 import { segment } from "./transport.js";
 
 const UPGRADE_PROTOCOL = "enclave-stream/1";
@@ -62,6 +63,8 @@ interface OpenOptions {
   socketPath: string;
   clientName: string;
   project?: string;
+  tls?: TlsOptions;
+  token?: string;
   sandbox: string;
   workspace: string;
   argv: string[];
@@ -307,15 +310,17 @@ export function openExecStream(options: OpenOptions): Promise<ExecStream> {
         cols: options.cols,
       }),
     );
-    const request = http.request(
+    const target = requestTarget(options.tls, options.socketPath);
+    const peer = options.tls === undefined ? options.socketPath : options.tls.address;
+    const request = target.request(
       {
-        socketPath: options.socketPath,
+        ...target.options,
         path: `/v1/sandboxes/${segment(options.sandbox)}/workspaces/${segment(options.workspace)}/exec/stream`,
         method: "POST",
-        agent: false,
         headers: {
           "Enclave-Protocol": "1",
           "Enclave-Client": options.clientName,
+          ...(options.token === undefined ? {} : { Authorization: `Bearer ${options.token}` }),
           ...(options.project === undefined ? {} : { "Enclave-Project": options.project }),
           "Content-Type": "application/json",
           "Content-Length": String(body.length),
@@ -371,7 +376,7 @@ export function openExecStream(options: OpenOptions): Promise<ExecStream> {
           }
         });
         response.on("error", (error) =>
-          reject(new EnclaveConnectionError(options.socketPath, error)),
+          reject(new EnclaveConnectionError(peer, error)),
         );
       },
     );
@@ -384,12 +389,12 @@ export function openExecStream(options: OpenOptions): Promise<ExecStream> {
         return;
       }
       const jobId = String(response.headers["enclave-job-id"] ?? "");
-      stream = new ExecStream(socket, head, options.socketPath, jobId);
+      stream = new ExecStream(socket, head, peer, jobId);
       options.signal?.addEventListener("abort", onAbort, { once: true });
       resolve(stream);
     });
     request.on("error", (error) =>
-      reject(new EnclaveConnectionError(options.socketPath, error)),
+      reject(new EnclaveConnectionError(peer, error)),
     );
     if (options.signal !== undefined) {
       if (options.signal.aborted) {
