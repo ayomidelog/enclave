@@ -31,7 +31,10 @@ pub use admin::{
     RootfsFetchArgs, RootfsImportArgs,
 };
 pub use audit::{AuditCommands, AuditExportArgs, AuditListArgs};
-pub use auth::{AuthListArgs, AuthStoreArgs, AuthTokenArgs};
+pub use auth::{
+    AuthListArgs, AuthStoreArgs, AuthTokenArgs, AuthTokenCommands, RemoteTokenCreateArgs,
+    RemoteTokenListArgs, RemoteTokenRevokeArgs,
+};
 pub use common::{
     CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, TlsServerArgs,
     UpArgs, ValidateArgs, WipeArgs,
@@ -120,6 +123,11 @@ pub struct Cli {
     pub tls_remote_cert: Option<PathBuf>,
     #[arg(long = "tls-client-key", global = true, value_name = "PATH")]
     pub tls_remote_key: Option<PathBuf>,
+    /// Authenticate with a bearer token from this file instead of a client
+    /// certificate. The value is never an argument, so it stays out of the
+    /// shell history and the process list.
+    #[arg(long = "tls-token-file", global = true, value_name = "PATH")]
+    pub tls_token_file: Option<PathBuf>,
     #[arg(long, global = true, value_name = "NAME")]
     pub tls_server_name: Option<String>,
     #[arg(
@@ -383,6 +391,10 @@ pub enum AuthCommands {
     Store(AuthStoreArgs),
     List(AuthListArgs),
     Logout(AuthTokenArgs),
+    Token {
+        #[command(subcommand)]
+        command: AuthTokenCommands,
+    },
 }
 
 pub(super) fn default_socket_arg() -> PathBuf {

@@ -72,6 +72,7 @@ mod stats_sampling;
 mod stop_intent;
 mod support;
 mod template_build;
+mod tls_token;
 mod tmp_isolation;
 mod veth_collision;
 mod wipe_scope;

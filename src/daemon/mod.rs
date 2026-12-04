@@ -290,7 +290,12 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
         }
     }
     crate::fsutil::verify_secure_socket(&config.socket_path)?;
-    let tls_listener = match config.tls.as_ref().map(tls::TlsListener::bind).transpose() {
+    let tls_listener = match config
+        .tls
+        .as_ref()
+        .map(|tls| tls::TlsListener::bind(&config.state_dir, tls))
+        .transpose()
+    {
         Ok(listener) => listener,
         Err(error) => {
             let _ = socket::cleanup_files(&config.socket_path, &config.pid_file, activated);

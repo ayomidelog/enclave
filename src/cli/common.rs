@@ -7,7 +7,8 @@ use crate::sandbox::{BootstrapMethod, DEFAULT_DEBIAN_MIRROR, DEFAULT_DEBIAN_SUIT
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct TlsServerArgs {
-    /// Bind the mutually authenticated TLS control listener on HOST:PORT.
+    /// Bind the TLS control listener on HOST:PORT. Peers authenticate with
+    /// a client certificate, a bearer token, or either when both are set.
     #[arg(long, value_name = "HOST:PORT")]
     pub tls_bind: Option<String>,
     /// PEM server certificate chain for the TLS listener.
@@ -16,7 +17,8 @@ pub struct TlsServerArgs {
     /// PEM private key for the TLS server certificate.
     #[arg(long, value_name = "PATH", requires = "tls_bind")]
     pub tls_key: Option<PathBuf>,
-    /// PEM CA used to verify client certificates.
+    /// PEM CA used to verify client certificates. Without it the listener
+    /// is token-only and every connection needs a bearer token.
     #[arg(long, value_name = "PATH", requires = "tls_bind")]
     pub tls_client_ca: Option<PathBuf>,
     /// Map a client certificate common name to a UID: CN=UID.

@@ -67,6 +67,7 @@ pub(super) fn handle_client(
         shutdown,
         services,
         peer_uid,
+        peer_uid_override.is_some(),
     )
 }
 

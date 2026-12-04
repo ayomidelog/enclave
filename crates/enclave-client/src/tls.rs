@@ -17,9 +17,9 @@ use crate::ClientError;
 #[derive(Debug, Clone)]
 pub struct TlsOptions {
     pub address: String,
-    pub ca: PathBuf,
-    pub cert: PathBuf,
-    pub key: PathBuf,
+    pub ca: Option<PathBuf>,
+    pub cert: Option<PathBuf>,
+    pub key: Option<PathBuf>,
     pub server_name: Option<String>,
 }
 
@@ -31,15 +31,9 @@ impl TlsOptions {
         }
         Some(Self {
             address,
-            ca: std::env::var_os("ENCLAVE_TLS_CA")
-                .map(PathBuf::from)
-                .unwrap_or_default(),
-            cert: std::env::var_os("ENCLAVE_TLS_CERT")
-                .map(PathBuf::from)
-                .unwrap_or_default(),
-            key: std::env::var_os("ENCLAVE_TLS_KEY")
-                .map(PathBuf::from)
-                .unwrap_or_default(),
+            ca: std::env::var_os("ENCLAVE_TLS_CA").map(PathBuf::from),
+            cert: std::env::var_os("ENCLAVE_TLS_CERT").map(PathBuf::from),
+            key: std::env::var_os("ENCLAVE_TLS_KEY").map(PathBuf::from),
             server_name: std::env::var("ENCLAVE_TLS_SERVER_NAME")
                 .ok()
                 .filter(|name| !name.is_empty()),
@@ -98,28 +92,38 @@ pub(crate) fn connect(
     read_timeout: Duration,
     write_timeout: Duration,
 ) -> Result<ClientStream, ClientError> {
-    if options.ca.as_os_str().is_empty()
-        || options.cert.as_os_str().is_empty()
-        || options.key.as_os_str().is_empty()
-    {
+    let Some(ca) = options.ca.as_ref() else {
         return Err(ClientError::Protocol(
-            "TLS requires ENCLAVE_TLS_CA, ENCLAVE_TLS_CERT, and ENCLAVE_TLS_KEY".to_string(),
+            "TLS requires a server CA".to_string(),
         ));
-    }
+    };
     let mut roots = RootCertStore::empty();
-    let (added, _) = roots.add_parsable_certificates(read_certs(&options.ca)?);
+    let (added, _) = roots.add_parsable_certificates(read_certs(ca)?);
     if added == 0 {
         return Err(ClientError::Protocol(format!(
             "TLS CA {} contains no usable certificates",
-            options.ca.display()
+            ca.display()
         )));
     }
-    let certs = read_certs(&options.cert)?;
-    let key = read_key(&options.key)?;
-    let config = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-        .with_root_certificates(roots)
-        .with_client_auth_cert(certs, key)
-        .map_err(|error| ClientError::Protocol(format!("invalid TLS client identity: {error}")))?;
+    // A client certificate is optional: token bearers authenticate per
+    // request instead of at the handshake.
+    let builder = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+        .with_root_certificates(roots);
+    let config = match (options.cert.as_ref(), options.key.as_ref()) {
+        (None, None) => builder.with_no_client_auth(),
+        (Some(cert), Some(key)) => {
+            let certs = read_certs(cert)?;
+            let key = read_key(key)?;
+            builder.with_client_auth_cert(certs, key).map_err(|error| {
+                ClientError::Protocol(format!("invalid TLS client identity: {error}"))
+            })?
+        }
+        _ => {
+            return Err(ClientError::Protocol(
+                "a TLS client identity needs both a certificate and a key".to_string(),
+            ));
+        }
+    };
     let server_name = options
         .server_name
         .clone()

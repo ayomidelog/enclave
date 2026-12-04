@@ -284,9 +284,9 @@ impl Certificates {
         };
         TlsOptions {
             address: address.to_string(),
-            ca: self.ca.clone(),
-            cert: cert.clone(),
-            key: key.clone(),
+            ca: Some(self.ca.clone()),
+            cert: Some(cert.clone()),
+            key: Some(key.clone()),
             server_name: Some("localhost".to_string()),
         }
     }

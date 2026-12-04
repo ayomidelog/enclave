@@ -1,13 +1,17 @@
-//! Mutually authenticated TLS for the control API.
+//! TLS for the control API, with client certificates or bearer tokens.
 //!
-//! The listener terminates TLS 1.3, verifies a client certificate against a
-//! configured CA, maps its common name to a UID, and bridges the decrypted
-//! connection to the existing Unix-socket request path. Project roles and the
-//! policy engine then apply to that UID exactly as they do for a local caller.
+//! The listener terminates TLS 1.3 and bridges the decrypted connection to
+//! the existing Unix-socket request path. A peer that offers a client
+//! certificate verified against the configured CA is mapped by common name
+//! to a UID; a peer that offers none authenticates per request with a
+//! bearer token minted by `auth token create`. Project roles and the policy
+//! engine then apply to that UID exactly as they do for a local caller.
 //!
-//! After the certificate handshake the relay is byte-transparent in both
-//! directions, so ordinary requests, frame streams, events, and
-//! connection-bound leases behave as they do on the Unix socket.
+//! After authentication the relay is byte-transparent in both directions,
+//! so ordinary requests, frame streams, events, and connection-bound leases
+//! behave as they do on the Unix socket. The peer address and the identity
+//! it presented travel to the workers as request headers so audit entries
+//! attribute remote calls.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -15,15 +19,20 @@ use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use rustls::client::danger::HandshakeSignatureValid;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, UnixTime};
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::WebPkiClientVerifier;
-use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
+use rustls::{
+    CertificateError, DigitallySignedStruct, DistinguishedName, Error as TlsError, RootCertStore,
+    ServerConfig, ServerConnection, SignatureScheme, StreamOwned,
+};
 
 use super::workers::RequestWorkerPool;
 
@@ -39,7 +48,9 @@ pub struct TlsConfig {
     pub bind: String,
     pub cert: PathBuf,
     pub key: PathBuf,
-    pub client_ca: PathBuf,
+    /// Without a client CA the listener is token-only: no peer certificate
+    /// can verify, so every connection authenticates with a bearer token.
+    pub client_ca: Option<PathBuf>,
     pub principals: BTreeMap<String, u32>,
 }
 
@@ -47,24 +58,37 @@ pub(super) struct TlsListener {
     listener: TcpListener,
     config: Arc<ServerConfig>,
     principals: Arc<BTreeMap<String, u32>>,
+    state_dir: PathBuf,
 }
 
 impl TlsListener {
-    pub(super) fn bind(config: &TlsConfig) -> Result<Self> {
-        if config.principals.is_empty() {
-            bail!("TLS requires at least one --tls-principal CN=UID mapping");
-        }
+    pub(super) fn bind(state_dir: &Path, config: &TlsConfig) -> Result<Self> {
         let certs = read_certs(&config.cert)?;
         let key = read_key(&config.key)?;
-        let mut roots = RootCertStore::empty();
-        let ca = read_certs(&config.client_ca)?;
-        let (added, _) = roots.add_parsable_certificates(ca);
-        if added == 0 {
-            bail!("TLS client CA contains no usable certificates");
-        }
-        let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
-            .build()
-            .context("failed to build the TLS client certificate verifier")?;
+        let verifier: Arc<dyn ClientCertVerifier> = match config.client_ca.as_ref() {
+            Some(path) => {
+                let mut roots = RootCertStore::empty();
+                let ca = read_certs(path)?;
+                let (added, _) = roots.add_parsable_certificates(ca);
+                if added == 0 {
+                    bail!("TLS client CA contains no usable certificates");
+                }
+                // Client certificates stay optional so bearer tokens
+                // authenticate too: a peer that offers no certificate is
+                // asked for one per request instead of being refused the
+                // handshake.
+                WebPkiClientVerifier::builder(Arc::new(roots))
+                    .allow_unauthenticated()
+                    .build()
+                    .context("failed to build the TLS client certificate verifier")?
+            }
+            None => {
+                if !config.principals.is_empty() {
+                    bail!("--tls-principal needs --tls-client-ca: no peer certificate can verify without one");
+                }
+                Arc::new(TokenOnlyVerifier)
+            }
+        };
         let server = ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
             .with_client_cert_verifier(verifier)
             .with_single_cert(certs, key)
@@ -78,11 +102,59 @@ impl TlsListener {
             listener,
             config: Arc::new(server),
             principals: Arc::new(config.principals.clone()),
+            state_dir: state_dir.to_path_buf(),
         })
     }
 
     pub(super) fn listener(&self) -> &TcpListener {
         &self.listener
+    }
+
+    /// Authenticate one connection: a verified client certificate by its
+    /// mapped common name, otherwise a bearer token from the request head.
+    fn authenticate(
+        &self,
+        tls: &StreamOwned<ServerConnection, TcpStream>,
+        head: &[u8],
+    ) -> Result<TlsIdentity> {
+        if let Some(cert) = tls.conn.peer_certificates().and_then(|certs| certs.first()) {
+            let Some(common_name) = common_name(cert) else {
+                return Ok(TlsIdentity::rejected(
+                    403,
+                    "client certificate has no common name",
+                ));
+            };
+            let Some(uid) = self.principals.get(&common_name).copied() else {
+                return Ok(TlsIdentity::rejected(
+                    403,
+                    format!("client certificate '{common_name}' has no UID mapping"),
+                ));
+            };
+            return Ok(TlsIdentity::authenticated(uid, format!("cn:{common_name}")));
+        }
+        let head_text = String::from_utf8_lossy(head);
+        let Some(bearer) = bearer_token(&head_text) else {
+            return Ok(TlsIdentity::rejected(
+                401,
+                "missing bearer token: offer a client certificate or an Authorization header",
+            ));
+        };
+        let Some(identity) = crate::auth::remote::validate_token(&self.state_dir, &bearer)? else {
+            return Ok(TlsIdentity::rejected(401, "invalid bearer token"));
+        };
+        if let Some(bound) = &identity.project {
+            let requested = head_header(&head_text, "enclave-project").unwrap_or("default");
+            if requested != bound {
+                return Ok(TlsIdentity::rejected(
+                    403,
+                    format!("token is bound to project '{bound}'"),
+                ));
+            }
+        }
+        Ok(TlsIdentity::authenticated(
+            identity.uid,
+            format!("token:{}", identity.token_id),
+        ))
     }
 
     /// Accept one connection, complete the handshake, and start its relay.
@@ -101,20 +173,24 @@ impl TlsListener {
             conn.complete_io(sock)
                 .with_context(|| format!("TLS handshake with {} failed", peer))?;
         }
-        let common_name = tls
-            .conn
-            .peer_certificates()
-            .and_then(|certs| certs.first())
-            .and_then(|cert| common_name(cert))
-            .ok_or_else(|| anyhow::anyhow!("client certificate has no common name"))?;
-        let uid = *self.principals.get(&common_name).ok_or_else(|| {
-            anyhow::anyhow!("client certificate '{common_name}' has no UID mapping")
-        })?;
         tls.sock.set_read_timeout(Some(REQUEST_TIMEOUT))?;
         tls.sock.set_write_timeout(Some(REQUEST_TIMEOUT))?;
         let Some(head) = read_head(&mut tls)? else {
             return Ok(());
         };
+        let (uid, subject) = match self.authenticate(&tls, &head)? {
+            TlsIdentity::Authenticated { uid, subject } => (uid, subject),
+            TlsIdentity::Rejected { status, message } => {
+                let code = if status == 401 {
+                    "UNAUTHENTICATED"
+                } else {
+                    "PROJECT_FORBIDDEN"
+                };
+                write_http_error(&mut tls, status, code, &message)?;
+                return Ok(());
+            }
+        };
+        let head = inject_attribution(&head, &peer.to_string(), &subject);
         let (worker_side, mut bridge_side) =
             UnixStream::pair().context("failed to create TLS bridge")?;
         bridge_side
@@ -138,6 +214,149 @@ impl TlsListener {
             .context("failed to spawn the TLS relay")?;
         Ok(())
     }
+}
+
+/// The verifier for a token-only listener: it never asks for a client
+/// certificate, so peers authenticate per request with a bearer token. The
+/// refusal arms are unreachable in TLS 1.3, where a client can only send a
+/// certificate it was asked for, but they fail closed if that ever changes.
+#[derive(Debug)]
+struct TokenOnlyVerifier;
+
+impl ClientCertVerifier for TokenOnlyVerifier {
+    fn offer_client_auth(&self) -> bool {
+        false
+    }
+
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, TlsError> {
+        Err(TlsError::InvalidCertificate(
+            CertificateError::UnknownIssuer,
+        ))
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        Err(TlsError::InvalidCertificate(
+            CertificateError::UnknownIssuer,
+        ))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        Err(TlsError::InvalidCertificate(
+            CertificateError::UnknownIssuer,
+        ))
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        Vec::new()
+    }
+}
+
+enum TlsIdentity {
+    Authenticated { uid: u32, subject: String },
+    Rejected { status: u16, message: String },
+}
+
+impl TlsIdentity {
+    fn authenticated(uid: u32, subject: String) -> Self {
+        Self::Authenticated { uid, subject }
+    }
+
+    fn rejected(status: u16, message: impl Into<String>) -> Self {
+        Self::Rejected {
+            status,
+            message: message.into(),
+        }
+    }
+}
+
+fn bearer_token(head: &str) -> Option<String> {
+    head_header(head, "authorization").and_then(|value| {
+        value
+            .strip_prefix("Bearer ")
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty())
+    })
+}
+
+fn head_header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().skip(1).find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        if key.trim().eq_ignore_ascii_case(name) {
+            Some(value.trim())
+        } else {
+            None
+        }
+    })
+}
+
+/// Stamp the peer address and presented identity onto the bridged request.
+///
+/// The workers attribute audit entries from these headers, so a remote call
+/// carries where it came from and what authenticated it.
+fn inject_attribution(head: &[u8], peer: &str, subject: &str) -> Vec<u8> {
+    let mut stamped = head.to_vec();
+    // Insert before the header terminator, whichever line ending it uses,
+    // so the attribution is parsed as headers rather than body.
+    let at = stamped
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|at| at + 2)
+        .or_else(|| {
+            stamped
+                .windows(2)
+                .position(|window| window == b"\n\n")
+                .map(|at| at + 1)
+        })
+        .unwrap_or(stamped.len());
+    let extra = format!("Enclave-Remote-Addr: {peer}\r\nEnclave-Remote-Subject: {subject}\r\n");
+    stamped.splice(at..at, extra.bytes());
+    stamped
+}
+
+fn write_http_error(
+    tls: &mut StreamOwned<ServerConnection, TcpStream>,
+    status: u16,
+    code: &str,
+    message: &str,
+) -> Result<()> {
+    let reason = match status {
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        _ => "Bad Request",
+    };
+    let body = serde_json::json!({
+        "schema_version": 1,
+        "ok": false,
+        "operation_id": uuid::Uuid::new_v4().to_string(),
+        "error": { "code": code, "message": message, "retryable": false },
+    })
+    .to_string();
+    write!(
+        tls,
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    tls.flush()?;
+    Ok(())
 }
 
 fn relay(mut tls: StreamOwned<ServerConnection, TcpStream>, mut unix: UnixStream) -> Result<()> {

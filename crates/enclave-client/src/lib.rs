@@ -124,6 +124,7 @@ pub struct ClientConfig {
     pub max_response_bytes: usize,
     pub project: Option<String>,
     pub tls: Option<TlsOptions>,
+    pub token: Option<String>,
 }
 
 impl ClientConfig {
@@ -136,6 +137,7 @@ impl ClientConfig {
             max_response_bytes: 64 * 1024 * 1024,
             project: std::env::var("ENCLAVE_PROJECT").ok(),
             tls: TlsOptions::from_env(),
+            token: std::env::var("ENCLAVE_TOKEN").ok(),
         }
     }
 }
@@ -171,6 +173,12 @@ impl Client {
     pub fn with_client_name(&self, client_name: impl Into<String>) -> Self {
         let mut config = self.config.clone();
         config.client_name = client_name.into();
+        Self { config }
+    }
+
+    pub fn with_token(&self, token: impl Into<String>) -> Self {
+        let mut config = self.config.clone();
+        config.token = Some(token.into());
         Self { config }
     }
 
@@ -440,6 +448,9 @@ impl Client {
                 project.to_string(),
             ));
         }
+        if let Some(token) = self.config.token.as_deref() {
+            headers.push(("Authorization".to_string(), format!("Bearer {token}")));
+        }
         headers
     }
 
@@ -481,6 +492,9 @@ impl Client {
                 "{}: {project}\r\n",
                 enclave_protocol::version::PROJECT_HEADER
             ));
+        }
+        if let Some(token) = self.config.token.as_deref() {
+            request.push_str(&format!("Authorization: Bearer {token}\r\n"));
         }
         request.push_str("\r\n");
         stream

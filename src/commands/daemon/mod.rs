@@ -151,9 +151,7 @@ fn tls_config(args: &crate::cli::TlsServerArgs) -> Result<Option<crate::daemon::
     let Some(key) = args.tls_key.clone() else {
         bail!("--tls-key is required with --tls-bind");
     };
-    let Some(client_ca) = args.tls_client_ca.clone() else {
-        bail!("--tls-client-ca is required with --tls-bind");
-    };
+    let client_ca = args.tls_client_ca.clone();
     let mut principals = std::collections::BTreeMap::new();
     for entry in &args.tls_principal {
         let (name, uid) = entry

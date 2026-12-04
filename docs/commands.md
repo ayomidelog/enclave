@@ -26,8 +26,8 @@ transition line, because it changed nothing.
 ## Daemon
 
 ```bash
-enclave daemon run    [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH --tls-client-ca PATH --tls-principal CN=UID]
-enclave daemon start  [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--wait-secs N] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH --tls-client-ca PATH --tls-principal CN=UID]
+enclave daemon run    [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH [--tls-client-ca PATH] [--tls-principal CN=UID]...]
+enclave daemon start  [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--wait-secs N] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH [--tls-client-ca PATH] [--tls-principal CN=UID]...]
 enclave daemon status
 enclave daemon stop
 enclave daemon drain [--timeout-ms N] [--cancel]
@@ -58,45 +58,62 @@ enclave --start-daemon workspace destroy mybox agent1
 enclave --start-daemon doctor --repair
 ```
 
-## Remote mTLS
+## Remote TLS
 
-The daemon can expose the same control API over TCP with mutual TLS 1.3. It is
-disabled unless every TLS option is supplied:
+The daemon can expose the same control API over TCP with TLS 1.3. Peers
+authenticate with a client certificate, a bearer token, or either when both
+are configured:
 
 ```bash
+# Certificate mode: common names map to UIDs.
 enclave daemon start \
   --tls-bind 0.0.0.0:7443 \
   --tls-cert /etc/enclave/server.crt \
   --tls-key /etc/enclave/server.key \
   --tls-client-ca /etc/enclave/clients-ca.crt \
   --tls-principal alice=1001 --tls-principal bob=1002
+
+# Token-only mode: no client CA, every connection needs a bearer token.
+enclave daemon start \
+  --tls-bind 0.0.0.0:7443 \
+  --tls-cert /etc/enclave/server.crt \
+  --tls-key /etc/enclave/server.key
 ```
 
-A client certificate's common name is mapped to a UID by `--tls-principal
-CN=UID`. Project roles and the UID policy engine then apply exactly as they do
-for a Unix-socket caller. A certificate whose common name has no mapping is
-rejected after the TLS handshake.
+A certificate whose common name has no `--tls-principal` mapping, and any
+request without a valid bearer token when no certificate was offered, is
+rejected with `UNAUTHENTICATED` or `PROJECT_FORBIDDEN`. Project roles and the
+UID policy engine then apply exactly as they do for a Unix-socket caller, and
+the remote address and identity are stamped onto the audit entry.
 
 Point a client at the remote listener with the global TLS flags:
 
 ```bash
 enclave --tls-address host:7443 \
-  --tls-ca /etc/enclave/clients-ca.crt \
+  --tls-ca /etc/enclave/server-ca.crt \
   --tls-client-cert ~/.config/enclave/client.crt \
   --tls-client-key ~/.config/enclave/client.key \
   --tls-server-name enclave.example.test \
   --project alpha list
+
+enclave --tls-address host:7443 \
+  --tls-ca /etc/enclave/server-ca.crt \
+  --tls-token-file ~/.config/enclave/token \
+  --project alpha list
 ```
 
-The equivalent environment variables are `ENCLAVE_TLS_ADDRESS`,
-`ENCLAVE_TLS_CA`, `ENCLAVE_TLS_CERT`, `ENCLAVE_TLS_KEY`, and
-`ENCLAVE_TLS_SERVER_NAME`. `--tls-server-name` defaults to the host part of the
-address.
+`--tls-token-file` reads the bearer token from a file; the value is never an
+argument, so it stays out of the shell history and the process list. The
+equivalent environment variables are `ENCLAVE_TLS_ADDRESS`, `ENCLAVE_TLS_CA`,
+`ENCLAVE_TLS_CERT`, `ENCLAVE_TLS_KEY`, `ENCLAVE_TLS_SERVER_NAME`, and
+`ENCLAVE_TOKEN`. `--tls-server-name` defaults to the host part of the address.
 
-After the certificate handshake the TLS relay is byte-transparent, so frame
-streams, server-sent events, and connection-bound leases work over TLS as they
-do on the Unix socket. Interactive `workspace enter` sessions, remote token mode,
-and SSH tunnel mode still use the Unix socket.
+Mint tokens locally with `auth token create` (see [Auth](#auth)); only the
+hash is stored, so the value is shown once. After authentication the TLS relay
+is byte-transparent, so frame streams, server-sent events, and
+connection-bound leases work over TLS as they do on the Unix socket.
+Interactive `workspace enter` sessions and SSH tunnel mode still use the Unix
+socket.
 
 ## Runtime, Preflight, and Service
 
@@ -640,6 +657,9 @@ enclave auth login  [--state-dir PATH] [--user <user_id>] <name>
 enclave auth store  [--state-dir PATH] --user <user_id> --provider <name> [--force]
 enclave auth list   [--state-dir PATH] [--user <user_id>]
 enclave auth logout [--state-dir PATH] [--user <user_id>] <name>
+enclave auth token create [--state-dir PATH] --user <user_id> [--name NAME] [--project PROJECT] [--ttl-secs SECONDS]
+enclave auth token list   [--state-dir PATH] --user <user_id>
+enclave auth token revoke [--state-dir PATH] --user <user_id> <id>
 ```
 
 | Command | Description |
@@ -648,6 +668,9 @@ enclave auth logout [--state-dir PATH] [--user <user_id>] <name>
 | `auth store` | Read a token from stdin without prompting. For scripts. |
 | `auth list` | List stored names and when each was stored. Never the values. |
 | `auth logout` | Delete a stored token. |
+| `auth token create` | Mint a remote bearer token. The value prints once. |
+| `auth token list` | List a UID's remote tokens. Never the values. |
+| `auth token revoke` | Revoke one remote token by id. |
 
 These commands act on a state directory rather than on a running daemon, so
 `--state-dir` names the one to use and defaults to the invoking user's. They

@@ -6,10 +6,61 @@
 
 use std::path::PathBuf;
 
-use clap::Args;
+use clap::{Args, Subcommand};
 
 use super::common::{parse_token_name, parse_user_id_arg};
 use super::default_state_dir_arg;
+
+/// Bearer tokens for remote control access, minted locally and validated by
+/// the daemon on the TLS listener.
+#[derive(Subcommand, Debug)]
+pub enum AuthTokenCommands {
+    Create(RemoteTokenCreateArgs),
+    List(RemoteTokenListArgs),
+    Revoke(RemoteTokenRevokeArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct RemoteTokenCreateArgs {
+    #[command(flatten)]
+    pub state: AuthStateArgs,
+    /// The uid the token authenticates. Non-root callers may only mint for
+    /// themselves.
+    #[arg(long, value_name = "USER_ID")]
+    pub user: u32,
+    /// A short label shown when listing.
+    #[arg(long, value_name = "NAME", default_value = "remote")]
+    pub name: String,
+    /// Bind the token to one project; without it the token reaches every
+    /// project its uid belongs to.
+    #[arg(long, value_name = "PROJECT")]
+    pub project: Option<String>,
+    /// Seconds until the token expires; without it the token never expires.
+    #[arg(long, value_name = "SECONDS")]
+    pub ttl_secs: Option<u64>,
+}
+
+#[derive(Args, Debug)]
+pub struct RemoteTokenListArgs {
+    #[command(flatten)]
+    pub state: AuthStateArgs,
+    /// List this uid's tokens. Non-root callers may only list their own.
+    #[arg(long, value_name = "USER_ID")]
+    pub user: u32,
+}
+
+#[derive(Args, Debug)]
+pub struct RemoteTokenRevokeArgs {
+    #[command(flatten)]
+    pub state: AuthStateArgs,
+    /// Revoke one of this uid's tokens. Non-root callers may only revoke
+    /// their own.
+    #[arg(long, value_name = "USER_ID")]
+    pub user: u32,
+    /// The token id from `auth token list`.
+    #[arg(value_name = "ID")]
+    pub id: String,
+}
 
 /// Which state directory a token command reads and writes.
 ///

@@ -14,6 +14,7 @@ mod inject;
 mod manager;
 mod names;
 mod providers;
+pub(crate) mod remote;
 mod resolution;
 mod scope;
 mod scrub;

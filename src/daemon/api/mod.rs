@@ -59,6 +59,7 @@ pub(super) fn handle_http(
     shutdown: &Arc<AtomicBool>,
     services: &DaemonServices,
     peer_uid: u32,
+    remote: bool,
 ) -> Result<()> {
     let _request_total = crate::perf::Timer::request("daemon.request");
     let cloned = stream
@@ -83,7 +84,9 @@ pub(super) fn handle_http(
         }
     };
 
-    match process(&request, config, shutdown, services, stream, peer_uid) {
+    match process(
+        &request, config, shutdown, services, stream, peer_uid, remote,
+    ) {
         Processed::Buffered(response) => write_response(stream, response),
         Processed::Streamed => Ok(()),
     }
@@ -96,6 +99,7 @@ fn process(
     services: &DaemonServices,
     stream: &mut UnixStream,
     peer_uid: u32,
+    remote: bool,
 ) -> Processed {
     // A caller may name the operation so it can cancel or wait on it before
     // the first response arrives; anything that is not a plain UUID is
@@ -544,7 +548,7 @@ fn process(
                     operation_id: Some(&operation_id),
                     result,
                     error_code: code,
-                    details: operation::take_audit_details(),
+                    details: audit_details(request, remote),
                 }) {
                     tracing::warn!("failed to append audit entry: {error:#}");
                 }
@@ -606,6 +610,35 @@ fn process(
         },
         Err(error) => Processed::Buffered(failure(operation_id, error)),
     }
+}
+
+/// Audit details for a request: the operation's own, plus the remote peer
+/// attribution the TLS bridge stamped, when this arrived over TLS.
+fn audit_details(request: &HttpRequest, remote: bool) -> Option<Value> {
+    let details = operation::take_audit_details();
+    if !remote {
+        // The attribution headers are stamped by the TLS bridge; a local
+        // caller that sets them is spoofing and must be ignored.
+        return details;
+    }
+    let addr = request.header("Enclave-Remote-Addr");
+    let subject = request.header("Enclave-Remote-Subject");
+    if addr.is_none() && subject.is_none() {
+        return details;
+    }
+    let mut object = details
+        .and_then(|details| details.as_object().cloned())
+        .unwrap_or_default();
+    if let Some(addr) = addr {
+        object.insert("remote_addr".to_string(), Value::String(addr.to_string()));
+    }
+    if let Some(subject) = subject {
+        object.insert(
+            "remote_subject".to_string(),
+            Value::String(subject.to_string()),
+        );
+    }
+    Some(Value::Object(object))
 }
 
 fn audit_denial(
