@@ -6,6 +6,7 @@ mod config;
 mod daemon;
 mod dev;
 mod lease;
+mod migrate;
 mod observability;
 mod operation;
 mod plugin;
@@ -39,6 +40,7 @@ pub use config::{ConfigCommands, ConfigShowArgs};
 pub use daemon::{DrainArgs, RunArgs, StartArgs};
 pub use dev::DevArgs;
 pub use lease::{LeaseCommands, LeaseIdArgs};
+pub use migrate::{MigrateCheckArgs, MigrateCommands};
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,
 };
@@ -239,6 +241,10 @@ pub enum Commands {
     Lease {
         #[command(subcommand)]
         command: LeaseCommands,
+    },
+    Migrate {
+        #[command(subcommand)]
+        command: MigrateCommands,
     },
     Inspect(InspectArgs),
     Trace(TraceArgs),

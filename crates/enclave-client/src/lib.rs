@@ -168,6 +168,12 @@ impl Client {
         Self { config }
     }
 
+    pub fn with_client_name(&self, client_name: impl Into<String>) -> Self {
+        let mut config = self.config.clone();
+        config.client_name = client_name.into();
+        Self { config }
+    }
+
     pub fn with_tls(&self, tls: TlsOptions) -> Self {
         let mut config = self.config.clone();
         config.tls = Some(tls);

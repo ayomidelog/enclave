@@ -21,6 +21,7 @@ pub fn send_request(socket_path: &Path, action: &str, params: Value) -> Result<V
     let mut config = enclave_client::ClientConfig::new(socket_path.to_path_buf());
     config.read_timeout = request_read_timeout(action, &params);
     config.write_timeout = CLIENT_IO_TIMEOUT;
+    config.client_name = format!("enclave/{}", env!("CARGO_PKG_VERSION"));
     let client = enclave_client::Client::with_config(config);
     let key = enclave_client::new_idempotency_key();
     let data = client

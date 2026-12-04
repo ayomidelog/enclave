@@ -287,6 +287,7 @@ storage, and supervision behavior.
 enclave inspect [--no-redact]
 enclave trace <operation-id>
 enclave bug-report [--output PATH]
+enclave migrate check [--since SEQ]
 enclave completions bash|zsh|fish|elvish|powershell
 ```
 
@@ -294,7 +295,9 @@ enclave completions bash|zsh|fish|elvish|powershell
 JSON document; paths are redacted unless `--no-redact` is given. `logs
 --operation <id>` prints the structured log lines captured for one operation.
 `trace` joins an operation record with its audit entries. `bug-report` packages inspect data,
-doctor output, preflight, version, and the daemon log into a tar.gz. Completions
+doctor output, preflight, version, and the daemon log into a tar.gz.
+`migrate check` scans the audit chain for callers using removed behavior and
+exits 1 with findings; see the 3.0 migration guide. Completions
 are generated from the clap command tree.
 
 ## Audit
