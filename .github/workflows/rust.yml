@@ -330,13 +330,53 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Each fuzz target gets the fixed budget the fuzz README states, on its own
+  # runner so one target's corpus cannot starve another. libfuzzer needs the
+  # nightly sanitizer runtime, which is why this job does not use the pinned
+  # stable toolchain from the setup action.
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - fuzz-frame-decode
+          - fuzz-http-parse
+          - fuzz-template-parse
+          - fuzz-policy-parse
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: nightly
+
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Run ${{ matrix.target }} for the fixed budget
+        working-directory: fuzz
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=300
+
+      - name: Upload crashing artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+          retention-days: 7
+
   # One place that says whether the whole thing passed. Point a branch protection
   # rule at this job rather than at the four above, so adding a job does not need a
   # change to the rule, and so a job that never ran cannot read as green.
   summary:
     name: summary
     if: always()
-    needs: [workflows, checks, supply-chain, sdk, python-sdk, perf, privileged, stress]
+    needs: [workflows, checks, supply-chain, sdk, python-sdk, perf, privileged, stress, fuzz]
     runs-on: ubuntu-latest
     steps:
       - name: Write the job table
@@ -354,6 +394,7 @@ jobs:
             echo '| perf | ${{ needs.perf.result }} |'
             echo '| privileged | ${{ needs.privileged.result }} |'
             echo '| stress | ${{ needs.stress.result }} |'
+            echo '| fuzz | ${{ needs.fuzz.result }} |'
           } >>"$GITHUB_STEP_SUMMARY"
 
       # `always()` above means this job runs even when the others failed, which is

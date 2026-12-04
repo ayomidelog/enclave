@@ -28,3 +28,11 @@ path = "fuzz_targets/template_parse.rs"
 [[bin]]
 name = "fuzz-policy-parse"
 path = "fuzz_targets/policy_parse.rs"
+
+[workspace]
+
+# The instrumented single-CGU build of the main crate exhausts small hosts
+# even at opt-level 1; level 0 keeps coverage-guided fuzzing exact while
+# using a fraction of the memory, at some executions per second.
+[profile.release]
+opt-level = 0
