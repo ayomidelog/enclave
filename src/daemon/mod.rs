@@ -123,6 +123,10 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     // back. Every later `init_storage` call is a create, which must leave a
     // concurrent start alone.
     crate::sandbox::reconcile_runtime_state(&config.state_dir)?;
+    // Live runtimes survived with their kernel state; `netd` did not.
+    // Respawn and repush their policies before serving, so enforcement
+    // never lapses across a daemon restart.
+    crate::network::netd::repush_at_startup(&config.state_dir);
     if let Err(error) = crate::workspace::activity_service::reconcile_jobs(&config.state_dir) {
         tracing::warn!("failed to reconcile job records at startup: {error:#}");
     }

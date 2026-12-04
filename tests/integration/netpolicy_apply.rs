@@ -245,6 +245,18 @@ impl FakeUpstream {
                     response.extend_from_slice(&60u32.to_be_bytes());
                     response.extend_from_slice(&[0x00, 0x04]);
                     response.extend_from_slice(&ip.octets());
+                } else if qtype == 28 {
+                    // AAAA answers exist so suppression is observable: a
+                    // forwarder leak would surface this address.
+                    response.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
+                    response.extend_from_slice(&buffer[12..end]);
+                    response.extend_from_slice(&buffer[12..end - 4]);
+                    response.extend_from_slice(&[0x00, 0x1c, 0x00, 0x01]);
+                    response.extend_from_slice(&60u32.to_be_bytes());
+                    response.extend_from_slice(&[0x00, 0x10]);
+                    response.extend_from_slice(&[
+                        0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+                    ]);
                 } else {
                     response.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
                     response.extend_from_slice(&buffer[12..end]);
@@ -464,6 +476,25 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             !rendered.contains("8.8.8.8"),
             "collapsed answers must not insert: {rendered}"
         );
+        // B18: without v6 egress, AAAA answers suppress to empty NOERROR
+        // instead of leaking (or inserting) v6 addresses.
+        let (_, v6_out) = exec_in(
+            &client,
+            "app",
+            &["busybox", "nslookup", "-type=AAAA", FAKE_NAME],
+        );
+        let answer_lines = v6_out
+            .lines()
+            .filter(|line| line.trim_start().starts_with("Address:"))
+            .count();
+        assert_eq!(
+            answer_lines, 1,
+            "AAAA must suppress, server line only: {v6_out}"
+        );
+        assert!(
+            !v6_out.contains("2001:db8"),
+            "suppressed AAAA must not leak: {v6_out}"
+        );
 
         // The log attributes both verdicts to the workspace and the rule.
         // Read from the shared JSONL file the daemon's ring spills: every
@@ -541,8 +572,8 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             "narrowing must revoke live flows: {report}"
         );
         assert!(
-            apply_took < Duration::from_secs(5),
-            "narrowing must land promptly: {apply_took:?}"
+            apply_took < Duration::from_secs(1),
+            "narrowing must cut flows within 1s: {apply_took:?}"
         );
         // Retried SYNs to the revoked address now die at the reject rule:
         // nothing still flows to it.
@@ -738,6 +769,19 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         assert_eq!(report["generation"], 5);
         let (readmitted, output) = exec_in(&client, "app", &["busybox", "nslookup", FAKE_NAME]);
         assert!(readmitted, "added rule must re-admit: {output}");
+        // B2: an explicit resolver is redirected like any port-53 target:
+        // the answer comes from the fake (via netd), which 8.8.8.8 would
+        // never give for this name.
+        let (via_custom, via_custom_out) = exec_in(
+            &client,
+            "app",
+            &["busybox", "nslookup", FAKE_NAME, "8.8.8.8"],
+        );
+        assert!(
+            via_custom,
+            "redirected resolver must answer: {via_custom_out}"
+        );
+        assert_eq!(extract_address(&via_custom_out), server_ip);
 
         // ...the show path exposes stored, effective, and report views...
         let shown: serde_json::Value = client
@@ -768,6 +812,39 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         assert_eq!(report["generation"], 6);
         let (denied_ok, _) = exec_in(&client, "app", &["busybox", "nslookup", FAKE_NAME]);
         assert!(!denied_ok, "removed rule must deny");
+
+        // B1/B3/B4 under default-deny: hardcoded IPs, DoT, and DoH-shaped
+        // destinations all die at T1 with nothing inserted, and the
+        // denied-packet counter observes the drops.
+        let before: serde_json::Value = client
+            .get("/v1/sandboxes/netpol/workspaces/app/network/summary")
+            .expect("summary before");
+        for (host, port, what) in [
+            ("8.8.8.8", "443", "hardcoded IP"),
+            ("1.1.1.1", "853", "DoT"),
+            ("1.1.1.1", "443", "DoH-shaped"),
+        ] {
+            let cmd = format!("echo | busybox nc -w 2 {host} {port}");
+            let (reached, _) = exec_in(&client, "app", &["sh", "-c", cmd.as_str()]);
+            assert!(!reached, "{what} must not connect: {host}:{port}");
+        }
+        let after: serde_json::Value = client
+            .get("/v1/sandboxes/netpol/workspaces/app/network/summary")
+            .expect("summary after");
+        let denied_before = before["counters"]["denied_packets"].as_u64().unwrap_or(0);
+        let denied_after = after["counters"]["denied_packets"].as_u64().unwrap_or(0);
+        assert!(
+            denied_after > denied_before,
+            "T1 must count the drops: {denied_before} -> {denied_after}"
+        );
+        // B2 negative: the explicit resolver is redirected and collapses
+        // like the default path.
+        let (custom_denied, _) = exec_in(
+            &client,
+            "app",
+            &["busybox", "nslookup", "evil.invalid", "8.8.8.8"],
+        );
+        assert!(!custom_denied, "redirected denial must fail");
 
         // ...and monitor mode observes without denying policy: a public
         // name relays and logs would_deny, while the hardcoded
@@ -887,8 +964,77 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         assert!(born_ok, "created-with policy must enforce: {born_out}");
         let (born_denied, _) = exec_in(&client, "filed", &["busybox", "nslookup", "evil.invalid"]);
         assert!(!born_denied, "created-with default must deny");
+
+        // B20: rewriting resolv.conf changes nothing; port 53 reaches
+        // netd regardless of target, and only the fake knows this name.
+        let (rewrote, resolv) = exec_in(
+            &client,
+            "filed",
+            &[
+                "sh",
+                "-c",
+                "echo nameserver 8.8.8.8 > /etc/resolv.conf && cat /etc/resolv.conf",
+            ],
+        );
+        assert!(
+            rewrote && resolv.contains("8.8.8.8"),
+            "resolv.conf must rewrite: {resolv}"
+        );
+        let (via_rewritten, via_rewritten_out) =
+            exec_in(&client, "filed", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(
+            via_rewritten,
+            "redirect must survive resolv.conf: {via_rewritten_out}"
+        );
+        assert_eq!(extract_address(&via_rewritten_out), server_ip);
+
+        // A daemon crash keeps enforcement: runtimes survive with their
+        // kernel state, the orphaned netd exits on EOF, and boot repushes
+        // every live document before serving.
+        daemon.kill();
+        let freed = std::time::Instant::now();
+        while freed.elapsed() < Duration::from_secs(10) {
+            let output = std::process::Command::new("ss")
+                .args(["-ulnH"])
+                .output()
+                .expect("ss");
+            if !String::from_utf8_lossy(&output.stdout).contains("10.200.0.2:53") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        daemon.start_with_env(&[("ENCLAVE_NETD_BIN", netd.as_str())], &[]);
+        let client = Client::new(socket_dir.join("manager.sock"));
+        let (after_crash, after_crash_out) =
+            exec_in(&client, "filed", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(
+            after_crash,
+            "repush must restore resolution: {after_crash_out}"
+        );
+        assert_eq!(extract_address(&after_crash_out), server_ip);
+        let report = set_policy(&client, &deny_all_bundle());
+        assert_eq!(report["generation"], 14);
     }));
 
+    // The daemon restarted mid-test, so the pre-restart client handle is
+    // dead; reconnect for teardown. The SIGKILL also reparented the
+    // session helpers to init, and they drain slower than the cgroup
+    // removal budget after the runtime dies; stop converges on retry, so
+    // stuck workspaces are stopped directly before the sandbox destroy.
+    let client = Client::new(socket_dir.join("manager.sock"));
+    for workspace in ["app", "filed"] {
+        for attempt in 0..4 {
+            let stopped: Result<serde_json::Value, _> = client.post(
+                &format!("/v1/sandboxes/netpol/workspaces/{workspace}/stop"),
+                Some(&serde_json::json!({})),
+            );
+            if stopped.is_ok() {
+                break;
+            }
+            assert!(attempt < 3, "stop must converge: {stopped:?}");
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    }
     client
         .delete("/v1/sandboxes/netpol")
         .expect("destroy sandbox");

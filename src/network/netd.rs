@@ -664,6 +664,20 @@ fn run_generation(
     Ok(())
 }
 
+/// Daemon boot: live runtimes keep their kernel state (T1 sets survive),
+/// but `netd` died with the old daemon. Respawn supervision — whose spawn
+/// path repushes — when any live workspace holds a document; otherwise
+/// leave supervision lazy. A failure only warns: the next policy write
+/// spawns supervision anyway.
+pub(crate) fn repush_at_startup(state_dir: &Path) {
+    if collect_push_list(state_dir).is_empty() {
+        return;
+    }
+    if let Err(error) = ensure_running(state_dir) {
+        tracing::warn!("netd respawn at startup failed; policies repush on next write: {error:#}");
+    }
+}
+
 /// Re-push every live workspace's policy to a fresh generation.
 ///
 /// A restarted `netd` comes back with an empty table, which would forward
@@ -672,7 +686,7 @@ fn run_generation(
 /// address may already belong to someone else, and pushing its document
 /// would enforce a dead policy on a live stranger.
 fn repush_all_policies(state_dir: &Path) {
-    for (workspace_ip, doc) in collect_push_list(state_dir) {
+    for (workspace_ip, pid, doc) in collect_push_list(state_dir) {
         let rule_ids = match enclave_netpolicy::compiler::compile(
             doc.bundle.clone(),
             AdminFlags::default(),
@@ -685,13 +699,17 @@ fn repush_all_policies(state_dir: &Path) {
                 continue;
             }
         };
+        // The apply path probes once for the ruleset and the push
+        // together; the repush honors the same probe so a fresh `netd`
+        // never disagrees with the installed ruleset about v6.
+        let ipv6_egress = super::veth::ipv6_egress_available(pid);
         if let Err(error) = set_policy(
             state_dir,
             workspace_ip,
             doc.generation,
             doc.bundle,
             AdminFlags::default(),
-            false,
+            ipv6_egress,
             rule_ids,
         ) {
             tracing::warn!("policy repush to {workspace_ip} failed: {error:#}");
@@ -700,7 +718,7 @@ fn repush_all_policies(state_dir: &Path) {
 }
 
 /// Workspaces owed a push: documented, running, and runtime-verified.
-fn collect_push_list(state_dir: &Path) -> Vec<(IpAddr, super::policy_doc::PolicyDocument)> {
+fn collect_push_list(state_dir: &Path) -> Vec<(IpAddr, u32, super::policy_doc::PolicyDocument)> {
     let found = crate::registry::with_registry(state_dir, |registry| {
         let mut found = Vec::new();
         for sandbox in registry.sandboxes.values() {
@@ -724,15 +742,15 @@ fn collect_push_list(state_dir: &Path) -> Vec<(IpAddr, super::policy_doc::Policy
                 else {
                     continue;
                 };
-                found.push((ip, workspace.workspace_path.clone()));
+                found.push((ip, pid, workspace.workspace_path.clone()));
             }
         }
         Ok(found)
     });
     let mut push = Vec::new();
-    for (ip, workspace_path) in found.unwrap_or_default() {
+    for (ip, pid, workspace_path) in found.unwrap_or_default() {
         match super::policy_doc::read_doc(Path::new(&workspace_path)) {
-            Ok(Some(doc)) => push.push((ip, doc)),
+            Ok(Some(doc)) => push.push((ip, pid, doc)),
             Ok(None) => {}
             Err(error) => {
                 tracing::warn!("skipping unreadable policy for {ip}: {error:#}");

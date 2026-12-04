@@ -249,6 +249,37 @@ fn icmp_denies_with_ports_render_nothing_like_the_engine() {
 }
 
 #[test]
+fn doh_sets_and_drops_render_empty_until_feeds_populate() {
+    // B4 at N1: the mechanism (interval sets plus 443 drops naming
+    // them) ships; list contents arrive with N3 feeds.
+    let policy = compiled(bundle(Mode::Enforce, DefaultAction::Deny, Vec::new()));
+    let script = ruleset(&input(&policy));
+    assert!(script.contains("set doh_v4 {"), "{script}");
+    assert!(script.contains("set doh_v6 {"), "{script}");
+    assert!(
+        script.contains("ip daddr @doh_v4 tcp dport 443 counter drop"),
+        "{script}"
+    );
+    assert!(
+        script.contains("ip6 daddr @doh_v6 tcp dport 443 counter drop"),
+        "{script}"
+    );
+}
+
+#[test]
+fn dynamic_sets_carry_size_backstops() {
+    // B23/B24: one runaway rule cannot grow its sets without bound; the
+    // daemon's per-workspace cap sits beneath this per-set backstop.
+    let policy = compiled(bundle(
+        Mode::Enforce,
+        DefaultAction::Deny,
+        vec![raw_rule("web", Action::Allow, &["example.com"], &[])],
+    ));
+    let script = ruleset(&input(&policy));
+    assert!(script.contains("size 65536"), "{script}");
+}
+
+#[test]
 fn default_allow_keeps_hardcoded_and_protocol_drops() {
     let policy = compiled(bundle(Mode::Enforce, DefaultAction::Allow, Vec::new()));
     let script = ruleset(&input(&policy));
