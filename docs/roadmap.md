@@ -53,14 +53,17 @@ Still open from the target design:
   daemon-client commands are available.
 - Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
   zero-config connection files.
-- Advanced template inheritance/semver/TOML builds, a per-workspace DNS proxy,
-  wildcard FQDN rules, source filtering for published ports, auto-snapshot
-  policies, clone reflink/freeze semantics, and cross-version/chaos/fuzz
-  matrices.
-- Plugin key revocation, remote/archive installation, per-plugin
-  UID/cgroup/seccomp isolation, the sink/lifecycle hook families,
-  configurable weighted fair shares, remote token and SSH-tunnel modes, and the
-  rootless profile.
+- Source filtering for published ports. Template inheritance, semver ranges,
+  and TOML builds are implemented, as are the gateway DNS proxy, wildcard FQDN
+  rules, auto-snapshot policies, reflink clone copies with cgroup-freeze
+  snapshots, and the chaos/soak/fuzz suites. Cross-version matrices are out:
+  this tree keeps no backward-compatibility window, so N/N-1 testing would
+  assert promises the project refuses to make.
+- Per-plugin UID/cgroup/seccomp isolation (Landlock filesystem isolation is
+  implemented) and configurable weighted fair shares. Plugin key removal,
+  remote/archive installation, and the sink/lifecycle hook families are
+  implemented, as are remote token and SSH-tunnel modes; the rootless profile
+  verdict is no-go (see Limitations).
 
 ## Near term
 

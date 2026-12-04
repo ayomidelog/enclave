@@ -4,7 +4,16 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 
 ## Isolation and trust boundaries
 
-- **Requires root**: namespace setup requires root privileges. User namespace (rootless) support is not planned for v1.0.
+- **Requires root**: the daemon and namespace setup require root privileges.
+  The Phase 8 rootless verdict is no-go: a reduced user-namespace profile was
+  spiked and cannot be built or tested where unprivileged id mapping is
+  unavailable (AppArmor userns restriction, no newuidmap/newgidmap, no cgroup
+  delegation), and the daemon's mounts, cgroups, firewall policy, loop-image
+  disks, and idmapped mounts all assume privilege end to end. Cleanup and
+  cancellation parity without those primitives is unproven, so rootless stays
+  experimental and is not promoted. Revisit only with a host that delegates a
+  cgroup subtree and permits id mapping, plus a userns session path, degraded
+  feature discovery, and a passing `rootless_ok` conformance subset.
 - **Not a VM boundary**: Enclave provides process-level isolation with Linux namespaces and OverlayFS. It does not provide hardware virtualization or protection from a malicious host root user.
 - **Setup phase is weaker than runtime**: workspace runtime hardening uses user namespaces, seccomp, capability dropping, and read-only remounts, but sandbox setup commands still run as root in a plain `chroot`.
 - **Host LSM policy content is external**: Enclave can request AppArmor or SELinux confinement for workspaces, but the actual host profiles/labels must already exist and are not shipped by Enclave.
@@ -14,11 +23,11 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 - **TCP loopback publishing only**: v1 host access is limited to explicit `127.0.0.1` TCP publishes. UDP and non-loopback/public binds are not supported.
 - **No first-class service networking**: workspaces share the Enclave bridge, but direct workspace-to-workspace forwarding is blocked by default. There is no built-in service discovery, service mesh, or allow-list workflow for selectively re-enabling cross-workspace traffic.
 - **Ingress rules are netns-local**: `ingress` source rules are enforced by the workspace `ENCLAVE_INGRESS` chain. The host bridge guard still blocks direct host-to-workspace connections, and the published-port proxy enters through workspace loopback, so source rules do not currently filter published ports. Traffic that does reach the workspace interface is filtered as configured.
-- **FQDN rules are exact-name, IPv4, and resolver-based**: a policy FQDN is resolved through the daemon host's resolver and installed as short-lived IP rules refreshed on the sweep. Wildcards and a per-workspace DNS proxy are not supported; direct-IP traffic is governed by CIDR rules and the default action. A DNS answer change can take up to one sweep interval to reach the rules.
+- **FQDN rules are IPv4 and need the proxy for wildcards**: allowed names resolve through one gateway DNS proxy shared by all workspaces (per-workspace views, not per-workspace proxies) and install as TTL-bounded IPv4 rules. Without the proxy, names resolve through the daemon host's resolver and refresh on the sweep, and wildcards cannot resolve at all. Direct-IP traffic is governed by CIDR rules and the default action.
 - **UID-based policy only**: the policy engine operates per-UID. Per-workspace or per-sandbox ACLs are not yet supported.
 - **Shared projects share one daemon and registry**: role checks and filtered reads isolate projects, and each shared project owns a state root under `projects/<project>/` for sandboxes, operations, templates, and its audit chain. The `default` project keeps the legacy top-level paths. Registry, policy, jobs, rootfs cache, plugins, and the metrics endpoint remain host-global; plugins and metrics are available only in the default project. The `default` project keeps all-UID access until the first shared project is created; after that, root and explicit default members only.
 - **Shared-project quotas are admission checks**: `max_workspaces`, `max_running_workspaces`, `max_requests_per_minute`, `max_memory_mb`, `max_disk_mb`, `max_cpu_percent`, `max_processes`, `max_snapshots`, and `max_templates` are checked before an operation starts. Resource caps sum declared workspace limits, not measured host usage, and concurrent creates, starts, snapshot builds, or template builds can race the same count. Request counters reset when the daemon restarts.
-- **Remote mTLS covers the control plane and streams**: the TLS listener requires TLS 1.3 and a client certificate, maps the certificate common name to a UID, and reuses the project roles and UID policy. The relay is byte-transparent, so frame streams, server-sent events, and connection-bound leases work. Interactive `workspace enter`, remote token mode, and SSH tunnel mode still use the Unix socket. There is no certificate revocation list.
+- **Remote TLS covers the control plane and streams**: the TLS 1.3 listener accepts a client certificate mapped to a UID, a bearer token, or either when both are configured, and reuses the project roles and UID policy. The relay is byte-transparent, so frame streams, server-sent events, and connection-bound leases work. Interactive `workspace enter` still uses the Unix socket, and SSH tunnel mode forwards the Unix socket instead of serving TLS. There is no certificate revocation list; rotate the CA or revoke the token instead.
 - **Fair queuing is equal-share**: each worker pool admits at most half its workers to one project and rotates ready work between projects. It does not support configurable weights or preemption of already-running work; per-project queue depth is exposed through metrics.
 
 ## Credentials and command output
