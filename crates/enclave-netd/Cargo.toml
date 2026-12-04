@@ -1,0 +1,23 @@
+[package]
+name = "enclave-netd"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Enclave network policy enforcer: DNS resolver and transparent proxy"
+license = "MIT"
+
+[[bin]]
+name = "enclave-netd"
+path = "src/main.rs"
+
+[lib]
+name = "enclave_netd"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+enclave-netpolicy = { path = "../enclave-netpolicy", version = "0.1.0" }

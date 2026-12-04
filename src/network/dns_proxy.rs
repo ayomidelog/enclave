@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::dns_codec;
 use super::policy::{EgressAction, PolicyDefault, WorkspaceNetworkPolicy};
 use super::{dns, ipam, nft};
+use enclave_netd::dns_wire as dns_codec;
 
 const VIEW_TTL: Duration = Duration::from_secs(30);
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(5);

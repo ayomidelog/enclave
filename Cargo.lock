@@ -421,6 +421,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "enclave-client",
+ "enclave-netd",
  "enclave-netpolicy",
  "enclave-protocol",
  "enclave-testd",
@@ -457,6 +458,18 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "enclave-netd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "enclave-netpolicy",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
