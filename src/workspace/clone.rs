@@ -110,6 +110,8 @@ pub fn clone_workspace(
     crate::operation::check_cancelled()?;
     let network_policy =
         crate::network::policy::WorkspaceNetworkPolicy::read(Path::new(&source.workspace_path))?;
+    let netpolicy = crate::network::policy_doc::read_doc(Path::new(&source.workspace_path))?
+        .map(|doc| (doc.bundle, doc.preset));
     let mut limits = source.limits.clone();
     limits.apply_update(&options.limits)?;
     let created = create_workspace_with_options(
@@ -136,6 +138,7 @@ pub fn clone_workspace(
             idle_stop_after_secs: source.idle_stop_after_secs,
             destroy_after_secs: source.destroy_after_secs,
             network_policy,
+            netpolicy,
         },
     );
 

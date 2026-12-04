@@ -217,6 +217,33 @@
         }
       }
     },
+    "RawIngressPolicy": {
+      "type": "object",
+      "properties": {
+        "allow_from": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny_from": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "publish": {
+          "description": "Published ports (`HOST:HOSTPORT:PORT/proto`). Enclavefile-only provisioning: the file path takes it before converting, and the compiler rejects bundles that still carry it.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "RawLayerDocument": {
       "type": "object",
       "properties": {
@@ -241,6 +268,9 @@
               "type": "null"
             }
           ]
+        },
+        "ingress": {
+          "$ref": "#/definitions/RawIngressPolicy"
         },
         "lists": {
           "default": [],

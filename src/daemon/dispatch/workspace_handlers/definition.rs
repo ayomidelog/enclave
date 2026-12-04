@@ -39,8 +39,28 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_update(
         .transpose()?;
     let published_ports = parse_published_ports(params, "ports")?;
     let limits = parse_workspace_limits_update(params)?;
+    // A `mode` key marks a new-model bundle; its absence is the legacy
+    // policy shape, exactly as before.
+    let netpolicy = match params.get("network") {
+        Some(value) if value.get("mode").is_some() => {
+            let bundle: enclave_netpolicy::compiler::RawPolicyBundle =
+                serde_json::from_value(value.clone())
+                    .map_err(|error| anyhow::anyhow!("invalid 'network' policy: {error}"))?;
+            let preset = params
+                .get("netpolicy_preset")
+                .filter(|value| !value.is_null())
+                .map(|value| {
+                    serde_json::from_value::<crate::network::policy_doc::PresetRef>(value.clone())
+                        .map_err(|error| anyhow::anyhow!("invalid 'netpolicy_preset': {error}"))
+                })
+                .transpose()?;
+            Some((bundle, preset))
+        }
+        _ => None,
+    };
     let network_policy = match params.get("network") {
         None | Some(Value::Null) => None,
+        Some(value) if value.get("mode").is_some() => None,
         Some(value) => Some(
             serde_json::from_value::<crate::network::policy::WorkspaceNetworkPolicy>(value.clone())
                 .map_err(|error| anyhow::anyhow!("invalid 'network' policy: {error}"))?,
@@ -110,6 +130,15 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_update(
             sandbox,
             workspace_selector,
             &policy,
+        )?;
+    }
+    if let Some((bundle, preset)) = netpolicy {
+        workspace::set_netpolicy_doc(
+            &config.state_dir,
+            sandbox,
+            workspace_selector,
+            bundle,
+            preset,
         )?;
     }
     Ok(json!({"updated": true}))

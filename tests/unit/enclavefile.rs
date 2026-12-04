@@ -227,13 +227,102 @@ ports = [80]
 protocol = "tcp"
 "#;
     let ef = parse_enclavefile(content).unwrap();
-    let policy = ef.workspace["api"]
+    let section = ef.workspace["api"]
         .network
         .as_ref()
         .expect("network policy");
+    let enclave::enclavefile::NetworkSection::Legacy(policy) = section else {
+        panic!("legacy section must parse as legacy");
+    };
     assert_eq!(policy.default, enclave::workspace::PolicyDefault::Deny);
     assert_eq!(policy.egress.len(), 1);
     assert_eq!(policy.egress[0].ports, vec![80]);
+}
+
+#[test]
+fn parse_new_model_network_section() {
+    let content = r#"
+[sandbox]
+name = "devbox"
+suite = "bookworm"
+
+[workspace.api]
+name = "api"
+
+[workspace.api.network]
+mode = "enforce"
+default = "deny"
+
+[[workspace.api.network.rule]]
+id = "npm"
+action = "allow"
+domains = ["registry.npmjs.org"]
+ports = [443]
+
+[workspace.api.network.ingress]
+publish = ["127.0.0.1:3001:3000/tcp"]
+allow_from = ["127.0.0.1/32"]
+"#;
+    let ef = parse_enclavefile(content).unwrap();
+    let section = ef.workspace["api"]
+        .network
+        .as_ref()
+        .expect("network section");
+    let enclave::enclavefile::NetworkSection::New(file) = section else {
+        panic!("new-model section must parse as new");
+    };
+    assert_eq!(file.mode, Some(enclave_netpolicy::policy::Mode::Enforce));
+    assert_eq!(file.rule.len(), 1);
+    assert_eq!(file.rule[0].id.as_deref(), Some("npm"));
+    assert_eq!(file.ingress.allow_from, vec!["127.0.0.1/32"]);
+    let wire = section.wire().expect("wire split");
+    assert!(
+        wire.network.get("mode").is_some(),
+        "wire carries the bundle"
+    );
+    assert!(
+        wire.network.get("layers").is_some(),
+        "wire carries the bundle"
+    );
+    assert!(wire.preset.is_none());
+    assert_eq!(wire.publish, vec!["127.0.0.1:3001:3000/tcp"]);
+}
+
+#[test]
+fn new_model_sections_reject_bad_content_and_bad_publish() {
+    let bad_rule = r#"
+[sandbox]
+name = "devbox"
+
+[workspace.api]
+name = "api"
+
+[workspace.api.network]
+mode = "enforce"
+default = "deny"
+
+[[workspace.api.network.rule]]
+id = "broken"
+action = "allow"
+"#;
+    let error = parse_enclavefile(bad_rule).expect_err("matcher-less rule");
+    assert!(format!("{error:#}").contains("network"), "{error:#}");
+
+    let bad_publish = r#"
+[sandbox]
+name = "devbox"
+
+[workspace.api]
+name = "api"
+
+[workspace.api.network]
+mode = "enforce"
+
+[workspace.api.network.ingress]
+publish = ["not-a-spec"]
+"#;
+    let error = parse_enclavefile(bad_publish).expect_err("bad publish");
+    assert!(format!("{error:#}").contains("network"), "{error:#}");
 }
 
 #[test]

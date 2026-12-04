@@ -26,12 +26,34 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
         .transpose()?
         .unwrap_or_default();
     let published_ports = parse_published_ports(params, "ports")?.unwrap_or_default();
+    // A `mode` key marks a new-model bundle; its absence is the legacy
+    // policy shape, exactly as before.
+    let netpolicy = match params.get("network") {
+        Some(value) if value.get("mode").is_some() => {
+            let bundle: enclave_netpolicy::compiler::RawPolicyBundle =
+                serde_json::from_value(value.clone())
+                    .map_err(|error| anyhow::anyhow!("invalid 'network' policy: {error}"))?;
+            let preset = params
+                .get("netpolicy_preset")
+                .filter(|value| !value.is_null())
+                .map(|value| {
+                    serde_json::from_value::<crate::network::policy_doc::PresetRef>(value.clone())
+                        .map_err(|error| anyhow::anyhow!("invalid 'netpolicy_preset': {error}"))
+                })
+                .transpose()?;
+            Some((bundle, preset))
+        }
+        _ => None,
+    };
     let network_policy = if let Some(preset) = params.get("network_preset").and_then(Value::as_str)
     {
         crate::network::policy::WorkspaceNetworkPolicy::from_preset(preset)?
     } else {
         match params.get("network") {
             None | Some(Value::Null) => crate::network::policy::WorkspaceNetworkPolicy::default(),
+            Some(value) if value.get("mode").is_some() => {
+                crate::network::policy::WorkspaceNetworkPolicy::default()
+            }
             Some(value) => serde_json::from_value(value.clone())
                 .map_err(|error| anyhow::anyhow!("invalid 'network' policy: {error}"))?,
         }
@@ -95,6 +117,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
             destroy_after_secs,
             snapshot_policy,
             network_policy,
+            netpolicy,
             cloned_from: None,
             template: None,
         },

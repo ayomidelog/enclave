@@ -78,6 +78,13 @@ pub struct WorkspaceCreateOptions {
     pub cloned_from: Option<crate::workspace::ClonedFrom>,
     pub template: Option<crate::workspace::TemplateRef>,
     pub network_policy: crate::network::policy::WorkspaceNetworkPolicy,
+    /// New-model bundle plus preset provenance. Stored beside (not instead
+    /// of) the legacy policy; the start hook applies it, so creation never
+    /// touches the kernel or `netd`.
+    pub netpolicy: Option<(
+        enclave_netpolicy::compiler::RawPolicyBundle,
+        Option<crate::network::policy_doc::PresetRef>,
+    )>,
 }
 
 pub fn create_workspace(
@@ -119,6 +126,7 @@ pub fn create_workspace_with_options(
         cloned_from,
         template,
         network_policy,
+        netpolicy,
     } = options;
     limits = limits.with_daemon_defaults();
     // The daemon defaults are part of the effective definition, not a fallback
@@ -284,6 +292,14 @@ pub fn create_workspace_with_options(
         };
 
         network_policy.write(&workspace_dir)?;
+        if let Some((bundle, preset)) = netpolicy {
+            crate::network::policy_doc::store_doc(
+                &workspace_dir,
+                bundle,
+                preset,
+                enclave_netpolicy::policy::AdminFlags::default(),
+            )?;
+        }
         let metadata_path = workspace_dir.join("workspace.json");
         let metadata_raw = serde_json::to_string_pretty(&metadata)?;
         crate::fsutil::write_file_atomic(&metadata_path, metadata_raw.as_bytes(), 0o600)

@@ -25,8 +25,11 @@ use super::policy::{
 };
 use super::rule::{EnforcementLevel, RawRule};
 
-/// One policy file, or one Enclavefile network section.
+/// One policy file, or one Enclavefile network section. Unknown keys
+/// reject: a typo'd key silently ignored would enforce something other
+/// than what the author wrote.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RawPolicyFile {
     #[serde(default)]
     pub mode: Option<Mode>,
@@ -48,8 +51,6 @@ pub struct RawPolicyFile {
     pub quic: QuicPolicy,
     #[serde(default)]
     pub ingress: RawIngressPolicy,
-    #[serde(default)]
-    pub publish: Vec<String>,
 }
 
 /// Preset provenance for a file that named one: the bundle came from the
@@ -94,10 +95,11 @@ impl fmt::Display for PolicyFileError {
 impl std::error::Error for PolicyFileError {}
 
 impl RawPolicyFile {
-    /// Take the Enclavefile-only `publish` entries, leaving the file
-    /// convertible. Standalone files must not carry them.
+    /// Take the Enclavefile-only `publish` entries from the ingress
+    /// section, leaving the file convertible. Standalone files must not
+    /// carry them.
     pub fn take_publish(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.publish)
+        std::mem::take(&mut self.ingress.publish)
     }
 
     /// Convert to a workspace-layer bundle plus preset provenance. Files
@@ -106,7 +108,7 @@ impl RawPolicyFile {
     pub fn into_bundle(
         self,
     ) -> Result<(RawPolicyBundle, Option<PresetProvenance>), PolicyFileError> {
-        if !self.publish.is_empty() {
+        if !self.ingress.publish.is_empty() {
             return Err(PolicyFileError::PublishInStandaloneFile);
         }
         if let Some(name) = self.preset.as_deref() {
@@ -168,7 +170,7 @@ impl RawPolicyFile {
             && self.quic == QuicPolicy::default()
             && self.ingress.allow_from.is_empty()
             && self.ingress.deny_from.is_empty()
-            && self.publish.is_empty()
+            && self.ingress.publish.is_empty()
     }
 }
 
@@ -272,18 +274,21 @@ allow_from = ["127.0.0.1/32"]
 
     #[test]
     fn publish_rejects_until_taken() {
-        let file: RawPolicyFile =
-            toml::from_str("mode = \"enforce\"\npublish = [\"127.0.0.1:3001:3000/tcp\"]\n")
-                .expect("parse");
+        let toml = "mode = \"enforce\"\n[ingress]\npublish = [\"127.0.0.1:3001:3000/tcp\"]\n";
+        let file: RawPolicyFile = toml::from_str(toml).expect("parse");
         assert_eq!(
             file.into_bundle().unwrap_err(),
             PolicyFileError::PublishInStandaloneFile
         );
 
-        let mut file: RawPolicyFile =
-            toml::from_str("mode = \"enforce\"\npublish = [\"127.0.0.1:3001:3000/tcp\"]\n")
-                .expect("parse");
+        let mut file: RawPolicyFile = toml::from_str(toml).expect("parse");
         assert_eq!(file.take_publish(), vec!["127.0.0.1:3001:3000/tcp"]);
         assert!(file.into_bundle().is_ok());
+    }
+
+    #[test]
+    fn unknown_keys_reject() {
+        let file = toml::from_str::<RawPolicyFile>("mode = \"enforce\"\npublish = [\"x\"]\n");
+        assert!(file.is_err(), "top-level publish moved under [ingress]");
     }
 }

@@ -693,6 +693,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             &deny_all_bundle_with_ingress(RawIngressPolicy {
                 allow_from: Vec::new(),
                 deny_from: vec!["127.0.0.1/32".to_string()],
+                publish: Vec::new(),
             }),
         );
         assert_eq!(report["generation"], 4);
@@ -866,6 +867,26 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         assert!(set.contains("generation 13"), "{set}");
         let shown = cli(&["network", "show", "netpol", "app"]);
         assert!(shown.contains("cli-file"), "{shown}");
+
+        // Creation with a policy stores the document and the start hook
+        // enforces it from birth: no set call involved.
+        let bundle = allow_bundle(FAKE_NAME, FAKE_UPSTREAM.parse().unwrap(), "10.200.0.0/24");
+        client
+            .post(
+                "/v1/sandboxes/netpol/workspaces",
+                Some(&json!({ "name": "filed", "network": bundle })),
+            )
+            .expect("create with policy");
+        let doc: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(workspace_dir(&state, "filed").join("netpolicy.json"))
+                .expect("read created doc"),
+        )
+        .expect("parse created doc");
+        assert_eq!(doc["generation"], 1);
+        let (born_ok, born_out) = exec_in(&client, "filed", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(born_ok, "created-with policy must enforce: {born_out}");
+        let (born_denied, _) = exec_in(&client, "filed", &["busybox", "nslookup", "evil.invalid"]);
+        assert!(!born_denied, "created-with default must deny");
     }));
 
     client

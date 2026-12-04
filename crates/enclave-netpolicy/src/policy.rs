@@ -251,11 +251,16 @@ pub struct RawIngressPolicy {
     pub allow_from: Vec<String>,
     #[serde(default)]
     pub deny_from: Vec<String>,
+    /// Published ports (`HOST:HOSTPORT:PORT/proto`). Enclavefile-only
+    /// provisioning: the file path takes it before converting, and the
+    /// compiler rejects bundles that still carry it.
+    #[serde(default)]
+    pub publish: Vec<String>,
 }
 
 impl RawIngressPolicy {
     fn is_empty(&self) -> bool {
-        self.allow_from.is_empty() && self.deny_from.is_empty()
+        self.allow_from.is_empty() && self.deny_from.is_empty() && self.publish.is_empty()
     }
 }
 
@@ -267,6 +272,12 @@ pub struct IngressPolicy {
 
 impl IngressPolicy {
     pub fn parse(raw: RawIngressPolicy) -> Result<Self, PolicyError> {
+        // `publish` is Enclavefile provisioning, not enforcement: the file
+        // path takes it before converting, so a bundle that still carries
+        // it is rejected here, uniformly across every compile path.
+        if !raw.publish.is_empty() {
+            return Err(PolicyError::PublishInBundle);
+        }
         let mut allow_from = Vec::with_capacity(raw.allow_from.len());
         for cidr in &raw.allow_from {
             allow_from.push(CidrRule::parse(cidr).map_err(PolicyError::Cidr)?);
@@ -460,6 +471,7 @@ pub enum PolicyError {
     BadListReference(String),
     CeilingBelowProject(Layer),
     IngressAboveWorkspace(Layer),
+    PublishInBundle,
     EnforcementBelowPolicy {
         layer: Layer,
         index: usize,
@@ -488,6 +500,12 @@ impl fmt::Display for PolicyError {
             }
             Self::IngressAboveWorkspace(layer) => {
                 write!(f, "ingress is workspace only, not {layer:?}")
+            }
+            Self::PublishInBundle => {
+                write!(
+                    f,
+                    "'publish' belongs in the Enclavefile, not a policy bundle"
+                )
             }
             Self::EnforcementBelowPolicy { layer, index } => write!(
                 f,
@@ -650,6 +668,7 @@ mod tests {
         IngressPolicy::parse(RawIngressPolicy {
             allow_from: allow_from.iter().map(|cidr| cidr.to_string()).collect(),
             deny_from: deny_from.iter().map(|cidr| cidr.to_string()).collect(),
+            publish: Vec::new(),
         })
         .expect("valid ingress")
     }
@@ -672,6 +691,7 @@ mod tests {
         let raw = RawIngressPolicy {
             allow_from: vec!["999.0.0.0/8".to_string()],
             deny_from: Vec::new(),
+            publish: Vec::new(),
         };
         assert!(matches!(
             IngressPolicy::parse(raw),
@@ -680,11 +700,25 @@ mod tests {
     }
 
     #[test]
+    fn ingress_rejects_enclavefile_publish_in_bundles() {
+        let raw = RawIngressPolicy {
+            allow_from: Vec::new(),
+            deny_from: Vec::new(),
+            publish: vec!["127.0.0.1:3001:3000/tcp".to_string()],
+        };
+        assert_eq!(
+            IngressPolicy::parse(raw).unwrap_err(),
+            PolicyError::PublishInBundle
+        );
+    }
+
+    #[test]
     fn ingress_above_the_workspace_layer_rejects() {
         let layer = RawLayerDocument {
             ingress: RawIngressPolicy {
                 allow_from: vec!["10.0.0.0/8".to_string()],
                 deny_from: Vec::new(),
+                publish: Vec::new(),
             },
             ..RawLayerDocument::default()
         };

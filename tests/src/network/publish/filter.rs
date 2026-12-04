@@ -23,6 +23,7 @@ fn store_doc_with_ingress(root: &std::path::Path, allow_from: &[&str], deny_from
             ingress: RawIngressPolicy {
                 allow_from: allow_from.iter().map(ToString::to_string).collect(),
                 deny_from: deny_from.iter().map(ToString::to_string).collect(),
+                publish: Vec::new(),
             },
         },
     );

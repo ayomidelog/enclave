@@ -442,6 +442,7 @@ pub fn instantiate(
             idle_stop_after_secs: manifest.workspace.idle_stop_after_secs,
             destroy_after_secs: manifest.workspace.destroy_after_secs,
             network_policy: manifest.workspace.network_policy.clone(),
+            netpolicy: None,
             cloned_from: None,
             template: Some(super::TemplateRef {
                 name: template_name.to_string(),

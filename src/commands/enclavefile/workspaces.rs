@@ -2,6 +2,31 @@
 
 use super::*;
 
+/// Split a workspace section's network and ports for creation params:
+/// the `network` value (legacy policy or bundle JSON, null when absent),
+/// preset provenance when the file named one, and `ports` merged with
+/// the ingress section's `publish` entries (deduped, file order kept).
+fn network_params(
+    workspace: &crate::enclavefile::WorkspaceSection,
+) -> Result<(serde_json::Value, serde_json::Value, Vec<String>)> {
+    let mut ports = workspace.ports.clone();
+    let mut network = serde_json::Value::Null;
+    let mut preset = serde_json::Value::Null;
+    if let Some(section) = &workspace.network {
+        let wire = section.wire()?;
+        network = wire.network;
+        if let Some(provenance) = wire.preset {
+            preset = provenance;
+        }
+        for spec in wire.publish {
+            if !ports.contains(&spec) {
+                ports.push(spec);
+            }
+        }
+    }
+    Ok((network, preset, ports))
+}
+
 pub(super) fn bring_up_workspaces(
     socket: &Path,
     ef: &Enclavefile,
@@ -67,6 +92,7 @@ fn create_workspace_definitions_bulk(
         if existing.iter().any(|item| item["name"] == workspace.name) {
             continue;
         }
+        let (network, preset, ports) = network_params(workspace)?;
         let request = json!({
             "sandbox_id": sandbox_name,
             "name": workspace.name,
@@ -91,8 +117,9 @@ fn create_workspace_definitions_bulk(
             "auth": workspace.auth,
             "owner": workspace.owner,
             "env_tokens": workspace.env_tokens,
-            "ports": workspace.ports,
-            "network": workspace.network,
+            "ports": ports,
+            "network": network,
+            "netpolicy_preset": preset,
         });
         send_managed(socket, "workspace.create", request)?;
     }
@@ -115,7 +142,8 @@ pub(super) fn start_workspace_definitions_bulk(
     let workspaces = definitions
         .iter()
         .map(|(_, _, workspace, workspace_dir)| {
-            json!({
+            let (network, preset, ports) = network_params(workspace)?;
+            Ok::<_, anyhow::Error>(json!({
                 "sandbox_id": sandbox_name,
                 "name": workspace.name,
                 "path": workspace_dir,
@@ -141,12 +169,13 @@ pub(super) fn start_workspace_definitions_bulk(
                 "auth": workspace.auth,
                 "owner": workspace.owner,
                 "env_tokens": workspace.env_tokens,
-                "ports": workspace.ports,
-                "network": workspace.network,
+                "ports": ports,
+                "network": network,
+                "netpolicy_preset": preset,
                 "run": workspace.run,
-            })
+            }))
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>>>()?;
     let result = send_managed(
         socket,
         "workspace.start_many",

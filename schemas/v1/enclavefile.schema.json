@@ -17,12 +17,102 @@
     }
   },
   "definitions": {
-    "BootstrapMethod": {
+    "Action": {
       "type": "string",
       "enum": [
-        "debootstrap",
-        "cached_rootfs"
+        "allow",
+        "deny"
       ]
+    },
+    "BootstrapMethod": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "debootstrap",
+            "cached_rootfs"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "plugin"
+          ],
+          "properties": {
+            "plugin": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "CnameMode": {
+      "type": "string",
+      "enum": [
+        "chain-aware",
+        "strict"
+      ]
+    },
+    "DefaultAction": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    },
+    "DnsMode": {
+      "type": "string",
+      "enum": [
+        "proxy",
+        "host",
+        "none"
+      ]
+    },
+    "DnsPolicy": {
+      "type": "object",
+      "properties": {
+        "block_private_answers": {
+          "default": true,
+          "type": "boolean"
+        },
+        "cname": {
+          "default": "chain-aware",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CnameMode"
+            }
+          ]
+        },
+        "on_deny": {
+          "default": "nxdomain",
+          "allOf": [
+            {
+              "$ref": "#/definitions/OnDeny"
+            }
+          ]
+        },
+        "sinkhole_address": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "ip"
+        },
+        "strip_ech": {
+          "default": true,
+          "type": "boolean"
+        },
+        "upstream": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "ip"
+          }
+        }
+      }
     },
     "EgressAction": {
       "type": "string",
@@ -67,6 +157,21 @@
         }
       }
     },
+    "EnforcementLevel": {
+      "type": "string",
+      "enum": [
+        "ip",
+        "sni",
+        "url"
+      ]
+    },
+    "HttpResponse": {
+      "type": "string",
+      "enum": [
+        "403-page",
+        "reset"
+      ]
+    },
     "IngressRule": {
       "type": "object",
       "properties": {
@@ -95,12 +200,462 @@
         }
       }
     },
+    "Mode": {
+      "type": "string",
+      "enum": [
+        "enforce",
+        "monitor",
+        "learn"
+      ]
+    },
+    "NetworkDnsPolicy": {
+      "type": "object",
+      "properties": {
+        "log_queries": {
+          "default": false,
+          "type": "boolean"
+        },
+        "mode": {
+          "default": "proxy",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DnsMode"
+            }
+          ]
+        },
+        "servers": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "NetworkLimits": {
+      "type": "object",
+      "properties": {
+        "egress_bps": {
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "max_connections": {
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
+    "NetworkSection": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "default": {
+              "default": "allow",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/PolicyDefault"
+                }
+              ]
+            },
+            "dns": {
+              "default": {
+                "log_queries": false,
+                "mode": "proxy",
+                "servers": []
+              },
+              "allOf": [
+                {
+                  "$ref": "#/definitions/NetworkDnsPolicy"
+                }
+              ]
+            },
+            "egress": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/EgressRule"
+              }
+            },
+            "ingress": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/IngressRule"
+              }
+            },
+            "limits": {
+              "default": {
+                "egress_bps": null,
+                "max_connections": null
+              },
+              "allOf": [
+                {
+                  "$ref": "#/definitions/NetworkLimits"
+                }
+              ]
+            },
+            "preset": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
+          "description": "One policy file, or one Enclavefile network section. Unknown keys reject: a typo'd key silently ignored would enforce something other than what the author wrote.",
+          "type": "object",
+          "properties": {
+            "default": {
+              "default": null,
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/DefaultAction"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dns": {
+              "default": {
+                "block_private_answers": true,
+                "cname": "chain-aware",
+                "on_deny": "nxdomain",
+                "sinkhole_address": null,
+                "strip_ech": true,
+                "upstream": []
+              },
+              "allOf": [
+                {
+                  "$ref": "#/definitions/DnsPolicy"
+                }
+              ]
+            },
+            "enforcement": {
+              "default": null,
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/EnforcementLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ingress": {
+              "default": {
+                "allow_from": [],
+                "deny_from": [],
+                "publish": []
+              },
+              "allOf": [
+                {
+                  "$ref": "#/definitions/RawIngressPolicy"
+                }
+              ]
+            },
+            "list": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/RawListReference"
+              }
+            },
+            "mode": {
+              "default": null,
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Mode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "preset": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "quic": {
+              "default": {
+                "mode": "block"
+              },
+              "allOf": [
+                {
+                  "$ref": "#/definitions/QuicPolicy"
+                }
+              ]
+            },
+            "response": {
+              "default": {
+                "http": "403-page",
+                "tcp": "reset",
+                "tls": "close"
+              },
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ResponsePolicy"
+                }
+              ]
+            },
+            "rule": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/RawRule"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "OnDeny": {
+      "type": "string",
+      "enum": [
+        "nxdomain",
+        "refused",
+        "sinkhole"
+      ]
+    },
     "PolicyDefault": {
       "type": "string",
       "enum": [
         "allow",
         "deny"
       ]
+    },
+    "PortSpecWire": {
+      "description": "Wire form of one port entry: a number or an `\"a-b\"` range string.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp",
+        "icmp",
+        "any"
+      ]
+    },
+    "QuicMode": {
+      "type": "string",
+      "enum": [
+        "block",
+        "allow"
+      ]
+    },
+    "QuicPolicy": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "default": "block",
+          "allOf": [
+            {
+              "$ref": "#/definitions/QuicMode"
+            }
+          ]
+        }
+      }
+    },
+    "RawIngressPolicy": {
+      "type": "object",
+      "properties": {
+        "allow_from": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny_from": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "publish": {
+          "description": "Published ports (`HOST:HOSTPORT:PORT/proto`). Enclavefile-only provisioning: the file path takes it before converting, and the compiler rejects bundles that still carry it.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "RawListReference": {
+      "type": "object",
+      "required": [
+        "action",
+        "use"
+      ],
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/Action"
+        },
+        "exceptions": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "use": {
+          "type": "string"
+        }
+      }
+    },
+    "RawRule": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/Action"
+        },
+        "cidrs": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "comment": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "domains": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enforcement": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EnforcementLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expires_at": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labels": {
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "methods": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ports": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PortSpecWire"
+          }
+        },
+        "protocol": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Protocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "urls": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ResponsePolicy": {
+      "type": "object",
+      "properties": {
+        "http": {
+          "default": "403-page",
+          "allOf": [
+            {
+              "$ref": "#/definitions/HttpResponse"
+            }
+          ]
+        },
+        "tcp": {
+          "default": "reset",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TcpResponse"
+            }
+          ]
+        },
+        "tls": {
+          "default": "close",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TlsResponse"
+            }
+          ]
+        }
+      }
     },
     "SandboxSection": {
       "type": "object",
@@ -180,39 +735,19 @@
         }
       }
     },
-    "WorkspaceNetworkPolicy": {
-      "type": "object",
-      "properties": {
-        "default": {
-          "default": "allow",
-          "allOf": [
-            {
-              "$ref": "#/definitions/PolicyDefault"
-            }
-          ]
-        },
-        "egress": {
-          "default": [],
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/EgressRule"
-          }
-        },
-        "ingress": {
-          "default": [],
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/IngressRule"
-          }
-        },
-        "preset": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      }
+    "TcpResponse": {
+      "type": "string",
+      "enum": [
+        "reset",
+        "drop"
+      ]
+    },
+    "TlsResponse": {
+      "type": "string",
+      "enum": [
+        "close",
+        "alert"
+      ]
     },
     "WorkspaceSection": {
       "type": "object",
@@ -314,7 +849,7 @@
         "network": {
           "anyOf": [
             {
-              "$ref": "#/definitions/WorkspaceNetworkPolicy"
+              "$ref": "#/definitions/NetworkSection"
             },
             {
               "type": "null"
@@ -361,6 +896,15 @@
           "format": "uint64",
           "minimum": 0.0
         },
+        "snapshot_auto_interval_secs": {
+          "description": "Take a scheduled snapshot this often, in seconds.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
         "snapshot_before_destroy": {
           "description": "Create a snapshot before destroying the workspace.",
           "default": false,
@@ -375,6 +919,15 @@
           "description": "Create a snapshot before a disk resize shrinks the managed image.",
           "default": false,
           "type": "boolean"
+        },
+        "snapshot_retain_latest": {
+          "description": "Snapshots the sweeper retains; older unpinned ones are collected.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
         },
         "workspace_dir": {
           "type": [

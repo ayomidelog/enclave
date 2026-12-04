@@ -95,7 +95,117 @@ pub struct WorkspaceSection {
     pub env_tokens: Vec<String>,
     #[serde(default)]
     pub ports: Vec<String>,
-    pub network: Option<crate::network::policy::WorkspaceNetworkPolicy>,
+    pub network: Option<NetworkSection>,
+}
+
+/// Either-model network section: the legacy policy or a new-model policy
+/// file in place. The `mode` key discriminates — only the new model has
+/// it — so sections without it parse exactly as before.
+#[derive(Debug, Clone)]
+pub enum NetworkSection {
+    Legacy(crate::network::policy::WorkspaceNetworkPolicy),
+    New(enclave_netpolicy::policy_file::RawPolicyFile),
+}
+
+impl<'de> serde::Deserialize<'de> for NetworkSection {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = toml::Value::deserialize(deserializer)?;
+        if value.get("mode").is_some() {
+            value
+                .try_into()
+                .map(NetworkSection::New)
+                .map_err(serde::de::Error::custom)
+        } else {
+            value
+                .try_into()
+                .map(NetworkSection::Legacy)
+                .map_err(serde::de::Error::custom)
+        }
+    }
+}
+
+impl schemars::JsonSchema for NetworkSection {
+    fn schema_name() -> String {
+        "NetworkSection".to_string()
+    }
+
+    fn json_schema(gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+        use schemars::schema::{Schema, SchemaObject, SubschemaValidation};
+        Schema::Object(SchemaObject {
+            subschemas: Some(Box::new(SubschemaValidation {
+                any_of: Some(vec![
+                    crate::network::policy::WorkspaceNetworkPolicy::json_schema(gen),
+                    enclave_netpolicy::policy_file::RawPolicyFile::json_schema(gen),
+                ]),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })
+    }
+}
+
+/// A validated section split for the wire: the `network` param (legacy
+/// policy or bundle JSON), preset provenance when the file named one, and
+/// published ports from the ingress section to merge with `ports`.
+pub struct NetworkWire {
+    pub network: serde_json::Value,
+    pub preset: Option<serde_json::Value>,
+    pub publish: Vec<String>,
+}
+
+impl NetworkSection {
+    /// Validate the section the way creation will consume it.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        match self {
+            NetworkSection::Legacy(policy) => policy.validate(),
+            NetworkSection::New(file) => {
+                let mut file = file.clone();
+                let publish = file.take_publish();
+                for spec in &publish {
+                    crate::workspace::PublishedPortSpec::parse(spec)?;
+                }
+                let (bundle, _) = file
+                    .into_bundle()
+                    .map_err(|error| anyhow::anyhow!("{error}"))?;
+                crate::network::policy_doc::validate_for_apply(
+                    &bundle,
+                    enclave_netpolicy::policy::AdminFlags::default(),
+                )?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Split the section for workspace creation params.
+    pub fn wire(&self) -> anyhow::Result<NetworkWire> {
+        match self {
+            NetworkSection::Legacy(policy) => Ok(NetworkWire {
+                network: serde_json::to_value(policy)?,
+                preset: None,
+                publish: Vec::new(),
+            }),
+            NetworkSection::New(file) => {
+                let mut file = file.clone();
+                let publish = file.take_publish();
+                let (bundle, provenance) = file
+                    .into_bundle()
+                    .map_err(|error| anyhow::anyhow!("{error}"))?;
+                Ok(NetworkWire {
+                    network: serde_json::to_value(bundle)?,
+                    preset: provenance.map(|provenance| {
+                        serde_json::json!({
+                            "name": provenance.name,
+                            "version": provenance.version,
+                        })
+                    }),
+                    publish,
+                })
+            }
+        }
+    }
 }
 
 fn default_suite() -> String {
