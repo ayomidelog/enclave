@@ -63,6 +63,9 @@ pub struct ConnectionSection {
     pub mode: Option<String>,
     pub autostart: Option<bool>,
     pub runtime: Option<String>,
+    pub ssh_socket: Option<PathBuf>,
+    pub ssh_identity: Option<PathBuf>,
+    pub ssh_options: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -119,8 +122,11 @@ pub fn resolve_connection(
             "remote" => anyhow::bail!(
                 "connection.mode 'remote' needs TLS flags: connect with `--tls-address` instead"
             ),
+            mode if mode.starts_with("ssh://") => {
+                enclave_client::ssh::parse_ssh_url(mode).map(|_| ())?
+            }
             _ => anyhow::bail!(
-                "connection.mode must be one of system, user, ephemeral, or remote, got '{mode}'"
+                "connection.mode must be one of system, user, ephemeral, remote, or ssh://destination, got '{mode}'"
             ),
         }
     }

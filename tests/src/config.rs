@@ -287,6 +287,28 @@ fn connection_mode_selects_the_user_socket() {
 }
 
 #[test]
+fn ssh_connection_mode_is_accepted_and_validated() {
+    without_socket_env(|| {
+        let file = project_config(
+            "[connection]\nmode = \"ssh://deploy@build-01/run/enclave/manager.sock\"\n",
+        );
+        let resolved = resolve_connection(None, false, Some(&file), None).expect("resolve");
+        assert_eq!(
+            resolved.mode.as_deref(),
+            Some("ssh://deploy@build-01/run/enclave/manager.sock")
+        );
+
+        for mode in ["ssh://", "ssh:///run/x.sock"] {
+            let file = project_config(&format!("[connection]\nmode = \"{mode}\"\n"));
+            assert!(
+                resolve_connection(None, false, Some(&file), None).is_err(),
+                "mode {mode} must be refused without a destination"
+            );
+        }
+    });
+}
+
+#[test]
 fn autostart_and_project_come_from_flag_or_file() {
     without_socket_env(|| {
         let file = project_config("[connection]\nautostart = true\n[project]\nid = \"alpha\"\n");

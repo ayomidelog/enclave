@@ -110,6 +110,14 @@ a separate UID, cgroup, or seccomp profile; that residual risk is documented in
 
 ## Remote access
 
-Mutual TLS 1.3 is implemented for the control plane and is byte-transparent for
-requests, events, and framed streams. A project-scoped bearer token mode and SSH
-tunnels are not implemented.
+TLS 1.3 serves the control plane and is byte-transparent for requests, events,
+and framed streams once the peer authenticates. Peers present a client
+certificate mapped to a UID, a bearer token minted locally and stored hashed,
+or either when both are configured; without a client CA the listener is
+token-only and never asks for a certificate. Token values travel in files and
+headers, never in argv, and audit entries carry the remote address and subject.
+
+SSH tunnel mode forwards the daemon Unix socket over an OpenSSH connection, so
+the daemon authenticates the caller as the SSH user through peer credentials
+and no new listener exists to attack. Host-key verification stays strict by
+default; relaxing it is an explicit `--ssh-opt` the operator owns.

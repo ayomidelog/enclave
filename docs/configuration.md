@@ -25,6 +25,21 @@ socket = "/run/user/1000/enclave/manager.sock"
 name = "alpha"
 ```
 
+`connection.mode` is `system` (the default), `user`, or an SSH destination URL
+that makes every command in the project connect through a tunnel:
+
+```toml
+[connection]
+mode = "ssh://deploy@build-01:2222/run/enclave/manager.sock"
+ssh_identity = "~/.ssh/build-01"
+ssh_options = ["ConnectTimeout=10"]
+```
+
+The URL is `ssh://[user@]host[:port][/remote/socket]`; the remote socket
+defaults to the standard daemon path, and `ssh_socket` overrides the embedded
+path when set. An explicit `--socket` or `--tls-address` wins over the mode,
+and commands that never dial the daemon ignore it.
+
 Precedence is explicit command-line flags, then the nearest `enclave.toml`, then
 the user configuration file, then built-in defaults. `enclave config show
 --effective` prints the resolved config paths, socket, project, and automatic

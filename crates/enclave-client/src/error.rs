@@ -16,6 +16,10 @@ pub enum ClientError {
     },
     Protocol(String),
     Api(ApiError),
+    Ssh {
+        destination: String,
+        message: String,
+    },
 }
 
 impl ClientError {
@@ -53,6 +57,16 @@ impl std::fmt::Display for ClientError {
             Self::Io { context, source } => write!(formatter, "{context}: {source}"),
             Self::Protocol(message) => formatter.write_str(message),
             Self::Api(error) => write!(formatter, "{} ({})", error.message, error.code),
+            Self::Ssh {
+                destination,
+                message,
+            } => {
+                if destination.is_empty() {
+                    write!(formatter, "SSH tunnel failed: {message}")
+                } else {
+                    write!(formatter, "SSH tunnel to {destination} failed: {message}")
+                }
+            }
         }
     }
 }

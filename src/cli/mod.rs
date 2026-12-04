@@ -32,8 +32,8 @@ pub use admin::{
 };
 pub use audit::{AuditCommands, AuditExportArgs, AuditListArgs};
 pub use auth::{
-    AuthListArgs, AuthStoreArgs, AuthTokenArgs, AuthTokenCommands, RemoteTokenCreateArgs,
-    RemoteTokenListArgs, RemoteTokenRevokeArgs,
+    AuthListArgs, AuthStateArgs, AuthStoreArgs, AuthTokenArgs, AuthTokenCommands,
+    RemoteTokenCreateArgs, RemoteTokenListArgs, RemoteTokenRevokeArgs,
 };
 pub use common::{
     CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, TlsServerArgs,
@@ -130,6 +130,24 @@ pub struct Cli {
     pub tls_token_file: Option<PathBuf>,
     #[arg(long, global = true, value_name = "NAME")]
     pub tls_server_name: Option<String>,
+    /// Connect through an SSH tunnel that forwards the remote daemon
+    /// socket. The destination passes to `ssh` as is (`user@host`, with
+    /// an optional `:port`); authentication comes from the SSH setup.
+    #[arg(long, global = true, value_name = "DESTINATION")]
+    pub ssh: Option<String>,
+    /// The daemon socket path on the SSH host. Defaults to the standard
+    /// daemon socket path.
+    #[arg(long, global = true, value_name = "PATH")]
+    pub ssh_socket: Option<PathBuf>,
+    /// An SSH identity file for the tunnel. Without it the SSH
+    /// configuration and agent decide.
+    #[arg(long, global = true, value_name = "PATH")]
+    pub ssh_identity: Option<PathBuf>,
+    /// An extra `ssh -o` option as KEY=VALUE, for host-key policy,
+    /// timeouts, and anything else the SSH setup does not cover. Repeat
+    /// for more; flags win over `enclave.toml` by coming first.
+    #[arg(long, global = true, value_name = "KEY=VALUE", action = clap::ArgAction::Append)]
+    pub ssh_opt: Vec<String>,
     #[arg(
         long,
         global = true,

@@ -3,6 +3,7 @@ pub mod exec_stream;
 mod flow;
 pub mod lease;
 pub mod resources;
+pub mod ssh;
 pub mod stream;
 pub mod testing;
 mod tls;

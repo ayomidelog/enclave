@@ -41,6 +41,7 @@ mod sandbox;
 mod sandbox_template;
 mod send;
 mod service;
+mod ssh;
 mod stats;
 mod table;
 mod template;
@@ -93,6 +94,7 @@ pub fn run() -> Result<()> {
     daemon::configure_automatic_start_defaults(&file_config, cli.start_daemon);
     project::apply_selection(&mut cli, &matches)?;
     ensure_command_permissions(&cli.command)?;
+    let _ssh_tunnel = ssh::configure(&mut cli, &matches, project_config.as_ref())?;
     match cli.command {
         Commands::Internal { command } => match *command {
             InternalCommands::WorkspaceSessionLaunch(args) => {

@@ -67,6 +67,7 @@ mod secret_leak_scan;
 mod snapshot;
 mod snapshot_streaming;
 mod soak;
+mod ssh_tunnel;
 mod start_intent;
 mod stats_sampling;
 mod stop_intent;

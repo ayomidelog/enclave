@@ -112,8 +112,37 @@ Mint tokens locally with `auth token create` (see [Auth](#auth)); only the
 hash is stored, so the value is shown once. After authentication the TLS relay
 is byte-transparent, so frame streams, server-sent events, and
 connection-bound leases work over TLS as they do on the Unix socket.
-Interactive `workspace enter` sessions and SSH tunnel mode still use the Unix
-socket.
+
+## SSH tunnel mode
+
+Without a TLS listener, the CLI can forward the remote daemon Unix socket
+over an SSH connection. No new listener is needed on either side, and the
+daemon authenticates the caller as the SSH user:
+
+```bash
+enclave --ssh deploy@build-01 --project alpha list
+enclave --ssh build-01:2222 \
+  --ssh-socket /run/enclave/manager.sock \
+  --ssh-identity ~/.ssh/build-01 \
+  --ssh-opt StrictHostKeyChecking=yes \
+  --ssh-opt ConnectTimeout=10 \
+  workspace exec mybox agent1 -- date
+```
+
+The destination passes to `ssh` as is, with an optional `:port`; keys, agents,
+and host keys come from the SSH setup. `--ssh-socket` defaults to the standard
+daemon socket path. The equivalent environment variables are `ENCLAVE_SSH`,
+`ENCLAVE_SSH_SOCKET`, and `ENCLAVE_SSH_IDENTITY`. A project can pin the mode in
+`enclave.toml` (see [configuration.md](configuration.md)):
+
+```toml
+[connection]
+mode = "ssh://deploy@build-01/run/enclave/manager.sock"
+```
+
+An explicit `--socket` or `--tls-address` wins over the ambient mode; naming
+two remotes, or `--ssh` for a command that never dials the daemon, is an
+error. A failed tunnel never triggers a local autostart.
 
 ## Runtime, Preflight, and Service
 

@@ -125,6 +125,14 @@ pub(crate) fn ensure_daemon_running_for_action(socket: &Path, action: &str) -> R
         }
     }
 
+    if let Ok(destination) = std::env::var("ENCLAVE_SSH") {
+        if !destination.is_empty() {
+            bail!(
+                "the SSH daemon at {destination} is not reachable; an automatic local start is disabled for SSH clients"
+            );
+        }
+    }
+
     if destructive_action_requires_explicit_start(action)
         && !EXPLICIT_DAEMON_START.get().copied().unwrap_or(false)
     {
