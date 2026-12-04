@@ -38,6 +38,7 @@ mod network_fqdn_ingress;
 mod network_policy;
 mod network_publish_filter;
 mod network_rules;
+mod noisy_neighbor;
 mod operation_cancel;
 mod pause_commit;
 mod pid_identity;
