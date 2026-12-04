@@ -462,6 +462,7 @@ dependencies = [
 name = "enclave-netpolicy"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "idna",
  "ipnet",
  "proptest",
