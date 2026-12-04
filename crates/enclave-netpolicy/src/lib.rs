@@ -6,6 +6,7 @@
 //! never disagree with its own explanation.
 
 pub mod cidr;
+pub mod compiler;
 pub mod decide;
 pub mod name;
 pub mod pattern;

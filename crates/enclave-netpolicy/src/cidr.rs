@@ -32,6 +32,19 @@ impl CidrRule {
     pub fn contains(&self, addr: IpAddr) -> bool {
         self.0.contains(&normalize_ip(addr))
     }
+
+    /// True when `other` is fully inside this network.
+    pub fn covers(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (ipnet::IpNet::V4(outer), ipnet::IpNet::V4(inner)) => {
+                outer.prefix_len() <= inner.prefix_len() && outer.contains(&inner.network())
+            }
+            (ipnet::IpNet::V6(outer), ipnet::IpNet::V6(inner)) => {
+                outer.prefix_len() <= inner.prefix_len() && outer.contains(&inner.network())
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Map IPv4-mapped IPv6 addresses (`::ffff:1.2.3.4`) to IPv4.
