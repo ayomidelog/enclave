@@ -647,6 +647,93 @@ fn match_list(
     lists.matches(&list.reference, ctx)
 }
 
+/// Whether T3 admits a bare SNI/Host name, independent of the
+/// destination IP. Rule matchers are OR'd by contract, so a plain
+/// [`decide`] with name and IP lets an unlisted SNI ride any admitted
+/// address; the proxy gates on this too. Deny rules and lists match by
+/// domain first, then allow rules and lists (most specific wins, as in
+/// [`first_match`]), else the highest default: default-allow admits
+/// unlisted names (deny rules still block), default-deny refuses them.
+/// Returns the admitting rule or `list:<reference>` (`"default"` for
+/// the fall-through) with its layer. URL rules do not admit names yet:
+/// N4 must let URL-rule hosts through T3 or T4 never sees them.
+pub fn name_admitted(
+    policy: &Policy,
+    name: &NormalizedName,
+    lists: &dyn ListMatcher,
+) -> Option<(String, Option<Layer>)> {
+    let layers = [
+        Layer::System,
+        Layer::Project,
+        Layer::Template,
+        Layer::Workspace,
+    ];
+    let list_ctx = RequestCtx {
+        tier: Tier::T3,
+        protocol: None,
+        dst_ip: None,
+        dst_port: None,
+        name: Some(name.clone()),
+        url: None,
+        method: None,
+        host_local_allowed: false,
+    };
+    for layer in layers {
+        let Some(layer_policy) = policy.layers.get(&layer) else {
+            continue;
+        };
+        if layer_policy.rules.iter().any(|rule| {
+            rule.action == Action::Deny && rule.domains.iter().any(|pattern| pattern.matches(name))
+        }) {
+            return None;
+        }
+        if layer_policy.lists.iter().any(|list| {
+            list.action == Action::Deny && match_list(list, &list_ctx, lists).grants(Action::Deny)
+        }) {
+            return None;
+        }
+    }
+    let mut best: Option<(String, Option<Layer>, (u8, usize))> = None;
+    for layer in layers {
+        let Some(layer_policy) = policy.layers.get(&layer) else {
+            continue;
+        };
+        for rule in &layer_policy.rules {
+            if rule.action != Action::Allow {
+                continue;
+            }
+            if !rule.domains.iter().any(|pattern| pattern.matches(name)) {
+                continue;
+            }
+            let specificity = rule.specificity();
+            let better = best
+                .as_ref()
+                .is_none_or(|(_, _, best_specificity)| specificity > *best_specificity);
+            if better {
+                best = Some((rule.id.clone(), Some(layer), specificity));
+            }
+        }
+        for list in &layer_policy.lists {
+            if list.action != Action::Allow {
+                continue;
+            }
+            if !match_list(list, &list_ctx, lists).grants(Action::Allow) {
+                continue;
+            }
+            if best.is_none() {
+                best = Some((format!("list:{}", list.reference), Some(layer), (0, 0)));
+            }
+        }
+    }
+    if let Some((id, layer, _)) = best {
+        return Some((id, layer));
+    }
+    match highest_default(policy) {
+        (DefaultAction::Allow, layer) => Some(("default".to_string(), layer)),
+        (DefaultAction::Deny, _) => None,
+    }
+}
+
 /// Closed world: unknown parts count as outside. T1 callers pass the
 /// admitted name from the IP-set element comment, so legitimate DNS-fed
 /// traffic still evaluates with its name; anything else fails closed.
@@ -783,6 +870,68 @@ mod tests {
             expires_at: None,
             labels: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn name_gate_admits_listed_denies_unlisted() {
+        let mut web = raw_rule("web", Action::Allow, &["example.com"]);
+        web.cidrs = vec!["10.0.0.0/8".to_string()];
+        let policy = workspace_policy(vec![web], DefaultAction::Deny);
+        let lists = EmptyLists;
+        let admitted = name_admitted(&policy, &normalize_name("example.com").unwrap(), &lists);
+        assert_eq!(admitted, Some(("web".to_string(), Some(Layer::Workspace))));
+        // The CIDR branch must not admit the name: an unlisted SNI to
+        // an admitted address denies.
+        let denied = name_admitted(&policy, &normalize_name("evil.test").unwrap(), &lists);
+        assert_eq!(denied, None);
+    }
+
+    #[test]
+    fn name_gate_deny_rules_win_and_cidr_only_rules_abstain() {
+        let mut lan = raw_rule("lan", Action::Allow, &[]);
+        lan.cidrs = vec!["10.0.0.0/8".to_string()];
+        let policy = workspace_policy(
+            vec![
+                lan,
+                raw_rule("web", Action::Allow, &["example.com"]),
+                raw_rule("bad", Action::Deny, &["evil.test"]),
+            ],
+            DefaultAction::Deny,
+        );
+        let lists = EmptyLists;
+        assert_eq!(
+            name_admitted(&policy, &normalize_name("evil.test").unwrap(), &lists),
+            None
+        );
+        // CIDR-only rules carry no names, so they neither admit nor deny.
+        assert_eq!(
+            name_admitted(&policy, &normalize_name("other.test").unwrap(), &lists),
+            None
+        );
+    }
+
+    #[test]
+    fn name_gate_default_allow_admits_unlisted() {
+        let policy = workspace_policy(
+            vec![
+                raw_rule("web", Action::Allow, &["example.com"]),
+                raw_rule("bad", Action::Deny, &["evil.test"]),
+            ],
+            DefaultAction::Allow,
+        );
+        let lists = EmptyLists;
+        assert_eq!(
+            name_admitted(&policy, &normalize_name("example.com").unwrap(), &lists),
+            Some(("web".to_string(), Some(Layer::Workspace)))
+        );
+        assert_eq!(
+            name_admitted(&policy, &normalize_name("random.test").unwrap(), &lists),
+            Some(("default".to_string(), Some(Layer::Workspace)))
+        );
+        assert_eq!(
+            name_admitted(&policy, &normalize_name("evil.test").unwrap(), &lists),
+            None
+        );
     }
 
     #[test]

@@ -51,10 +51,13 @@ pub struct ClientHello {
     pub has_ech: bool,
 }
 
-/// The HTTP request line plus the one header policy reads.
+/// The HTTP request line plus the one header policy reads. `target`
+/// is the raw request target (origin-form path, for deny-page display;
+/// query strings are stripped at render, never logged).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequestLine {
     pub method: String,
+    pub target: String,
     pub host: Option<String>,
 }
 
@@ -417,6 +420,7 @@ fn parse_http_head(head: &[u8]) -> Result<HttpRequestLine, ()> {
     }
     Ok(HttpRequestLine {
         method: method.to_string(),
+        target: target.to_string(),
         host,
     })
 }
@@ -570,6 +574,7 @@ mod tests {
         match peek(head) {
             PeekResult::Done(Peeked::Http(request)) => {
                 assert_eq!(request.method, "GET");
+                assert_eq!(request.target, "/a?b=c");
                 assert_eq!(request.host.as_deref(), Some("example.com:8080"));
             }
             other => panic!("expected HTTP, got {other:?}"),

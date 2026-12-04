@@ -132,6 +132,49 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
             description: "allow workspace monitor DNS queries over TCP",
             host_local_protection: false,
         },
+        // The transparent proxy's listener needs no hole (it lives
+        // inside each workspace netns and REDIRECT never leaves it),
+        // but its upstream dial does: the dial leaves the workspace
+        // netns, and when T1 admits a host-local destination it reaches
+        // host INPUT, where the LOCAL drop below would kill it. The
+        // hole cannot match the dial's mark (`skb_scrub_packet` clears
+        // marks at the netns boundary), so it matches the proxied
+        // ports instead. Provenance still holds: in-netns REDIRECT
+        // intercepts every dynamic-granted 80/443 SYN first, and T1
+        // drops anything neither dynamically nor statically admitted,
+        // so host-side 80/443 from a workspace is either a T3-gated
+        // proxy dial or T1-admitted static-CIDR traffic (which skips
+        // T3 by design: CIDR rules name no domain). Custom `tls_ports`
+        // extras to host-local destinations stay dropped; WAN ports
+        // forward normally. Listed with the other INPUT accepts, above
+        // the drop.
+        BridgeRuleSpec {
+            table: "filter",
+            chain: "INPUT",
+            insert_first: true,
+            matches: &["-i", BRIDGE_NAME, "-p", "tcp", "-m", "tcp", "--dport", "80"],
+            target: "ACCEPT",
+            description: "allow proxied HTTP to host-local services",
+            host_local_protection: false,
+        },
+        BridgeRuleSpec {
+            table: "filter",
+            chain: "INPUT",
+            insert_first: true,
+            matches: &[
+                "-i",
+                BRIDGE_NAME,
+                "-p",
+                "tcp",
+                "-m",
+                "tcp",
+                "--dport",
+                "443",
+            ],
+            target: "ACCEPT",
+            description: "allow proxied HTTPS to host-local services",
+            host_local_protection: false,
+        },
         BridgeRuleSpec {
             table: "filter",
             chain: "FORWARD",

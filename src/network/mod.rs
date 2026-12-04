@@ -150,6 +150,7 @@ fn attach_workspace_network(
                 crate::workspace::ApplyTarget {
                     workspace_path: workspace_path.to_path_buf(),
                     pid: Some(pid),
+                    runtime_starttime_ticks: None,
                     assigned_ip: Some(ip.to_string()),
                     running: true,
                     fresh: true,

@@ -521,6 +521,7 @@ pub fn ensure_running_with(state_dir: &Path, options: NetdOptions) -> Result<()>
 /// when needed. The caller pre-compiles the bundle (the apply path does):
 /// `netd` recompiles with the same flags and enforces what it compiled.
 /// Records the generation so insertions from anything older refuse.
+#[allow(clippy::too_many_arguments)]
 pub fn set_policy(
     state_dir: &Path,
     workspace_ip: IpAddr,
@@ -529,8 +530,10 @@ pub fn set_policy(
     admin: AdminFlags,
     ipv6_egress: bool,
     rule_ids: Vec<String>,
+    runtime: Option<(u32, Option<u64>)>,
 ) -> Result<()> {
     ensure_running(state_dir)?;
+    let (runtime_pid, runtime_starttime_ticks) = runtime.unzip();
     send_op(&DaemonToNetd::SetPolicy {
         workspace_ip,
         generation,
@@ -538,6 +541,8 @@ pub fn set_policy(
         admin,
         ipv6_egress,
         host_local_allowed: super::allow_host_local(),
+        runtime_pid,
+        runtime_starttime_ticks: runtime_starttime_ticks.flatten(),
     })?;
     gate_lock().set_applied(workspace_ip, generation, rule_ids);
     Ok(())
@@ -686,7 +691,7 @@ pub(crate) fn repush_at_startup(state_dir: &Path) {
 /// address may already belong to someone else, and pushing its document
 /// would enforce a dead policy on a live stranger.
 fn repush_all_policies(state_dir: &Path) {
-    for (workspace_ip, pid, doc) in collect_push_list(state_dir) {
+    for (workspace_ip, pid, starttime, doc) in collect_push_list(state_dir) {
         let rule_ids = match enclave_netpolicy::compiler::compile(
             doc.bundle.clone(),
             AdminFlags::default(),
@@ -711,6 +716,7 @@ fn repush_all_policies(state_dir: &Path) {
             AdminFlags::default(),
             ipv6_egress,
             rule_ids,
+            Some((pid, starttime)),
         ) {
             tracing::warn!("policy repush to {workspace_ip} failed: {error:#}");
         }
@@ -718,7 +724,10 @@ fn repush_all_policies(state_dir: &Path) {
 }
 
 /// Workspaces owed a push: documented, running, and runtime-verified.
-fn collect_push_list(state_dir: &Path) -> Vec<(IpAddr, u32, super::policy_doc::PolicyDocument)> {
+#[allow(clippy::type_complexity)]
+fn collect_push_list(
+    state_dir: &Path,
+) -> Vec<(IpAddr, u32, Option<u64>, super::policy_doc::PolicyDocument)> {
     let found = crate::registry::with_registry(state_dir, |registry| {
         let mut found = Vec::new();
         for sandbox in registry.sandboxes.values() {
@@ -742,15 +751,20 @@ fn collect_push_list(state_dir: &Path) -> Vec<(IpAddr, u32, super::policy_doc::P
                 else {
                     continue;
                 };
-                found.push((ip, pid, workspace.workspace_path.clone()));
+                found.push((
+                    ip,
+                    pid,
+                    workspace.runtime_starttime_ticks,
+                    workspace.workspace_path.clone(),
+                ));
             }
         }
         Ok(found)
     });
     let mut push = Vec::new();
-    for (ip, pid, workspace_path) in found.unwrap_or_default() {
+    for (ip, pid, starttime, workspace_path) in found.unwrap_or_default() {
         match super::policy_doc::read_doc(Path::new(&workspace_path)) {
-            Ok(Some(doc)) => push.push((ip, pid, doc)),
+            Ok(Some(doc)) => push.push((ip, pid, starttime, doc)),
             Ok(None) => {}
             Err(error) => {
                 tracing::warn!("skipping unreadable policy for {ip}: {error:#}");

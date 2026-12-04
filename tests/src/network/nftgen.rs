@@ -273,7 +273,7 @@ fn t3_redirect_follows_enforcement_level_and_default() {
     let policy = compiled(bundle(Mode::Enforce, DefaultAction::Deny, Vec::new()));
     let script = ruleset(&input(&policy));
     assert!(!script.contains("enclave-t3"), "{script}");
-    assert!(!script.contains("18080"), "{script}");
+    assert!(!script.contains("127.0.0.1 tcp dport"), "{script}");
 
     // Sni + default-deny: gated per allow set.
     let mut sni = bundle(
@@ -286,14 +286,19 @@ fn t3_redirect_follows_enforcement_level_and_default() {
     let script = ruleset(&input(&policy));
     assert!(
         script.contains(
-            "tcp dport { 80, 443 } ip daddr @allowed_v4_0 counter dnat ip to 10.200.0.2:18080"
+            "tcp dport { 80, 443 } ip daddr @allowed_v4_0 meta mark != 0xeac1 counter redirect to :8443"
         ),
         "{script}"
     );
-    assert!(
-        script.contains("ip daddr 10.200.0.2 tcp dport 18080 counter accept"),
-        "{script}"
-    );
+    // The rewritten daddr (127.0.0.1) needs its own accept ahead of the
+    // static loopback block; REDIRECT leaves oif on the egress device.
+    let proxy_pos = script
+        .find("ip daddr 127.0.0.1 tcp dport 8443 counter accept")
+        .expect("proxy accept must render");
+    let deny_pos = script
+        .find("ip daddr @static_deny_v4 counter drop")
+        .expect("static deny must render");
+    assert!(proxy_pos < deny_pos, "{script}");
 
     // Sni + default-allow: ungated.
     let mut open = bundle(Mode::Enforce, DefaultAction::Allow, Vec::new());
@@ -301,7 +306,7 @@ fn t3_redirect_follows_enforcement_level_and_default() {
     let policy = compiled(open);
     let script = ruleset(&input(&policy));
     assert!(
-        script.contains("tcp dport { 80, 443 } counter dnat ip to 10.200.0.2:18080"),
+        script.contains("tcp dport { 80, 443 } meta mark != 0xeac1 counter redirect to :8443"),
         "{script}"
     );
 
@@ -311,7 +316,7 @@ fn t3_redirect_follows_enforcement_level_and_default() {
     let policy = compiled(observing);
     let script = ruleset(&input(&policy));
     assert!(
-        script.contains("tcp dport { 80, 443 } counter dnat ip to 10.200.0.2:18080"),
+        script.contains("tcp dport { 80, 443 } meta mark != 0xeac1 counter redirect to :8443"),
         "{script}"
     );
 }

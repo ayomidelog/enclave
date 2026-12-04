@@ -56,6 +56,39 @@ pub struct WorkspacePolicy {
     pub compiled: enclave_netpolicy::compiler::CompiledPolicy,
     pub ipv6_egress: bool,
     pub host_local_allowed: bool,
+    /// Pinned workspace netns for proxied upstream dials. The FD pins the
+    /// namespace against pid reuse; the starttime is checked at open.
+    /// `None` means DNS-only: T3 dials refuse until a push pins one.
+    pub netns: Mutex<Option<std::fs::File>>,
+}
+
+/// Open and pin `/proc/<pid>/ns/net`, refusing when `expected` names a
+/// different process. `None` expected skips validation (the attach path's
+/// pid is a just-spawned child); any open failure refuses.
+pub fn pin_netns(pid: u32, expected: Option<u64>) -> Option<std::fs::File> {
+    if let Some(want) = expected {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // Field 22 is the starttime; the comm (field 2) may hold spaces
+        // and parens, so split after its closing paren.
+        let after_comm = stat.rsplit_once(')')?.1;
+        let mut fields = after_comm.split_whitespace();
+        // Fields 3..=21 precede the starttime.
+        for _ in 3..22 {
+            fields.next()?;
+        }
+        let starttime: u64 = fields.next()?.parse().ok()?;
+        if starttime != want {
+            eprintln!("netd: refusing netns for pid {pid}: starttime {starttime} != {want}");
+            return None;
+        }
+    }
+    match std::fs::File::open(format!("/proc/{pid}/ns/net")) {
+        Ok(file) => Some(file),
+        Err(error) => {
+            eprintln!("netd: cannot open netns for pid {pid}: {error}");
+            None
+        }
+    }
 }
 
 /// Enforcing policies by workspace source IP. Values are shared so the
@@ -64,6 +97,57 @@ pub type PolicyTable = Arc<Mutex<HashMap<IpAddr, Arc<WorkspacePolicy>>>>;
 
 /// Outstanding insertion verdicts, completed by the op thread.
 pub type PendingInserts = Arc<Mutex<HashMap<u64, mpsc::SyncSender<bool>>>>;
+
+/// Resolver observations per workspace: addresses `netd` admitted into
+/// T1 with their expiry. Feeds the SNI/IP consistency check: an SNI
+/// whose observed addresses exclude the connection's destination is a
+/// spoof candidate.
+#[derive(Debug, Default)]
+pub struct ObservedTable {
+    inner: Mutex<HashMap<(IpAddr, IpAddr), u64>>,
+}
+
+/// Bound before an opportunistic prune; the map only grows with admitted
+/// answers, so this is several orders past any legitimate workspace.
+const OBSERVED_PRUNE_LEN: usize = 131_072;
+
+impl ObservedTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn now_secs() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or(0)
+    }
+
+    /// Record `addrs` as observed for `workspace` for `ttl_secs`.
+    pub fn note(&self, workspace: IpAddr, addrs: &[IpAddr], ttl_secs: u64) {
+        let deadline = Self::now_secs().saturating_add(ttl_secs);
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        if guard.len() > OBSERVED_PRUNE_LEN {
+            let now = Self::now_secs();
+            guard.retain(|_, expires| *expires > now);
+        }
+        for addr in addrs {
+            guard.insert((workspace, *addr), deadline);
+        }
+    }
+
+    /// Whether `addr` was observed for `workspace` and is unexpired.
+    pub fn contains(&self, workspace: IpAddr, addr: IpAddr) -> bool {
+        let Ok(guard) = self.inner.lock() else {
+            return false;
+        };
+        guard
+            .get(&(workspace, addr))
+            .is_some_and(|expires| *expires > Self::now_secs())
+    }
+}
 
 /// Complete one insertion request from the op thread. Unknown ids are late
 /// duplicates after a timeout: harmless, dropped.
@@ -289,6 +373,7 @@ pub struct Enforcer {
     flights: Arc<InFlight>,
     records: mpsc::SyncSender<DecisionRecord>,
     stats: Arc<Mutex<ForwarderStats>>,
+    observed: Arc<ObservedTable>,
 }
 
 impl Enforcer {
@@ -297,6 +382,7 @@ impl Enforcer {
         inserts: InsertClient,
         records: mpsc::SyncSender<DecisionRecord>,
         stats: Arc<Mutex<ForwarderStats>>,
+        observed: Arc<ObservedTable>,
     ) -> Self {
         Self {
             policies,
@@ -305,6 +391,7 @@ impl Enforcer {
             flights: Arc::new(InFlight::new()),
             records,
             stats,
+            observed,
         }
     }
 
@@ -604,6 +691,10 @@ impl Enforcer {
                 );
                 return Some(response);
             }
+            // Admitted answers are resolver observations for the SNI/IP
+            // consistency check, with the same lifetime as the T1 entry.
+            self.observed
+                .note(peer.ip(), &addrs, effective + SET_GRACE_SECS);
         }
         let answer_strings: Vec<String> = addrs.iter().map(ToString::to_string).collect();
         if let Some(key) = cache_key {
@@ -1223,6 +1314,7 @@ mod tests {
             compiled,
             ipv6_egress: false,
             host_local_allowed: false,
+            netns: Mutex::new(None),
         })
     }
 
@@ -1346,6 +1438,7 @@ mod tests {
             inserts,
             records_send,
             Arc::new(Mutex::new(ForwarderStats::default())),
+            Arc::new(ObservedTable::new()),
         );
         Harness {
             enforcer,

@@ -117,6 +117,23 @@ fn allow_bundle(domain: &str, upstream: std::net::IpAddr, lan: &str) -> RawPolic
     }
 }
 
+fn raw_allow_rule(id: &str, domains: &[&str], cidrs: &[&str]) -> RawRule {
+    RawRule {
+        id: Some(id.to_string()),
+        action: enclave_netpolicy::rule::Action::Allow,
+        domains: domains.iter().map(ToString::to_string).collect(),
+        urls: Vec::new(),
+        cidrs: cidrs.iter().map(ToString::to_string).collect(),
+        ports: Vec::new(),
+        protocol: None,
+        methods: Vec::new(),
+        enforcement: None,
+        comment: None,
+        expires_at: None,
+        labels: BTreeMap::new(),
+    }
+}
+
 fn deny_all_bundle() -> RawPolicyBundle {
     deny_all_bundle_with_ingress(RawIngressPolicy::default())
 }
@@ -173,8 +190,9 @@ fn extract_address(nslookup: &str) -> String {
 }
 
 /// A fake upstream answering A queries: the policy name gets `answer`
-/// (workspace-RFC1918, exercising the rebinding path), every other name
-/// gets `public_answer`. Runs until `stop` flips.
+/// (workspace-RFC1918, exercising the rebinding path), listed extras get
+/// theirs, and every other name gets `public_answer`. Runs until `stop`
+/// flips.
 struct FakeUpstream {
     stop: Arc<AtomicBool>,
     queries: Arc<std::sync::atomic::AtomicUsize>,
@@ -182,7 +200,11 @@ struct FakeUpstream {
 }
 
 impl FakeUpstream {
-    fn start(answer: std::net::Ipv4Addr, public_answer: std::net::Ipv4Addr) -> Self {
+    fn start(
+        answer: std::net::Ipv4Addr,
+        public_answer: std::net::Ipv4Addr,
+        extras: Vec<(String, std::net::Ipv4Addr)>,
+    ) -> Self {
         let socket = UdpSocket::bind((FAKE_UPSTREAM, 53)).expect("bind fake upstream");
         socket
             .set_read_timeout(Some(Duration::from_millis(200)))
@@ -234,6 +256,11 @@ impl FakeUpstream {
                 let wanted = format!("{FAKE_NAME}.").into_bytes();
                 let ip = if qname == wanted {
                     answer
+                } else if let Some(extra) = extras
+                    .iter()
+                    .find(|(name, _)| qname == format!("{name}.").into_bytes())
+                {
+                    extra.1
                 } else {
                     public_answer
                 };
@@ -285,6 +312,103 @@ impl Drop for FakeUpstream {
             let _ = thread.join();
         }
     }
+}
+
+/// A TCP echo server on the bridge gateway: reads a first chunk, writes
+/// it back, and closes, so proxied bytes prove the round trip. Runs
+/// until dropped.
+struct EchoServer {
+    stop: Arc<AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl EchoServer {
+    fn start(ports: &[u16]) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut threads = Vec::new();
+        for port in ports {
+            let listener = std::net::TcpListener::bind(("10.200.0.1", *port))
+                .expect("bind echo server on the gateway");
+            listener.set_nonblocking(true).expect("echo nonblocking");
+            let flag = Arc::clone(&stop);
+            threads.push(std::thread::spawn(move || {
+                while !flag.load(Ordering::Relaxed) {
+                    let Ok((mut stream, _)) = listener.accept() else {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    };
+                    // One read, then echo and close: the test payloads
+                    // fit a single packet, and waiting for more
+                    // would burn the timeout on every case.
+                    stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+                    let mut buffer = vec![0u8; 8192];
+                    if let Ok(n) = stream.read(&mut buffer) {
+                        let _ = stream.write_all(&buffer[..n]);
+                    }
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+            }));
+        }
+        Self { stop, threads }
+    }
+}
+
+impl Drop for EchoServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// One TLS record wrapping a ClientHello offering `sni`, for piping
+/// through `nc` at a proxied port.
+fn client_hello_bytes(sni: Option<&str>, ech: bool) -> Vec<u8> {
+    let mut extensions = Vec::new();
+    if let Some(name) = sni {
+        let mut entry = vec![0x00];
+        entry.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        entry.extend_from_slice(name.as_bytes());
+        let mut list = (entry.len() as u16).to_be_bytes().to_vec();
+        list.extend_from_slice(&entry);
+        extensions.extend_from_slice(&0u16.to_be_bytes());
+        extensions.extend_from_slice(&(list.len() as u16).to_be_bytes());
+        extensions.extend_from_slice(&list);
+    }
+    if ech {
+        extensions.extend_from_slice(&0xfe0du16.to_be_bytes());
+        extensions.extend_from_slice(&[0x00, 0x02, 0x00, 0x01]);
+    }
+    let mut hello = vec![0x03, 0x03];
+    hello.extend_from_slice(&[0x11; 32]);
+    hello.push(0x00);
+    hello.extend_from_slice(&[0x00, 0x02, 0x13, 0x01, 0x01, 0x00]);
+    hello.extend_from_slice(&(extensions.len() as u16).to_be_bytes());
+    hello.extend_from_slice(&extensions);
+    let mut body = vec![0x01];
+    let length = hello.len() as u32;
+    body.extend_from_slice(&length.to_be_bytes()[1..]);
+    body.extend_from_slice(&hello);
+    let mut packet = vec![0x16, 0x03, 0x01];
+    packet.extend_from_slice(&(body.len() as u16).to_be_bytes());
+    packet.extend_from_slice(&body);
+    packet
+}
+
+/// Shell `printf` octal escapes for `bytes`, safe to embed in a
+/// single-quoted format string (`%` doubled so it cannot format).
+fn printf_escapes(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| {
+            if *byte == b'%' {
+                "%%".to_string()
+            } else {
+                format!("\\{byte:03o}")
+            }
+        })
+        .collect()
 }
 
 /// Registry view of one workspace: just the fields the test needs.
@@ -428,6 +552,16 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let upstream = FakeUpstream::start(
             server_ip.parse().expect("server ip"),
             "8.8.8.8".parse().expect("public ip"),
+            vec![
+                (
+                    "tls.test".to_string(),
+                    "10.200.0.1".parse().expect("bridge"),
+                ),
+                (
+                    "server.test".to_string(),
+                    server_ip.parse().expect("server ip"),
+                ),
+            ],
         );
 
         // Apply a default-deny document allowing the one name.
@@ -990,6 +1124,134 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         );
         assert_eq!(extract_address(&via_rewritten_out), server_ip);
 
+        // T3: an SNI policy on `filed`, with the gateway echoing 80/443.
+        // Allowed names splice (their bytes round-trip); denied names,
+        // ECH, unknown bytes, and uncovered missing SNI close with T3
+        // records.
+        let _echo = EchoServer::start(&[80, 443]);
+        let sni_bundle = RawPolicyBundle {
+            layers: {
+                let mut layers = BTreeMap::new();
+                layers.insert(
+                    Layer::Workspace,
+                    RawLayerDocument {
+                        default: Some(DefaultAction::Deny),
+                        rules: vec![
+                            raw_allow_rule("tls", &["tls.test"], &["10.200.0.0/24"]),
+                            raw_allow_rule("server", &["server.test"], &["10.200.0.0/24"]),
+                            raw_allow_rule("static", &[], &["10.200.0.1/32"]),
+                        ],
+                        lists: Vec::new(),
+                        ceiling: None,
+                        ingress: RawIngressPolicy::default(),
+                    },
+                );
+                layers
+            },
+            mode: Mode::Enforce,
+            enforcement: EnforcementLevel::Sni,
+            dns: DnsPolicy {
+                upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                ..DnsPolicy::default()
+            },
+            response: Default::default(),
+            quic: Default::default(),
+            tls: Default::default(),
+        };
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({ "policy": sni_bundle })),
+            )
+            .expect("set sni policy");
+        assert_eq!(report["generation"], 2);
+        for (name, want) in [
+            ("tls.test", "10.200.0.1"),
+            ("server.test", server_ip.as_str()),
+        ] {
+            let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", name]);
+            assert!(ok, "{name} must resolve: {out}");
+            assert_eq!(extract_address(&out), want);
+        }
+        // Pipe raw bytes at a proxied destination; returns what came back.
+        let pipe_to = |payload: &[u8], host: &str, port: u16| {
+            let cmd = format!(
+                "printf '{}' | busybox nc -w 3 {host} {port}",
+                printf_escapes(payload)
+            );
+            exec_in(&client, "filed", &["sh", "-c", cmd.as_str()]).1
+        };
+        let t3_records = || {
+            std::fs::read_to_string(state.join("network").join("decisions.log"))
+                .expect("read decision log")
+                .lines()
+                .filter_map(|line| {
+                    let entry: serde_json::Value = serde_json::from_str(line).ok()?;
+                    (entry["tier"] == "T3").then_some(entry)
+                })
+                .collect::<Vec<_>>()
+        };
+        // Allowed SNI splices: the hello round-trips through the proxy.
+        let back = pipe_to(
+            &client_hello_bytes(Some("tls.test"), false),
+            "10.200.0.1",
+            443,
+        );
+        assert!(
+            back.contains("tls.test"),
+            "spliced hello must echo: {back:?}"
+        );
+        // Denied SNI closes with nothing.
+        let back = pipe_to(
+            &client_hello_bytes(Some("evil.test"), false),
+            "10.200.0.1",
+            443,
+        );
+        assert!(!back.contains("evil"), "denied SNI must close: {back:?}");
+        // HTTP Host allows and 403s.
+        let get = |host: &str| format!("GET /index.html HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        let back = pipe_to(get("tls.test").as_bytes(), "10.200.0.1", 80);
+        assert!(
+            back.contains("tls.test"),
+            "allowed Host must echo: {back:?}"
+        );
+        let back = pipe_to(get("evil.test").as_bytes(), "10.200.0.1", 80);
+        assert!(
+            back.contains("403 Forbidden"),
+            "denied Host must 403: {back:?}"
+        );
+        assert!(
+            back.contains("Blocked by Enclave"),
+            "block page must render: {back:?}"
+        );
+        // ECH blocks by default; unknown bytes reset.
+        let back = pipe_to(
+            &client_hello_bytes(Some("tls.test"), true),
+            "10.200.0.1",
+            443,
+        );
+        assert!(!back.contains("tls.test"), "ECH must block: {back:?}");
+        let back = pipe_to(b"SSH-2.0-probe\r\n", "10.200.0.1", 443);
+        assert!(back.is_empty(), "unknown bytes must reset: {back:?}");
+        // Missing SNI splices on static cover (/32) and denies off it.
+        let back = pipe_to(&client_hello_bytes(None, false), "10.200.0.1", 443);
+        assert!(!back.is_empty(), "static-covered no-SNI must splice");
+        let back = pipe_to(&client_hello_bytes(None, false), server_ip.as_str(), 443);
+        assert!(back.is_empty(), "uncovered no-SNI must close: {back:?}");
+        let records = t3_records();
+        assert!(
+            records
+                .iter()
+                .any(|entry| entry["name"] == "tls.test" && entry["verdict"] == "allow"),
+            "T3 allow must log: {records:?}"
+        );
+        assert!(
+            records
+                .iter()
+                .any(|entry| entry["name"] == "evil.test" && entry["verdict"] == "deny"),
+            "T3 deny must log: {records:?}"
+        );
+
         // A daemon crash keeps enforcement: runtimes survive with their
         // kernel state, the orphaned netd exits on EOF, and boot repushes
         // every live document before serving.
@@ -1007,8 +1269,11 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         }
         daemon.start_with_env(&[("ENCLAVE_NETD_BIN", netd.as_str())], &[]);
         let client = Client::new(socket_dir.join("manager.sock"));
+        // The SNI bundle is still filed's policy across the restart,
+        // so the recovery probe uses a name it admits; the fake
+        // upstream answers it with the server address either way.
         let (after_crash, after_crash_out) =
-            exec_in(&client, "filed", &["busybox", "nslookup", FAKE_NAME]);
+            exec_in(&client, "filed", &["busybox", "nslookup", "server.test"]);
         assert!(
             after_crash,
             "repush must restore resolution: {after_crash_out}"

@@ -42,6 +42,16 @@ pub enum DaemonToNetd {
         ipv6_egress: bool,
         /// Daemon config: loopback reachable despite hardcoded protections.
         host_local_allowed: bool,
+        /// Live runtime pid plus its starttime: `netd` pins the workspace
+        /// netns from these, so proxied upstream dials leave through the
+        /// workspace's own T1 instead of bypassing it. The starttime kills
+        /// pid-reuse races; a mismatch refuses the dial, never guesses.
+        /// Absent pid means DNS-only: T3 dials refuse until a push names
+        /// the runtime.
+        #[serde(default)]
+        runtime_pid: Option<u32>,
+        #[serde(default)]
+        runtime_starttime_ticks: Option<u64>,
     },
     /// Drop one workspace's policy; its queries forward unfiltered again.
     RemovePolicy {
@@ -113,6 +123,12 @@ pub struct ForwarderStats {
     /// HTTPS/SVCB answers forwarded with ECH stripped.
     #[serde(default)]
     pub ech_stripped: u64,
+    /// Transparent-proxy connections spliced upstream.
+    #[serde(default)]
+    pub proxied: u64,
+    /// Transparent-proxy connections denied (or refused at capacity).
+    #[serde(default)]
+    pub proxy_denied: u64,
 }
 
 /// Bind the control socket, replacing a stale one from a dead `netd`.
@@ -217,6 +233,8 @@ mod tests {
             admin: AdminFlags::default(),
             ipv6_egress: false,
             host_local_allowed: false,
+            runtime_pid: Some(4242),
+            runtime_starttime_ticks: Some(99),
         };
         let rendered = serde_json::to_string(&set).expect("serialize");
         assert!(rendered.contains("\"op\":\"set_policy\""));

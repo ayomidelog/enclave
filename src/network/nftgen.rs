@@ -574,6 +574,13 @@ fn render_dstnat(script: &mut String, footprints: &[RuleFootprint], input: &GenI
     // this namespace). Default-allow and observe-only modes redirect
     // everything, to enforce or to watch. IPv4 only: without bridge v6
     // there is no v6 proxy address, so v6 stays T1/T2-only.
+    //
+    // REDIRECT, not DNAT: the listener lives in this netns (conntrack is
+    // per-netns, so a cross-namespace DNAT would blind SO_ORIGINAL_DST).
+    // The rewrite sets daddr to 127.0.0.1 while oif stays the egress
+    // device, so the filter accepts the rewritten port explicitly (see
+    // the T3 note there). The mark exclusion keeps netd's own upstream
+    // dials (marked, same namespace) from looping back in.
     if t3_active(input.policy) {
         let ports = t3_ports(input.policy)
             .iter()
@@ -581,6 +588,7 @@ fn render_dstnat(script: &mut String, footprints: &[RuleFootprint], input: &GenI
             .collect::<Vec<_>>()
             .join(", ");
         let proxy = super::ipam::NETD_PROXY_PORT;
+        let mark = super::ipam::NETD_UPSTREAM_MARK;
         let gated = input.policy.mode == Mode::Enforce
             && input.policy.effective_default() == DefaultAction::Deny;
         if gated {
@@ -592,15 +600,13 @@ fn render_dstnat(script: &mut String, footprints: &[RuleFootprint], input: &GenI
                     continue;
                 };
                 script.push_str(&format!(
-                    "\t\ttcp dport {{ {ports} }} ip daddr @{} counter dnat ip to {}:{proxy} comment \"enclave-t3\"\n",
+                    "\t\ttcp dport {{ {ports} }} ip daddr @{} meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
                     dynamic_set("v4", index),
-                    input.netd_ip,
                 ));
             }
         } else {
             script.push_str(&format!(
-                "\t\ttcp dport {{ {ports} }} counter dnat ip to {}:{proxy} comment \"enclave-t3\"\n",
-                input.netd_ip,
+                "\t\ttcp dport {{ {ports} }} meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
             ));
         }
     }
@@ -640,8 +646,23 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
         "\t\tip frag-off & 0x1fff != 0 ip length < 68 counter drop comment \"{DENY_TAG}\"\n"
     ));
     script.push_str(&format!(
-        "\t\tct state invalid counter drop comment \"{DENY_TAG}\"\n\
-         \t\tip daddr @static_deny_v4 counter drop comment \"{DENY_TAG}\"\n\
+        "\t\tct state invalid counter drop comment \"{DENY_TAG}\"\n"
+    ));
+    // The T3 redirect rewrites daddr to 127.0.0.1 while oif stays the
+    // egress interface (proven live: `oif \"eth0\" ... daddr 127.0.0.1`),
+    // so redirected SYNs match neither the loopback accept above nor any
+    // allow below, and the static loopback block would drop them. Accept
+    // the rewritten port explicitly, before the static blocks. Direct
+    // connects to the proxy port stay policy-gated: the proxy enforces
+    // T3 itself and its upstream dial still faces T1.
+    if t3_active(policy) {
+        let proxy = super::ipam::NETD_PROXY_PORT;
+        script.push_str(&format!(
+            "\t\tip daddr 127.0.0.1 tcp dport {proxy} counter accept comment \"{ALLOW_TAG}\"\n"
+        ));
+    }
+    script.push_str(&format!(
+        "\t\tip daddr @static_deny_v4 counter drop comment \"{DENY_TAG}\"\n\
          \t\tip6 daddr @static_deny_v6 counter drop comment \"{DENY_TAG}\"\n"
     ));
     // The redirected resolver traffic: after DNAT every port-53 packet
@@ -651,14 +672,8 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
          \t\tip daddr {} tcp dport 53 counter accept comment \"{ALLOW_TAG}\"\n",
         input.netd_ip, input.netd_ip,
     ));
-    // Same for redirected proxy traffic when T3 is active.
-    if t3_active(policy) {
-        script.push_str(&format!(
-            "\t\tip daddr {} tcp dport {} counter accept comment \"{ALLOW_TAG}\"\n",
-            input.netd_ip,
-            super::ipam::NETD_PROXY_PORT,
-        ));
-    }
+    // Redirected proxy traffic is accepted above, next to the static
+    // blocks it must precede (see the T3 note there).
     if enforcing {
         for footprint in footprints {
             render_footprint(script, footprint);

@@ -376,6 +376,9 @@ fn short_rule_hash(rule: &enclave_netpolicy::rule::RawRule) -> String {
 pub(crate) struct ApplyTarget {
     pub workspace_path: PathBuf,
     pub pid: Option<u32>,
+    /// Starttime validating the pid against reuse. `None` on the attach
+    /// path, whose pid is a just-spawned child that cannot be stale.
+    pub runtime_starttime_ticks: Option<u64>,
     pub assigned_ip: Option<String>,
     pub running: bool,
     pub fresh: bool,
@@ -396,6 +399,7 @@ pub(crate) fn apply_netpolicy_doc(
         ApplyTarget {
             workspace_path: PathBuf::from(&metadata.workspace_path),
             pid: metadata.runtime_pid.filter(|_| running),
+            runtime_starttime_ticks: metadata.runtime_starttime_ticks.filter(|_| running),
             assigned_ip: metadata.assigned_ip.clone(),
             running,
             fresh: false,
@@ -490,6 +494,7 @@ fn apply_with_backend(
             AdminFlags::default(),
             ipv6_egress,
             crate::network::nftgen::rule_ids_in_order(&compiled.policy),
+            target.pid.map(|pid| (pid, target.runtime_starttime_ticks)),
         )?;
     }
     // Revocation runs only under enforcement on a live netns: relaxing to

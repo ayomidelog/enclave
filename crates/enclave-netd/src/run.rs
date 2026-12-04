@@ -20,8 +20,9 @@ use super::enforce::{complete_insert, Enforcer, InsertClient, PendingInserts, Po
 use super::forwarder::{Forwarder, RECORD_CHANNEL_CAP};
 use super::record::DecisionRecord;
 
-/// Serve DNS on `listen`, forwarding to `upstreams`, until the daemon says
-/// otherwise. Returns when shutdown completes.
+/// Serve DNS on `listen` (forwarding to `upstreams`) until the daemon
+/// says otherwise, plus one transparent-proxy listener per pushed
+/// workspace, bound inside its netns. Returns when shutdown completes.
 pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> anyhow::Result<()> {
     let shutdown = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(Mutex::new(ForwarderStats::default()));
@@ -73,11 +74,21 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
         .context("netd: cannot report ready")?;
     }
 
+    let observed = Arc::new(super::enforce::ObservedTable::new());
     let enforcer = Enforcer::new(
         Arc::clone(&policies),
         InsertClient::new(Arc::clone(&writer), Arc::clone(&pending)),
+        records_send.clone(),
+        Arc::clone(&stats),
+        Arc::clone(&observed),
+    );
+    // Built before the forwarder takes `policies`; served after the pump.
+    let proxy = super::proxy::Proxy::new(
+        Arc::clone(&policies),
         records_send,
         Arc::clone(&stats),
+        Arc::clone(&observed),
+        Arc::clone(&shutdown),
     );
     forwarder.set_enforcer(enforcer);
     spawn_op_thread(
@@ -86,6 +97,7 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
         policies,
         pending,
         Arc::clone(&writer),
+        proxy.clone(),
     )?;
     let pump = spawn_pump(writer, records_recv, Arc::clone(&stats))?;
 
@@ -93,6 +105,9 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
     // serve_on returned: the flag is set. Dropping our sender lets the pump
     // see disconnect once straggler connections finish, then it flushes
     // stats and exits; joining it bounds shutdown by the slowest conn.
+    // Proxy accept threads notice the same flag; dropping the proxy here
+    // ends them.
+    drop(proxy);
     drop(forwarder);
     pump.join()
         .map_err(|_| anyhow::anyhow!("netd: record pump panicked"))?;
@@ -124,6 +139,7 @@ fn spawn_op_thread(
     policies: PolicyTable,
     pending: PendingInserts,
     writer: Arc<Mutex<UnixStream>>,
+    proxy: super::proxy::Proxy,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
     let mut reader = BufReader::new(control);
     std::thread::Builder::new()
@@ -143,20 +159,34 @@ fn spawn_op_thread(
                         admin,
                         ipv6_egress,
                         host_local_allowed,
-                    }) => apply_policy(
-                        &policies,
-                        &writer,
-                        workspace_ip,
-                        generation,
-                        bundle,
-                        admin,
-                        ipv6_egress,
-                        host_local_allowed,
-                    ),
+                        runtime_pid,
+                        runtime_starttime_ticks,
+                    }) => {
+                        apply_policy(
+                            &policies,
+                            &writer,
+                            workspace_ip,
+                            generation,
+                            bundle,
+                            admin,
+                            ipv6_egress,
+                            host_local_allowed,
+                            runtime_pid,
+                            runtime_starttime_ticks,
+                        );
+                        if let Some(installed) = policies
+                            .lock()
+                            .ok()
+                            .and_then(|table| table.get(&workspace_ip).cloned())
+                        {
+                            proxy.ensure_workspace(workspace_ip, runtime_pid, &installed);
+                        }
+                    }
                     Ok(DaemonToNetd::RemovePolicy { workspace_ip }) => {
                         if let Ok(mut table) = policies.lock() {
                             table.remove(&workspace_ip);
                         }
+                        proxy.remove_workspace(workspace_ip);
                         eprintln!("netd: policy removed for {workspace_ip}");
                     }
                     Ok(DaemonToNetd::InsertResult { id, admitted, .. }) => {
@@ -183,6 +213,7 @@ fn spawn_op_thread(
 /// compile is reported back and the previous policy stays in force; the
 /// daemon always pre-compiles, so this only fires on version skew.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn apply_policy(
     policies: &PolicyTable,
     writer: &Arc<Mutex<UnixStream>>,
@@ -192,14 +223,19 @@ fn apply_policy(
     admin: enclave_netpolicy::policy::AdminFlags,
     ipv6_egress: bool,
     host_local_allowed: bool,
+    runtime_pid: Option<u32>,
+    runtime_starttime_ticks: Option<u64>,
 ) {
     match enclave_netpolicy::compiler::compile(bundle, admin) {
         Ok(compiled) => {
+            let netns =
+                runtime_pid.and_then(|pid| super::enforce::pin_netns(pid, runtime_starttime_ticks));
             let workspace = super::enforce::WorkspacePolicy {
                 generation,
                 compiled,
                 ipv6_egress,
                 host_local_allowed,
+                netns: std::sync::Mutex::new(netns),
             };
             if let Ok(mut table) = policies.lock() {
                 table.insert(workspace_ip, Arc::new(workspace));

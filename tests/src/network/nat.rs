@@ -256,6 +256,27 @@ fn bridge_rules_keep_the_match_each_shared_rule_needs() {
     };
     assert!(has("filter", "INPUT", "addrtype"));
     assert!(has("filter", "INPUT", "--dport"));
+    // The T3 upstream dial to host-local destinations needs its own
+    // holes above the LOCAL drop, port-matched: marks do not survive
+    // the netns crossing (`skb_scrub_packet` clears them), so no
+    // bridge rule may match on the upstream mark.
+    assert!(!rules.iter().any(|rule| {
+        rule.legacy_args
+            .iter()
+            .any(|arg| arg == "mark" || arg == "0xeac1")
+    }));
+    for port in ["80", "443"] {
+        assert!(
+            rules.iter().any(|rule| {
+                rule.table == "filter"
+                    && rule.chain == "INPUT"
+                    && rule.legacy_args.contains(&"--dport".to_string())
+                    && rule.legacy_args.contains(&port.to_string())
+                    && rule.description.contains("host-local")
+            }),
+            "missing host-local hole for TCP {port}"
+        );
+    }
     assert!(has("filter", "FORWARD", "conntrack"));
     assert!(has("filter", "FORWARD", METADATA_IPV4_CIDR));
     assert!(has("nat", "POSTROUTING", "MASQUERADE"));

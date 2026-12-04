@@ -467,6 +467,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "enclave-netpolicy",
+ "libc",
  "serde",
  "serde_json",
  "socket2",
