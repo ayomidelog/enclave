@@ -423,6 +423,13 @@ pub struct RequestUrl {
 }
 
 impl RequestUrl {
+    pub fn path_string(&self) -> String {
+        if self.path.is_empty() {
+            return "/".to_string();
+        }
+        format!("/{}", self.path.join("/"))
+    }
+
     pub fn parse(input: &str) -> Result<Self, UrlError> {
         Self::parse_impl(input)
     }

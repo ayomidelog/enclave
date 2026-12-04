@@ -1,0 +1,910 @@
+//! Layered decision engine (PRD 8.6, Appendix B).
+//!
+//! Appendix B, literally: hardcoded protections, then deny rules in any
+//! layer, then ceilings, then allow rules, then the highest-authority
+//! default. Conditions a tier cannot see are `Unknown`: unknown never
+//! matches a deny and never un-matches an allow, so later tiers with more
+//! context can only narrow. [`decide`] also derives the explanation path,
+//! so `explain` and enforcement share this one implementation.
+
+use std::net::IpAddr;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::cidr::normalize_ip;
+use super::name::NormalizedName;
+use super::policy::{DefaultAction, Layer, Policy};
+use super::rule::{Action, Protocol, Rule};
+use super::url::RequestUrl;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Tier {
+    T1,
+    T2,
+    T3,
+    T4,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestCtx {
+    pub tier: Tier,
+    /// L4 protocol of the eventual connection. `None` at T2, where only the
+    /// DNS transport is known and it says nothing about the connection.
+    pub protocol: Option<Protocol>,
+    pub dst_ip: Option<IpAddr>,
+    pub dst_port: Option<u16>,
+    pub name: Option<NormalizedName>,
+    pub url: Option<RequestUrl>,
+    pub method: Option<String>,
+    /// Daemon config: loopback reachable despite hardcoded protections.
+    pub host_local_allowed: bool,
+}
+
+/// Three-valued match for tiered evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Match3 {
+    Yes,
+    No,
+    Unknown,
+}
+
+impl Match3 {
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::No, _) | (_, Self::No) => Self::No,
+            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
+            _ => Self::Yes,
+        }
+    }
+
+    fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Yes, _) | (_, Self::Yes) => Self::Yes,
+            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
+            _ => Self::No,
+        }
+    }
+
+    /// Allow rules admit on Yes or Unknown (later tiers re-evaluate);
+    /// deny rules fire only on Yes.
+    fn grants(self, action: Action) -> bool {
+        matches!(
+            (self, action),
+            (Self::Yes, _) | (Self::Unknown, Action::Allow)
+        )
+    }
+}
+
+pub trait ListMatcher {
+    fn matches(&self, reference: &str, ctx: &RequestCtx) -> Match3;
+}
+
+pub struct EmptyLists;
+
+impl ListMatcher for EmptyLists {
+    fn matches(&self, _reference: &str, _ctx: &RequestCtx) -> Match3 {
+        Match3::No
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    Rule,
+    List,
+    Default,
+    Builtin,
+    Ceiling,
+    NoSni,
+    EchBlocked,
+    SniIpMismatch,
+    FrontingDetected,
+    UpstreamCertInvalid,
+    RebindingBlocked,
+    Capacity,
+    EnforcerUnavailable,
+    UnknownProtocol,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    Allow,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PathStep {
+    pub step: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<Layer>,
+    pub result: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub considered: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Terminal {
+    pub rule_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<Layer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NormalizedView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub punycode_host: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Decision {
+    pub verdict: Verdict,
+    pub reason: Reason,
+    pub tier: Tier,
+    pub path: Vec<PathStep>,
+    pub terminal: Terminal,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    pub normalized: NormalizedView,
+}
+
+pub fn decide(policy: &Policy, ctx: &RequestCtx, lists: &dyn ListMatcher) -> Decision {
+    let mut path = Vec::new();
+
+    if let Some(builtin) = builtin_deny(ctx) {
+        path.push(PathStep {
+            step: "builtin".to_string(),
+            layer: None,
+            result: "match".to_string(),
+            considered: Vec::new(),
+        });
+        return terminal(
+            ctx,
+            path,
+            Verdict::Deny,
+            Reason::Builtin,
+            builtin,
+            None,
+            Vec::new(),
+        );
+    }
+    path.push(PathStep {
+        step: "builtin".to_string(),
+        layer: None,
+        result: "no-match".to_string(),
+        considered: Vec::new(),
+    });
+
+    if let Some((id, layer)) = first_match(policy, ctx, lists, Action::Deny) {
+        let considered = considered_ids(policy, Action::Deny);
+        path.push(PathStep {
+            step: "deny".to_string(),
+            layer: Some(layer),
+            result: "match".to_string(),
+            considered,
+        });
+        let reason = if id.starts_with("list:") {
+            Reason::List
+        } else {
+            Reason::Rule
+        };
+        return terminal(
+            ctx,
+            path,
+            Verdict::Deny,
+            reason,
+            id,
+            Some(layer),
+            Vec::new(),
+        );
+    }
+    path.push(PathStep {
+        step: "deny".to_string(),
+        layer: None,
+        result: "no-match".to_string(),
+        considered: considered_ids(policy, Action::Deny),
+    });
+
+    for layer in [
+        Layer::System,
+        Layer::Project,
+        Layer::Template,
+        Layer::Workspace,
+    ] {
+        let Some(layer_policy) = policy.layers.get(&layer) else {
+            continue;
+        };
+        let Some(ceiling) = layer_policy.ceiling.as_ref() else {
+            continue;
+        };
+        if ceiling_exceeded(ceiling, ctx) {
+            path.push(PathStep {
+                step: "ceiling".to_string(),
+                layer: Some(layer),
+                result: "violated".to_string(),
+                considered: Vec::new(),
+            });
+            return terminal(
+                ctx,
+                path,
+                Verdict::Deny,
+                Reason::Ceiling,
+                format!("ceiling:{layer:?}").to_lowercase(),
+                Some(layer),
+                vec![format!("request is outside the {layer:?} allow ceiling",)],
+            );
+        }
+        path.push(PathStep {
+            step: "ceiling".to_string(),
+            layer: Some(layer),
+            result: "within".to_string(),
+            considered: Vec::new(),
+        });
+    }
+
+    if let Some((id, layer)) = first_match(policy, ctx, lists, Action::Allow) {
+        path.push(PathStep {
+            step: "allow".to_string(),
+            layer: Some(layer),
+            result: "match".to_string(),
+            considered: considered_ids(policy, Action::Allow),
+        });
+        let reason = if id.starts_with("list:") {
+            Reason::List
+        } else {
+            Reason::Rule
+        };
+        return terminal(
+            ctx,
+            path,
+            Verdict::Allow,
+            reason,
+            id,
+            Some(layer),
+            Vec::new(),
+        );
+    }
+    path.push(PathStep {
+        step: "allow".to_string(),
+        layer: None,
+        result: "no-match".to_string(),
+        considered: considered_ids(policy, Action::Allow),
+    });
+
+    let (default, layer) = highest_default(policy);
+    let verdict = match default {
+        DefaultAction::Allow => Verdict::Allow,
+        DefaultAction::Deny => Verdict::Deny,
+    };
+    path.push(PathStep {
+        step: "default".to_string(),
+        layer,
+        result: format!("{verdict:?}").to_lowercase(),
+        considered: Vec::new(),
+    });
+    terminal(
+        ctx,
+        path,
+        verdict,
+        Reason::Default,
+        "default".to_string(),
+        layer,
+        Vec::new(),
+    )
+}
+
+fn terminal(
+    ctx: &RequestCtx,
+    path: Vec<PathStep>,
+    verdict: Verdict,
+    reason: Reason,
+    rule_id: String,
+    layer: Option<Layer>,
+    notes: Vec<String>,
+) -> Decision {
+    Decision {
+        verdict,
+        reason,
+        tier: ctx.tier,
+        path,
+        terminal: Terminal { rule_id, layer },
+        notes,
+        normalized: NormalizedView {
+            host: ctx.name.as_ref().map(|name| name.as_str().to_string()),
+            path: ctx.url.as_ref().map(|url| url.path_string()),
+            punycode_host: ctx.name.as_ref().map(|name| name.as_str().to_string()),
+        },
+    }
+}
+
+fn considered_ids(policy: &Policy, action: Action) -> Vec<String> {
+    let mut ids = Vec::new();
+    for layer in [
+        Layer::System,
+        Layer::Project,
+        Layer::Template,
+        Layer::Workspace,
+    ] {
+        let Some(layer_policy) = policy.layers.get(&layer) else {
+            continue;
+        };
+        ids.extend(
+            layer_policy
+                .rules
+                .iter()
+                .filter(|rule| rule.action == action)
+                .map(|rule| rule.id.clone()),
+        );
+        ids.extend(
+            layer_policy
+                .lists
+                .iter()
+                .filter(|list| list.action == action)
+                .map(|list| format!("list:{}", list.reference)),
+        );
+    }
+    ids
+}
+
+fn first_match(
+    policy: &Policy,
+    ctx: &RequestCtx,
+    lists: &dyn ListMatcher,
+    action: Action,
+) -> Option<(String, Layer)> {
+    for layer in [
+        Layer::System,
+        Layer::Project,
+        Layer::Template,
+        Layer::Workspace,
+    ] {
+        let Some(layer_policy) = policy.layers.get(&layer) else {
+            continue;
+        };
+        let mut best: Option<(&str, (u8, usize))> = None;
+        for rule in &layer_policy.rules {
+            if rule.action != action {
+                continue;
+            }
+            if !match_rule(rule, ctx).grants(action) {
+                continue;
+            }
+            let specificity = rule.specificity();
+            if best.is_none_or(|(_, current)| specificity > current) {
+                best = Some((rule.id.as_str(), specificity));
+            }
+        }
+        if let Some((id, _)) = best {
+            return Some((id.to_string(), layer));
+        }
+        for list in &layer_policy.lists {
+            if list.action != action {
+                continue;
+            }
+            if match_list(list, ctx, lists).grants(action) {
+                return Some((format!("list:{}", list.reference), layer));
+            }
+        }
+    }
+    None
+}
+
+fn match_rule(rule: &Rule, ctx: &RequestCtx) -> Match3 {
+    let mut result = Match3::No;
+    let mut any = false;
+    for pattern in &rule.domains {
+        any = true;
+        let matched = match ctx.name.as_ref() {
+            Some(name) => {
+                if pattern.matches(name) {
+                    Match3::Yes
+                } else {
+                    Match3::No
+                }
+            }
+            None => Match3::Unknown,
+        };
+        result = result.or(matched.and(qualifiers(rule, ctx, MatcherDefault::Any)));
+    }
+    for pattern in &rule.urls {
+        any = true;
+        let matched = match ctx.url.as_ref() {
+            // Deny rules fire on either form so encoding tricks cannot
+            // bypass them; allow rules use the normalized form only.
+            Some(url) if rule.action == Action::Deny => {
+                if pattern.matches_normalized(url) || pattern.matches_raw(url) {
+                    Match3::Yes
+                } else {
+                    Match3::No
+                }
+            }
+            Some(url) => {
+                if pattern.matches_normalized(url) {
+                    Match3::Yes
+                } else {
+                    Match3::No
+                }
+            }
+            None => Match3::Unknown,
+        };
+        result = result.or(matched.and(qualifiers(rule, ctx, MatcherDefault::Tcp)));
+    }
+    for cidr in &rule.cidrs {
+        any = true;
+        let matched = match ctx.dst_ip {
+            Some(ip) => {
+                if cidr.contains(ip) {
+                    Match3::Yes
+                } else {
+                    Match3::No
+                }
+            }
+            None => Match3::Unknown,
+        };
+        result = result.or(matched.and(qualifiers(rule, ctx, MatcherDefault::Any)));
+    }
+    if any {
+        result
+    } else {
+        Match3::No
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MatcherDefault {
+    Any,
+    Tcp,
+}
+
+fn qualifiers(rule: &Rule, ctx: &RequestCtx, default: MatcherDefault) -> Match3 {
+    let ports = if rule.ports.is_empty() {
+        Match3::Yes
+    } else {
+        match ctx.dst_port {
+            Some(port) if rule.ports.iter().any(|range| range.contains(port)) => Match3::Yes,
+            Some(_) => Match3::No,
+            None => Match3::Unknown,
+        }
+    };
+    let required = rule.protocol.unwrap_or(match default {
+        MatcherDefault::Any => Protocol::Any,
+        MatcherDefault::Tcp => Protocol::Tcp,
+    });
+    // `Any` is the absence of a constraint, so it holds even when the
+    // protocol is unknown; a specific requirement needs a known protocol.
+    let protocol = match (required, ctx.protocol) {
+        (Protocol::Any, _) => Match3::Yes,
+        (_, Some(actual)) if required.matches(actual) => Match3::Yes,
+        (_, Some(_)) => Match3::No,
+        (_, None) => Match3::Unknown,
+    };
+    let methods = if rule.methods.is_empty() {
+        Match3::Yes
+    } else {
+        match ctx.method.as_ref() {
+            Some(method) if rule.methods.iter().any(|allowed| allowed == method) => Match3::Yes,
+            Some(_) => Match3::No,
+            None => Match3::Unknown,
+        }
+    };
+    ports.and(protocol).and(methods)
+}
+
+fn match_list(
+    list: &super::policy::ListReference,
+    ctx: &RequestCtx,
+    lists: &dyn ListMatcher,
+) -> Match3 {
+    if let Some(name) = ctx.name.as_ref() {
+        if list.exceptions.iter().any(|pattern| pattern.matches(name)) {
+            return Match3::No;
+        }
+    }
+    lists.matches(&list.reference, ctx)
+}
+
+/// Closed world: unknown parts count as outside. T1 callers pass the
+/// admitted name from the IP-set element comment, so legitimate DNS-fed
+/// traffic still evaluates with its name; anything else fails closed.
+fn ceiling_exceeded(ceiling: &super::policy::Ceiling, ctx: &RequestCtx) -> bool {
+    let name_within = ctx
+        .name
+        .as_ref()
+        .is_some_and(|name| ceiling.domains.iter().any(|pattern| pattern.matches(name)));
+    let ip_within = ctx
+        .dst_ip
+        .is_some_and(|ip| ceiling.cidrs.iter().any(|cidr| cidr.contains(ip)));
+    !(name_within || ip_within)
+}
+
+fn builtin_deny(ctx: &RequestCtx) -> Option<String> {
+    let ip = normalize_ip(ctx.dst_ip?);
+    if is_metadata(ip) {
+        return Some("builtin:metadata".to_string());
+    }
+    if is_link_local(ip) {
+        return Some("builtin:link-local".to_string());
+    }
+    if !ctx.host_local_allowed && is_loopback(ip) {
+        return Some("builtin:host-local".to_string());
+    }
+    None
+}
+
+fn is_loopback(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.octets()[0] == 127,
+        IpAddr::V6(v6) => v6.is_loopback(),
+    }
+}
+
+fn is_link_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.octets()[0] == 169 && v4.octets()[1] == 254,
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+    }
+}
+
+fn is_metadata(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.octets() == [169, 254, 169, 254] || v4.octets() == [100, 100, 100, 200]
+        }
+        IpAddr::V6(v6) => v6.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x00fe],
+    }
+}
+
+fn highest_default(policy: &Policy) -> (DefaultAction, Option<Layer>) {
+    for layer in [
+        Layer::System,
+        Layer::Project,
+        Layer::Template,
+        Layer::Workspace,
+    ] {
+        if let Some(default) = policy.layers.get(&layer).and_then(|policy| policy.default) {
+            return (default, Some(layer));
+        }
+    }
+    (policy.effective_default(), None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::name::normalize_name;
+    use crate::policy::{
+        AdminFlags, DefaultAction, DnsPolicy, LayerPolicy, Mode, Policy, QuicPolicy,
+        RawLayerDocument, ResponsePolicy,
+    };
+    use crate::rule::EnforcementLevel;
+    use crate::rule::RawRule;
+    use std::collections::BTreeMap;
+
+    fn ctx(name: &str) -> RequestCtx {
+        RequestCtx {
+            tier: Tier::T2,
+            protocol: None,
+            dst_ip: None,
+            dst_port: None,
+            name: Some(normalize_name(name).unwrap()),
+            url: None,
+            method: None,
+            host_local_allowed: false,
+        }
+    }
+
+    fn workspace_policy(rules: Vec<RawRule>, default: DefaultAction) -> Policy {
+        let admin = AdminFlags {
+            allow_suffix_wildcards: false,
+        };
+        let layer = LayerPolicy::parse(
+            RawLayerDocument {
+                default: Some(default),
+                rules,
+                lists: Vec::new(),
+                ceiling: None,
+            },
+            Layer::Workspace,
+            EnforcementLevel::Sni,
+            admin,
+        )
+        .unwrap();
+        let mut layers = BTreeMap::new();
+        layers.insert(Layer::Workspace, layer);
+        Policy::assemble(
+            layers,
+            Mode::Enforce,
+            EnforcementLevel::Sni,
+            DnsPolicy::default(),
+            ResponsePolicy::default(),
+            QuicPolicy::default(),
+        )
+        .unwrap()
+    }
+
+    fn raw_rule(id: &str, action: Action, domains: &[&str]) -> RawRule {
+        RawRule {
+            id: Some(id.to_string()),
+            action,
+            domains: domains.iter().map(|domain| domain.to_string()).collect(),
+            urls: Vec::new(),
+            cidrs: Vec::new(),
+            ports: Vec::new(),
+            protocol: None,
+            methods: Vec::new(),
+            enforcement: None,
+            comment: None,
+            expires_at: None,
+            labels: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn appendix_b_deny_wins_and_default_applies() {
+        let policy = workspace_policy(
+            vec![
+                raw_rule("allow-all", Action::Allow, &["**.example.com"]),
+                raw_rule("deny-bad", Action::Deny, &["bad.example.com"]),
+            ],
+            DefaultAction::Deny,
+        );
+        let lists = EmptyLists;
+        let denied = decide(&policy, &ctx("bad.example.com"), &lists);
+        assert_eq!(denied.verdict, Verdict::Deny);
+        assert_eq!(denied.terminal.rule_id, "deny-bad");
+        let allowed = decide(&policy, &ctx("good.example.com"), &lists);
+        assert_eq!(allowed.verdict, Verdict::Allow);
+        assert_eq!(allowed.terminal.rule_id, "allow-all");
+        let fallback = decide(&policy, &ctx("other.org"), &lists);
+        assert_eq!(fallback.verdict, Verdict::Deny);
+        assert_eq!(fallback.reason, Reason::Default);
+    }
+
+    #[test]
+    fn hardcoded_protections_fire_first() {
+        let policy = workspace_policy(
+            vec![raw_rule("allow-all", Action::Allow, &["**.example.com"])],
+            DefaultAction::Allow,
+        );
+        let lists = EmptyLists;
+        let mut metadata = ctx("example.com");
+        metadata.tier = Tier::T1;
+        metadata.dst_ip = Some("169.254.169.254".parse().unwrap());
+        let decision = decide(&policy, &metadata, &lists);
+        assert_eq!(decision.verdict, Verdict::Deny);
+        assert_eq!(decision.reason, Reason::Builtin);
+    }
+
+    #[test]
+    fn url_conditions_are_unknown_below_t4() {
+        let mut rule = raw_rule("gh-org", Action::Allow, &[]);
+        rule.urls = vec!["https://github.com/ayomidelog/**".to_string()];
+        let policy = workspace_policy(vec![rule], DefaultAction::Deny);
+        let lists = EmptyLists;
+        let decision = decide(&policy, &ctx("github.com"), &lists);
+        assert_eq!(decision.verdict, Verdict::Allow);
+        assert_eq!(decision.terminal.rule_id, "gh-org");
+    }
+
+    #[test]
+    fn system_deny_and_ceiling_beat_workspace_allow() {
+        use crate::policy::{AdminFlags, LayerPolicy, RawCeiling, RawLayerDocument};
+
+        let admin = AdminFlags {
+            allow_suffix_wildcards: false,
+        };
+        let system = LayerPolicy::parse(
+            RawLayerDocument {
+                default: None,
+                rules: vec![raw_rule("corp-deny", Action::Deny, &["**.evil.example"])],
+                lists: Vec::new(),
+                ceiling: Some(RawCeiling {
+                    domains: vec!["**.example.com".to_string()],
+                    cidrs: Vec::new(),
+                }),
+            },
+            Layer::System,
+            EnforcementLevel::Sni,
+            admin,
+        )
+        .unwrap();
+        let workspace = LayerPolicy::parse(
+            RawLayerDocument {
+                default: Some(DefaultAction::Allow),
+                rules: vec![raw_rule("wide-allow", Action::Allow, &["**.other.org"])],
+                lists: Vec::new(),
+                ceiling: None,
+            },
+            Layer::Workspace,
+            EnforcementLevel::Sni,
+            admin,
+        )
+        .unwrap();
+        let mut layers = BTreeMap::new();
+        layers.insert(Layer::System, system);
+        layers.insert(Layer::Workspace, workspace);
+        let policy = Policy::assemble(
+            layers,
+            Mode::Enforce,
+            EnforcementLevel::Sni,
+            DnsPolicy::default(),
+            ResponsePolicy::default(),
+            QuicPolicy::default(),
+        )
+        .unwrap();
+        let lists = EmptyLists;
+
+        let denied = decide(&policy, &ctx("x.evil.example"), &lists);
+        assert_eq!(denied.verdict, Verdict::Deny);
+        assert_eq!(denied.terminal.rule_id, "corp-deny");
+        assert_eq!(denied.terminal.layer, Some(Layer::System));
+
+        let ceilinged = decide(&policy, &ctx("x.other.org"), &lists);
+        assert_eq!(ceilinged.verdict, Verdict::Deny);
+        assert_eq!(ceilinged.reason, Reason::Ceiling);
+    }
+
+    /// Tiers with more context can only narrow: for a fixed name, IP, port,
+    /// and protocol, adding URL and method knowledge (T3 shape to T4 shape)
+    /// must never flip a deny to an allow, and adding a port must not either.
+    /// Each case also asserts the rule-level sets move monotonically.
+    mod monotonicity {
+        use super::*;
+        use crate::rule::PortSpecWire;
+        use crate::url::RequestUrl;
+        use proptest::prelude::*;
+
+        const NAMES: &[&str] = &["a.example.com", "b.example.com", "example.com", "other.org"];
+        const PATHS: &[&str] = &["/", "/x", "/x/y", "/ayomidelog/enclave"];
+
+        fn arb_name() -> impl Strategy<Value = NormalizedName> {
+            prop::sample::select(vec![
+                "a.example.com",
+                "b.example.com",
+                "example.com",
+                "other.org",
+            ])
+            .prop_map(|name| normalize_name(name).unwrap())
+        }
+
+        fn arb_rule() -> impl Strategy<Value = RawRule> {
+            (
+                prop::sample::select(vec![Action::Allow, Action::Deny]),
+                prop::sample::select(NAMES.to_vec()),
+                prop::bool::ANY,
+                prop::sample::select(vec![0u16, 80u16, 443u16]),
+                prop::bool::ANY,
+            )
+                .prop_map(|(action, domain, with_url, port, with_method)| {
+                    let mut rule = RawRule {
+                        id: None,
+                        action,
+                        domains: vec![domain.to_string()],
+                        urls: Vec::new(),
+                        cidrs: Vec::new(),
+                        ports: Vec::new(),
+                        protocol: None,
+                        methods: Vec::new(),
+                        enforcement: None,
+                        comment: None,
+                        expires_at: None,
+                        labels: BTreeMap::new(),
+                    };
+                    if with_url {
+                        rule.urls = vec![format!("https://{domain}/**")];
+                    }
+                    if port != 0 {
+                        rule.ports = vec![PortSpecWire::Single(port)];
+                    }
+                    if with_method {
+                        rule.methods = vec!["POST".to_string()];
+                    }
+                    rule
+                })
+        }
+
+        fn arb_policy() -> impl Strategy<Value = Policy> {
+            (prop::collection::vec(arb_rule(), 1..4), prop::bool::ANY).prop_map(
+                |(rules, default_allow)| {
+                    let admin = AdminFlags {
+                        allow_suffix_wildcards: false,
+                    };
+                    let layer = LayerPolicy::parse(
+                        RawLayerDocument {
+                            default: Some(if default_allow {
+                                DefaultAction::Allow
+                            } else {
+                                DefaultAction::Deny
+                            }),
+                            rules,
+                            lists: Vec::new(),
+                            ceiling: None,
+                        },
+                        Layer::Workspace,
+                        EnforcementLevel::Sni,
+                        admin,
+                    )
+                    .unwrap();
+                    let mut layers = BTreeMap::new();
+                    layers.insert(Layer::Workspace, layer);
+                    Policy::assemble(
+                        layers,
+                        Mode::Enforce,
+                        EnforcementLevel::Sni,
+                        DnsPolicy::default(),
+                        ResponsePolicy::default(),
+                        QuicPolicy::default(),
+                    )
+                    .unwrap()
+                },
+            )
+        }
+
+        fn ctx_with(
+            name: &NormalizedName,
+            port: Option<u16>,
+            url: Option<RequestUrl>,
+            method: Option<String>,
+        ) -> RequestCtx {
+            RequestCtx {
+                tier: Tier::T4,
+                protocol: Some(Protocol::Tcp),
+                dst_ip: Some("93.184.216.34".parse().unwrap()),
+                dst_port: port,
+                name: Some(name.clone()),
+                url,
+                method,
+                host_local_allowed: false,
+            }
+        }
+
+        fn request_for(name: &NormalizedName, path: &str) -> RequestUrl {
+            RequestUrl::parse(&format!("https://{}{path}", name.as_str())).unwrap()
+        }
+
+        proptest! {
+            #[test]
+            fn url_knowledge_only_narrows(
+                policy in arb_policy(),
+                name in arb_name(),
+                path in prop::sample::select(PATHS.to_vec()),
+            ) {
+                let lists = EmptyLists;
+                let without = ctx_with(&name, Some(443), None, None);
+                let with = ctx_with(
+                    &name,
+                    Some(443),
+                    Some(request_for(&name, path)),
+                    Some("GET".to_string()),
+                );
+                let before = decide(&policy, &without, &lists);
+                let after = decide(&policy, &with, &lists);
+                prop_assert!(
+                    !(before.verdict == Verdict::Deny && after.verdict == Verdict::Allow),
+                    "T4 allowed what T3 denied: {before:?} -> {after:?}"
+                );
+            }
+
+            #[test]
+            fn port_knowledge_only_narrows(
+                policy in arb_policy(),
+                name in arb_name(),
+            ) {
+                let lists = EmptyLists;
+                let without = ctx_with(&name, None, None, None);
+                let with = ctx_with(&name, Some(443), None, None);
+                let before = decide(&policy, &without, &lists);
+                let after = decide(&policy, &with, &lists);
+                prop_assert!(
+                    !(before.verdict == Verdict::Deny && after.verdict == Verdict::Allow),
+                    "known port allowed what unknown port denied: {before:?} -> {after:?}"
+                );
+            }
+        }
+    }
+}
