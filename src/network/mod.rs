@@ -15,7 +15,10 @@ pub mod nftgen;
 pub mod policy;
 #[allow(dead_code)]
 pub mod policy_doc;
+// First caller is the live-apply path (N1-D3), next to `netd::set_policy`.
 pub mod publish;
+#[allow(dead_code)]
+pub mod revoke;
 pub mod teardown;
 pub mod veth;
 

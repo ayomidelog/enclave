@@ -548,8 +548,8 @@ impl Enforcer {
             // The default admits without a rule; anything else carries
             // the terminal rule's id. The discriminator is the reason, so
             // a user rule literally named "default" still maps by id.
-            let rule = (decision.reason != Reason::Default)
-                .then_some(decision.terminal.rule_id.as_str());
+            let rule =
+                (decision.reason != Reason::Default).then_some(decision.terminal.rule_id.as_str());
             let admitted = self.inserts.request(
                 peer.ip(),
                 policy.generation,
