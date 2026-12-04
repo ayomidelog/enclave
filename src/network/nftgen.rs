@@ -81,10 +81,17 @@ struct RuleFootprint {
 /// layer authority then document order. Domain and URL matchers enter as
 /// DNS-fed dynamic sets (nothing to match by address at T1); CIDR
 /// matchers enter as static interval sets.
+///
+/// The script opens with `destroy`, not `flush`: `flush table` keeps set
+/// definitions *and their elements*, so a removed rule's sets would
+/// linger and a later rule reusing the index would inherit its
+/// addresses. `destroy` drops everything; `-f` stays atomic either way,
+/// and destroying a missing table succeeds, so first applies need no
+/// pre-creation.
 pub fn ruleset(input: &GenInput<'_>) -> String {
     let policy = input.policy;
     let footprints = footprints(policy);
-    let mut script = format!("flush table inet {TABLE}\ntable inet {TABLE} {{\n");
+    let mut script = format!("destroy table inet {TABLE}\ntable inet {TABLE} {{\n");
     render_sets(&mut script, &footprints, input);
     render_dstnat(&mut script, input);
     render_filter(&mut script, &footprints, input);
@@ -105,11 +112,6 @@ pub fn digest(script: &str) -> String {
 /// error the old ruleset is untouched and the caller reports
 /// `NETWORK_POLICY_APPLY_FAILED` with the nft diagnostic.
 pub fn apply(pid: u32, script: &str) -> Result<()> {
-    HostCommand::new("nft")
-        .args(["add", "table", "inet", TABLE])
-        .netns(pid)
-        .run_checked()
-        .context("failed to create the workspace nft table")?;
     let output = HostCommand::new("nft")
         .args(["-f", "-"])
         .netns(pid)

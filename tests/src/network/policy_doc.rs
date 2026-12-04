@@ -166,6 +166,24 @@ fn clearing_removes_both_files() {
 }
 
 #[test]
+fn backend_selection_prefers_nft_and_refuses_dynamic_on_legacy() {
+    let domains = bundle(vec![raw_rule("a")]);
+    let mut cidrs = raw_rule("c");
+    cidrs.domains.clear();
+    cidrs.cidrs = vec!["10.0.0.0/8".to_string()];
+    let cidrs = bundle(vec![cidrs]);
+    assert_eq!(
+        select_backend_with(true, &domains).expect("nft"),
+        AppliedBackend::Nft
+    );
+    assert_eq!(
+        select_backend_with(false, &cidrs).expect("legacy"),
+        AppliedBackend::Legacy
+    );
+    assert!(select_backend_with(false, &domains).is_err());
+}
+
+#[test]
 fn dynamic_sets_follow_domain_and_url_matchers() {
     assert!(needs_dynamic_sets(&bundle(vec![raw_rule("a")])));
     let mut cidrs = raw_rule("c");

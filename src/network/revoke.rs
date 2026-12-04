@@ -16,7 +16,6 @@
 //! - Destroy-by-id is exact: entries already gone (raced expiry) report
 //!   ENOENT and count as revoked, not as failures.
 
-use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
 
@@ -38,14 +37,10 @@ const CTA_TUPLE_ORIG: u16 = 1;
 const CTA_ID: u16 = 12;
 const CTA_TUPLE_IP: u16 = 1;
 const CTA_TUPLE_PROTO: u16 = 2;
-const CTA_IP_V4_SRC: u16 = 1;
 const CTA_IP_V4_DST: u16 = 2;
-const CTA_IP_V6_SRC: u16 = 3;
 const CTA_IP_V6_DST: u16 = 4;
 const CTA_PROTO_NUM: u16 = 1;
 
-const AF_INET: u8 = 2;
-const AF_INET6: u8 = 10;
 const AF_UNSPEC: u8 = 0;
 
 /// One conntrack entry's revocable identity: what it runs to and how to
@@ -67,32 +62,38 @@ pub struct RevocationReport {
     pub deleted: u64,
 }
 
-/// Delete flows to `addrs` from the network namespace of `pid`.
+/// Delete flows the predicate condemns from the namespace of `pid`.
 ///
-/// Matches the original destination only: egress revocation kills what
-/// the workspace opened toward revoked addresses. An empty address list
-/// is a no-op; a missing netns (stopped workspace) reports zeros rather
-/// than failing, because its flows die with it.
-pub fn revoke_flows_to(pid: u32, addrs: &[IpAddr]) -> Result<RevocationReport> {
-    if addrs.is_empty() {
-        return Ok(RevocationReport::default());
-    }
+/// One dump, one pass: entries the predicate keeps are untouched, so a
+/// widening change that condemns nothing terminates nothing. Matches the
+/// original destination only: egress revocation kills what the workspace
+/// opened toward revoked addresses.
+pub fn revoke_where(
+    pid: u32,
+    condemn: &(dyn Fn(IpAddr) -> bool + Sync),
+) -> Result<RevocationReport> {
     let path = format!("/proc/{pid}/ns/net");
     let netns =
         std::fs::File::open(&path).with_context(|| format!("failed to open netns of pid {pid}"))?;
-    let targets: BTreeSet<IpAddr> = addrs.iter().copied().collect();
-    let worker = std::thread::Builder::new()
-        .name(format!("enclave-revoke-{pid}"))
-        .spawn(move || revoke_in_netns(&netns, &targets))
-        .context("failed to spawn revocation thread")?;
-    worker
-        .join()
-        .map_err(|_| anyhow::anyhow!("revocation thread panicked"))?
+    // Scoped thread: the predicate borrows the caller's policy, and the
+    // scope joins before returning, so no 'static bound is needed.
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name(format!("enclave-revoke-{pid}"))
+            .spawn_scoped(scope, || revoke_in_netns(&netns, condemn))
+            .context("failed to spawn revocation thread")?;
+        worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("revocation thread panicked"))?
+    })
 }
 
 /// Join `netns` on this thread and run the dump/match/destroy pass.
 /// Runs on a dedicated thread the caller throws away.
-fn revoke_in_netns(netns: &std::fs::File, targets: &BTreeSet<IpAddr>) -> Result<RevocationReport> {
+fn revoke_in_netns(
+    netns: &std::fs::File,
+    condemn: &(dyn Fn(IpAddr) -> bool + Sync),
+) -> Result<RevocationReport> {
     let joined = unsafe { libc::setns(netns.as_raw_fd(), libc::CLONE_NEWNET) };
     if joined != 0 {
         bail!(
@@ -123,7 +124,7 @@ fn revoke_in_netns(netns: &std::fs::File, targets: &BTreeSet<IpAddr>) -> Result<
         deleted: 0,
     };
     for entry in &entries {
-        if targets.contains(&entry.dst) {
+        if condemn(entry.dst) {
             socket.destroy(entry)?;
             report.deleted += 1;
         }

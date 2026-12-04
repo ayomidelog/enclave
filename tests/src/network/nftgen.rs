@@ -92,7 +92,7 @@ fn allowlist_renders_dynamic_sets_hardcoded_dnat_and_drops() {
     let policy = compiled(bundle(Mode::Enforce, DefaultAction::Deny, vec![npm]));
     let script = ruleset(&input(&policy));
     assert!(
-        script.starts_with("flush table inet enclave_ws\n"),
+        script.starts_with("destroy table inet enclave_ws\n"),
         "{script}"
     );
     assert!(script.contains("set allowed_v4_0 {"), "{script}");
@@ -439,13 +439,13 @@ fn generated_rulesets_pass_nft_check() {
                 ipv6_egress,
                 host_local_allowed: false,
             });
-            // `flush` names a table that exists only inside workspace
+            // `destroy` names a table that exists only inside workspace
             // netnses, so the check validates everything after it; the
-            // flush line itself is one fixed string pinned by the
+            // destroy line itself is one fixed string pinned by the
             // starts_with assertion above.
             let script = script
-                .strip_prefix("flush table inet enclave_ws\n")
-                .expect("flush prefix")
+                .strip_prefix("destroy table inet enclave_ws\n")
+                .expect("destroy prefix")
                 .to_string();
             let mut child = Command::new("nft")
                 .args(["--check", "-f", "-"])

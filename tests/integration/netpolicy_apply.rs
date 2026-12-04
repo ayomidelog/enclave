@@ -1,0 +1,503 @@
+//! New-model apply end to end (N1 acceptance backbone).
+//!
+//! Fully hermetic: no internet needed. A fake upstream answers one name
+//! for the policy resolver, and sibling workspaces are L2-isolated by
+//! design, so all traffic assertions target the resolver and the packet
+//! counters: the test proves resolution-gated admission, live narrowing
+//! with flow revocation, and restart persistence without leaving the host.
+//!
+//! A workspace `app` gets a default-deny document allowing `svc.test`
+//! (answered by the fake upstream with the `server` workspace's IP): the
+//! name resolves and its address lands attributed in the rule's T1 set,
+//! other names fail closed, and narrowing the document cuts the live
+//! flows while the decision log records both verdicts.
+
+use std::collections::BTreeMap;
+use std::net::UdpSocket;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine;
+use enclave_client::Client;
+use enclave_netpolicy::compiler::RawPolicyBundle;
+use enclave_netpolicy::policy::{DefaultAction, DnsPolicy, Layer, Mode, RawLayerDocument};
+use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
+use serde_json::json;
+
+use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
+
+/// Fake upstream address: loopback, off the beaten path of stub resolvers.
+const FAKE_UPSTREAM: &str = "127.0.0.2";
+const FAKE_NAME: &str = "svc.test";
+
+fn netd_binary() -> String {
+    let path = env!("CARGO_BIN_EXE_enclave-netd");
+    assert!(
+        std::path::Path::new(path).is_file(),
+        "enclave-netd binary missing at {path}"
+    );
+    path.to_string()
+}
+
+fn exec_in(client: &Client, workspace: &str, argv: &[&str]) -> (bool, String) {
+    let response: serde_json::Value = client
+        .post(
+            &format!("/v1/sandboxes/netpol/workspaces/{workspace}/exec"),
+            Some(&json!({ "argv": argv })),
+        )
+        .expect("exec");
+    let mut output = String::new();
+    for key in ["stdout_base64", "stderr_base64"] {
+        if let Some(encoded) = response[key].as_str() {
+            if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(encoded) {
+                output.push_str(&String::from_utf8_lossy(&decoded));
+            }
+        }
+    }
+    (response["exit_code"].as_i64().unwrap_or(-1) == 0, output)
+}
+
+/// Store a policy document through the daemon so `netd` supervision stays
+/// in the daemon process: driving the setter in this process would fork a
+/// second supervisor and fight the daemon over the bridge socket.
+fn set_policy(client: &Client, bundle: &RawPolicyBundle) -> serde_json::Value {
+    client
+        .put(
+            "/v1/sandboxes/netpol/workspaces/app/network",
+            Some(&json!({ "policy": bundle })),
+        )
+        .expect("set policy")
+}
+
+fn allow_bundle(domain: &str, upstream: std::net::IpAddr, lan: &str) -> RawPolicyBundle {
+    let mut layers = BTreeMap::new();
+    layers.insert(
+        Layer::Workspace,
+        RawLayerDocument {
+            default: Some(DefaultAction::Deny),
+            rules: vec![RawRule {
+                id: Some("web".to_string()),
+                action: Action::Allow,
+                domains: vec![domain.to_string()],
+                urls: Vec::new(),
+                // The answer is workspace-RFC1918, so the rule names the
+                // range explicitly: the rebinding exception path.
+                cidrs: vec![lan.to_string()],
+                ports: Vec::new(),
+                protocol: None,
+                methods: Vec::new(),
+                enforcement: None,
+                comment: None,
+                expires_at: None,
+                labels: BTreeMap::new(),
+            }],
+            lists: Vec::new(),
+            ceiling: None,
+        },
+    );
+    RawPolicyBundle {
+        layers,
+        mode: Mode::Enforce,
+        enforcement: EnforcementLevel::Ip,
+        dns: DnsPolicy {
+            upstream: vec![upstream],
+            ..DnsPolicy::default()
+        },
+        response: Default::default(),
+        quic: Default::default(),
+    }
+}
+
+fn deny_all_bundle() -> RawPolicyBundle {
+    let mut layers = BTreeMap::new();
+    layers.insert(
+        Layer::Workspace,
+        RawLayerDocument {
+            default: Some(DefaultAction::Deny),
+            rules: Vec::new(),
+            lists: Vec::new(),
+            ceiling: None,
+        },
+    );
+    RawPolicyBundle {
+        layers,
+        mode: Mode::Enforce,
+        enforcement: EnforcementLevel::Ip,
+        dns: DnsPolicy::default(),
+        response: Default::default(),
+        quic: Default::default(),
+    }
+}
+
+fn extract_address(nslookup: &str) -> String {
+    // The first "Address:" line names the server (with a port suffix);
+    // answers follow their "Name:" line.
+    let mut past_name = false;
+    nslookup
+        .lines()
+        .find_map(|line| {
+            let stripped = line.trim_start();
+            if stripped.starts_with("Name:") {
+                past_name = true;
+                return None;
+            }
+            if past_name {
+                stripped
+                    .strip_prefix("Address:")
+                    .map(|addr| addr.trim().to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| panic!("an answer address in:\n{nslookup}"))
+}
+
+/// A fake upstream answering one A name. Runs until `stop` flips.
+struct FakeUpstream {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FakeUpstream {
+    fn start(answer: std::net::Ipv4Addr) -> Self {
+        let socket = UdpSocket::bind((FAKE_UPSTREAM, 53)).expect("bind fake upstream");
+        socket
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .expect("timeout");
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            let mut buffer = vec![0u8; 512];
+            while !flag.load(Ordering::Relaxed) {
+                let Ok((length, peer)) = socket.recv_from(&mut buffer) else {
+                    continue;
+                };
+                if length < 12 {
+                    continue;
+                }
+                // Question end: walk the labels, then type/class.
+                let mut end = 12usize;
+                while end < length && buffer[end] != 0 {
+                    let label = buffer[end] as usize;
+                    end += 1 + label;
+                }
+                end += 5;
+                if end > length {
+                    continue;
+                }
+                let qtype = u16::from_be_bytes([buffer[end - 4], buffer[end - 3]]);
+                let mut response = Vec::from(&buffer[..2]);
+                response.extend_from_slice(&[0x81, 0x80, 0x00, 0x01]);
+                if qtype == 1 {
+                    response.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
+                    response.extend_from_slice(&buffer[12..end]);
+                    response.extend_from_slice(&buffer[12..end - 4]);
+                    response.extend_from_slice(&[0x00, 0x01, 0x00, 0x01]);
+                    response.extend_from_slice(&60u32.to_be_bytes());
+                    response.extend_from_slice(&[0x00, 0x04]);
+                    response.extend_from_slice(&answer.octets());
+                } else {
+                    response.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+                    response.extend_from_slice(&buffer[12..end]);
+                }
+                let _ = socket.send_to(&response, peer);
+            }
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for FakeUpstream {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Registry view of one workspace: just the fields the test needs.
+fn workspace_record(state: &std::path::Path, name: &str) -> (String, u32) {
+    let registry: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(state.join("registry.json")).expect("read registry"),
+    )
+    .expect("parse registry");
+    let sandboxes = registry["sandboxes"].as_object().expect("sandboxes");
+    for sandbox in sandboxes.values() {
+        for workspace in sandbox["workspaces"]
+            .as_object()
+            .expect("workspaces")
+            .values()
+        {
+            if workspace["name"] == name {
+                return (
+                    workspace["assigned_ip"].as_str().expect("ip").to_string(),
+                    workspace["runtime_pid"].as_u64().expect("pid") as u32,
+                );
+            }
+        }
+    }
+    panic!("workspace {name} missing from registry");
+}
+
+fn nft_json(pid: u32, args: &[&str]) -> Option<serde_json::Value> {
+    let pid_text = pid.to_string();
+    let mut full = vec!["-t", pid_text.as_str(), "-n", "nft", "--json"];
+    full.extend(args.iter());
+    let output = std::process::Command::new("nsenter")
+        .args(&full)
+        .output()
+        .expect("nsenter nft");
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+/// Sum of a verdict tag's packet counters across the egress chain.
+fn chain_counters(pid: u32, tag: &str) -> u64 {
+    let Some(rendered) = nft_json(pid, &["list", "chain", "inet", "enclave_ws", "enclave_out"])
+    else {
+        return 0;
+    };
+    let mut total = 0;
+    for entry in rendered["nftables"].as_array().cloned().unwrap_or_default() {
+        let Some(rule) = entry.get("rule") else {
+            continue;
+        };
+        if rule.get("comment").and_then(|c| c.as_str()) != Some(tag) {
+            continue;
+        }
+        for expr in rule
+            .get("expr")
+            .and_then(|e| e.as_array())
+            .cloned()
+            .unwrap_or_default()
+        {
+            if let Some(packets) = expr
+                .get("counter")
+                .and_then(|c| c.get("packets"))
+                .and_then(|p| p.as_u64())
+            {
+                total += packets;
+            }
+        }
+    }
+    total
+}
+
+fn chain_deny_counters(pid: u32) -> u64 {
+    chain_counters(pid, "enclave-deny")
+}
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn policy_apply_enforces_allows_denies_and_narrows_flows() {
+    if !root_only() {
+        return;
+    }
+    let netd = netd_binary();
+    let state = state_dir("enclave-int-netpolicy-apply");
+    let socket_dir = state_dir("enclave-int-netpolicy-apply-socket");
+    let tag = state
+        .file_name()
+        .expect("state dir name")
+        .to_string_lossy()
+        .to_string();
+    prepare_cached_rootfs(&state, "bookworm");
+    let mut daemon = TestDaemon::new(&state, &socket_dir);
+    daemon.start_with_env(&[("ENCLAVE_NETD_BIN", netd.as_str())], &[]);
+    let client = Client::new(socket_dir.join("manager.sock"));
+    client
+        .put(
+            "/v1/sandboxes/netpol",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put("/v1/sandboxes/netpol/workspaces/app", Some(&json!({})))
+        .expect("ensure app");
+    client
+        .put("/v1/sandboxes/netpol/workspaces/server", Some(&json!({})))
+        .expect("ensure server");
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (server_ip, _) = workspace_record(&state, "server");
+        let (app_ip, app_pid) = workspace_record(&state, "app");
+        assert_ne!(server_ip, app_ip);
+        let _upstream = FakeUpstream::start(server_ip.parse().expect("server ip"));
+
+        // Apply a default-deny document allowing the one name.
+        let bundle = allow_bundle(FAKE_NAME, FAKE_UPSTREAM.parse().unwrap(), "10.200.0.0/24");
+        let report = set_policy(&client, &bundle);
+        assert_eq!(report["generation"], 1);
+        assert_eq!(report["backend"], "nft");
+
+        // The name resolves through the policy resolver to the server...
+        let (ok, output) = exec_in(&client, "app", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(ok, "allowed name must resolve: {output}");
+        assert_eq!(extract_address(&output), server_ip);
+        // ...its address lands in the rule's T1 set with attribution...
+        let listed = nft_json(
+            app_pid,
+            &["list", "set", "inet", "enclave_ws", "allowed_v4_0"],
+        )
+        .expect("rule set must exist after allow");
+        let rendered = serde_json::to_string(&listed).expect("render");
+        assert!(
+            rendered.contains(&server_ip) && rendered.contains(FAKE_NAME),
+            "insertion must land attributed: {rendered}"
+        );
+        // ...and denied names fail closed without upstreaming.
+        let (denied_ok, denied) = exec_in(&client, "app", &["busybox", "nslookup", "evil.invalid"]);
+        assert!(!denied_ok, "denied name must fail: {denied}");
+
+        // The log attributes both verdicts to the workspace and the rule.
+        // Read from the shared JSONL file: the serving ring is per-process
+        // memory, and this test supervises netd itself, so the daemon's
+        // ring cannot see these records (the HTTP layer is covered by the
+        // monitor test, where the daemon supervises).
+        let log_path = state.join("network").join("decisions.log");
+        let mut entries = Vec::new();
+        for line in std::fs::read_to_string(&log_path)
+            .expect("read decision log")
+            .lines()
+        {
+            if !line.trim().is_empty() {
+                entries.push(serde_json::from_str::<serde_json::Value>(line).expect("log json"));
+            }
+        }
+        assert!(
+            entries.iter().any(|entry| entry["name"] == FAKE_NAME
+                && entry["verdict"] == "allow"
+                && entry["rule_id"] == "web"
+                && entry["workspace"] == "app"),
+            "allow must be logged with its rule: {entries:?}"
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry["name"] == "evil.invalid" && entry["verdict"] == "deny"),
+            "deny must be logged: {entries:?}"
+        );
+
+        // T1 verdicts, read off the counters (sibling workspaces are
+        // L2-isolated, so packets die at ARP after the filter accepts
+        // them; the verdict is what this asserts). A SYN at the admitted
+        // address must be accepted...
+        let allowed_before = chain_counters(app_pid, "enclave-allow");
+        exec_in(
+            &client,
+            "app",
+            &[
+                "sh",
+                "-c",
+                &format!("echo | busybox nc -w 2 {server_ip} 8080"),
+            ],
+        );
+        assert!(
+            chain_counters(app_pid, "enclave-allow") > allowed_before,
+            "admitted SYN must be accepted by T1"
+        );
+        // ...while one at an unadmitted address is refused fast with RST,
+        // never blackholed.
+        let refused_at = std::time::Instant::now();
+        let (still_open, _) = exec_in(
+            &client,
+            "app",
+            &["sh", "-c", "echo | busybox nc -w 8 10.99.0.1 443"],
+        );
+        assert!(!still_open, "unadmitted address must refuse");
+        assert!(
+            refused_at.elapsed() < Duration::from_secs(5),
+            "denials must reset, not drop: {:?}",
+            refused_at.elapsed()
+        );
+
+        // Narrowing cuts the live flows and reports the kill. The victims
+        // are the allowed nslookup's UDP flow plus the T1 probes' TCP
+        // entries; unconfirmed strays may linger invisibly to the dump
+        // (standard conntrack -D semantics: they carry no data and die on
+        // timeout), so the count below asserts on the daemon-observed
+        // kills while behavior below proves nothing still flows.
+        let narrowed_at = std::time::Instant::now();
+        let report = set_policy(&client, &deny_all_bundle());
+        assert_eq!(report["generation"], 2);
+        let apply_took = narrowed_at.elapsed();
+        assert!(
+            report["flows_revoked"].as_u64().unwrap_or(0) >= 1,
+            "narrowing must revoke live flows: {report}"
+        );
+        assert!(
+            apply_took < Duration::from_secs(5),
+            "narrowing must land promptly: {apply_took:?}"
+        );
+        // Retried SYNs to the revoked address now die at the reject rule:
+        // nothing still flows to it.
+        let denied_before = chain_deny_counters(app_pid);
+        let (still_open, _) = exec_in(
+            &client,
+            "app",
+            &[
+                "sh",
+                "-c",
+                &format!("echo | busybox nc -w 3 {server_ip} 8080"),
+            ],
+        );
+        assert!(!still_open, "revoked address must refuse");
+        assert!(
+            chain_deny_counters(app_pid) > denied_before,
+            "retries must hit the deny verdict"
+        );
+        // The flushed sets are gone with the narrowed ruleset...
+        assert!(
+            nft_json(
+                app_pid,
+                &["list", "set", "inet", "enclave_ws", "allowed_v4_0"]
+            )
+            .is_none(),
+            "narrowing must flush the rule sets"
+        );
+        // ...and the name no longer resolves.
+        let (denied_ok, _) = exec_in(&client, "app", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(!denied_ok, "narrowed name must fail");
+
+        // Restarting reinstalls enforcement from the stored document.
+        client
+            .post("/v1/sandboxes/netpol/workspaces/app/stop", Some(&json!({})))
+            .expect("stop");
+        client
+            .post(
+                "/v1/sandboxes/netpol/workspaces/app/start",
+                Some(&json!({})),
+            )
+            .expect("start");
+        let (denied_ok, _) = exec_in(&client, "app", &["busybox", "nslookup", "evil.invalid"]);
+        assert!(!denied_ok, "denials must survive a restart");
+    }));
+
+    client
+        .delete("/v1/sandboxes/netpol")
+        .expect("destroy sandbox");
+    daemon.cli_ok(&["daemon", "stop"]);
+    // `netd` is this process's child (the lib call supervised it), so stop
+    // it by the unique state tag after the daemon is gone. The supervisor
+    // may log one failed restart before this process exits; the bind
+    // fails holding nothing, so no residue survives it.
+    let _ = std::process::Command::new("pkill")
+        .args(["-9", "-f", tag.as_str()])
+        .output();
+    std::thread::sleep(Duration::from_secs(1));
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}

@@ -555,6 +555,18 @@ pub(super) fn execute(
             json!({ "sandbox": sandbox, "workspace": workspace }),
         ),
         Route::WorkspaceNetworkSet(sandbox, workspace) => {
+            // A new-model document travels as `body.policy` so the legacy
+            // `network` field keeps its shape; the dispatch layer branches
+            // on the same key.
+            if let Some(policy) = body.get("policy") {
+                return env.call(
+                    Target::Workspace,
+                    Some(sandbox),
+                    Some(workspace),
+                    "workspace.network.set",
+                    json!({ "sandbox": sandbox, "workspace": workspace, "policy": policy }),
+                );
+            }
             let network = body.get("network").cloned().unwrap_or_else(|| body.clone());
             let mut params =
                 json!({ "sandbox": sandbox, "workspace": workspace, "network": network });

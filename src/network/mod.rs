@@ -8,16 +8,10 @@ pub mod ipam;
 pub mod nat;
 pub mod netd;
 pub mod nft;
-// First caller is the live-apply path (N1-D3), next to `netd::set_policy`.
-#[allow(dead_code)]
 pub mod nftgen;
-// First caller is the live-apply path (N1-D3), next to `netd::set_policy`.
 pub mod policy;
-#[allow(dead_code)]
 pub mod policy_doc;
-// First caller is the live-apply path (N1-D3), next to `netd::set_policy`.
 pub mod publish;
-#[allow(dead_code)]
 pub mod revoke;
 pub mod teardown;
 pub mod veth;
@@ -138,15 +132,44 @@ fn attach_workspace_network(
             .with_context(|| format!("failed to set up networking for workspace (ip={ip})"))?;
         drop(veth);
 
-        let policy_timer = crate::perf::Timer::new("network.policy");
-        policy
-            .apply(pid)
-            .with_context(|| format!("failed to apply network policy for workspace (ip={ip})"))?;
-        if nft::available() && nft::requires_proxy(policy) {
-            dns_proxy::ensure_running(state_dir)
-                .with_context(|| "failed to start the DNS proxy for workspace policy")?;
+        // A new-model document owns enforcement and DNS outright; the
+        // legacy policy beside it must be non-enforcing (mutual exclusion
+        // is checked at write time, and re-checked here so a hand-edited
+        // pairing fails loud instead of stacking silently).
+        let doc = policy_doc::read_doc(workspace_path)?;
+        if let Some(doc) = &doc {
+            if policy.requires_rules() {
+                bail!(
+                    "workspace has both a new-model policy and an enforcing legacy policy; \
+                     remove one before starting"
+                );
+            }
+            let policy_timer = crate::perf::Timer::new("network.policy");
+            crate::workspace::apply_netpolicy_to_target(
+                state_dir,
+                crate::workspace::ApplyTarget {
+                    workspace_path: workspace_path.to_path_buf(),
+                    pid: Some(pid),
+                    assigned_ip: Some(ip.to_string()),
+                    running: true,
+                    fresh: true,
+                    rootfs_path: Some(workspace_rootfs.to_path_buf()),
+                },
+                doc,
+            )
+            .with_context(|| "failed to apply network policy for workspace")?;
+            drop(policy_timer);
+        } else {
+            let policy_timer = crate::perf::Timer::new("network.policy");
+            policy.apply(pid).with_context(|| {
+                format!("failed to apply network policy for workspace (ip={ip})")
+            })?;
+            if nft::available() && nft::requires_proxy(policy) {
+                dns_proxy::ensure_running(state_dir)
+                    .with_context(|| "failed to start the DNS proxy for workspace policy")?;
+            }
+            drop(policy_timer);
         }
-        drop(policy_timer);
 
         let rules = crate::perf::Timer::new("network.rules");
         nat::ensure_workspace_anti_spoofing(&veth_host, ip, workspace_id)
@@ -154,7 +177,10 @@ fn attach_workspace_network(
         drop(rules);
 
         let dns = crate::perf::Timer::new("network.dns");
-        if nft::available() && nft::requires_proxy(policy) {
+        if doc.is_some() {
+            // The orchestrator provisioned the resolver through /proc; the
+            // same files the rootfs path would reach.
+        } else if nft::available() && nft::requires_proxy(policy) {
             dns::provision_proxy_resolv_conf(workspace_rootfs, ipam::GATEWAY_IP)
                 .with_context(|| "failed to provision proxy DNS for workspace")?;
         } else if crate::workspace::network_monitor_enabled(workspace_path) {

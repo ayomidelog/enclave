@@ -119,6 +119,29 @@ fn admission_elements_carry_timeouts_and_attribution() {
 }
 
 #[test]
+fn set_elements_parse_addresses_with_comments() {
+    let rendered = r#"{"nftables": [
+        {"metainfo": {"version": "1.0.9"}},
+        {"set": {"name": "allowed_v4_0", "elem": [
+            {"elem": {"val": "93.184.216.34", "timeout": 310, "comment": "registry.npmjs.org npm"}},
+            {"elem": {"val": "93.184.216.35", "timeout": 310}},
+            {"elem": {"val": 42}}
+        ]}}
+    ]}"#;
+    let elements = parse_set_elements(rendered, "allowed_v4_0").expect("parse");
+    assert_eq!(elements.len(), 2);
+    assert_eq!(elements[0].addr.to_string(), "93.184.216.34");
+    assert_eq!(
+        elements[0].comment.as_deref(),
+        Some("registry.npmjs.org npm")
+    );
+    assert_eq!(elements[1].comment, None);
+    assert!(parse_set_elements("{\"nftables\": []}", "x")
+        .expect("empty")
+        .is_empty());
+}
+
+#[test]
 fn admission_comments_cannot_break_out_of_the_string() {
     assert_eq!(quote_comment("plain"), "\"plain\"");
     assert_eq!(

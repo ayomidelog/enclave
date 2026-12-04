@@ -117,10 +117,13 @@ pub(crate) use cleanup::retained_summary;
 pub(crate) use cleanup::{read_incomplete, record_incomplete, write_incomplete};
 pub use cleanup::{recovery_details, CleanupMode, RetainedResource};
 pub use clone::{clone_count, clone_workspace, CloneOptions};
-pub use network_policy::{network_log, network_summary, set_workspace_network_policy};
 pub(crate) use network_policy::{
-    network_monitor_enabled, reapply_workspace_network_policy, set_network_monitor,
-    set_workspace_network_policy_committed,
+    apply_netpolicy_to_target, network_monitor_enabled, reapply_workspace_network_policy,
+    set_network_monitor, set_workspace_network_policy_committed, ApplyTarget,
+};
+pub use network_policy::{
+    clear_netpolicy_doc, network_log, network_summary, set_netpolicy_doc,
+    set_workspace_network_policy,
 };
 pub use snapshot::{
     diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,

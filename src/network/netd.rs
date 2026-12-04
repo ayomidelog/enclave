@@ -137,8 +137,6 @@ impl InsertionGate {
         }
     }
 
-    // First caller is the live-apply path (N1-D), next to `set_policy`.
-    #[allow(dead_code)]
     fn set_applied(&mut self, workspace: IpAddr, generation: u64, rule_ids: Vec<String>) {
         self.applied.insert(
             workspace,
@@ -523,7 +521,6 @@ pub fn ensure_running_with(state_dir: &Path, options: NetdOptions) -> Result<()>
 /// when needed. The caller pre-compiles the bundle (the apply path does):
 /// `netd` recompiles with the same flags and enforces what it compiled.
 /// Records the generation so insertions from anything older refuse.
-#[allow(dead_code)]
 pub fn set_policy(
     state_dir: &Path,
     workspace_ip: IpAddr,
@@ -661,9 +658,88 @@ fn run_generation(
     lock().ready = true;
     lock().control_write = stream.try_clone().ok();
     tracing::info!("enclave-netd is ready");
+    repush_all_policies(state_dir);
     pump(state_dir, &mut reader, shutdown);
     reap_child();
     Ok(())
+}
+
+/// Re-push every live workspace's policy to a fresh generation.
+///
+/// A restarted `netd` comes back with an empty table, which would forward
+/// unfiltered until the next policy change. Only workspaces that are
+/// running with a verified-live runtime re-push: a stopped workspace's
+/// address may already belong to someone else, and pushing its document
+/// would enforce a dead policy on a live stranger.
+fn repush_all_policies(state_dir: &Path) {
+    for (workspace_ip, doc) in collect_push_list(state_dir) {
+        let rule_ids = match enclave_netpolicy::compiler::compile(
+            doc.bundle.clone(),
+            AdminFlags::default(),
+        ) {
+            Ok(compiled) => super::nftgen::rule_ids_in_order(&compiled.policy),
+            Err(error) => {
+                tracing::error!(
+                    "stored policy for {workspace_ip} no longer compiles; leaving it unenforced: {error}"
+                );
+                continue;
+            }
+        };
+        if let Err(error) = set_policy(
+            state_dir,
+            workspace_ip,
+            doc.generation,
+            doc.bundle,
+            AdminFlags::default(),
+            false,
+            rule_ids,
+        ) {
+            tracing::warn!("policy repush to {workspace_ip} failed: {error:#}");
+        }
+    }
+}
+
+/// Workspaces owed a push: documented, running, and runtime-verified.
+fn collect_push_list(state_dir: &Path) -> Vec<(IpAddr, super::policy_doc::PolicyDocument)> {
+    let found = crate::registry::with_registry(state_dir, |registry| {
+        let mut found = Vec::new();
+        for sandbox in registry.sandboxes.values() {
+            for workspace in sandbox.workspaces.values() {
+                let Some(pid) = workspace.runtime_pid else {
+                    continue;
+                };
+                if !workspace.status.is_running() {
+                    continue;
+                }
+                if !crate::workspace::session_process_matches(
+                    pid,
+                    workspace.runtime_starttime_ticks,
+                ) {
+                    continue;
+                }
+                let Some(ip) = workspace
+                    .assigned_ip
+                    .as_deref()
+                    .and_then(|ip| ip.parse::<IpAddr>().ok())
+                else {
+                    continue;
+                };
+                found.push((ip, workspace.workspace_path.clone()));
+            }
+        }
+        Ok(found)
+    });
+    let mut push = Vec::new();
+    for (ip, workspace_path) in found.unwrap_or_default() {
+        match super::policy_doc::read_doc(Path::new(&workspace_path)) {
+            Ok(Some(doc)) => push.push((ip, doc)),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!("skipping unreadable policy for {ip}: {error:#}");
+            }
+        }
+    }
+    push
 }
 
 /// Wait for `netd` to bind its control socket, then connect. Gives up on

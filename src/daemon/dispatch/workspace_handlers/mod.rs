@@ -93,6 +93,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_set(
     crate::operation::check_cancelled()?;
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    if let Some(doc) = params.get("policy") {
+        let bundle: enclave_netpolicy::compiler::RawPolicyBundle =
+            serde_json::from_value(doc.clone())
+                .map_err(|error| anyhow::anyhow!("invalid 'policy' document: {error}"))?;
+        return workspace::set_netpolicy_doc(&config.state_dir, sandbox, workspace, bundle, None);
+    }
     let policy = if let Some(preset) = params.get("network_preset").and_then(Value::as_str) {
         crate::network::policy::WorkspaceNetworkPolicy::from_preset(preset)?
     } else {

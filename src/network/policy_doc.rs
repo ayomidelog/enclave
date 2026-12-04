@@ -213,6 +213,29 @@ pub fn clear_doc(workspace_path: &Path) -> Result<Option<PolicyDocument>> {
     })
 }
 
+/// Pick the enforcement backend: nft whenever the host offers it,
+/// otherwise the legacy translation for CIDRs-only policies and a loud
+/// refusal for anything needing dynamic sets.
+pub fn select_backend(bundle: &RawPolicyBundle) -> Result<AppliedBackend> {
+    select_backend_with(super::nft::available(), bundle)
+}
+
+pub(crate) fn select_backend_with(
+    nft_available: bool,
+    bundle: &RawPolicyBundle,
+) -> Result<AppliedBackend> {
+    if nft_available {
+        return Ok(AppliedBackend::Nft);
+    }
+    if needs_dynamic_sets(bundle) {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyUnsupported,
+            "domains-based policy needs the nft backend; this host cannot provide dynamic IP sets",
+        ));
+    }
+    Ok(AppliedBackend::Legacy)
+}
+
 /// Whether the bundle names any domain or URL matcher (and therefore
 /// needs DNS-fed dynamic sets, which only the nft backend provides).
 pub fn needs_dynamic_sets(bundle: &RawPolicyBundle) -> bool {

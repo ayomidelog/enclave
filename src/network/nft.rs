@@ -444,6 +444,79 @@ pub fn allow_fqdn_ips(pid: u32, set: &str, ips: &[String], ttl_secs: u64) -> Res
     Ok(())
 }
 
+/// One dynamic set element: the admitted address and its attribution
+/// comment (`domain rule-id`), for revocation decisions on narrowing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetElement {
+    pub addr: std::net::IpAddr,
+    pub comment: Option<String>,
+}
+
+/// List a dynamic set's elements with their comments.
+///
+/// A missing set reads as empty: revocation snapshots run before the new
+/// ruleset lands, and a set the old policy never defined contributes
+/// nothing to revoke.
+pub fn list_set_elements(pid: u32, set: &str) -> Result<Vec<SetElement>> {
+    let output = HostCommand::new("nft")
+        .args(["--json", "list", "set", "inet", TABLE, set])
+        .netns(pid)
+        .output_cap(8 * 1024 * 1024)
+        .run()
+        .with_context(|| format!("failed to list nft set {set}"))?;
+    if !output.success() {
+        if output.stderr_text().contains("No such file or directory") {
+            return Ok(Vec::new());
+        }
+        anyhow::bail!(
+            "nft list set {set} failed ({}): {}",
+            output.status,
+            output.stderr_text().trim()
+        );
+    }
+    parse_set_elements(&output.stdout_text(), set)
+}
+
+fn parse_set_elements(rendered: &str, set: &str) -> Result<Vec<SetElement>> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(rendered).with_context(|| format!("failed to parse nft set {set}"))?;
+    let mut elements = Vec::new();
+    let entries = parsed
+        .get("nftables")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for entry in &entries {
+        let Some(members) = entry
+            .get("set")
+            .and_then(|set| set.get("elem"))
+            .and_then(|elem| elem.as_array())
+        else {
+            continue;
+        };
+        for member in members {
+            let Some(item) = member.get("elem") else {
+                continue;
+            };
+            let Some(addr) = item
+                .get("val")
+                .and_then(|val| val.as_str())
+                .and_then(|text| text.parse::<std::net::IpAddr>().ok())
+            else {
+                continue;
+            };
+            elements.push(SetElement {
+                addr,
+                comment: item
+                    .get("comment")
+                    .and_then(|comment| comment.as_str())
+                    .map(str::to_string),
+            });
+        }
+    }
+    Ok(elements)
+}
+
 /// Sum the tagged verdict counters across both policy chains.
 ///
 /// A missing table means no policy is installed, which reads as zeros rather

@@ -1,8 +1,15 @@
+use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{bail, Result};
+use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
+use enclave_netpolicy::decide::{decide, EmptyLists, RequestCtx, Tier, Verdict};
+use enclave_netpolicy::name::normalize_name;
+use enclave_netpolicy::policy::{AdminFlags, DefaultAction, Mode};
 
 use crate::network::policy::WorkspaceNetworkPolicy;
+use crate::network::policy_doc::{self, AppliedBackend, AppliedPolicy, PresetRef};
 
 pub fn set_workspace_network_policy(
     state_dir: &Path,
@@ -90,6 +97,12 @@ pub(crate) fn set_network_monitor(
     crate::operation::check_cancelled()?;
     let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
     let workspace_path = Path::new(&metadata.workspace_path);
+    if policy_doc::read_doc(workspace_path)?.is_some() {
+        bail!(
+            "workspace '{workspace_selector}' has a new-model network policy; \
+             change its mode instead of toggling the legacy monitor marker"
+        );
+    }
     let before = network_monitor_enabled(workspace_path);
     if on {
         let policy = WorkspaceNetworkPolicy::read(workspace_path)?;
@@ -144,6 +157,329 @@ pub(crate) fn reapply_workspace_network_policy(workspace: &super::WorkspaceMetad
     Ok(())
 }
 
+/// Store a new-model policy document and apply it live.
+///
+/// Refuses workspaces with an enforcing legacy policy: two enforcements
+/// must never stack silently in either direction (setting a legacy
+/// policy over a document refuses symmetrically).
+pub fn set_netpolicy_doc(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    bundle: RawPolicyBundle,
+    preset: Option<PresetRef>,
+) -> Result<serde_json::Value> {
+    crate::operation::check_cancelled()?;
+    let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let workspace_path = Path::new(&metadata.workspace_path);
+    if WorkspaceNetworkPolicy::read(workspace_path)?.requires_rules() {
+        bail!(
+            "workspace '{workspace_selector}' has an enforcing legacy network policy; \
+             remove it before setting a new-model policy"
+        );
+    }
+    let before = policy_doc::read_doc(workspace_path)?
+        .map(|doc| doc.generation.to_string())
+        .unwrap_or_else(|| "none".to_string());
+    let doc = policy_doc::store_doc(workspace_path, bundle, preset, AdminFlags::default())?;
+    let report = apply_netpolicy_doc(state_dir, &metadata, &doc)?;
+    crate::operation::set_audit_details(serde_json::json!({
+        "policy_before": before,
+        "policy_after": report.get("generation"),
+    }));
+    Ok(report)
+}
+
+/// Drop the new-model document and revert the workspace to the legacy
+/// model: enforcement lifts (the old policy, if any, reinstalls), the
+/// `netd` entry leaves, and resolv.conf returns to legacy selection.
+pub fn clear_netpolicy_doc(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+) -> Result<serde_json::Value> {
+    crate::operation::check_cancelled()?;
+    let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let workspace_path = Path::new(&metadata.workspace_path);
+    let removed = policy_doc::clear_doc(workspace_path)?;
+    if let Some(ip) = metadata
+        .assigned_ip
+        .as_deref()
+        .and_then(|ip| ip.parse::<IpAddr>().ok())
+    {
+        crate::network::netd::remove_policy(ip);
+    }
+    if metadata.status.is_running() {
+        if let Some(pid) = metadata.runtime_pid {
+            let legacy = WorkspaceNetworkPolicy::read(workspace_path)?;
+            if legacy.requires_rules() {
+                legacy.apply_replacing(pid)?;
+            } else if crate::network::nft::available() {
+                crate::network::nft::remove(pid)?;
+            }
+            provision_running_resolv_conf(state_dir, workspace_path, &legacy, pid)?;
+        }
+    }
+    crate::operation::set_audit_details(serde_json::json!({
+        "policy_before": removed.map(|doc| doc.generation.to_string()).unwrap_or_else(|| "none".to_string()),
+        "policy_after": "none",
+    }));
+    Ok(serde_json::json!({"cleared": true, "running": metadata.status.is_running()}))
+}
+
+/// Where one application lands: the workspace directory, its live
+/// runtime when there is one, and whether the netns is fresh (start)
+/// with nothing to snapshot or revoke. `rootfs_path` provisions the
+/// resolver directly at start (the runtime root may not be mounted
+/// under /proc yet); live updates resolve through /proc instead.
+pub(crate) struct ApplyTarget {
+    pub workspace_path: PathBuf,
+    pub pid: Option<u32>,
+    pub assigned_ip: Option<String>,
+    pub running: bool,
+    pub fresh: bool,
+    pub rootfs_path: Option<PathBuf>,
+}
+
+/// Apply the stored document: compile, render, atomic swap, push to
+/// `netd`, revoke narrowed flows, record. Stopped workspaces record the
+/// intent; the start hook installs it.
+pub(crate) fn apply_netpolicy_doc(
+    state_dir: &Path,
+    metadata: &super::WorkspaceMetadata,
+    doc: &policy_doc::PolicyDocument,
+) -> Result<serde_json::Value> {
+    let running = metadata.status.is_running();
+    apply_netpolicy_to_target(
+        state_dir,
+        ApplyTarget {
+            workspace_path: PathBuf::from(&metadata.workspace_path),
+            pid: metadata.runtime_pid.filter(|_| running),
+            assigned_ip: metadata.assigned_ip.clone(),
+            running,
+            fresh: false,
+            rootfs_path: None,
+        },
+        doc,
+    )
+}
+
+pub(crate) fn apply_netpolicy_to_target(
+    state_dir: &Path,
+    target: ApplyTarget,
+    doc: &policy_doc::PolicyDocument,
+) -> Result<serde_json::Value> {
+    crate::operation::check_cancelled()?;
+    let compiled = compile(doc.bundle.clone(), AdminFlags::default()).map_err(|error| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyInvalid,
+            format!("stored policy no longer compiles: {error}"),
+        )
+    })?;
+    let backend = policy_doc::select_backend(&doc.bundle)?;
+    apply_with_backend(state_dir, &target, doc, &compiled, backend)
+}
+
+fn apply_with_backend(
+    state_dir: &Path,
+    target: &ApplyTarget,
+    doc: &policy_doc::PolicyDocument,
+    compiled: &enclave_netpolicy::compiler::CompiledPolicy,
+    backend: AppliedBackend,
+) -> Result<serde_json::Value> {
+    let host_local = crate::network::allow_host_local();
+    // Snapshot the old dynamic sets before the swap replaces them; their
+    // attribution comments name which flows the new policy still admits.
+    // Fresh namespaces and legacy backends have nothing to snapshot.
+    let attribution = match (backend, target.pid, target.fresh) {
+        (AppliedBackend::Nft, Some(pid), false) => {
+            snapshot_attribution(&target.workspace_path, pid)?
+        }
+        _ => HashMap::new(),
+    };
+    let ruleset_digest;
+    match backend {
+        AppliedBackend::Nft => {
+            // N1 workspaces are v4-only; N1-E wires real egress detection.
+            let script = crate::network::nftgen::ruleset(&crate::network::nftgen::GenInput {
+                policy: &compiled.policy,
+                netd_ip: crate::network::ipam::NETD_IP
+                    .parse()
+                    .expect("netd IP is a valid address"),
+                ipv6_egress: false,
+                host_local_allowed: host_local,
+            });
+            ruleset_digest = crate::network::nftgen::digest(&script);
+            if let Some(pid) = target.pid {
+                crate::network::nftgen::apply(pid, &script)?;
+            }
+        }
+        AppliedBackend::Legacy => {
+            let legacy = crate::network::nftgen::legacy_fallback(&compiled.policy, host_local)?;
+            ruleset_digest = legacy.digest();
+            if let Some(pid) = target.pid {
+                legacy.apply_replacing(pid)?;
+            }
+        }
+    }
+    // Stopped workspaces record the intent; the start hook pushes when
+    // the runtime exists, so `netd` never holds entries for the dead.
+    if backend == AppliedBackend::Nft && target.running {
+        let ip: IpAddr = target
+            .assigned_ip
+            .as_deref()
+            .and_then(|ip| ip.parse().ok())
+            .ok_or_else(|| {
+                crate::error::coded(
+                    crate::error::ErrorCode::NetworkPolicyInvalid,
+                    "workspace has no assigned IP; cannot enforce policy without an identity",
+                )
+            })?;
+        // N1 workspaces are v4-only; N1-E wires real egress detection.
+        crate::network::netd::set_policy(
+            state_dir,
+            ip,
+            doc.generation,
+            doc.bundle.clone(),
+            AdminFlags::default(),
+            false,
+            crate::network::nftgen::rule_ids_in_order(&compiled.policy),
+        )?;
+    }
+    // Revocation runs only under enforcement on a live netns: relaxing to
+    // monitor must never terminate anything, fresh namespaces have no
+    // flows, and a netns gone mid-apply took its flows with it.
+    let mut flows_revoked = 0u64;
+    let mut revocation_error = None;
+    if compiled.policy.mode == Mode::Enforce {
+        if let Some(pid) = target.pid.filter(|_| !target.fresh) {
+            if workspace_netns_alive(pid) {
+                let condemned = revoke_condemned(&compiled.policy, &attribution, host_local);
+                match crate::network::revoke::revoke_where(pid, &condemned) {
+                    Ok(report) => flows_revoked = report.deleted,
+                    Err(error) => {
+                        tracing::warn!("flow revocation failed: {error:#}");
+                        revocation_error = Some(error.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if let Some(pid) = target.pid {
+        let rootfs = target.rootfs_path.clone().unwrap_or_else(|| {
+            // /proc/pid/root resolves in the runtime's mount namespace.
+            PathBuf::from(format!("/proc/{pid}/root"))
+        });
+        match backend {
+            AppliedBackend::Nft => crate::network::dns::provision_netd_resolv_conf(
+                &rootfs,
+                crate::network::ipam::NETD_IP,
+            )?,
+            AppliedBackend::Legacy => crate::network::dns::provision_resolv_conf(&rootfs)?,
+        }
+    }
+    let applied = AppliedPolicy {
+        generation: doc.generation,
+        bundle_digest: compiled.report.digest.clone(),
+        ruleset_digest: ruleset_digest.clone(),
+        rule_ids: crate::network::nftgen::rule_ids_in_order(&compiled.policy),
+        mode: compiled.policy.mode,
+        backend,
+        applied_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    };
+    policy_doc::write_applied(&target.workspace_path, &applied)?;
+    let mut report = serde_json::json!({
+        "generation": doc.generation,
+        "bundle_digest": applied.bundle_digest,
+        "ruleset_digest": ruleset_digest,
+        "backend": backend,
+        "running": target.running,
+        "flows_revoked": flows_revoked,
+    });
+    if let Some(error) = revocation_error {
+        report["revocation_error"] = serde_json::Value::String(error);
+    }
+    Ok(report)
+}
+
+/// Snapshot the old dynamic sets as address-to-names attribution for
+/// revocation: a flow dies when ANY name that admitted its address now
+/// denies it (shared IPs fail closed; survivors re-resolve
+/// transparently).
+fn snapshot_attribution(workspace_path: &Path, pid: u32) -> Result<HashMap<IpAddr, Vec<String>>> {
+    let mut attribution: HashMap<IpAddr, Vec<String>> = HashMap::new();
+    let old = policy_doc::read_applied(workspace_path)?;
+    let mut sets = vec![crate::network::nftgen::insertion_sets(None)];
+    if let Some(old) = old {
+        for index in 0..old.rule_ids.len() {
+            sets.push(crate::network::nftgen::insertion_sets(Some(index)));
+        }
+    }
+    for (set_v4, set_v6) in &sets {
+        for set in [set_v4, set_v6] {
+            for element in crate::network::nft::list_set_elements(pid, set)? {
+                let names = attribution.entry(element.addr).or_default();
+                if let Some(comment) = element.comment.as_deref() {
+                    // Comments render as "name rule-id"; the name is the
+                    // first token (domains never contain spaces).
+                    if let Some((name, _)) = comment.split_once(' ') {
+                        if !names.contains(&name.to_string()) {
+                            names.push(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(attribution)
+}
+
+/// Whether the workspace netns still exists behind `pid`.
+fn workspace_netns_alive(pid: u32) -> bool {
+    std::fs::metadata(format!("/proc/{pid}/ns/net")).is_ok()
+}
+
+/// The revocation predicate: condemn an address when ANY name that
+/// admitted it now denies it (fail closed for shared IPs). Unattributed
+/// addresses (pre-policy flows, monitor-to-enforce transitions) condemn
+/// under default-deny — survivors re-resolve transparently — and decide
+/// on the address alone under default-allow, where unknowns keep the
+/// flow and only matching CIDR denies kill it.
+fn revoke_condemned<'a>(
+    policy: &'a enclave_netpolicy::policy::Policy,
+    attribution: &'a HashMap<IpAddr, Vec<String>>,
+    host_local_allowed: bool,
+) -> impl Fn(IpAddr) -> bool + Sync + 'a {
+    move |addr| match attribution.get(&addr) {
+        Some(names) if !names.is_empty() => names.iter().any(|name| {
+            decide_for_revocation(policy, normalize_name(name).ok(), addr, host_local_allowed)
+        }),
+        _ => {
+            policy.effective_default() == DefaultAction::Deny
+                || decide_for_revocation(policy, None, addr, host_local_allowed)
+        }
+    }
+}
+
+fn decide_for_revocation(
+    policy: &enclave_netpolicy::policy::Policy,
+    name: Option<enclave_netpolicy::name::NormalizedName>,
+    addr: IpAddr,
+    host_local_allowed: bool,
+) -> bool {
+    let ctx = RequestCtx {
+        tier: Tier::T1,
+        protocol: None,
+        dst_ip: Some(addr),
+        dst_port: None,
+        name,
+        url: None,
+        method: None,
+        host_local_allowed,
+    };
+    decide(policy, &ctx, &EmptyLists).verdict == Verdict::Deny
+}
+
 pub(crate) fn set_workspace_network_policy_committed(
     state_dir: &Path,
     sandbox_selector: &str,
@@ -153,6 +489,12 @@ pub(crate) fn set_workspace_network_policy_committed(
     policy.validate()?;
     let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
     let workspace_path = Path::new(&metadata.workspace_path);
+    if policy_doc::read_doc(workspace_path)?.is_some() {
+        bail!(
+            "workspace '{workspace_selector}' has a new-model network policy; \
+             remove it before setting a legacy policy"
+        );
+    }
     let project = crate::project::current();
     if let Ok(catalog) = crate::project::ProjectCatalog::load(state_dir) {
         catalog.network_ceiling(&project).check(policy)?;
@@ -172,23 +514,34 @@ pub(crate) fn set_workspace_network_policy_committed(
                 crate::network::dns_proxy::ensure_running(state_dir)?;
             }
             policy.apply_replacing(pid)?;
-            let rootfs = PathBuf::from(format!("/proc/{pid}/root"));
-            if crate::network::nft::available() && crate::network::nft::requires_proxy(policy) {
-                crate::network::dns::provision_proxy_resolv_conf(
-                    &rootfs,
-                    crate::network::ipam::GATEWAY_IP,
-                )?;
-            } else if network_monitor_enabled(workspace_path) {
-                // The marker slept while the proxy owned DNS; wake it now.
-                crate::network::netd::ensure_running(state_dir)?;
-                crate::network::dns::provision_netd_resolv_conf(
-                    &rootfs,
-                    crate::network::ipam::NETD_IP,
-                )?;
-            } else {
-                crate::network::dns::provision_resolv_conf(&rootfs)?;
-            }
+            provision_running_resolv_conf(state_dir, workspace_path, policy, pid)?;
         }
+    }
+    Ok(())
+}
+
+/// Point a running workspace's resolver at whichever legacy DNS owner
+/// applies: the policy proxy, the woken monitor marker, or plain host
+/// forwarding. New-model workspaces never reach this (their resolver is
+/// part of the applied document).
+fn provision_running_resolv_conf(
+    state_dir: &Path,
+    workspace_path: &Path,
+    policy: &WorkspaceNetworkPolicy,
+    pid: u32,
+) -> Result<()> {
+    let rootfs = PathBuf::from(format!("/proc/{pid}/root"));
+    if crate::network::nft::available() && crate::network::nft::requires_proxy(policy) {
+        crate::network::dns::provision_proxy_resolv_conf(
+            &rootfs,
+            crate::network::ipam::GATEWAY_IP,
+        )?;
+    } else if network_monitor_enabled(workspace_path) {
+        // The marker slept while the proxy owned DNS; wake it now.
+        crate::network::netd::ensure_running(state_dir)?;
+        crate::network::dns::provision_netd_resolv_conf(&rootfs, crate::network::ipam::NETD_IP)?;
+    } else {
+        crate::network::dns::provision_resolv_conf(&rootfs)?;
     }
     Ok(())
 }

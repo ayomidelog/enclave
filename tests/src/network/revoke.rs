@@ -1,5 +1,7 @@
 use super::*;
 
+const AF_INET: u8 = 2;
+
 fn fixture() -> Vec<u8> {
     let path = format!(
         "{}/tests/testdata/netlink-ct-dump.bin",
@@ -70,16 +72,9 @@ fn destroy_messages_pin_the_wire_format() {
 }
 
 #[test]
-fn empty_revocations_skip_the_netns_entirely() {
-    let report = revoke_flows_to(1, &[]).expect("empty revokes trivially");
-    assert_eq!(report, RevocationReport::default());
-}
-
-#[test]
 fn missing_netns_fails_loud_not_silent() {
     let missing: u32 = 42424242;
     assert!(std::fs::metadata(format!("/proc/{missing}")).is_err());
-    let error = revoke_flows_to(missing, &["10.251.0.1".parse().unwrap()])
-        .expect_err("missing pid must fail");
+    let error = revoke_where(missing, &|_| true).expect_err("missing pid must fail");
     assert!(format!("{error:#}").contains("netns"), "{error:#}");
 }
