@@ -5,6 +5,8 @@
 //! share this one implementation of what a policy means, so a decision can
 //! never disagree with its own explanation.
 
+pub mod cidr;
 pub mod name;
 pub mod pattern;
 pub mod psl;
+pub mod url;
