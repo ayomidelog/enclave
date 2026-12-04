@@ -100,3 +100,10 @@ with SshTunnel.establish(
 ) as tunnel:
     enc = Enclave.connect(socket_path=tunnel.path)
 ```
+
+## Troubleshooting
+
+Every failure is an `EnclaveError` with a stable `code`. Look the code up in
+[docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the
+`operation_id` to `enclave trace` for the phases, logs, and audit entries
+behind it.

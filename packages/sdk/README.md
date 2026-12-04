@@ -91,3 +91,10 @@ await using tunnel = await SshTunnel.establish({
 });
 const enc = await Enclave.connect({ socketPath: tunnel.path() });
 ```
+
+## Troubleshooting
+
+Every failure is an `EnclaveError` with a stable `code`. Look the code up in
+[docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the
+`operationId` to `enclave trace` for the phases, logs, and audit entries
+behind it.
