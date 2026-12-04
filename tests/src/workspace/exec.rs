@@ -1,4 +1,4 @@
-use super::credentials::redact;
+use super::credentials::{redact, scrub_set};
 use super::{runtime_exec_command_args, workspace_file_receive_args};
 use crate::workspace::{WorkspaceLimits, WorkspaceMetadata, WorkspaceStatus};
 
@@ -21,13 +21,20 @@ fn the_logged_copy_has_every_credential_removed() {
         credential("github", "ghp_secret_value"),
         credential("npm", "npm_secret"),
     ];
-    let output = "token=ghp_secret_value and npm_secret, plus unrelated text";
+    let output = "token=ghp_secret_value and npm_secret, plus extra_secret, plus unrelated text";
 
-    let redacted = redact(&credentials, output);
+    let set = scrub_set(
+        &credentials,
+        &[("EXTRA".to_string(), "extra_secret".to_string())],
+        None,
+    );
+
+    let redacted = redact(&set, output);
 
     assert!(!redacted.contains("ghp_secret_value"), "{redacted}");
     assert!(!redacted.contains("npm_secret"), "{redacted}");
-    assert_eq!(redacted.matches("[REDACTED]").count(), 2, "{redacted}");
+    assert!(!redacted.contains("extra_secret"), "{redacted}");
+    assert_eq!(redacted.matches("[REDACTED]").count(), 3, "{redacted}");
     assert!(redacted.contains("unrelated text"), "{redacted}");
 }
 
@@ -44,8 +51,13 @@ fn redaction_with_no_credentials_returns_the_text_unchanged() {
 /// the copy the log gets.
 #[test]
 fn an_empty_credential_does_not_redact_everything() {
-    let credentials = vec![credential("blank", "")];
-    assert_eq!(redact(&credentials, "a normal line"), "a normal line");
+    let set = scrub_set(
+        &[credential("blank", "")],
+        &[("EMPTY".to_string(), String::new())],
+        None,
+    );
+    assert!(set.is_empty());
+    assert_eq!(redact(&set, "a normal line"), "a normal line");
 }
 
 #[test]

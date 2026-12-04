@@ -168,11 +168,16 @@ pub fn exec_workspace_command_with_options(
         }
     }
 
+    let scrub = credentials::scrub_set(&injected, &options.env, options.stdin.as_deref());
+    let logged_command: Vec<String> = command
+        .iter()
+        .map(|arg| credentials::redact(&scrub, arg))
+        .collect();
     let mut job = crate::workspace::JobRecord::new(
         &workspace.sandbox_id,
         &workspace.id,
         crate::workspace::JobMode::Foreground,
-        command,
+        &logged_command,
     );
     job.ttl_secs = options.ttl_secs;
     // The job identity is the helper process, not the workspace runtime. The
@@ -253,8 +258,8 @@ pub fn exec_workspace_command_with_options(
     // outlive the command and sit on disk in a file nothing scrubs later. The two are
     // therefore decided separately: the caller's copy follows the flag, the log's copy
     // never does.
-    let logged_stdout = credentials::redact(&injected, &stdout);
-    let logged_stderr = credentials::redact(&injected, &stderr);
+    let logged_stdout = credentials::redact(&scrub, &stdout);
+    let logged_stderr = credentials::redact(&scrub, &stderr);
     if options.scrub {
         stdout = logged_stdout.clone();
         stderr = logged_stderr.clone();
@@ -266,7 +271,7 @@ pub fn exec_workspace_command_with_options(
     if let Err(err) = logs::append_workspace_command_log(
         &workspace,
         &effective_cwd,
-        command,
+        &logged_command,
         exit_code,
         &logged_stdout,
         &logged_stderr,

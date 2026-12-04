@@ -80,22 +80,42 @@ pub(super) fn resolve_exec_secrets(
     Ok(resolved)
 }
 
-/// Replace every injected value in `text` with `[REDACTED]`.
+/// Every value the daemon must scrub for one command: the injected tokens
+/// plus the caller-supplied env values and stdin, each of which can surface
+/// in captured output or in the recorded argv.
+pub(super) fn scrub_set(
+    injected: &[crate::auth::WorkspaceAuthToken],
+    env: &[(String, String)],
+    stdin: Option<&[u8]>,
+) -> Vec<String> {
+    let mut values: Vec<String> = injected
+        .iter()
+        .map(|credential| credential.token.clone())
+        .collect();
+    values.extend(env.iter().map(|(_, value)| value.clone()));
+    if let Some(stdin) = stdin {
+        values.push(String::from_utf8_lossy(stdin).into_owned());
+    }
+    values
+        .into_iter()
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// Replace every known value in `text` with `[REDACTED]`.
 ///
 /// The values are the ones the command was actually run with, so a workspace is
 /// scrubbed of the credentials it held rather than of the ones it was configured
 /// with. This is separate from the audit below because the two answer different
 /// questions: a caller can ask to see the unscrubbed output, but nothing in the tree
 /// may write a token into a file, so the log is always given the scrubbed copy.
-pub(super) fn redact(credentials: &[crate::auth::WorkspaceAuthToken], text: &str) -> String {
-    if credentials.is_empty() {
+/// A secret embedded literally in argv is only scrubbed when the same value
+/// travelled another channel; argv alone gives the daemon nothing to match on.
+pub(super) fn redact(values: &[String], text: &str) -> String {
+    if values.is_empty() {
         return text.to_string();
     }
-    let secrets: Vec<String> = credentials
-        .iter()
-        .map(|credential| credential.token.clone())
-        .collect();
-    crate::auth::scrub_secrets(text, &secrets)
+    crate::auth::scrub_secrets(text, values)
 }
 
 /// Record that each credential reached the command.

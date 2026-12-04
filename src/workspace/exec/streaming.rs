@@ -116,11 +116,15 @@ pub fn spawn(
         .collect();
     let effective_cwd = crate::workspace::sanitize_workspace_cwd(cwd);
 
+    let logged_command: Vec<String> = command
+        .iter()
+        .map(|arg| super::credentials::redact(&secrets, arg))
+        .collect();
     let mut job = jobs::JobRecord::new(
         &workspace.sandbox_id,
         &workspace.id,
         jobs::JobMode::Foreground,
-        command,
+        &logged_command,
     );
     jobs::persist(state_dir, &job)?;
     crate::workspace::touch_activity(

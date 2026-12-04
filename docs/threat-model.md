@@ -73,8 +73,14 @@ a separate UID, cgroup, or seccomp profile; that residual risk is documented in
   them in a private per-command directory and removes it when the command ends.
 - Credentials are re-resolved for each command and periodically for open
   streams. Earlier output is not rewritten retroactively.
-- Secret values are not accepted in argv, are not written to logs, and are
-  redacted from audit-visible output.
+- Injected tokens and caller-supplied env/stdin values are scrubbed from
+  captured output, session logs, and job records. A secret embedded
+  literally in argv is recorded verbatim like shell history: argv alone
+  gives the daemon nothing to match on, so secrets must travel the vault,
+  env, or stdin instead. Daemon and helper argv never carry secret values.
+  A scanner test asserts known sentinels absent from logs, audit, the
+  operation journal, daemon/helper process arguments and environments,
+  and crash dumps.
 
 ## Workspace and host
 

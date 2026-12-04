@@ -63,6 +63,7 @@ mod quota_storage;
 mod reconciler;
 mod repair;
 mod sandbox_template;
+mod secret_leak_scan;
 mod snapshot;
 mod snapshot_streaming;
 mod soak;
