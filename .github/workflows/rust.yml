@@ -133,13 +133,20 @@ jobs:
             --ignore RUSTSEC-2026-0009 \
             --ignore RUSTSEC-2026-0543
 
+  # One leg per TypeScript package, so a failure names its package and a new
+  # package only extends the matrix. fail-fast is off so one red package does
+  # not hide the rest.
   sdk:
-    name: typescript-sdk
+    name: typescript-sdk (${{ matrix.package }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [sdk, testing, mcp, runtime, adapter-kit, ai-tools, testcontainers]
     defaults:
       run:
-        working-directory: packages/sdk
+        working-directory: packages/${{ matrix.package }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,35 +155,15 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: packages/sdk/package-lock.json
+          cache-dependency-path: packages/${{ matrix.package }}/package-lock.json
       - name: Install
         run: npm ci --ignore-scripts
       - name: Generated protocol types are current
+        if: matrix.package == 'sdk'
         run: |
           npm run generate
           git diff --exit-code -- src/generated.ts
       - name: Build and test
-        run: npm test
-
-      - name: Install the testing package
-        working-directory: packages/testing
-        run: npm ci --ignore-scripts
-      - name: Build and test the testing package
-        working-directory: packages/testing
-        run: npm test
-
-      - name: Install the MCP package
-        working-directory: packages/mcp
-        run: npm ci --ignore-scripts
-      - name: Build and test the MCP package
-        working-directory: packages/mcp
-        run: npm test
-
-      - name: Install the runtime package
-        working-directory: packages/runtime
-        run: npm ci --ignore-scripts
-      - name: Build and test the runtime package
-        working-directory: packages/runtime
         run: npm test
 
   python-sdk:
@@ -243,12 +230,15 @@ jobs:
 
       # The fixture rootfs is built from a static shell, and the suite shells out
       # to the same tools the daemon does. tools/ci/privileged-suite.sh checks for
-      # these before it runs and names any that are missing.
+      # these before it runs and names any that are missing. The SSH server is
+      # listed explicitly because the runners do not ship it: the tunnel tests
+      # run their own sshd on loopback rather than touching the host config.
       - name: Install the host tools the suite needs
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar
+            busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar \
+            openssl openssh-client openssh-server
 
       - name: Build the test binaries
         run: cargo build --tests --locked
@@ -308,7 +298,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar
+            busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar \
+            openssl openssh-client openssh-server
 
       - name: Build the test binaries
         run: cargo build --tests --locked
