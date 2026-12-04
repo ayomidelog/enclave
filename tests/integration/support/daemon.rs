@@ -218,6 +218,24 @@ impl Drop for TestDaemon {
             unsafe {
                 libc::kill(pid as i32, libc::SIGKILL);
             }
+            // A SIGKILLed daemon still holds the state directory as its
+            // working directory until it exits; tests remove that directory
+            // next, so wait it out instead of racing rmdir.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while is_our_daemon(pid, &self.socket) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        // The daemon is dead, so nothing can recreate or mutate the
+        // directories underneath the removal anymore. Tests remove them
+        // first as a courtesy, but a live daemon racing that walk leaves
+        // shutdown files behind; this second pass is the backstop. A
+        // panicking test keeps its state for debugging.
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.state_dir);
+            if let Some(socket_dir) = self.socket.parent() {
+                let _ = std::fs::remove_dir_all(socket_dir);
+            }
         }
     }
 }

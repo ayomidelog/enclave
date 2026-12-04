@@ -32,7 +32,7 @@ fn concurrent_workspace_ensure_calls_share_one_creation() {
         .expect("sandbox");
 
     let mut handles = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..32 {
         let socket = socket.clone();
         handles.push(thread::spawn(move || {
             Client::new(socket).put(
