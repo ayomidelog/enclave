@@ -362,6 +362,41 @@ impl Drop for EchoServer {
     }
 }
 
+/// An upstream that accepts and then holds silently: the splice idles
+/// until the proxy's idle timeout fires. Held sockets close after a
+/// bounded nap; the thread is detached (test-scoped).
+struct IdleStub {
+    stop: Arc<AtomicBool>,
+}
+
+impl IdleStub {
+    fn start(port: u16) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let listener = std::net::TcpListener::bind(("10.200.0.1", port)).expect("bind idle stub");
+        listener.set_nonblocking(true).expect("idle nonblocking");
+        let flag = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                let Ok((stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(10));
+                    drop(stream);
+                });
+            }
+        });
+        Self { stop }
+    }
+}
+
+impl Drop for IdleStub {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 /// One TLS record wrapping a ClientHello offering `sni`, for piping
 /// through `nc` at a proxied port.
 fn client_hello_bytes(sni: Option<&str>, ech: bool) -> Vec<u8> {
@@ -1129,7 +1164,11 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         // ECH, unknown bytes, and uncovered missing SNI close with T3
         // records.
         let _echo = EchoServer::start(&[80, 443]);
-        let make_sni_bundle = |dns: DnsPolicy| {
+        let base_tls = || TlsPolicy {
+            explicit_proxy: true,
+            ..TlsPolicy::default()
+        };
+        let make_sni_bundle = |dns: DnsPolicy, tls: TlsPolicy| {
             let mut layers = BTreeMap::new();
             layers.insert(
                 Layer::Workspace,
@@ -1152,20 +1191,20 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 dns,
                 response: Default::default(),
                 quic: Default::default(),
-                tls: TlsPolicy {
-                    explicit_proxy: true,
-                    ..TlsPolicy::default()
-                },
+                tls,
             }
         };
         let report: serde_json::Value = client
             .put(
                 "/v1/sandboxes/netpol/workspaces/filed/network",
                 Some(&json!({
-                    "policy": make_sni_bundle(DnsPolicy {
-                        upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
-                        ..DnsPolicy::default()
-                    })
+                    "policy": make_sni_bundle(
+                        DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            ..DnsPolicy::default()
+                        },
+                        base_tls(),
+                    )
                 })),
             )
             .expect("set sni policy");
@@ -1297,11 +1336,14 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             .put(
                 "/v1/sandboxes/netpol/workspaces/filed/network",
                 Some(&json!({
-                    "policy": make_sni_bundle(DnsPolicy {
-                        upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
-                        on_deny: OnDeny::Sinkhole,
-                        ..DnsPolicy::default()
-                    })
+                    "policy": make_sni_bundle(
+                        DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            on_deny: OnDeny::Sinkhole,
+                            ..DnsPolicy::default()
+                        },
+                        base_tls(),
+                    )
                 })),
             )
             .expect("set sinkhole policy");
@@ -1328,12 +1370,15 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             .put(
                 "/v1/sandboxes/netpol/workspaces/filed/network",
                 Some(&json!({
-                    "policy": make_sni_bundle(DnsPolicy {
-                        upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
-                        on_deny: OnDeny::Sinkhole,
-                        sinkhole_address: Some("10.200.0.2".parse::<std::net::IpAddr>().unwrap()),
-                        ..DnsPolicy::default()
-                    })
+                    "policy": make_sni_bundle(
+                        DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            on_deny: OnDeny::Sinkhole,
+                            sinkhole_address: Some("10.200.0.2".parse::<std::net::IpAddr>().unwrap()),
+                            ..DnsPolicy::default()
+                        },
+                        base_tls(),
+                    )
                 })),
             )
             .expect("set owned-sinkhole policy");
@@ -1351,6 +1396,60 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 && !back.contains("timed out")
                 && !back.contains("403"),
             "owned sinkhole must refuse fast, unredirected: {back:?}"
+        );
+        // Idle timeout fires live: a splice to a silent upstream on a
+        // configured TLS port ends at the knob, not at the nc timeout,
+        // and still records its allow.
+        let _idle = IdleStub::start(8444);
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": make_sni_bundle(
+                        DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            ..DnsPolicy::default()
+                        },
+                        TlsPolicy {
+                            tls_ports: vec![8444],
+                            idle_timeout_secs: Some(1),
+                            ..base_tls()
+                        },
+                    )
+                })),
+            )
+            .expect("set idle policy");
+        assert_eq!(report["generation"], 5);
+        // The push replaces the ruleset (fresh sets), so re-grant.
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "tls.test"]);
+        assert!(ok, "tls.test must resolve: {out}");
+        let allows_before = t3_records()
+            .iter()
+            .filter(|entry| entry["verdict"] == "allow")
+            .count();
+        let started = std::time::Instant::now();
+        let back = pipe_to(
+            &client_hello_bytes(Some("tls.test"), false),
+            "10.200.0.1",
+            8444,
+        );
+        let waited = started.elapsed();
+        assert!(
+            back.is_empty() && !back.contains("timed out"),
+            "idle splice must end silently: {back:?}"
+        );
+        assert!(
+            waited >= Duration::from_millis(800),
+            "idle close must wait out the knob: {waited:?}"
+        );
+        let allows_after = t3_records()
+            .iter()
+            .filter(|entry| entry["verdict"] == "allow")
+            .count();
+        assert_eq!(
+            allows_after,
+            allows_before + 1,
+            "idled splice must still record its allow"
         );
         let records = t3_records();
         assert!(
@@ -1371,6 +1470,59 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 && entry["verdict"] == "allow"),
             "explicit CONNECT allow must log: {records:?}"
         );
+
+        // Splice latency smoke: five sequential hello round-trips must
+        // average well under a half second each. This guards the
+        // seconds-scale dial-timeout class, not the millisecond target
+        // (the N6 perf harness measures that without spawn overhead).
+        let started = std::time::Instant::now();
+        for _ in 0..5 {
+            let back = pipe_to(
+                &client_hello_bytes(Some("tls.test"), false),
+                "10.200.0.1",
+                443,
+            );
+            assert!(back.contains("tls.test"), "smoke splice must echo");
+        }
+        assert!(
+            started.elapsed() < Duration::from_millis(2500),
+            "splice smoke too slow: {:?}",
+            started.elapsed()
+        );
+
+        // Killing netd fails closed (REDIRECT refuses) and the
+        // supervisor repushes on respawn: resolution recovers.
+        let ss = std::process::Command::new("ss")
+            .args(["-ulpnH"])
+            .output()
+            .expect("ss");
+        let netd_pid: u32 = String::from_utf8_lossy(&ss.stdout)
+            .lines()
+            .find(|line| line.contains("10.200.0.2:53"))
+            .and_then(|line| line.split("pid=").nth(1)?.split(',').next()?.parse().ok())
+            .expect("netd pid");
+        std::process::Command::new("kill")
+            .args(["-9", &netd_pid.to_string()])
+            .output()
+            .expect("kill netd");
+        let back = pipe_to(
+            &client_hello_bytes(Some("tls.test"), false),
+            "10.200.0.1",
+            443,
+        );
+        assert!(
+            back.contains("refused"),
+            "dead proxy must refuse, not hang or splice: {back:?}"
+        );
+        let recovered = std::time::Instant::now();
+        let ok = loop {
+            let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "tls.test"]);
+            if ok || recovered.elapsed() >= Duration::from_secs(20) {
+                break ok;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        assert!(ok, "supervisor must repush after netd respawn");
 
         // A daemon crash keeps enforcement: runtimes survive with their
         // kernel state, the orphaned netd exits on EOF, and boot repushes

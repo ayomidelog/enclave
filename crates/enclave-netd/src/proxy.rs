@@ -68,8 +68,6 @@ const EXPLICIT_DIAL_TIMEOUT: Duration = Duration::from_secs(3);
 /// Timeout for the explicit stub resolver's single query attempt. The
 /// forwarder is local; anything slower is effectively down.
 const STUB_TIMEOUT: Duration = Duration::from_secs(5);
-/// PRD 11.5: spliced connections idle this long close.
-const SPLICE_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 
 /// TLS `fatal access_denied` alert, sent when the policy answers denied
@@ -895,6 +893,7 @@ impl Shared {
         for dst in &addrs {
             match dial_upstream_with_timeout(policy, *dst, EXPLICIT_DIAL_TIMEOUT) {
                 Ok(upstream) => {
+                    let idle = policy.compiled.policy.tls.resolve_idle_timeout();
                     if connect {
                         let mut client = client;
                         if client
@@ -906,9 +905,9 @@ impl Shared {
                         // Bytes pipelined with the head belong to the
                         // tunnel; the peek guarantees the terminator.
                         let tail = head_end(&prefix).map_or(&[][..], |end| &prefix[end..]);
-                        splice(client, upstream, &self.shutdown, tail);
+                        splice(client, upstream, &self.shutdown, tail, idle);
                     } else {
-                        splice(client, upstream, &self.shutdown, &prefix);
+                        splice(client, upstream, &self.shutdown, &prefix, idle);
                     }
                     return;
                 }
@@ -975,7 +974,13 @@ impl Shared {
         prefix: Vec<u8>,
     ) {
         match dial_upstream(policy, dst) {
-            Ok(upstream) => splice(client, upstream, &self.shutdown, &prefix),
+            Ok(upstream) => splice(
+                client,
+                upstream,
+                &self.shutdown,
+                &prefix,
+                policy.compiled.policy.tls.resolve_idle_timeout(),
+            ),
             Err(error) => eprintln!("netd: blind splice to {dst} for {peer} failed: {error}"),
         }
     }
@@ -989,7 +994,13 @@ impl Shared {
         prefix: Vec<u8>,
     ) {
         match dial_upstream(policy, dst) {
-            Ok(upstream) => splice(client, upstream, &self.shutdown, &prefix),
+            Ok(upstream) => splice(
+                client,
+                upstream,
+                &self.shutdown,
+                &prefix,
+                policy.compiled.policy.tls.resolve_idle_timeout(),
+            ),
             Err(error) => {
                 eprintln!("netd: upstream dial to {dst} for {peer} failed: {error}");
                 self.bump(|stats| stats.upstream_errors += 1);
@@ -1816,7 +1827,13 @@ fn dial_upstream_with_timeout(
 /// Bidirectional copy until either side ends, idles out, or shuts
 /// down. The peeked prefix flushes upstream first: it is already off
 /// the client socket, and dropping it would corrupt the stream.
-fn splice(client: TcpStream, mut upstream: TcpStream, shutdown: &Arc<AtomicBool>, prefix: &[u8]) {
+fn splice(
+    client: TcpStream,
+    mut upstream: TcpStream,
+    shutdown: &Arc<AtomicBool>,
+    prefix: &[u8],
+    idle: Duration,
+) {
     if !prefix.is_empty() && upstream.write_all(prefix).is_err() {
         return;
     }
@@ -1832,7 +1849,7 @@ fn splice(client: TcpStream, mut upstream: TcpStream, shutdown: &Arc<AtomicBool>
     let feeder = std::thread::Builder::new()
         .name("netd-splice-up".to_string())
         .spawn(move || {
-            copy_until_end(&mut client_reader, &mut upstream_writer, &shutdown_up);
+            copy_until_end(&mut client_reader, &mut upstream_writer, &shutdown_up, idle);
             // Write-only: the client half-closed (busybox `nc` does on
             // stdin EOF), but the reply still comes back on this side;
             // `Both` would discard it.
@@ -1840,15 +1857,20 @@ fn splice(client: TcpStream, mut upstream: TcpStream, shutdown: &Arc<AtomicBool>
         });
     let mut upstream_reader = upstream;
     let mut client_writer = client;
-    copy_until_end(&mut upstream_reader, &mut client_writer, shutdown);
+    copy_until_end(&mut upstream_reader, &mut client_writer, shutdown, idle);
     let _ = client_writer.shutdown(std::net::Shutdown::Write);
     if let Ok(thread) = feeder {
         let _ = thread.join();
     }
 }
 
-fn copy_until_end(reader: &mut TcpStream, writer: &mut TcpStream, shutdown: &Arc<AtomicBool>) {
-    reader.set_read_timeout(Some(SPLICE_IDLE_TIMEOUT)).ok();
+fn copy_until_end(
+    reader: &mut TcpStream,
+    writer: &mut TcpStream,
+    shutdown: &Arc<AtomicBool>,
+    idle: Duration,
+) {
+    reader.set_read_timeout(Some(idle)).ok();
     let mut buffer = vec![0u8; 16384];
     while !shutdown.load(Ordering::Relaxed) {
         match reader.read(&mut buffer) {

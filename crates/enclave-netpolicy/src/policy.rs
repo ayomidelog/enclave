@@ -230,6 +230,12 @@ pub struct TlsPolicy {
     /// to transparent interception, never instead of it.
     #[serde(default)]
     pub explicit_proxy: bool,
+    /// Idle seconds before a spliced connection closes, 1..=86400.
+    /// Default 900 (15 min, matching NAT/conntrack expectations).
+    /// Clamped, never disabled: an unclosable splice is a per-workspace
+    /// resource-exhaustion vector.
+    #[serde(default)]
+    pub idle_timeout_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -268,6 +274,7 @@ impl Default for TlsPolicy {
             ech: EchMode::Block,
             reveal_rule: true,
             explicit_proxy: false,
+            idle_timeout_secs: None,
         }
     }
 }
@@ -294,6 +301,12 @@ impl TlsPolicy {
             DefaultAction::Deny => UnknownProtocol::Deny,
             DefaultAction::Allow => UnknownProtocol::Allow,
         })
+    }
+
+    /// Effective splice idle timeout: explicit wins clamped to
+    /// 1s..=24h, otherwise the 15-minute default.
+    pub fn resolve_idle_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.idle_timeout_secs.unwrap_or(900).clamp(1, 86_400))
     }
 }
 
@@ -838,6 +851,26 @@ mod tests {
     fn tls_actions_fall_back_to_the_policy_default() {
         let plain = TlsPolicy::default();
         assert!(plain.is_default());
+        assert_eq!(
+            plain.resolve_idle_timeout(),
+            std::time::Duration::from_secs(900)
+        );
+        let zero = TlsPolicy {
+            idle_timeout_secs: Some(0),
+            ..TlsPolicy::default()
+        };
+        assert_eq!(
+            zero.resolve_idle_timeout(),
+            std::time::Duration::from_secs(1)
+        );
+        let huge = TlsPolicy {
+            idle_timeout_secs: Some(u64::MAX),
+            ..TlsPolicy::default()
+        };
+        assert_eq!(
+            huge.resolve_idle_timeout(),
+            std::time::Duration::from_secs(86_400)
+        );
         assert_eq!(
             plain.resolve_mismatch(DefaultAction::Deny),
             MismatchAction::Deny
