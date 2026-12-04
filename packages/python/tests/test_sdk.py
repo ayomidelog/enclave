@@ -361,6 +361,23 @@ class SdkTest(unittest.TestCase):
         self.assertEqual(sandbox.workspace("app").files.read("/home/notes.md"), b"file-body")
         self.assertEqual(sandbox.workspace("app").files.list("/home")[0].name, "notes.md")
 
+    def test_sandbox_ensure_sends_plugin_bootstrap_fields(self):
+        import json
+
+        enc = Enclave.connect(self.socket_path)
+        enc.sandbox("demo").ensure(
+            bootstrap_method="plugin:bootstrap-oci", image="alpine:3.19", suite="oci"
+        )
+        record = next(
+            record
+            for record in Handler.records
+            if str(record["path"]) == "/v1/sandboxes/demo"
+        )
+        payload = json.loads(record["body"].decode())
+        self.assertEqual(payload["bootstrap_method"], "plugin:bootstrap-oci")
+        self.assertEqual(payload["image"], "alpine:3.19")
+        self.assertEqual(payload["suite"], "oci")
+
     def test_shared_project_header(self):
         enclave = Enclave.connect(socket_path=self.socket_path, project="alpha")
         self.assertEqual(enclave.transport.project, "alpha")

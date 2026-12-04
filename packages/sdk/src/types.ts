@@ -74,7 +74,9 @@ export interface Lifecycle {
 export interface SandboxSpec {
   suite?: string;
   mirror?: string;
-  bootstrapMethod?: "debootstrap" | "cached_rootfs";
+  bootstrapMethod?: "debootstrap" | "cached_rootfs" | `plugin:${string}`;
+  /** Image reference for plugin bootstraps. */
+  image?: string;
   limits?: Limits;
   maxRunningWorkspaces?: number | null;
   start?: boolean;

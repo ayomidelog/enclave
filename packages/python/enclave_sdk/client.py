@@ -222,6 +222,7 @@ class Sandbox:
         self,
         suite: str | None = None,
         bootstrap_method: str | None = None,
+        image: str | None = None,
         mirror: str | None = None,
         memory_mb: int | None = None,
         disk_mb: int | None = None,
@@ -234,6 +235,7 @@ class Sandbox:
         body = {
             "suite": suite,
             "bootstrap_method": bootstrap_method,
+            "image": image,
             "mirror": mirror,
             "memory_mb": memory_mb,
             "disk_mb": disk_mb,

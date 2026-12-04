@@ -871,3 +871,34 @@ test("deletes wait for leases only when asked", async () => {
     await daemon.close();
   }
 });
+
+test("sandbox ensure sends plugin bootstrap fields", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    seen.push({ url: request.url, body: (await body({ req: request })).toString("utf8") });
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    envelope({ res: response }, 200, {
+      sandbox: { id: "oci-1", name: "ocibox", status: "running" },
+      changed: true,
+      changes: [],
+    });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    await enc
+      .sandbox("ocibox")
+      .ensure({ bootstrapMethod: "plugin:bootstrap-oci", image: "alpine:3.19", suite: "oci" });
+    const call = seen.find((entry) => entry.url === "/v1/sandboxes/ocibox");
+    assert.deepEqual(JSON.parse(call.body), {
+      start: true,
+      suite: "oci",
+      bootstrap_method: "plugin:bootstrap-oci",
+      image: "alpine:3.19",
+    });
+  } finally {
+    await daemon.close();
+  }
+});

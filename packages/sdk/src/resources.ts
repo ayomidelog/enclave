@@ -103,6 +103,7 @@ export class SandboxResource {
     if (spec.suite !== undefined) body["suite"] = spec.suite;
     if (spec.mirror !== undefined) body["mirror"] = spec.mirror;
     if (spec.bootstrapMethod !== undefined) body["bootstrap_method"] = spec.bootstrapMethod;
+    if (spec.image !== undefined) body["image"] = spec.image;
     if (spec.maxRunningWorkspaces !== undefined) {
       body["max_running_workspaces"] = spec.maxRunningWorkspaces;
     }
