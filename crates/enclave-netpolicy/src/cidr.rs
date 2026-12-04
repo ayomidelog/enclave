@@ -33,6 +33,21 @@ impl CidrRule {
         self.0.contains(&normalize_ip(addr))
     }
 
+    /// The network in `address/prefix` form, as nft interval sets spell it.
+    /// Host bits truncate and host routes render with their full prefix
+    /// (`/32`, `/128`), so every output is a canonical network address.
+    pub fn as_cidr(&self) -> String {
+        match &self.0 {
+            ipnet::IpNet::V4(net) => format!("{}/{}", net.network(), net.prefix_len()),
+            ipnet::IpNet::V6(net) => format!("{}/{}", net.network(), net.prefix_len()),
+        }
+    }
+
+    /// Whether this network is IPv6 (and belongs in a v6 set).
+    pub fn is_ipv6(&self) -> bool {
+        matches!(self.0, ipnet::IpNet::V6(_))
+    }
+
     /// True when `other` is fully inside this network.
     pub fn covers(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {

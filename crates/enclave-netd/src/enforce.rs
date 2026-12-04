@@ -541,7 +541,10 @@ impl Enforcer {
                 relayed = stripped;
             }
         }
-        if !addrs.is_empty() {
+        // Monitor and learn observe without T1 consumers: their rulesets
+        // define no per-rule sets, so inserting would only fail closed on
+        // missing sets and break the observation the mode exists for.
+        if !addrs.is_empty() && policy.compiled.policy.mode == Mode::Enforce {
             let admitted = self.inserts.request(
                 peer.ip(),
                 policy.generation,
@@ -1502,6 +1505,10 @@ mod tests {
         let record = next_record(&monitoring);
         assert_eq!(record.verdict, RecordVerdict::WouldDeny);
         assert_eq!(record.mode, Mode::Monitor);
+        assert!(
+            monitoring.daemon.requests.try_recv().is_err(),
+            "monitor must not insert: no T1 consumer"
+        );
     }
 
     #[test]
