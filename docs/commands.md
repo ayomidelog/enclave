@@ -319,15 +319,16 @@ enclave <plugin-command> [args...]
 
 Plugins are out-of-process executables described by `plugin.toml`. Extension
 points are a policy hook before workspace start, auth-provider token sourcing,
-and snapshot/template storage backends. Plugins can be one-shot or long-lived,
-are restricted by declared network, filesystem, memory, process, and file limits,
-and must be signed when a plugin trust store exists. `plugin install` stages and
-verifies a local artifact atomically; enable/disable overrides persist in the
-state directory, `plugin logs` reads the bounded per-plugin log, and `plugin key
-list|remove` inspects or revokes state-local trust keys. `plugin
-digest` prints the artifact digest used for signing. See
-[plugins.md](plugins.md) for the manifest, protocol, permissions, signing, auth,
-storage, and supervision behavior.
+snapshot/template storage backends, lifecycle hooks, and audit/event sinks.
+Plugins can be one-shot or long-lived, are restricted by declared network,
+filesystem, memory, process, and file limits, and must be signed when a plugin
+trust store exists. `plugin install` stages and verifies a local or remote
+artifact atomically; enable/disable overrides persist in the state directory,
+`plugin logs` reads the bounded per-plugin log, and `plugin key list|remove`
+inspects or revokes state-local trust keys. `plugin digest` prints the
+artifact digest used for signing. See [plugins.md](plugins.md) for the
+manifest, protocol, permissions, signing, auth, storage, and supervision
+behavior.
 
 ## Operator Tools
 

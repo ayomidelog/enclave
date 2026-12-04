@@ -18,7 +18,7 @@ separate from the workload-isolation guarantees and gaps in
 
 | Boundary | Crossing |
 |---|---|
-| Client to daemon | Unix socket peer credentials or mutual TLS, then UID policy and project roles |
+| Client to daemon | Unix socket peer credentials, TLS client certificate, or bearer token, then UID policy and project roles |
 | Daemon to workspace | Namespace helper, cgroup, mount, and network-policy enforcement |
 | Daemon to plugin | Out-of-process JSON-RPC, manifest permissions, Landlock, rlimits, signatures |
 | Workspace to host network | Network namespace, iptables policy, published-port mapping |
@@ -32,9 +32,9 @@ a separate UID, cgroup, or seccomp profile; that residual risk is documented in
 ## Control plane
 
 - **Spoofing.** Local callers are identified by `SO_PEERCRED`; TLS callers are
-  identified by a client certificate verified against the configured CA. The
-  common name maps to the same UID policy path as a local caller. Interactive
-  sessions remain Unix-socket only.
+  identified by a client certificate verified against the configured CA or by
+  a bearer token validated against a stored hash, both mapping to the same UID
+  policy path as a local caller. Interactive sessions remain Unix-socket only.
 - **Tampering.** Registry, policy, journal, and credential files are written
   through atomic replacement and advisory locks. State directories and sockets
   are owner-only unless a socket group is explicitly configured.
