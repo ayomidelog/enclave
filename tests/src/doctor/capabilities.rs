@@ -17,6 +17,10 @@ fn the_capability_report_names_every_capability_it_probes() {
         "idmap",
         "disk_backend",
         "iptables",
+        "network_policy",
+        "network_dns",
+        "network_ingress",
+        "network_ipv6",
         "user_namespaces",
     ] {
         assert!(

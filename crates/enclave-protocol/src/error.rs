@@ -119,6 +119,8 @@ error_codes! {
     CloneSourceBusy => ("CLONE_SOURCE_BUSY", 409, true, 3, Template),
     NetworkPolicyInvalid => ("NETWORK_POLICY_INVALID", 400, false, 2, Network),
     NetworkPolicyUnsupported => ("NETWORK_POLICY_UNSUPPORTED", 501, false, 1, Network),
+    NetworkPolicyApplyFailed => ("NETWORK_POLICY_APPLY_FAILED", 500, false, 1, Network),
+    NetworkEnforcerUnavailable => ("NETWORK_ENFORCER_UNAVAILABLE", 503, true, 3, Network),
     PluginUnavailable => ("PLUGIN_UNAVAILABLE", 503, true, 3, Plugin),
     ProjectBusy => ("PROJECT_BUSY", 409, true, 3, Project),
     RuntimeVerificationFailed => ("RUNTIME_VERIFICATION_FAILED", 500, false, 1, Daemon),

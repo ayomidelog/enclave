@@ -66,6 +66,8 @@ audit entries behind it.
 |---|---|---|---|---|
 | `NETWORK_POLICY_INVALID` | 400 | false | 2 | A rule failed validation; the error names the rule index. Fix the rule; the old ruleset stays in force. |
 | `NETWORK_POLICY_UNSUPPORTED` | 501 | false | 1 | The host lacks the firewall backend the policy needs. Use a simpler preset or a host with nftables. |
+| `NETWORK_POLICY_APPLY_FAILED` | 500 | false | 1 | The compiled ruleset did not apply; the previous ruleset is still in force and nothing partially applied. Fix the cause in `details` and retry. |
+| `NETWORK_ENFORCER_UNAVAILABLE` | 503 | true | 3 | The DNS enforcer (`enclave-netd`) is not reachable. The supervisor is restarting it; retry shortly, and check `enclave doctor` if it persists. |
 
 ## operation
 

@@ -133,6 +133,14 @@ const FIXES: &[(&str, &str)] = &[
         "The host lacks the firewall backend the policy needs. Use a simpler preset or a host with nftables.",
     ),
     (
+        "NETWORK_POLICY_APPLY_FAILED",
+        "The compiled ruleset did not apply; the previous ruleset is still in force and nothing partially applied. Fix the cause in `details` and retry.",
+    ),
+    (
+        "NETWORK_ENFORCER_UNAVAILABLE",
+        "The DNS enforcer (`enclave-netd`) is not reachable. The supervisor is restarting it; retry shortly, and check `enclave doctor` if it persists.",
+    ),
+    (
         "CLEANUP_INCOMPLETE",
         "Teardown left residue. `details.recovery` lists it with the exact `doctor` invocation that clears it; the daemon also retries via the reconciler.",
     ),

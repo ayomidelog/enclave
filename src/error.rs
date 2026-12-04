@@ -55,6 +55,10 @@ pub enum ErrorCode {
     NetworkPolicyInvalid,
     /// The host cannot enforce the requested network policy.
     NetworkPolicyUnsupported,
+    /// A compiled network policy did not apply; the old ruleset stays in force.
+    NetworkPolicyApplyFailed,
+    /// The network enforcer (enclave-netd) is not reachable.
+    NetworkEnforcerUnavailable,
     /// Anything the raising code did not classify.
     Internal,
 }
@@ -80,6 +84,8 @@ impl ErrorCode {
             Self::RuntimeVerificationFailed => "runtime_verification_failed",
             Self::NetworkPolicyInvalid => "network_policy_invalid",
             Self::NetworkPolicyUnsupported => "network_policy_unsupported",
+            Self::NetworkPolicyApplyFailed => "network_policy_apply_failed",
+            Self::NetworkEnforcerUnavailable => "network_enforcer_unavailable",
             Self::Internal => "internal",
         }
     }

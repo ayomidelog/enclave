@@ -86,6 +86,31 @@ fn capabilities() -> Vec<Capability> {
             detail: None,
         },
         Capability {
+            name: "network_policy",
+            available: crate::network::nft::available(),
+            missing: "domain-aware network policy is unavailable; cidrs-only policies still apply",
+            detail: None,
+        },
+        Capability {
+            name: "network_dns",
+            available: network_dns_available(),
+            missing:
+                "policy DNS enforcement is unavailable; workspaces fall back to the host resolver",
+            detail: None,
+        },
+        Capability {
+            name: "network_ingress",
+            available: crate::network::nft::available(),
+            missing: "source-restricted published ports are unavailable",
+            detail: None,
+        },
+        Capability {
+            name: "network_ipv6",
+            available: kernel_has_ipv6(),
+            missing: "IPv6 policy rules are not evaluated; AAAA answers are suppressed",
+            detail: None,
+        },
+        Capability {
             name: "user_namespaces",
             available: crate::workspace::session::detect_user_namespace_mode().is_ok(),
             missing: "workspace runtimes launch without a user namespace",
@@ -112,6 +137,16 @@ pub(crate) fn disk_backend_available() -> bool {
 
 pub(crate) fn iptables_available() -> bool {
     crate::network::iptables_binary().is_ok()
+}
+
+/// Policy DNS needs the nft backend (for the port-53 redirect and the
+/// DNS-fed IP sets) and a resolvable `enclave-netd` binary to serve them.
+fn network_dns_available() -> bool {
+    crate::network::nft::available() && crate::network::netd::netd_binary().is_file()
+}
+
+fn kernel_has_ipv6() -> bool {
+    std::path::Path::new("/proc/sys/net/ipv6").exists()
 }
 
 /// Report every capability the lifecycle depends on, and what each missing one costs.

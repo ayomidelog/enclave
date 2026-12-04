@@ -103,6 +103,10 @@ fn resolve_code(error: &Error) -> ErrorCode {
         crate::error::ErrorCode::RuntimeVerificationFailed => ErrorCode::RuntimeVerificationFailed,
         crate::error::ErrorCode::NetworkPolicyInvalid => ErrorCode::NetworkPolicyInvalid,
         crate::error::ErrorCode::NetworkPolicyUnsupported => ErrorCode::NetworkPolicyUnsupported,
+        crate::error::ErrorCode::NetworkPolicyApplyFailed => ErrorCode::NetworkPolicyApplyFailed,
+        crate::error::ErrorCode::NetworkEnforcerUnavailable => {
+            ErrorCode::NetworkEnforcerUnavailable
+        }
         crate::error::ErrorCode::Internal => ErrorCode::Internal,
     }
 }
