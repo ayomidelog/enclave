@@ -54,6 +54,36 @@ pub enum NetworkCommands {
         #[command(subcommand)]
         command: NetworkCaCommand,
     },
+    /// Manage governance layers above workspace documents.
+    Layers {
+        #[command(subcommand)]
+        command: NetworkLayersCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkLayersCommand {
+    /// Show, replace, or clear the system layer.
+    System {
+        #[command(subcommand)]
+        command: NetworkSystemLayerCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkSystemLayerCommand {
+    /// Show the stored system layer.
+    Show,
+    /// Replace the system layer from a JSON file.
+    Set(NetworkSystemLayerSetArgs),
+    /// Clear the system layer (workspaces fall back to their own documents).
+    Clear,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkSystemLayerSetArgs {
+    #[arg(long, value_name = "PATH")]
+    pub file: std::path::PathBuf,
 }
 
 #[derive(Subcommand, Debug)]

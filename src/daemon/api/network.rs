@@ -370,6 +370,63 @@ pub(super) fn ca_show(state_dir: &std::path::Path) -> Result<Value, ApiError> {
     Ok(json!({ "certificate_pem": pem, "sha256": sha256 }))
 }
 
+/// `GET /v1/network/layers/system`: the stored system layer document,
+/// or null when none governs.
+pub(super) fn system_layer_show(state_dir: &std::path::Path) -> Result<Value, ApiError> {
+    match crate::network::layers::read_system(state_dir).map_err(|error| {
+        ApiError::new(
+            ErrorCode::Internal,
+            format!("cannot read system layer: {error:#}"),
+        )
+    })? {
+        Some(doc) => Ok(serde_json::to_value(doc).map_err(|error| {
+            ApiError::new(
+                ErrorCode::Internal,
+                format!("cannot render system layer: {error}"),
+            )
+        })?),
+        None => Ok(Value::Null),
+    }
+}
+
+/// `PUT /v1/network/layers/system`: store `{"layer": ...}` as the
+/// system layer and re-apply every documented workspace. Malformed
+/// layers are `INVALID_ARGUMENT`; nothing stores on failure.
+pub(super) fn system_layer_set(
+    state_dir: &std::path::Path,
+    body: &Value,
+) -> Result<Value, ApiError> {
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    let layer_value = body
+        .get("layer")
+        .ok_or_else(|| invalid("missing 'layer'".to_string()))?;
+    let layer: enclave_netpolicy::policy::RawLayerDocument =
+        serde_json::from_value(layer_value.clone())
+            .map_err(|error| invalid(format!("malformed layer document: {error}")))?;
+    let doc = crate::network::layers::store_system(state_dir, layer)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    crate::workspace::reapply_all_documented(state_dir);
+    serde_json::to_value(&doc).map_err(|error| {
+        ApiError::new(
+            ErrorCode::Internal,
+            format!("cannot render system layer: {error}"),
+        )
+    })
+}
+
+/// `DELETE /v1/network/layers/system`: clear governance and re-apply
+/// every documented workspace back to its own document.
+pub(super) fn system_layer_clear(state_dir: &std::path::Path) -> Result<Value, ApiError> {
+    let cleared = crate::network::layers::clear_system(state_dir).map_err(|error| {
+        ApiError::new(
+            ErrorCode::Internal,
+            format!("cannot clear system layer: {error:#}"),
+        )
+    })?;
+    crate::workspace::reapply_all_documented(state_dir);
+    Ok(json!({ "cleared": cleared.is_some() }))
+}
+
 /// `GET /v1/network/profiles`: every profile with its list count.
 pub(super) fn profile_catalog(state_dir: &std::path::Path) -> Result<Value, ApiError> {
     let mut profiles = Vec::new();

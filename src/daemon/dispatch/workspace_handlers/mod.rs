@@ -64,6 +64,10 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_get(
             Some(applied) => serde_json::to_value(applied)?,
             None => Value::Null,
         };
+        value["system"] = match crate::network::layers::read_system(&config.state_dir)? {
+            Some(doc) => serde_json::to_value(doc)?,
+            None => Value::Null,
+        };
         if params
             .get("effective")
             .and_then(Value::as_bool)
@@ -74,6 +78,9 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_get(
                 .unwrap_or(false)
         {
             let mut expanded = doc.bundle.clone();
+            // Effective means enforced: merge governance like the
+            // apply path so show never disagrees with the kernel.
+            crate::network::layers::merge_system(&config.state_dir, &mut expanded)?;
             crate::network::profiles::expand_profiles(&config.state_dir, &mut expanded).map_err(
                 |error| anyhow::anyhow!("stored policy profiles no longer expand: {error:#}"),
             )?;

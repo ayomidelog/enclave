@@ -659,6 +659,11 @@ pub(super) fn execute(
             super::network::list_delete_version(&env.config.state_dir, name, version)
         }
         Route::NetworkCaShow => super::network::ca_show(&env.config.state_dir),
+        Route::NetworkSystemLayerShow => super::network::system_layer_show(&env.config.state_dir),
+        Route::NetworkSystemLayerSet => {
+            super::network::system_layer_set(&env.config.state_dir, body)
+        }
+        Route::NetworkSystemLayerClear => super::network::system_layer_clear(&env.config.state_dir),
         Route::NetworkExplain => super::network::explain(body),
         Route::NetworkLog => super::network::log(&env.config.state_dir, &request.query),
         Route::NetworkLearnShow => {

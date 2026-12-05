@@ -125,6 +125,9 @@ pub(super) enum Route {
     NetworkListDelete(String),
     NetworkListDeleteVersion(String, String),
     NetworkCaShow,
+    NetworkSystemLayerShow,
+    NetworkSystemLayerSet,
+    NetworkSystemLayerClear,
     NetworkLearnShow,
     NetworkLearnGenerate,
     NetworkProfileCatalog,
@@ -562,6 +565,9 @@ impl Route {
                 Self::NetworkListDeleteVersion(decode(name), decode(version)),
             ),
             (Method::Get, ["network", "ca"]) => Ok(Self::NetworkCaShow),
+            (Method::Get, ["network", "layers", "system"]) => Ok(Self::NetworkSystemLayerShow),
+            (Method::Put, ["network", "layers", "system"]) => Ok(Self::NetworkSystemLayerSet),
+            (Method::Delete, ["network", "layers", "system"]) => Ok(Self::NetworkSystemLayerClear),
             (Method::Get, ["network", "learn"]) => Ok(Self::NetworkLearnShow),
             (Method::Get, ["network", "learn", "generate"]) => Ok(Self::NetworkLearnGenerate),
             (Method::Get, ["network", "profiles"]) => Ok(Self::NetworkProfileCatalog),
@@ -696,6 +702,8 @@ impl Route {
             Self::NetworkListRefresh => "network.update",
             Self::NetworkListCatalog | Self::NetworkListShow(_) => "network.read",
             Self::NetworkCaShow => "network.read",
+            Self::NetworkSystemLayerShow => "network.read",
+            Self::NetworkSystemLayerSet | Self::NetworkSystemLayerClear => "network.update",
             Self::NetworkListVersion(_)
             | Self::NetworkListEntries(_)
             | Self::NetworkListChannel(_)
@@ -1136,6 +1144,9 @@ impl Route {
             Self::NetworkListDelete(_) => "network.lists.delete",
             Self::NetworkListDeleteVersion(_, _) => "network.lists.delete_version",
             Self::NetworkCaShow => "network.ca.show",
+            Self::NetworkSystemLayerShow => "network.layers.system.show",
+            Self::NetworkSystemLayerSet => "network.layers.system.set",
+            Self::NetworkSystemLayerClear => "network.layers.system.clear",
             Self::NetworkLearnShow => "network.learn.show",
             Self::NetworkLearnGenerate => "network.learn.generate",
             Self::NetworkProfileCatalog => "network.profiles.catalog",

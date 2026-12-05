@@ -1064,6 +1064,8 @@ fn try_push_resolved(
     doc: &super::policy_doc::PolicyDocument,
 ) -> Result<(), String> {
     let mut resolved = doc.bundle.clone();
+    super::layers::merge_system(state_dir, &mut resolved)
+        .map_err(|error| format!("system layer unresolvable: {error:#}"))?;
     super::profiles::expand_profiles(state_dir, &mut resolved)
         .map_err(|error| format!("profiles unresolvable: {error:#}"))?;
     super::lists::rewrite_refs_to_exact(state_dir, &mut resolved)

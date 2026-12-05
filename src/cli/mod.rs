@@ -47,13 +47,14 @@ pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use migrate::{MigrateCheckArgs, MigrateCommands};
 pub use network::{
     NetworkAllowArgs, NetworkCaCommand, NetworkCommands, NetworkDenyArgs, NetworkDriftArgs,
-    NetworkExplainArgs, NetworkLearnCommand, NetworkLearnGenerateArgs, NetworkLearnShowArgs,
-    NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs, NetworkListsDeleteArgs,
-    NetworkListsEntriesArgs, NetworkListsRefreshArgs, NetworkListsShowArgs, NetworkListsUpdateArgs,
-    NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand,
-    NetworkPresetShowArgs, NetworkProfilesCommand, NetworkProfilesDeleteArgs,
+    NetworkExplainArgs, NetworkLayersCommand, NetworkLearnCommand, NetworkLearnGenerateArgs,
+    NetworkLearnShowArgs, NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs,
+    NetworkListsDeleteArgs, NetworkListsEntriesArgs, NetworkListsRefreshArgs, NetworkListsShowArgs,
+    NetworkListsUpdateArgs, NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs,
+    NetworkPresetCommand, NetworkPresetShowArgs, NetworkProfilesCommand, NetworkProfilesDeleteArgs,
     NetworkProfilesSetArgs, NetworkProfilesShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs,
-    NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs, NetworkValidateArgs,
+    NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs, NetworkSystemLayerCommand,
+    NetworkSystemLayerSetArgs, NetworkValidateArgs,
 };
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,

@@ -1624,6 +1624,73 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             assert!(ok, "{name} must resolve: {out}");
             assert_eq!(extract_address(&out), want);
         }
+        // N5-A: system governance overrides workspace allows. A system
+        // deny for an allowed name refuses with system attribution;
+        // clearing restores the workspace verdict. Layer writes bump
+        // no workspace generation.
+        let sys_doc = RawLayerDocument {
+            default: None,
+            rules: vec![raw_deny_rule("sys-deny", &["server.test"])],
+            lists: Vec::new(),
+            profiles: Vec::new(),
+            ceiling: None,
+            ingress: RawIngressPolicy::default(),
+        };
+        let set: serde_json::Value = client
+            .put(
+                "/v1/network/layers/system",
+                Some(&json!({ "layer": sys_doc })),
+            )
+            .expect("set system layer");
+        assert_eq!(set["generation"], 1);
+        let shown: serde_json::Value = client
+            .get("/v1/network/layers/system")
+            .expect("show system layer");
+        assert_eq!(shown["generation"], 1);
+        let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "server.test"]);
+        assert!(!ok, "system deny must govern the workspace allow");
+        let governed: Vec<serde_json::Value> = {
+            let mut found = Vec::new();
+            for _ in 0..50 {
+                found = std::fs::read_to_string(state.join("network").join("decisions.log"))
+                    .expect("read decision log")
+                    .lines()
+                    .filter_map(|line| serde_json::from_str(line).ok())
+                    .filter(|entry: &serde_json::Value| {
+                        entry["tier"] == "T2"
+                            && entry["verdict"] == "deny"
+                            && entry["rule_id"] == "sys-deny"
+                            && entry["layer"] == "system"
+                            && entry["name"] == "server.test"
+                    })
+                    .collect();
+                if !found.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            found
+        };
+        assert!(
+            !governed.is_empty(),
+            "system deny must attribute: {governed:?}"
+        );
+        let cleared: serde_json::Value = client
+            .delete("/v1/network/layers/system")
+            .expect("clear system layer");
+        assert_eq!(cleared["cleared"], true);
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "server.test"]);
+        assert!(ok, "clearing must restore resolution: {out}");
+        assert_eq!(extract_address(&out), server_ip);
+        // Governance re-applies destroy and re-render the ruleset, so
+        // re-seed the phase's pins before its probes run.
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "tls.test"]);
+        assert!(ok, "re-seed must resolve: {out}");
+        assert_eq!(extract_address(&out), "10.200.0.1");
+        let shown: serde_json::Value = client
+            .get("/v1/sandboxes/netpol/workspaces/filed/network")
+            .expect("show filed");
+        assert_eq!(shown["policy"]["generation"], 2);
         // Pipe raw bytes at a proxied destination; returns what came back.
         let pipe_to = |payload: &[u8], host: &str, port: u16| {
             let cmd = format!(
@@ -2826,8 +2893,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         );
         // N4-G: a client trusting the wrong CA rejects the issued leaf
         // and the flow dies unrelayed with a T3 deny record.
-        let foreign_pem =
-            std::fs::read_to_string(&foreign_ca.0).expect("read foreign ca");
+        let foreign_pem = std::fs::read_to_string(&foreign_ca.0).expect("read foreign ca");
         let (ok, _) = exec_in(
             &client,
             "filed",

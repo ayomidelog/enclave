@@ -16,13 +16,14 @@ use serde_json::json;
 use super::{emit_json, is_json, send_managed};
 use crate::cli::{
     NetworkAllowArgs, NetworkCaCommand, NetworkCommands, NetworkDenyArgs, NetworkDriftArgs,
-    NetworkExplainArgs, NetworkLearnCommand, NetworkLearnGenerateArgs, NetworkLearnShowArgs,
-    NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs, NetworkListsDeleteArgs,
-    NetworkListsEntriesArgs, NetworkListsRefreshArgs, NetworkListsShowArgs, NetworkListsUpdateArgs,
-    NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand,
-    NetworkPresetShowArgs, NetworkProfilesCommand, NetworkProfilesDeleteArgs,
+    NetworkExplainArgs, NetworkLayersCommand, NetworkLearnCommand, NetworkLearnGenerateArgs,
+    NetworkLearnShowArgs, NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs,
+    NetworkListsDeleteArgs, NetworkListsEntriesArgs, NetworkListsRefreshArgs, NetworkListsShowArgs,
+    NetworkListsUpdateArgs, NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs,
+    NetworkPresetCommand, NetworkPresetShowArgs, NetworkProfilesCommand, NetworkProfilesDeleteArgs,
     NetworkProfilesSetArgs, NetworkProfilesShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs,
-    NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs, NetworkValidateArgs,
+    NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs, NetworkSystemLayerCommand,
+    NetworkSystemLayerSetArgs, NetworkValidateArgs,
 };
 
 pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Result<()> {
@@ -68,7 +69,77 @@ pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Re
         NetworkCommands::Ca { command } => match command {
             NetworkCaCommand::Show => run_ca_show(socket),
         },
+        NetworkCommands::Layers { command } => match command {
+            NetworkLayersCommand::System { command } => match command {
+                NetworkSystemLayerCommand::Show => run_system_layer_show(socket),
+                NetworkSystemLayerCommand::Set(args) => run_system_layer_set(socket, args),
+                NetworkSystemLayerCommand::Clear => run_system_layer_clear(socket),
+            },
+        },
     }
+}
+
+fn run_system_layer_show(socket: &Path) -> Result<()> {
+    let response = send_managed(socket, "network.layers.system.show", json!({}))?;
+    if is_json() {
+        return emit_json(response);
+    }
+    if response.is_null() {
+        println!("no system layer governs");
+        return Ok(());
+    }
+    println!(
+        "system layer (generation {}):",
+        response
+            .get("generation")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+    );
+    println!(
+        "{}",
+        serde_json::to_string_pretty(response.get("layer").unwrap_or(&response))?
+    );
+    Ok(())
+}
+
+fn run_system_layer_set(socket: &Path, args: NetworkSystemLayerSetArgs) -> Result<()> {
+    let content = std::fs::read_to_string(&args.file)
+        .with_context(|| format!("failed to read {}", args.file.display()))?;
+    let layer: serde_json::Value = serde_json::from_str(&content)
+        .with_context(|| format!("failed to parse {} as JSON", args.file.display()))?;
+    let response = send_managed(
+        socket,
+        "network.layers.system.set",
+        json!({ "layer": layer }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!(
+        "system layer stored (generation {})",
+        response
+            .get("generation")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+    );
+    Ok(())
+}
+
+fn run_system_layer_clear(socket: &Path) -> Result<()> {
+    let response = send_managed(socket, "network.layers.system.clear", json!({}))?;
+    if is_json() {
+        return emit_json(response);
+    }
+    if response
+        .get("cleared")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        println!("system layer cleared");
+    } else {
+        println!("no system layer governed");
+    }
+    Ok(())
 }
 
 fn run_ca_show(socket: &Path) -> Result<()> {

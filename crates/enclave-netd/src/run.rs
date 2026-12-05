@@ -110,6 +110,7 @@ pub fn run(
         Arc::clone(&snapshots),
         tls,
     );
+    let cache = enforcer.cache_handle();
     forwarder.set_enforcer(enforcer);
     spawn_op_thread(
         control,
@@ -119,6 +120,7 @@ pub fn run(
         Arc::clone(&writer),
         proxy.clone(),
         snapshots,
+        cache,
     )?;
     let pump = spawn_pump(writer, records_recv, Arc::clone(&stats))?;
 
@@ -155,6 +157,7 @@ fn await_daemon(listener: &std::os::unix::net::UnixListener) -> anyhow::Result<U
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn spawn_op_thread(
     control: UnixStream,
     shutdown: Arc<AtomicBool>,
@@ -163,6 +166,7 @@ fn spawn_op_thread(
     writer: Arc<Mutex<UnixStream>>,
     proxy: super::proxy::Proxy,
     snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
+    cache: Arc<super::enforce::DnsCache>,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
     let mut reader = BufReader::new(control);
     std::thread::Builder::new()
@@ -189,6 +193,7 @@ fn spawn_op_thread(
                         apply_policy(
                             &policies,
                             &writer,
+                            &cache,
                             workspace_ip,
                             generation,
                             bundle,
@@ -212,6 +217,7 @@ fn spawn_op_thread(
                             table.remove(&workspace_ip);
                         }
                         proxy.remove_workspace(workspace_ip);
+                        cache.evict_workspace(workspace_ip);
                         eprintln!("netd: policy removed for {workspace_ip}");
                     }
                     Ok(DaemonToNetd::SnapshotInstall {
@@ -342,9 +348,11 @@ fn hex_digest(bytes: &[u8]) -> String {
 /// daemon always pre-compiles, so this only fires on version skew.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn apply_policy(
     policies: &PolicyTable,
     writer: &Arc<Mutex<UnixStream>>,
+    cache: &Arc<super::enforce::DnsCache>,
     workspace_ip: std::net::IpAddr,
     generation: u64,
     bundle: enclave_netpolicy::compiler::RawPolicyBundle,
@@ -372,6 +380,11 @@ fn apply_policy(
             if let Ok(mut table) = policies.lock() {
                 table.insert(workspace_ip, Arc::new(workspace));
             }
+            // The install re-rendered the kernel ruleset: cached
+            // answers must resolve fresh so pins re-insert. Without
+            // this, same-generation reinstalls serve stale hits that
+            // relay into an empty ruleset.
+            cache.evict_workspace(workspace_ip);
             eprintln!("netd: policy installed for {workspace_ip} (generation {generation})");
         }
         Err(error) => {

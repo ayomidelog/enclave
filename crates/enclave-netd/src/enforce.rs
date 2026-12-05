@@ -356,6 +356,19 @@ impl DnsCache {
             },
         );
     }
+
+    /// Drop every entry for `workspace`, across generations. A policy
+    /// install re-renders the kernel ruleset (destroying pins), so
+    /// serving a cached answer past it would relay without
+    /// re-inserting — and same-generation reinstalls share cache keys.
+    /// Called on every install and removal.
+    pub(crate) fn evict_workspace(&self, workspace: IpAddr) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        inner.map.retain(|key, _| key.workspace != workspace);
+        inner.order.retain(|key| key.workspace != workspace);
+    }
 }
 
 impl Default for DnsCache {
@@ -456,6 +469,12 @@ impl Enforcer {
 
     fn lists(&self) -> &enclave_netpolicy::lists::SnapshotStore {
         &self.snapshots
+    }
+
+    /// The answer cache, so policy installs can evict the workspace
+    /// they re-render for.
+    pub(crate) fn cache_handle(&self) -> Arc<DnsCache> {
+        Arc::clone(&self.cache)
     }
 
     /// The enforcing policy for a querier, if the daemon pushed one.
@@ -2342,6 +2361,42 @@ mod tests {
             .upstream_queries
             .recv_timeout(Duration::from_secs(5))
             .expect("upstream hit again");
+    }
+
+    #[test]
+    fn eviction_drops_one_workspace_across_generations() {
+        // Policy installs evict the re-rendered workspace so cached
+        // answers resolve fresh and re-insert their pins; neighbors
+        // keep serving from cache.
+        let cache = DnsCache::new();
+        let key = |workspace: &str, generation: u64| CacheKey {
+            workspace: workspace.parse().unwrap(),
+            generation,
+            name: "svc.test".to_string(),
+            qtype: 1,
+        };
+        cache.put(
+            key("10.200.0.9", 2),
+            vec![1],
+            vec!["10.0.0.1".to_string()],
+            300,
+        );
+        cache.put(
+            key("10.200.0.9", 3),
+            vec![2],
+            vec!["10.0.0.2".to_string()],
+            300,
+        );
+        cache.put(
+            key("10.200.0.10", 2),
+            vec![3],
+            vec!["10.0.0.3".to_string()],
+            300,
+        );
+        cache.evict_workspace("10.200.0.9".parse().unwrap());
+        assert!(cache.get(&key("10.200.0.9", 2)).is_none());
+        assert!(cache.get(&key("10.200.0.9", 3)).is_none());
+        assert!(cache.get(&key("10.200.0.10", 2)).is_some());
     }
 
     #[test]

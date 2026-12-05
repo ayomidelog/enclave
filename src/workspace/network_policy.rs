@@ -455,6 +455,34 @@ pub(crate) fn reapply_profile_consumers(state_dir: &Path, profile: &str) {
     }
 }
 
+/// Fully re-apply every documented workspace after the system layer
+/// changed. Governance joins before expansion and compilation, so the
+/// kernel ruleset re-renders everywhere; failures log per workspace
+/// and never fail the layer write as a whole.
+pub(crate) fn reapply_all_documented(state_dir: &Path) {
+    let found = crate::registry::with_registry(state_dir, |registry| {
+        let mut found = Vec::new();
+        for entry in registry.sandboxes.values() {
+            for meta in entry.workspaces.values() {
+                let Ok(Some(doc)) = policy_doc::read_doc(Path::new(&meta.workspace_path)) else {
+                    continue;
+                };
+                found.push((meta.clone(), doc));
+            }
+        }
+        Ok(found)
+    });
+    for (meta, doc) in found.unwrap_or_default() {
+        if let Err(error) = apply_netpolicy_doc(state_dir, &meta, &doc) {
+            tracing::warn!(
+                "system layer re-apply to {}/{} failed: {error:#}",
+                meta.sandbox_id,
+                meta.name,
+            );
+        }
+    }
+}
+
 pub(crate) fn apply_netpolicy_to_target(
     state_dir: &Path,
     target: ApplyTarget,
@@ -465,6 +493,9 @@ pub(crate) fn apply_netpolicy_to_target(
     // resolve: validation, snapshots, nft, and netd all see exact
     // list pins, while the document keeps the operator's intent.
     let mut resolved = doc.bundle.clone();
+    // Governance merges first: the stored system layer joins before
+    // expansion and compilation so every consumer sees one bundle.
+    crate::network::layers::merge_system(state_dir, &mut resolved)?;
     crate::network::profiles::expand_profiles(state_dir, &mut resolved)?;
     crate::network::lists::rewrite_refs_to_exact(state_dir, &mut resolved)?;
     let compiled = compile(resolved.clone(), AdminFlags::default()).map_err(|error| {
@@ -559,13 +590,14 @@ fn apply_with_backend(
     // after the kernel updated would split-brain T1 and `netd`.
     let mut fresh_bundle = None;
     let mut fresh_compiled = None;
-    let wants_lists = doc
-        .bundle
+    let wants_lists = resolved_bundle
         .layers
         .values()
         .any(|layer| !layer.lists.is_empty() || !layer.profiles.is_empty());
     if backend == AppliedBackend::Nft && target.running && wants_lists {
-        let mut bundle = doc.bundle.clone();
+        // Seed from the governed bundle (system layer merged), never
+        // the bare document, so a fresh pin set cannot drop governance.
+        let mut bundle = resolved_bundle.clone();
         let fresh = (|| -> Result<enclave_netpolicy::compiler::CompiledPolicy> {
             crate::network::profiles::expand_profiles(state_dir, &mut bundle)?;
             crate::network::lists::rewrite_refs_to_exact(state_dir, &mut bundle)?;

@@ -6,6 +6,7 @@ pub mod dns_proxy;
 pub mod feeds;
 pub(crate) mod fqdn;
 pub mod ipam;
+pub mod layers;
 pub mod learn;
 pub mod lists;
 pub mod nat;
