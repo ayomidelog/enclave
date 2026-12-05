@@ -1430,6 +1430,7 @@ mod tests {
                 default: Some(default),
                 rules,
                 lists: Vec::new(),
+                profiles: Vec::new(),
                 ceiling: None,
                 ingress: RawIngressPolicy::default(),
             },

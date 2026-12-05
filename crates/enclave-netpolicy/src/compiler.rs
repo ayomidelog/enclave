@@ -74,6 +74,10 @@ pub struct RuleReport {
     pub action: String,
     pub tier: Tier,
     pub blind_spots: Vec<String>,
+    /// True when the rule already expired at compile time (it matches
+    /// nothing; kept in the report so `show --effective` can say so).
+    #[serde(default)]
+    pub expired: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -144,12 +148,16 @@ pub fn compile(bundle: RawPolicyBundle, admin: AdminFlags) -> Result<CompiledPol
         hosts: Vec::new(),
         digest: String::new(),
     };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(u64::MAX);
     for (layer, layer_policy) in &policy.layers {
         for rule in &layer_policy.rules {
-            report.diagnostics.extend(rule_diagnostics(rule));
+            report.diagnostics.extend(rule_diagnostics(rule, now));
             report
                 .rules
-                .push(classify_rule(*layer, rule, policy.enforcement));
+                .push(classify_rule(*layer, rule, policy.enforcement, now));
         }
         for list in &layer_policy.lists {
             if ceiling_exists_above(&policy, *layer) {
@@ -174,8 +182,20 @@ pub fn compile(bundle: RawPolicyBundle, admin: AdminFlags) -> Result<CompiledPol
     Ok(CompiledPolicy { policy, report })
 }
 
-fn rule_diagnostics(rule: &Rule) -> Vec<Diagnostic> {
+fn rule_diagnostics(rule: &Rule, now: u64) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    if !rule.is_live(now) {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: "rule-expired".to_string(),
+            message: format!(
+                "rule '{}' expired at {}; it matches nothing until the stamp moves",
+                rule.id,
+                rule.expires_at.as_deref().unwrap_or("?"),
+            ),
+            rule: Some(rule.id.clone()),
+        });
+    }
     for pattern in &rule.domains {
         if has_mixed_script_label(pattern.base().as_str()) {
             diagnostics.push(Diagnostic {
@@ -192,7 +212,7 @@ fn rule_diagnostics(rule: &Rule) -> Vec<Diagnostic> {
     diagnostics
 }
 
-fn classify_rule(layer: Layer, rule: &Rule, floor: EnforcementLevel) -> RuleReport {
+fn classify_rule(layer: Layer, rule: &Rule, floor: EnforcementLevel, now: u64) -> RuleReport {
     let mut required = floor;
     for url in &rule.urls {
         if matches!(url.scheme, Scheme::Https | Scheme::Any) {
@@ -218,6 +238,7 @@ fn classify_rule(layer: Layer, rule: &Rule, floor: EnforcementLevel) -> RuleRepo
         action: format!("{:?}", rule.action).to_lowercase(),
         tier,
         blind_spots: blind_spots(required, rule),
+        expired: !rule.is_live(now),
     }
 }
 
@@ -421,6 +442,7 @@ mod tests {
                 default: Some(DefaultAction::Deny),
                 rules,
                 lists: Vec::new(),
+                profiles: Vec::new(),
                 ceiling: None,
                 ingress: RawIngressPolicy::default(),
             },
@@ -451,6 +473,33 @@ mod tests {
             expires_at: None,
             labels: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn expired_rules_warn_and_flag_the_report() {
+        let mut lapsed = raw_rule("lapsed", &["old.test"]);
+        lapsed.expires_at = Some("2001-01-01T00:00:00Z".to_string());
+        let live = raw_rule("live", &["new.test"]);
+        let admin = AdminFlags {
+            allow_suffix_wildcards: false,
+        };
+        let compiled = compile(bundle_with(vec![lapsed, live]), admin).unwrap();
+        let warning = compiled
+            .report
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "rule-expired")
+            .expect("expiry warning");
+        assert_eq!(warning.severity, Severity::Warning);
+        assert_eq!(warning.rule.as_deref(), Some("lapsed"));
+        let flags: BTreeMap<&str, bool> = compiled
+            .report
+            .rules
+            .iter()
+            .map(|rule| (rule.id.as_str(), rule.expired))
+            .collect();
+        assert_eq!(flags.get("lapsed"), Some(&true));
+        assert_eq!(flags.get("live"), Some(&false));
     }
 
     #[test]
@@ -498,6 +547,7 @@ mod tests {
                 default: None,
                 rules: Vec::new(),
                 lists: Vec::new(),
+                profiles: Vec::new(),
                 ceiling: Some(crate::policy::RawCeiling {
                     domains: vec!["**.example.com".to_string()],
                     cidrs: Vec::new(),
@@ -511,6 +561,7 @@ mod tests {
                 default: Some(DefaultAction::Deny),
                 rules: vec![raw_rule("wide", &["**.other.org"])],
                 lists: Vec::new(),
+                profiles: Vec::new(),
                 ceiling: None,
                 ingress: RawIngressPolicy::default(),
             },

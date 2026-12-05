@@ -183,7 +183,13 @@ pub fn set_netpolicy_doc(
     let before = policy_doc::read_doc(workspace_path)?
         .map(|doc| doc.generation.to_string())
         .unwrap_or_else(|| "none".to_string());
-    let doc = policy_doc::store_doc(workspace_path, bundle, preset, AdminFlags::default())?;
+    let doc = policy_doc::store_doc(
+        state_dir,
+        workspace_path,
+        bundle,
+        preset,
+        AdminFlags::default(),
+    )?;
     let report = apply_netpolicy_doc(state_dir, &metadata, &doc)?;
     crate::operation::set_audit_details(serde_json::json!({
         "policy_before": before,
@@ -254,6 +260,7 @@ fn mutate_netpolicy_doc(
     let mut bundle = existing.bundle.clone();
     mutate(&mut bundle)?;
     let doc = policy_doc::store_doc(
+        state_dir,
         workspace_path,
         bundle,
         existing.preset.clone(),
@@ -292,6 +299,7 @@ pub fn add_netpolicy_rule(
                     default: None,
                     rules: Vec::new(),
                     lists: Vec::new(),
+                    profiles: Vec::new(),
                     ceiling: None,
                     ingress: Default::default(),
                 });
@@ -409,16 +417,55 @@ pub(crate) fn apply_netpolicy_doc(
     )
 }
 
+/// Fully re-apply every documented workspace whose policy includes
+/// `profile`, after the profile was replaced. Unlike channel moves
+/// (which preserve reference counts), a profile edit can add or drop
+/// allow-lists, so `netd`-only repushes would misalign list-set
+/// indices — the kernel ruleset re-renders too. Stopped workspaces
+/// record intent through the same path applies use; failures log per
+/// workspace and never fail the profile write as a whole.
+pub(crate) fn reapply_profile_consumers(state_dir: &Path, profile: &str) {
+    let found = crate::registry::with_registry(state_dir, |registry| {
+        let mut found = Vec::new();
+        for entry in registry.sandboxes.values() {
+            for meta in entry.workspaces.values() {
+                let Ok(Some(doc)) = policy_doc::read_doc(Path::new(&meta.workspace_path)) else {
+                    continue;
+                };
+                let includes = doc
+                    .bundle
+                    .layers
+                    .values()
+                    .any(|layer| layer.profiles.iter().any(|name| name == profile));
+                if includes {
+                    found.push((meta.clone(), doc));
+                }
+            }
+        }
+        Ok(found)
+    });
+    for (meta, doc) in found.unwrap_or_default() {
+        if let Err(error) = apply_netpolicy_doc(state_dir, &meta, &doc) {
+            tracing::warn!(
+                "profile '{profile}' re-apply to {}/{} failed: {error:#}",
+                meta.sandbox_id,
+                meta.name,
+            );
+        }
+    }
+}
+
 pub(crate) fn apply_netpolicy_to_target(
     state_dir: &Path,
     target: ApplyTarget,
     doc: &policy_doc::PolicyDocument,
 ) -> Result<serde_json::Value> {
     crate::operation::check_cancelled()?;
-    // Channels resolve daemon-side before compiling: validation,
-    // snapshots, nft, and netd all see exact pins, and the next push
-    // of a channel reference picks up whatever it points at now.
+    // Profiles expand daemon-side before compiling, then channels
+    // resolve: validation, snapshots, nft, and netd all see exact
+    // list pins, while the document keeps the operator's intent.
     let mut resolved = doc.bundle.clone();
+    crate::network::profiles::expand_profiles(state_dir, &mut resolved)?;
     crate::network::lists::rewrite_refs_to_exact(state_dir, &mut resolved)?;
     let compiled = compile(resolved.clone(), AdminFlags::default()).map_err(|error| {
         crate::error::coded(

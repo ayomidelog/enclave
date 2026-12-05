@@ -294,6 +294,7 @@ pub fn create_workspace_with_options(
         network_policy.write(&workspace_dir)?;
         if let Some((bundle, preset)) = netpolicy {
             crate::network::policy_doc::store_doc(
+                state_dir,
                 &workspace_dir,
                 bundle,
                 preset,

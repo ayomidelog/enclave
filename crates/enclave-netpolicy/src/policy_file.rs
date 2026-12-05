@@ -44,6 +44,11 @@ pub struct RawPolicyFile {
     pub rule: Vec<RawRule>,
     #[serde(default)]
     pub list: Vec<RawListReference>,
+    /// Named list profiles to include. `network set --file` expands
+    /// these against the daemon store; portable files (enclavefiles,
+    /// templates) and offline commands reject them instead.
+    #[serde(default)]
+    pub profile: Vec<String>,
     #[serde(default)]
     pub dns: DnsPolicy,
     #[serde(default)]
@@ -143,6 +148,7 @@ impl RawPolicyFile {
                 default: self.default,
                 rules: self.rule,
                 lists: self.list,
+                profiles: self.profile,
                 ceiling: None,
                 ingress: self.ingress,
             },
@@ -169,6 +175,7 @@ impl RawPolicyFile {
             && self.enforcement.is_none()
             && self.rule.is_empty()
             && self.list.is_empty()
+            && self.profile.is_empty()
             && self.dns == DnsPolicy::default()
             && self.response == ResponsePolicy::default()
             && self.quic == QuicPolicy::default()

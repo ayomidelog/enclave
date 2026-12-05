@@ -268,6 +268,25 @@ fn route_workspace_action(action: &str, params: &Value) -> Result<(HttpCall, Ada
                 ],
             ),
         ),
+        "network.profiles.catalog" => get("/v1/network/profiles", None),
+        "network.profiles.show" => get(
+            &format!(
+                "/v1/network/profiles/{}",
+                segment(&required(params, "name")?)
+            ),
+            None,
+        ),
+        "network.profiles.write" => put(
+            &format!(
+                "/v1/network/profiles/{}",
+                segment(&required(params, "name")?)
+            ),
+            params.clone(),
+        ),
+        "network.profiles.delete" => delete(&format!(
+            "/v1/network/profiles/{}",
+            segment(&required(params, "name")?)
+        )),
         "network.lists.catalog" => get("/v1/network/lists", None),
         "network.lists.show" => get(
             &format!("/v1/network/lists/{}", segment(&required(params, "name")?)),

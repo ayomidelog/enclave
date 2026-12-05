@@ -1009,6 +1009,12 @@ fn push_resolved_policy(
     doc: &super::policy_doc::PolicyDocument,
 ) {
     let mut resolved = doc.bundle.clone();
+    if let Err(error) = super::profiles::expand_profiles(state_dir, &mut resolved) {
+        tracing::error!(
+            "policy repush to {workspace_ip} skipped, profiles unresolvable: {error:#}"
+        );
+        return;
+    }
     if let Err(error) = super::lists::rewrite_refs_to_exact(state_dir, &mut resolved) {
         tracing::error!("policy repush to {workspace_ip} skipped, lists unresolvable: {error:#}");
         return;

@@ -282,6 +282,7 @@ fn rewrite_resolves_channels_to_exact_pins() {
                 exceptions: Vec::new(),
                 categories: Vec::new(),
             }],
+            profiles: Vec::new(),
             ceiling: None,
             ingress: Default::default(),
         },

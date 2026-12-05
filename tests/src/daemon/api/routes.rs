@@ -114,6 +114,22 @@ fn parses_the_control_surface() {
         Route::parse(Method::Get, "/v1/network/learn/generate").unwrap(),
         Route::NetworkLearnGenerate
     );
+    assert_eq!(
+        Route::parse(Method::Get, "/v1/network/profiles").unwrap(),
+        Route::NetworkProfileCatalog
+    );
+    assert_eq!(
+        Route::parse(Method::Get, "/v1/network/profiles/strict").unwrap(),
+        Route::NetworkProfileShow("strict".into())
+    );
+    assert_eq!(
+        Route::parse(Method::Put, "/v1/network/profiles/strict").unwrap(),
+        Route::NetworkProfileWrite("strict".into())
+    );
+    assert_eq!(
+        Route::parse(Method::Delete, "/v1/network/profiles/strict").unwrap(),
+        Route::NetworkProfileDelete("strict".into())
+    );
 }
 
 #[test]

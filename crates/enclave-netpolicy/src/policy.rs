@@ -455,6 +455,12 @@ pub struct RawLayerDocument {
     pub rules: Vec<RawRule>,
     #[serde(default)]
     pub lists: Vec<RawListReference>,
+    /// Named list profiles to include. The daemon expands these
+    /// store-side before compiling (explicit lists first, then
+    /// profiles in named order); offline tools without the store
+    /// refuse bundles that name any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<String>,
     #[serde(default)]
     pub ceiling: Option<RawCeiling>,
     #[serde(default, skip_serializing_if = "RawIngressPolicy::is_empty")]
@@ -486,6 +492,9 @@ impl LayerPolicy {
         policy_level: EnforcementLevel,
         admin: AdminFlags,
     ) -> Result<Self, PolicyError> {
+        if !raw.profiles.is_empty() {
+            return Err(PolicyError::UnexpandedProfiles(raw.profiles.clone()));
+        }
         if raw.ceiling.is_some() && !matches!(layer, Layer::System | Layer::Project) {
             return Err(PolicyError::CeilingBelowProject(layer));
         }
@@ -620,6 +629,7 @@ pub enum PolicyError {
     },
     SuffixWildcard(String),
     TooManyPatterns(usize),
+    UnexpandedProfiles(Vec<String>),
 }
 
 impl fmt::Display for PolicyError {
@@ -659,6 +669,11 @@ impl fmt::Display for PolicyError {
             Self::TooManyPatterns(count) => write!(
                 f,
                 "{count} inline patterns exceed the {MAX_INLINE_PATTERNS} limit"
+            ),
+            Self::UnexpandedProfiles(names) => write!(
+                f,
+                "profiles [{}] need daemon expansion; offline tools cannot compile them",
+                names.join(", ")
             ),
         }
     }

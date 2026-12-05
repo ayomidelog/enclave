@@ -14,6 +14,7 @@ pub mod nft;
 pub mod nftgen;
 pub mod policy;
 pub mod policy_doc;
+pub mod profiles;
 pub mod publish;
 pub mod revoke;
 pub mod teardown;

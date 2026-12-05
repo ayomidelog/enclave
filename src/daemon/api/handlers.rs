@@ -640,7 +640,7 @@ pub(super) fn execute(
                 }),
             )
         }
-        Route::NetworkValidate => super::network::validate(body),
+        Route::NetworkValidate => super::network::validate(&env.config.state_dir, body),
         Route::NetworkListCreate => super::network::list_create(&env.config.state_dir, body),
         Route::NetworkListRefresh => super::network::list_refresh(&env.config.state_dir, body),
         Route::NetworkListCatalog => super::network::list_catalog(&env.config.state_dir),
@@ -665,6 +665,16 @@ pub(super) fn execute(
         }
         Route::NetworkLearnGenerate => {
             super::network::learn_generate(&env.config.state_dir, &request.query)
+        }
+        Route::NetworkProfileCatalog => super::network::profile_catalog(&env.config.state_dir),
+        Route::NetworkProfileShow(name) => {
+            super::network::profile_show(&env.config.state_dir, name)
+        }
+        Route::NetworkProfileWrite(name) => {
+            super::network::profile_write(&env.config.state_dir, name, body)
+        }
+        Route::NetworkProfileDelete(name) => {
+            super::network::profile_delete(&env.config.state_dir, name)
         }
         Route::NetworkSummary => super::network::summary(&env.config.state_dir, &request.query),
         Route::WorkspaceNetworkMonitor(sandbox, workspace) => {

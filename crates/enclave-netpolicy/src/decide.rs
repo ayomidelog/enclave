@@ -415,7 +415,18 @@ fn terminal(
     }
 }
 
+/// Decision-time clock, seconds since the epoch. Expiry is coarse
+/// (RFC 3339 seconds), so daemon and `netd` evaluating seconds apart
+/// cannot disagree about a rule that matters.
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(u64::MAX)
+}
+
 fn considered_ids(policy: &Policy, action: Action) -> Vec<String> {
+    let now = now_unix();
     let mut ids = Vec::new();
     for layer in [
         Layer::System,
@@ -430,7 +441,7 @@ fn considered_ids(policy: &Policy, action: Action) -> Vec<String> {
             layer_policy
                 .rules
                 .iter()
-                .filter(|rule| rule.action == action)
+                .filter(|rule| rule.action == action && rule.is_live(now))
                 .map(|rule| rule.id.clone()),
         );
         ids.extend(
@@ -492,6 +503,7 @@ fn first_match(
     lists: &dyn ListMatcher,
     action: Action,
 ) -> Option<(String, Layer)> {
+    let now = now_unix();
     for layer in [
         Layer::System,
         Layer::Project,
@@ -503,9 +515,14 @@ fn first_match(
         };
         // Matches proven on known facts outrank matches admitted through
         // unknowns, so attribution names the rule that actually decided.
+        // Expired rules match nothing: a lapsed temporary allowance
+        // must fail closed, never linger open.
         let mut best: Option<(&str, bool, (u8, usize))> = None;
         for rule in &layer_policy.rules {
             if rule.action != action {
+                continue;
+            }
+            if !rule.is_live(now) {
                 continue;
             }
             let matched = match_rule(rule, ctx);
@@ -674,6 +691,7 @@ pub fn name_admitted(
     name: &NormalizedName,
     lists: &dyn ListMatcher,
 ) -> Option<(String, Option<Layer>)> {
+    let now = now_unix();
     let layers = [
         Layer::System,
         Layer::Project,
@@ -695,7 +713,9 @@ pub fn name_admitted(
             continue;
         };
         if layer_policy.rules.iter().any(|rule| {
-            rule.action == Action::Deny && rule.domains.iter().any(|pattern| pattern.matches(name))
+            rule.action == Action::Deny
+                && rule.is_live(now)
+                && rule.domains.iter().any(|pattern| pattern.matches(name))
         }) {
             return None;
         }
@@ -712,6 +732,9 @@ pub fn name_admitted(
         };
         for rule in &layer_policy.rules {
             if rule.action != Action::Allow {
+                continue;
+            }
+            if !rule.is_live(now) {
                 continue;
             }
             if !rule.domains.iter().any(|pattern| pattern.matches(name)) {
@@ -845,6 +868,7 @@ mod tests {
                 default: Some(default),
                 rules,
                 lists: Vec::new(),
+                profiles: Vec::new(),
                 ceiling: None,
                 ingress: RawIngressPolicy::default(),
             },
@@ -882,6 +906,41 @@ mod tests {
             expires_at: None,
             labels: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn expired_rules_match_nothing() {
+        let mut lapsed = raw_rule("lapsed", Action::Allow, &["old.test"]);
+        lapsed.expires_at = Some("2001-01-01T00:00:00Z".to_string());
+        let mut future = raw_rule("future", Action::Allow, &["new.test"]);
+        future.expires_at = Some("2101-01-01T00:00:00Z".to_string());
+        let policy = workspace_policy(vec![lapsed, future], DefaultAction::Deny);
+        let lists = EmptyLists;
+        let denied = decide(&policy, &ctx("old.test"), &lists);
+        assert_eq!(denied.verdict, Verdict::Deny);
+        assert_eq!(denied.terminal.rule_id, "default");
+        let allowed = decide(&policy, &ctx("new.test"), &lists);
+        assert_eq!(allowed.verdict, Verdict::Allow);
+        assert_eq!(allowed.terminal.rule_id, "future");
+        // Considered lists name only live rules.
+        assert!(!format!("{:?}", denied.path).contains("lapsed"));
+        // The T3 name gate skips lapsed allows too.
+        let gate = name_admitted(&policy, &normalize_name("old.test").unwrap(), &lists);
+        assert_eq!(gate, None);
+        let gate = name_admitted(&policy, &normalize_name("new.test").unwrap(), &lists);
+        assert_eq!(gate, Some(("future".to_string(), Some(Layer::Workspace))));
+    }
+
+    #[test]
+    fn expired_denies_stop_blocking() {
+        let mut lapsed = raw_rule("lapsed", Action::Deny, &["evil.test"]);
+        lapsed.expires_at = Some("2001-01-01T00:00:00Z".to_string());
+        let policy = workspace_policy(vec![lapsed], DefaultAction::Allow);
+        let lists = EmptyLists;
+        let decision = decide(&policy, &ctx("evil.test"), &lists);
+        assert_eq!(decision.verdict, Verdict::Allow);
+        // ...including through the CNAME-cloak scanner.
+        assert_eq!(matches_deny(&policy, &ctx("evil.test"), &lists), None);
     }
 
     #[test]
@@ -1022,6 +1081,7 @@ mod tests {
                 default: None,
                 rules: vec![raw_rule("corp-deny", Action::Deny, &["**.evil.example"])],
                 lists: Vec::new(),
+                profiles: Vec::new(),
                 ceiling: Some(RawCeiling {
                     domains: vec!["**.example.com".to_string()],
                     cidrs: Vec::new(),
@@ -1038,6 +1098,7 @@ mod tests {
                 default: Some(DefaultAction::Allow),
                 rules: vec![raw_rule("wide-allow", Action::Allow, &["**.other.org"])],
                 lists: Vec::new(),
+                profiles: Vec::new(),
                 ceiling: None,
                 ingress: RawIngressPolicy::default(),
             },
@@ -1226,6 +1287,7 @@ mod tests {
                             }),
                             rules,
                             lists: Vec::new(),
+                            profiles: Vec::new(),
                             ceiling: None,
                             ingress: RawIngressPolicy::default(),
                         },

@@ -41,6 +41,7 @@ fn raw_bundle(default: DefaultAction, rules: Vec<RawRule>) -> RawPolicyBundle {
             default: Some(default),
             rules,
             lists: Vec::new(),
+            profiles: Vec::new(),
             ceiling: None,
             ingress: RawIngressPolicy::default(),
         },
@@ -178,8 +179,14 @@ fn legacy_writes_refuse_over_new_model_documents() {
         DefaultAction::Deny,
         vec![allow_rule("a", &["example.com"], &[])],
     );
-    crate::network::policy_doc::store_doc(&workspace_path, bundle, None, AdminFlags::default())
-        .expect("store doc");
+    crate::network::policy_doc::store_doc(
+        &state,
+        &workspace_path,
+        bundle,
+        None,
+        AdminFlags::default(),
+    )
+    .expect("store doc");
     let legacy = WorkspaceNetworkPolicy::from_preset("none").expect("preset");
     let error = set_workspace_network_policy_committed(&state, "sb", "ws", &legacy)
         .expect_err("must refuse");
@@ -197,9 +204,14 @@ fn stopped_applies_record_intent_on_both_backends() {
         DefaultAction::Deny,
         vec![allow_rule("lan", &[], &["10.20.0.0/16"])],
     );
-    let doc =
-        crate::network::policy_doc::store_doc(&workspace_path, bundle, None, AdminFlags::default())
-            .expect("store");
+    let doc = crate::network::policy_doc::store_doc(
+        &state,
+        &workspace_path,
+        bundle,
+        None,
+        AdminFlags::default(),
+    )
+    .expect("store");
     for backend in [
         crate::network::policy_doc::AppliedBackend::Nft,
         crate::network::policy_doc::AppliedBackend::Legacy,

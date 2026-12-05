@@ -50,6 +50,7 @@ fn bundle_full(
             default: Some(default),
             rules,
             lists: Vec::new(),
+            profiles: Vec::new(),
             ceiling: None,
             ingress: RawIngressPolicy::default(),
         },
@@ -247,6 +248,27 @@ fn icmp_denies_with_ports_render_nothing_like_the_engine() {
         script.contains("meta l4proto { icmp, ipv6-icmp } counter accept"),
         "{script}"
     );
+}
+
+#[test]
+fn expired_rules_leave_no_footprint_and_compact_indices() {
+    let mut lapsed = raw_rule("lapsed", Action::Allow, &[], &["10.9.0.0/24"]);
+    lapsed.expires_at = Some("2001-01-01T00:00:00Z".to_string());
+    let live = raw_rule("live", Action::Allow, &[], &["10.8.0.0/24"]);
+    let policy = compiled(bundle(
+        Mode::Enforce,
+        DefaultAction::Deny,
+        vec![lapsed, live],
+    ));
+    // Indices compact: the live rule takes slot 0 in both the script
+    // and the insertion mapping.
+    assert_eq!(rule_ids_in_order(&policy), vec!["live".to_string()]);
+    let script = ruleset(&input(&policy));
+    assert!(!script.contains("10.9.0.0/24"), "{script}");
+    assert!(script.contains("10.8.0.0/24"), "{script}");
+    assert!(script.contains("static_allow_v4_0"), "{script}");
+    assert!(!script.contains("static_allow_v4_1"), "{script}");
+    assert!(!script.contains("allowed_v4_1"), "{script}");
 }
 
 #[test]

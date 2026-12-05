@@ -173,6 +173,7 @@ impl NetworkSection {
                 crate::network::policy_doc::validate_for_apply(
                     &bundle,
                     enclave_netpolicy::policy::AdminFlags::default(),
+                    None,
                 )?;
                 Ok(())
             }

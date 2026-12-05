@@ -331,6 +331,96 @@ pub(super) fn list_delete_version(
     Ok(json!({ "name": name, "version": version }))
 }
 
+/// `GET /v1/network/profiles`: every profile with its list count.
+pub(super) fn profile_catalog(state_dir: &std::path::Path) -> Result<Value, ApiError> {
+    let mut profiles = Vec::new();
+    for name in crate::network::profiles::list_profiles(state_dir) {
+        let Ok(Some(doc)) = crate::network::profiles::read_profile(state_dir, &name) else {
+            continue;
+        };
+        profiles.push(json!({
+            "name": name,
+            "description": doc.description,
+            "lists": doc.lists.len(),
+        }));
+    }
+    Ok(json!({ "profiles": profiles }))
+}
+
+/// `GET /v1/network/profiles/{name}`: the profile document.
+pub(super) fn profile_show(state_dir: &std::path::Path, name: &str) -> Result<Value, ApiError> {
+    check_list_name(name)?;
+    let doc = crate::network::profiles::read_profile(state_dir, name)
+        .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("unknown profile '{name}'"),
+            )
+        })?;
+    Ok(json!({
+        "name": doc.name,
+        "description": doc.description,
+        "lists": doc.lists,
+    }))
+}
+
+/// `PUT /v1/network/profiles/{name}`: create or replace a profile
+/// (`{"description": ..., "lists": [{use, action, ...}]}`). Replacing
+/// a profile re-resolves its consumers on their next push; moves that
+/// must take effect at once re-apply the referencing workspaces here.
+pub(super) fn profile_write(
+    state_dir: &std::path::Path,
+    name: &str,
+    body: &Value,
+) -> Result<Value, ApiError> {
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    check_list_name(name)?;
+    let description = body
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let lists: Vec<enclave_netpolicy::policy::RawListReference> = body
+        .get("lists")
+        .map(|lists| serde_json::from_value(lists.clone()))
+        .transpose()
+        .map_err(|error| invalid(format!("bad 'lists': {error}")))?
+        .unwrap_or_default();
+    let doc = crate::network::profiles::ProfileDoc {
+        name: name.to_string(),
+        description,
+        lists,
+    };
+    let unchanged = crate::network::profiles::read_profile(state_dir, name)
+        .ok()
+        .flatten()
+        .is_some_and(|old| old.description == doc.description && old.lists == doc.lists);
+    crate::network::profiles::write_profile(state_dir, name, &doc)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    // A changed profile changes what its consumers enforce: re-apply
+    // them at once rather than waiting for their next push. Identical
+    // rewrites skip the churn.
+    if !unchanged {
+        crate::workspace::reapply_profile_consumers(state_dir, name);
+    }
+    Ok(json!({
+        "name": name,
+        "description": doc.description,
+        "lists": doc.lists.len(),
+    }))
+}
+
+/// `DELETE /v1/network/profiles/{name}`: drop a profile. Included
+/// profiles refuse with their consumers named.
+pub(super) fn profile_delete(state_dir: &std::path::Path, name: &str) -> Result<Value, ApiError> {
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    check_list_name(name)?;
+    crate::network::profiles::delete_profile(state_dir, name)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    Ok(json!({ "name": name }))
+}
+
 /// `POST /v1/network/lists/refresh`: refresh one feed-backed list
 /// (`{"name": ...}`) or every due feed-backed list (empty body).
 /// Always succeeds at the HTTP layer with per-list outcomes; feed
@@ -379,11 +469,11 @@ pub(super) fn list_refresh(state_dir: &std::path::Path, body: &Value) -> Result<
     }))
 }
 
-/// `POST /v1/network/validate`: compile only; always succeeds at the HTTP
-/// layer. A present-but-broken policy is a report (`valid: false`), not a
-/// request error — only a missing or non-object `policy` field is
-/// `INVALID_ARGUMENT`.
-pub(super) fn validate(body: &Value) -> Result<Value, ApiError> {
+/// `POST /v1/network/validate`: expand profiles, then compile; always
+/// succeeds at the HTTP layer. A present-but-broken policy is a report
+/// (`valid: false`), not a request error — only a missing or non-object
+/// `policy` field is `INVALID_ARGUMENT`.
+pub(super) fn validate(state_dir: &std::path::Path, body: &Value) -> Result<Value, ApiError> {
     let doc = policy_doc(body)?;
     match serde_json::from_value::<RawPolicyBundle>(doc.clone()) {
         Err(error) => Ok(invalid_report(
@@ -391,19 +481,30 @@ pub(super) fn validate(body: &Value) -> Result<Value, ApiError> {
             "policy_parse",
             format!("policy document does not parse: {error}"),
         )),
-        Ok(bundle) => match compile(bundle, AdminFlags::default()) {
-            Ok(compiled) => Ok(json!({
-                "valid": true,
-                "policy_digest": compiled.report.digest,
-                "diagnostics": compiled.report.diagnostics,
-                "report": compiled.report,
-            })),
-            Err(error) => Ok(invalid_report(
-                doc_digest(doc),
-                "policy_invalid",
-                error.to_string(),
-            )),
-        },
+        Ok(mut bundle) => {
+            // Profiles expand against the store (list resolution stays
+            // apply-time); unknown profiles report like bad rules.
+            if let Err(error) = crate::network::profiles::expand_profiles(state_dir, &mut bundle) {
+                return Ok(invalid_report(
+                    doc_digest(doc),
+                    "policy_invalid",
+                    error.to_string(),
+                ));
+            }
+            match compile(bundle, AdminFlags::default()) {
+                Ok(compiled) => Ok(json!({
+                    "valid": true,
+                    "policy_digest": compiled.report.digest,
+                    "diagnostics": compiled.report.diagnostics,
+                    "report": compiled.report,
+                })),
+                Err(error) => Ok(invalid_report(
+                    doc_digest(doc),
+                    "policy_invalid",
+                    error.to_string(),
+                )),
+            }
+        }
     }
 }
 

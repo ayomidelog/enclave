@@ -99,6 +99,7 @@ fn allow_bundle(domain: &str, upstream: std::net::IpAddr, lan: &str) -> RawPolic
                 labels: BTreeMap::new(),
             }],
             lists: Vec::new(),
+            profiles: Vec::new(),
             ceiling: None,
             ingress: RawIngressPolicy::default(),
         },
@@ -163,6 +164,7 @@ fn deny_all_bundle_with_ingress(ingress: RawIngressPolicy) -> RawPolicyBundle {
             default: Some(DefaultAction::Deny),
             rules: Vec::new(),
             lists: Vec::new(),
+            profiles: Vec::new(),
             ceiling: None,
             ingress,
         },
@@ -1390,6 +1392,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                         raw_allow_rule("redirect", &["redirect.test"], &["10.200.0.0/24"]),
                     ],
                     lists: Vec::new(),
+                    profiles: Vec::new(),
                     ceiling: None,
                     ingress: RawIngressPolicy::default(),
                 },
@@ -1890,6 +1893,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                     raw_deny_rule("no-track", &["tracker.test"]),
                 ],
                 lists: Vec::new(),
+                profiles: Vec::new(),
                 ceiling: None,
                 ingress: RawIngressPolicy::default(),
             },
@@ -1958,6 +1962,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                         categories: Vec::new(),
                     },
                 ],
+                profiles: Vec::new(),
                 ceiling: None,
                 ingress: RawIngressPolicy::default(),
             },
@@ -2055,6 +2060,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                     exceptions: Vec::new(),
                     categories: Vec::new(),
                 }],
+                profiles: Vec::new(),
                 ceiling: None,
                 ingress: RawIngressPolicy::default(),
             },
@@ -2131,6 +2137,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                     raw_allow_rule("shroud", &["shroud.test"], &[]),
                 ],
                 lists: Vec::new(),
+                profiles: Vec::new(),
                 ceiling: None,
                 ingress: RawIngressPolicy::default(),
             },
@@ -2231,6 +2238,70 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             "generated text must carry the name: {generated}"
         );
 
+        // N3-H: profiles expand store-side into enforcement. An
+        // unknown profile fails the write closed; the deny inside the
+        // written profile blocks through the expansion.
+        let profile: serde_json::Value = client
+            .put(
+                "/v1/network/profiles/e2e-prof",
+                Some(&json!({
+                    "description": "e2e profile",
+                    "lists": [{"use": "e2e-feed@stable", "action": "deny"}],
+                })),
+            )
+            .expect("write profile");
+        assert_eq!(profile["lists"], 1);
+        let mut prof_layers = BTreeMap::new();
+        prof_layers.insert(
+            Layer::Workspace,
+            RawLayerDocument {
+                default: Some(DefaultAction::Deny),
+                rules: vec![raw_allow_rule(
+                    "server",
+                    &["server.test"],
+                    &["10.200.0.0/24"],
+                )],
+                lists: Vec::new(),
+                profiles: vec!["e2e-prof".to_string()],
+                ceiling: None,
+                ingress: RawIngressPolicy::default(),
+            },
+        );
+        let prof_bundle = RawPolicyBundle {
+            layers: prof_layers,
+            mode: Mode::Enforce,
+            enforcement: EnforcementLevel::Ip,
+            dns: DnsPolicy {
+                upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                ..DnsPolicy::default()
+            },
+            response: Default::default(),
+            quic: Default::default(),
+            tls: Default::default(),
+        };
+        let mut unknown = prof_bundle.clone();
+        unknown
+            .layers
+            .get_mut(&Layer::Workspace)
+            .expect("workspace")
+            .profiles
+            .push("nope".to_string());
+        client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({ "policy": unknown })),
+            )
+            .expect_err("unknown profile must fail");
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({ "policy": prof_bundle })),
+            )
+            .expect("set profile policy");
+        assert_eq!(report["generation"], 11);
+        let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "tracker.test"]);
+        assert!(!ok, "profile deny must block through expansion");
+
         // A daemon crash keeps enforcement: runtimes survive with their
         // kernel state, the orphaned netd exits on EOF, and boot repushes
         // every live document before serving.
@@ -2248,20 +2319,50 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         }
         daemon.start_with_env(&[("ENCLAVE_NETD_BIN", netd.as_str())], &[]);
         let client = Client::new(socket_dir.join("manager.sock"));
-        // The DoH bundle is still filed's policy across the restart,
-        // so the recovery probe uses a name it admits; the fake
-        // upstream answers it with the DoH address either way. The
-        // repush also reinstalls the built-in snapshot, so the feed
-        // survives the restart with the policy.
+        // The profile bundle is still filed's policy across the
+        // restart, so the recovery probe uses its admitted name; the
+        // repush re-expands the profile before recompiling, so the
+        // deny survives the restart with the policy.
         let (after_crash, after_crash_out) =
-            exec_in(&client, "filed", &["busybox", "nslookup", "dns.google"]);
+            exec_in(&client, "filed", &["busybox", "nslookup", "server.test"]);
         assert!(
             after_crash,
             "repush must restore resolution: {after_crash_out}"
         );
-        assert_eq!(extract_address(&after_crash_out), "203.0.113.9");
+        assert_eq!(extract_address(&after_crash_out), server_ip);
         let report = set_policy(&client, &deny_all_bundle());
         assert_eq!(report["generation"], 14);
+
+        // N3-H: expired rules match nothing. The temporary allow for
+        // the public name lapsed before the test ran, while the live
+        // control rule still admits; the effective view flags it.
+        let mut expiring = allow_bundle(FAKE_NAME, FAKE_UPSTREAM.parse().unwrap(), "10.200.0.0/24");
+        let mut temp = raw_allow_rule("temp", &["pub.test"], &[]);
+        temp.expires_at = Some("2001-01-01T00:00:00Z".to_string());
+        expiring
+            .layers
+            .get_mut(&Layer::Workspace)
+            .expect("workspace")
+            .rules
+            .push(temp);
+        let report = set_policy(&client, &expiring);
+        assert_eq!(report["generation"], 15);
+        let (ok, _) = exec_in(&client, "app", &["busybox", "nslookup", "pub.test"]);
+        assert!(!ok, "expired allow must not resolve");
+        let (ok, out) = exec_in(&client, "app", &["busybox", "nslookup", FAKE_NAME]);
+        assert!(ok, "live control must resolve: {out}");
+        let shown: serde_json::Value = client
+            .get("/v1/sandboxes/netpol/workspaces/app/network?effective=1")
+            .expect("show effective");
+        assert!(
+            shown["effective"]["rules"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .any(|rule| rule["id"] == "temp" && rule["expired"] == true),
+            "effective view must flag the lapse: {shown}"
+        );
     }));
 
     // The daemon restarted mid-test, so the pre-restart client handle is

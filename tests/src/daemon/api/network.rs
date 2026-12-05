@@ -26,7 +26,7 @@ fn wrapped_policy() -> Value {
 
 #[test]
 fn validate_accepts_a_sound_policy() {
-    let response = validate(&wrapped_policy()).expect("validate succeeds");
+    let response = validate(&std::env::temp_dir(), &wrapped_policy()).expect("validate succeeds");
     assert_eq!(response["valid"], json!(true));
     assert_eq!(
         response["policy_digest"].as_str().expect("digest").len(),
@@ -41,7 +41,7 @@ fn validate_accepts_a_sound_policy() {
 
 #[test]
 fn validate_accepts_a_bare_bundle() {
-    let response = validate(&policy_value()).expect("bare bundle validates");
+    let response = validate(&std::env::temp_dir(), &policy_value()).expect("bare bundle validates");
     assert_eq!(response["valid"], json!(true));
 }
 
@@ -49,7 +49,8 @@ fn validate_accepts_a_bare_bundle() {
 fn validate_reports_a_broken_policy_instead_of_erroring() {
     let mut policy = policy_value();
     policy["layers"]["workspace"]["rules"][0]["domains"] = json!(["sub*.example.com"]);
-    let response = validate(&json!({ "policy": policy })).expect("validate reports");
+    let response =
+        validate(&std::env::temp_dir(), &json!({ "policy": policy })).expect("validate reports");
     assert_eq!(response["valid"], json!(false));
     assert!(response["report"].is_null());
     let diagnostics = response["diagnostics"].as_array().expect("diagnostics");
@@ -64,22 +65,27 @@ fn validate_reports_a_broken_policy_instead_of_erroring() {
 
 #[test]
 fn validate_reports_an_unparseable_policy() {
-    let response = validate(&json!({ "policy": { "mode": "enforce" } })).expect("validate reports");
+    let response = validate(
+        &std::env::temp_dir(),
+        &json!({ "policy": { "mode": "enforce" } }),
+    )
+    .expect("validate reports");
     assert_eq!(response["valid"], json!(false));
     assert_eq!(response["diagnostics"][0]["code"], json!("policy_parse"));
 }
 
 #[test]
 fn validate_rejects_a_non_object_body() {
-    let error = validate(&json!("just a string")).expect_err("string body rejected");
+    let error =
+        validate(&std::env::temp_dir(), &json!("just a string")).expect_err("string body rejected");
     assert_eq!(error.code, ErrorCode::InvalidArgument);
 }
 
 #[test]
 fn failure_digests_are_stable() {
     let body = json!({ "policy": { "mode": "enforce" } });
-    let first = validate(&body).expect("first")["policy_digest"].clone();
-    let second = validate(&body).expect("second")["policy_digest"].clone();
+    let first = validate(&std::env::temp_dir(), &body).expect("first")["policy_digest"].clone();
+    let second = validate(&std::env::temp_dir(), &body).expect("second")["policy_digest"].clone();
     assert_eq!(first, second);
 }
 
@@ -117,7 +123,7 @@ fn explain_denies_through_the_default() {
 
 #[test]
 fn explain_matches_validate_on_policy_digest() {
-    let validated = validate(&wrapped_policy()).expect("validate");
+    let validated = validate(&std::env::temp_dir(), &wrapped_policy()).expect("validate");
     let explained = explain(&json!({
         "policy": policy_value(),
         "target": "registry.npmjs.org",
@@ -466,6 +472,35 @@ fn learn_generate_filters_and_suggests() {
         &log_query(&[("workspace", &workspace), ("verdict", "bogus")]),
     )
     .expect_err("bad verdict");
+}
+
+#[test]
+fn profiles_round_trip_and_guard() {
+    let dir = std::env::temp_dir().join(format!("enclave-profiles-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let written = profile_write(
+        &dir,
+        "strict",
+        &json!({
+            "description": "test profile",
+            "lists": [{"use": "ads@1", "action": "deny"}],
+        }),
+    )
+    .expect("write");
+    assert_eq!(written["lists"], json!(1));
+    let catalog = profile_catalog(&dir).expect("catalog");
+    assert_eq!(catalog["profiles"].as_array().expect("profiles").len(), 1);
+    let shown = profile_show(&dir, "strict").expect("show");
+    assert_eq!(shown["description"], json!("test profile"));
+    assert_eq!(shown["lists"].as_array().expect("lists").len(), 1);
+    profile_write(&dir, "../x", &json!({})).expect_err("traversal");
+    profile_write(&dir, "bad", &json!({"lists": [{"use": "noversion"}]}))
+        .expect_err("malformed ref");
+    profile_show(&dir, "missing").expect_err("unknown");
+    let deleted = profile_delete(&dir, "strict").expect("delete");
+    assert_eq!(deleted["name"], json!("strict"));
+    profile_delete(&dir, "strict").expect_err("gone");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -198,6 +198,19 @@ impl Rule {
         !self.urls.is_empty() || !self.methods.is_empty()
     }
 
+    /// Whether the rule matches at `now_unix`. Rules without an
+    /// expiry never lapse; a rule expires when now reaches its stamp.
+    /// Unparseable stamps fail closed (expired): parse normalizes, so
+    /// these only arrive through hand-built policies.
+    pub fn is_live(&self, now_unix: u64) -> bool {
+        let Some(stamp) = self.expires_at.as_deref() else {
+            return true;
+        };
+        chrono::DateTime::parse_from_rfc3339(stamp)
+            .map(|when| when.timestamp().max(0) as u64)
+            .is_ok_and(|until| now_unix < until)
+    }
+
     /// Specificity rank for "most specific rule" reporting: URL rules beat
     /// domain rules beat CIDR rules; longer patterns win within a kind.
     pub fn specificity(&self) -> (u8, usize) {

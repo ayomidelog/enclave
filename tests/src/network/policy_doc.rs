@@ -32,6 +32,7 @@ fn bundle(rules: Vec<RawRule>) -> RawPolicyBundle {
             default: Some(DefaultAction::Deny),
             rules,
             lists: Vec::new(),
+            profiles: Vec::new(),
             ceiling: None,
             ingress: RawIngressPolicy::default(),
         },
@@ -68,6 +69,7 @@ fn stored_documents_bump_the_generation() {
     let dir = workspace_dir("gen");
     let first = store_doc(
         &dir,
+        &dir,
         bundle(vec![raw_rule("a")]),
         None,
         AdminFlags::default(),
@@ -79,6 +81,7 @@ fn stored_documents_bump_the_generation() {
         version: 1,
     };
     let second = store_doc(
+        &dir,
         &dir,
         bundle(vec![raw_rule("a"), raw_rule("b")]),
         Some(preset.clone()),
@@ -101,6 +104,7 @@ fn explicit_proxy_env_needs_the_knob_on_nft() {
     // Knob off: nothing injected.
     store_doc(
         &dir,
+        &dir,
         bundle(vec![raw_rule("a")]),
         None,
         AdminFlags::default(),
@@ -112,7 +116,7 @@ fn explicit_proxy_env_needs_the_knob_on_nft() {
     // for dynamic sets), which has no listener, so nothing injects.
     let mut enabled = bundle(vec![raw_rule("a")]);
     enabled.tls.explicit_proxy = true;
-    store_doc(&dir, enabled, None, AdminFlags::default()).expect("store");
+    store_doc(&dir, &dir, enabled, None, AdminFlags::default()).expect("store");
     assert!(explicit_proxy_env_with(&dir, false).is_empty());
     let env = explicit_proxy_env_with(&dir, true);
     assert_eq!(env.len(), 6);
@@ -193,11 +197,12 @@ fn validation_rejects_future_phases_and_bad_bundles() {
             default: None,
             rules: Vec::new(),
             lists: Vec::new(),
+            profiles: Vec::new(),
             ceiling: None,
             ingress: RawIngressPolicy::default(),
         },
     );
-    assert!(validate_for_apply(&system, admin).is_err());
+    assert!(validate_for_apply(&system, admin, None).is_err());
     // Lists validate by shape (references resolve at apply).
     let mut listed = bundle(vec![raw_rule("a")]);
     listed.layers.get_mut(&Layer::Workspace).unwrap().lists =
@@ -207,7 +212,7 @@ fn validation_rejects_future_phases_and_bad_bundles() {
             exceptions: Vec::new(),
             categories: Vec::new(),
         }];
-    assert!(validate_for_apply(&listed, admin).is_ok());
+    assert!(validate_for_apply(&listed, admin, None).is_ok());
     listed.layers.get_mut(&Layer::Workspace).unwrap().lists =
         vec![enclave_netpolicy::policy::RawListReference {
             reference: "no-version-here".to_string(),
@@ -215,38 +220,70 @@ fn validation_rejects_future_phases_and_bad_bundles() {
             exceptions: Vec::new(),
             categories: Vec::new(),
         }];
-    assert!(validate_for_apply(&listed, admin).is_err());
-    // Expiry belongs to N3.
+    assert!(validate_for_apply(&listed, admin, None).is_err());
+    // Temporary rules arrived with N3-H: expiry passes validation
+    // and the engine enforces the lapse.
     let mut expiring = raw_rule("a");
     expiring.expires_at = Some("2030-01-01T00:00:00Z".to_string());
-    assert!(validate_for_apply(&bundle(vec![expiring]), admin).is_err());
+    assert!(validate_for_apply(&bundle(vec![expiring]), admin, None).is_ok());
     // The default sinkhole is proxy-served, so it needs SNI level;
     // an explicit address works anywhere.
     let mut sinkhole = bundle(vec![raw_rule("a")]);
     sinkhole.dns.on_deny = enclave_netpolicy::policy::OnDeny::Sinkhole;
-    assert!(validate_for_apply(&sinkhole, admin).is_err());
+    assert!(validate_for_apply(&sinkhole, admin, None).is_err());
     sinkhole.enforcement = enclave_netpolicy::rule::EnforcementLevel::Sni;
-    assert!(validate_for_apply(&sinkhole, admin).is_ok());
+    assert!(validate_for_apply(&sinkhole, admin, None).is_ok());
     let mut owned = bundle(vec![raw_rule("a")]);
     owned.dns.on_deny = enclave_netpolicy::policy::OnDeny::Sinkhole;
     owned.dns.sinkhole_address = Some("10.9.9.9".parse().unwrap());
-    assert!(validate_for_apply(&owned, admin).is_ok());
+    assert!(validate_for_apply(&owned, admin, None).is_ok());
     // Upstream loops back into netd.
     let mut looping = bundle(vec![raw_rule("a")]);
     looping.dns.upstream = vec![super::super::ipam::NETD_IP.parse().unwrap()];
-    assert!(validate_for_apply(&looping, admin).is_err());
+    assert!(validate_for_apply(&looping, admin, None).is_err());
     // Uncompilable bundles fail.
     let mut bad = raw_rule("a");
     bad.domains = vec!["*.com".to_string()];
-    assert!(validate_for_apply(&bundle(vec![bad]), admin).is_err());
+    assert!(validate_for_apply(&bundle(vec![bad]), admin, None).is_err());
     // The sound bundle passes.
-    assert!(validate_for_apply(&bundle(vec![raw_rule("a")]), admin).is_ok());
+    assert!(validate_for_apply(&bundle(vec![raw_rule("a")]), admin, None).is_ok());
+    // Profiles need a store to expand against: offline validation
+    // rejects them, store validation expands them.
+    let mut profiled = bundle(vec![raw_rule("a")]);
+    profiled
+        .layers
+        .get_mut(&Layer::Workspace)
+        .expect("workspace")
+        .profiles
+        .push("strict".to_string());
+    assert!(validate_for_apply(&profiled, admin, None).is_err());
+    let dir = workspace_dir("profiles");
+    crate::network::profiles::write_profile(
+        &dir,
+        "strict",
+        &crate::network::profiles::ProfileDoc {
+            name: "strict".to_string(),
+            description: String::new(),
+            lists: Vec::new(),
+        },
+    )
+    .expect("profile");
+    assert!(validate_for_apply(&profiled, admin, Some(&dir)).is_ok());
+    profiled
+        .layers
+        .get_mut(&Layer::Workspace)
+        .expect("workspace")
+        .profiles
+        .push("missing".to_string());
+    assert!(validate_for_apply(&profiled, admin, Some(&dir)).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn clearing_removes_both_files() {
     let dir = workspace_dir("clear");
     store_doc(
+        &dir,
         &dir,
         bundle(vec![raw_rule("a")]),
         None,

@@ -44,6 +44,11 @@ pub enum NetworkCommands {
         #[command(subcommand)]
         command: NetworkLearnCommand,
     },
+    /// Manage named list profiles.
+    Profiles {
+        #[command(subcommand)]
+        command: NetworkProfilesCommand,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -364,6 +369,44 @@ pub struct NetworkLearnShowArgs {
     /// How many recent records to aggregate.
     #[arg(long)]
     pub limit: Option<u64>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkProfilesCommand {
+    /// List every profile with its list count.
+    Catalog,
+    /// Show one profile's lists.
+    Show(NetworkProfilesShowArgs),
+    /// Create or replace a profile from a JSON document.
+    Set(NetworkProfilesSetArgs),
+    /// Delete a profile.
+    Delete(NetworkProfilesDeleteArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkProfilesShowArgs {
+    pub name: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkProfilesSetArgs {
+    pub name: String,
+    /// Read the JSON document from a file.
+    #[arg(
+        long,
+        value_name = "PATH",
+        required_unless_present = "text",
+        conflicts_with = "text"
+    )]
+    pub file: Option<std::path::PathBuf>,
+    /// JSON document inline (`{"description": ..., "lists": [...]}`).
+    #[arg(long, required_unless_present = "file")]
+    pub text: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkProfilesDeleteArgs {
+    pub name: String,
 }
 
 #[derive(Args, Debug)]

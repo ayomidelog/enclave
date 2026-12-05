@@ -51,8 +51,9 @@ pub use network::{
     NetworkListsCommand, NetworkListsCreateArgs, NetworkListsDeleteArgs, NetworkListsEntriesArgs,
     NetworkListsRefreshArgs, NetworkListsShowArgs, NetworkListsUpdateArgs, NetworkLogArgs,
     NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand, NetworkPresetShowArgs,
-    NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs,
-    NetworkValidateArgs,
+    NetworkProfilesCommand, NetworkProfilesDeleteArgs, NetworkProfilesSetArgs,
+    NetworkProfilesShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs,
+    NetworkShowArgs, NetworkSummaryArgs, NetworkValidateArgs,
 };
 pub use observability::{
     BugReportArgs, CompletionsArgs, InspectArgs, LogsArgs, ObservabilityCommands, TraceArgs,

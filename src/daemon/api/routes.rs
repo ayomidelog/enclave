@@ -126,6 +126,10 @@ pub(super) enum Route {
     NetworkListDeleteVersion(String, String),
     NetworkLearnShow,
     NetworkLearnGenerate,
+    NetworkProfileCatalog,
+    NetworkProfileShow(String),
+    NetworkProfileWrite(String),
+    NetworkProfileDelete(String),
     WorkspaceRuntime(String, String),
     Up,
     Down,
@@ -558,6 +562,16 @@ impl Route {
             ),
             (Method::Get, ["network", "learn"]) => Ok(Self::NetworkLearnShow),
             (Method::Get, ["network", "learn", "generate"]) => Ok(Self::NetworkLearnGenerate),
+            (Method::Get, ["network", "profiles"]) => Ok(Self::NetworkProfileCatalog),
+            (Method::Get, ["network", "profiles", name]) => {
+                Ok(Self::NetworkProfileShow(decode(name)))
+            }
+            (Method::Put, ["network", "profiles", name]) => {
+                Ok(Self::NetworkProfileWrite(decode(name)))
+            }
+            (Method::Delete, ["network", "profiles", name]) => {
+                Ok(Self::NetworkProfileDelete(decode(name)))
+            }
             (Method::Post, ["network", "explain"]) => Ok(Self::NetworkExplain),
             (Method::Get, ["network", "log"]) => Ok(Self::NetworkLog),
             (Method::Get, ["network", "summary"]) => Ok(Self::NetworkSummary),
@@ -674,6 +688,8 @@ impl Route {
             Self::NetworkLog => "network.read",
             Self::NetworkSummary => "network.read",
             Self::NetworkLearnShow | Self::NetworkLearnGenerate => "network.read",
+            Self::NetworkProfileCatalog | Self::NetworkProfileShow(_) => "network.read",
+            Self::NetworkProfileWrite(_) | Self::NetworkProfileDelete(_) => "network.update",
             Self::NetworkListCreate => "network.update",
             Self::NetworkListRefresh => "network.update",
             Self::NetworkListCatalog | Self::NetworkListShow(_) => "network.read",
@@ -932,6 +948,8 @@ impl Route {
                 | Self::NetworkListChannel(_)
                 | Self::NetworkListDelete(_)
                 | Self::NetworkListDeleteVersion(_, _)
+                | Self::NetworkProfileWrite(_)
+                | Self::NetworkProfileDelete(_)
                 | Self::SnapshotImportStream(_, _)
                 | Self::Up
                 | Self::Down
@@ -1116,6 +1134,10 @@ impl Route {
             Self::NetworkListDeleteVersion(_, _) => "network.lists.delete_version",
             Self::NetworkLearnShow => "network.learn.show",
             Self::NetworkLearnGenerate => "network.learn.generate",
+            Self::NetworkProfileCatalog => "network.profiles.catalog",
+            Self::NetworkProfileShow(_) => "network.profiles.show",
+            Self::NetworkProfileWrite(_) => "network.profiles.write",
+            Self::NetworkProfileDelete(_) => "network.profiles.delete",
             Self::WorkspaceRuntime(_, _) => "workspace.runtime",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",

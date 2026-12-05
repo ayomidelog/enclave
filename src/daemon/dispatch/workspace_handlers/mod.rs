@@ -72,8 +72,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_get(
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
         {
+            let mut expanded = doc.bundle.clone();
+            crate::network::profiles::expand_profiles(&config.state_dir, &mut expanded).map_err(
+                |error| anyhow::anyhow!("stored policy profiles no longer expand: {error:#}"),
+            )?;
             let compiled = enclave_netpolicy::compiler::compile(
-                doc.bundle.clone(),
+                expanded,
                 enclave_netpolicy::policy::AdminFlags::default(),
             )
             .map_err(|error| anyhow::anyhow!("stored policy no longer compiles: {error}"))?;

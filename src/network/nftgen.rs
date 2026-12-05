@@ -154,10 +154,17 @@ fn footprints(policy: &Policy) -> Vec<RuleFootprint> {
     footprints
 }
 
-/// Every rule in render order: denies first across all layers, then
-/// allows; within an action, layer authority then document order. The
-/// generator and the insertion mapping both walk this, so indices agree.
+/// Every live rule in render order: denies first across all layers,
+/// then allows; within an action, layer authority then document order.
+/// Expired rules vanish here, so the kernel and the insertion mapping
+/// (which both walk this) agree with the engine: a lapsed rule has no
+/// footprint, no sets, and no index. Indices shift when a sibling
+/// expires, but every consumer re-derives them from the same render.
 fn ordered_rules(policy: &Policy) -> Vec<&Rule> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(u64::MAX);
     let mut ordered = Vec::new();
     for action in [Action::Deny, Action::Allow] {
         for layer in [
@@ -170,7 +177,7 @@ fn ordered_rules(policy: &Policy) -> Vec<&Rule> {
                 continue;
             };
             for rule in &layer_policy.rules {
-                if rule.action == action {
+                if rule.action == action && rule.is_live(now) {
                     ordered.push(rule);
                 }
             }

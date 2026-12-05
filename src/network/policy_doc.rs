@@ -208,10 +208,18 @@ pub fn write_applied(workspace_path: &Path, applied: &AppliedPolicy) -> Result<(
         .with_context(|| format!("failed to write {}", path.display()))
 }
 
-/// Validate a bundle for N1 application: it must compile, stay within
+/// Validate a bundle for application: it must compile, stay within
 /// the workspace layer, and use nothing a later phase owns. Every
 /// rejection names its phase so the operator knows what will unlock it.
-pub fn validate_for_apply(bundle: &RawPolicyBundle, admin: AdminFlags) -> Result<()> {
+/// Temporary rules arrived with N3-H, so `expires_at` passes through
+/// to the engine now. `expand` names the state dir whose profiles
+/// expand before compiling; `None` keeps offline validation strict
+/// (profiles in offline bundles fail with the expansion error).
+pub fn validate_for_apply(
+    bundle: &RawPolicyBundle,
+    admin: AdminFlags,
+    expand: Option<&Path>,
+) -> Result<()> {
     for layer in bundle.layers.keys() {
         if !matches!(layer, Layer::Workspace) {
             return Err(crate::error::coded(
@@ -220,19 +228,6 @@ pub fn validate_for_apply(bundle: &RawPolicyBundle, admin: AdminFlags) -> Result
                     "layer '{layer:?}' is governed by N5 layer APIs, not the workspace document"
                 ),
             ));
-        }
-    }
-    for layer_doc in bundle.layers.values() {
-        for rule in &layer_doc.rules {
-            if rule.expires_at.is_some() {
-                return Err(crate::error::coded(
-                    crate::error::ErrorCode::NetworkPolicyUnsupported,
-                    format!(
-                        "rule '{}' sets expires_at, and temporary rules arrive with N3",
-                        rule.id.as_deref().unwrap_or("?")
-                    ),
-                ));
-            }
         }
     }
     // The default sinkhole is served by the proxy's deny path, so it
@@ -261,7 +256,16 @@ pub fn validate_for_apply(bundle: &RawPolicyBundle, admin: AdminFlags) -> Result
             format!("dns.upstream must not contain the netd address {netd_loop} (forwarding loop)"),
         ));
     }
-    compile(bundle.clone(), admin).map_err(|error| {
+    let mut expanded = bundle.clone();
+    if let Some(state_dir) = expand {
+        super::profiles::expand_profiles(state_dir, &mut expanded).map_err(|error| {
+            crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyInvalid,
+                error.to_string(),
+            )
+        })?;
+    }
+    compile(expanded, admin).map_err(|error| {
         crate::error::coded(
             crate::error::ErrorCode::NetworkPolicyInvalid,
             error.to_string(),
@@ -315,12 +319,13 @@ pub fn validate_list_refs(
 /// mutations serialize instead of losing each other's generation bump.
 /// Returns the stored document.
 pub fn store_doc(
+    state_dir: &Path,
     workspace_path: &Path,
     bundle: RawPolicyBundle,
     preset: Option<PresetRef>,
     admin: AdminFlags,
 ) -> Result<PolicyDocument> {
-    validate_for_apply(&bundle, admin)?;
+    validate_for_apply(&bundle, admin, Some(state_dir))?;
     crate::fsutil::with_file_lock(&lock_path(workspace_path), || {
         let generation = read_doc(workspace_path)?
             .map(|doc| doc.generation.saturating_add(1))

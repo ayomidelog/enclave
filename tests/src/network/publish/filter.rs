@@ -19,6 +19,7 @@ fn store_doc_with_ingress(root: &std::path::Path, allow_from: &[&str], deny_from
             default: Some(DefaultAction::Deny),
             rules: Vec::new(),
             lists: Vec::new(),
+            profiles: Vec::new(),
             ceiling: None,
             ingress: RawIngressPolicy {
                 allow_from: allow_from.iter().map(ToString::to_string).collect(),
@@ -28,6 +29,7 @@ fn store_doc_with_ingress(root: &std::path::Path, allow_from: &[&str], deny_from
         },
     );
     crate::network::policy_doc::store_doc(
+        root,
         root,
         RawPolicyBundle {
             layers,
@@ -142,6 +144,7 @@ fn a_corrupt_document_denies_and_a_layerless_one_admits() {
 
     let root = filter_dir("layerless");
     crate::network::policy_doc::store_doc(
+        &root,
         &root,
         RawPolicyBundle {
             layers: std::collections::BTreeMap::new(),

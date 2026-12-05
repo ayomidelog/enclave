@@ -210,6 +210,26 @@ fn lists_actions_map_to_their_http_routes() {
             json!({"workspace": "app", "verdict": "would_deny"}),
             "GET /v1/network/learn/generate?workspace=app&verdict=would_deny HTTP/1.1\r\n",
         ),
+        (
+            "network.profiles.catalog",
+            json!({}),
+            "GET /v1/network/profiles HTTP/1.1\r\n",
+        ),
+        (
+            "network.profiles.show",
+            json!({"name": "strict"}),
+            "GET /v1/network/profiles/strict HTTP/1.1\r\n",
+        ),
+        (
+            "network.profiles.write",
+            json!({"name": "strict"}),
+            "PUT /v1/network/profiles/strict HTTP/1.1\r\n",
+        ),
+        (
+            "network.profiles.delete",
+            json!({"name": "strict"}),
+            "DELETE /v1/network/profiles/strict HTTP/1.1\r\n",
+        ),
     ];
     for (action, params, head) in cases {
         let (dir, path, seen, server) = serve_one_response(200, &envelope(json!({"status": "ok"})));
