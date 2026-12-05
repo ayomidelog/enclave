@@ -35,6 +35,10 @@ use enclave_netpolicy::url::Scheme;
 pub const EXTRA_ROOTS_ENV: &str = "ENCLAVE_EXTRA_ROOTS";
 /// How long an issued leaf stays cached (well inside its 30 days).
 const LEAF_CACHE_TTL: Duration = Duration::from_secs(24 * 3600);
+/// Hard cap on cached leaves. Distinct fresh SNIs could otherwise
+/// grow the map without bound (a client-triggered memory vector);
+/// past the cap the oldest entries evict regardless of TTL.
+const LEAF_CACHE_MAX: usize = 4096;
 /// The only ALPN the interception offers or accepts: the filter
 /// frames HTTP/1.1 and nothing else.
 const ALPN_H1: &[u8] = b"http/1.1";
@@ -191,9 +195,22 @@ impl TlsInterception {
                     issued_at: Instant::now(),
                 },
             );
-            if cache.len() > 4096 {
+            if cache.len() > LEAF_CACHE_MAX {
                 let now = Instant::now();
                 cache.retain(|_, leaf| now.duration_since(leaf.issued_at) < LEAF_CACHE_TTL);
+                // Fresh-only floods survive expiry pruning: evict the
+                // oldest until the cap holds, so the map stays bounded
+                // no matter how many distinct SNIs arrive.
+                while cache.len() > LEAF_CACHE_MAX {
+                    let oldest = cache
+                        .iter()
+                        .min_by_key(|(_, leaf)| leaf.issued_at)
+                        .map(|(name, _)| name.clone());
+                    let Some(oldest) = oldest else {
+                        break;
+                    };
+                    cache.remove(&oldest);
+                }
             }
         }
         Ok((chain, key))
@@ -365,6 +382,43 @@ mod tests {
             .server_config(chain, key)
             .expect("server config builds");
         assert_eq!(server.alpn_protocols, vec![b"http/1.1".to_vec()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn leaf_cache_evicts_oldest_past_the_cap() {
+        let dir = std::env::temp_dir().join(format!("enclave-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
+        let interception =
+            TlsInterception::with_roots_for_test(ca_paths, rustls::RootCertStore::empty())
+                .expect("interception builds");
+        // One real issuance, cloned across filler keys with staggered
+        // ages so the oldest is unambiguous.
+        let (chain, key) = interception.leaf_for("seed.test").expect("seed leaf");
+        let now = Instant::now();
+        {
+            let mut cache = interception.leaves.lock().expect("cache lock");
+            for index in 0..LEAF_CACHE_MAX {
+                cache.insert(
+                    format!("fill-{index}.test"),
+                    CachedLeaf {
+                        chain: chain.clone(),
+                        key: key.clone_key(),
+                        issued_at: now - Duration::from_secs(index as u64),
+                    },
+                );
+            }
+        }
+        interception.leaf_for("fresh.test").expect("fresh leaf");
+        let cache = interception.leaves.lock().expect("cache lock");
+        assert!(cache.len() <= LEAF_CACHE_MAX, "cap must hold");
+        assert!(cache.contains_key("fresh.test"), "newest must survive");
+        assert!(
+            !cache.contains_key(&format!("fill-{}.test", LEAF_CACHE_MAX - 1)),
+            "oldest filler must evict"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3837,6 +3837,53 @@ mod tests {
     }
 
     #[test]
+    fn alpn_mismatch_fails_closed_both_directions() {
+        // Adversarial: an h2-only client against the h1-only server
+        // leg must fail the handshake on both sides (no overlap, no
+        // fallback), never negotiate something the filter can't frame.
+        let dir = std::env::temp_dir().join(format!("enclave-alpnx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
+        let ca_pem = std::fs::read_to_string(&ca_paths.0).expect("read ca");
+        let (leaf_pem, key_pem) = enclave_ca::issue_leaf(&ca_paths, "o.test").expect("leaf");
+        let mut server_cfg = (*test_server_config(&leaf_pem, &key_pem)).clone();
+        server_cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let server_cfg = Arc::new(server_cfg);
+
+        let (server_side, client_side) = tcp_pair();
+        let client_thread = std::thread::spawn(move || {
+            let mut config = (*test_client_config(&ca_pem)).clone();
+            config.alpn_protocols = vec![b"h2".to_vec()];
+            let name = rustls::pki_types::ServerName::try_from("o.test".to_string()).expect("name");
+            let mut conn =
+                rustls::ClientConnection::new(Arc::new(config), name).expect("client conn");
+            let mut sock = client_side;
+            while conn.is_handshaking() {
+                if conn.complete_io(&mut sock).is_err() {
+                    return false;
+                }
+            }
+            true
+        });
+        let mut server_conn = rustls::ServerConnection::new(server_cfg).expect("server conn");
+        let mut sock = server_side;
+        let mut server_done = true;
+        while server_conn.is_handshaking() {
+            if server_conn.complete_io(&mut sock).is_err() {
+                server_done = false;
+                break;
+            }
+        }
+        assert!(!server_done, "server must reject h2-only");
+        assert!(
+            !client_thread.join().expect("client"),
+            "client must fail too"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn peeked_prefix_feeds_a_complete_server_handshake() {
         // The intercept client leg, minus dial/upstream: peek a real
         // ClientHello, feed the consumed prefix via read_tls, then
@@ -3919,19 +3966,20 @@ mod tests {
         let origin_addr = listener.local_addr().expect("origin addr");
         let stub = std::thread::spawn(move || {
             let mut seen = Vec::new();
-            for _ in 0..2 {
+            for _ in 0..4 {
                 let (sock, _) = listener.accept().expect("accept");
                 sock.set_read_timeout(Some(Duration::from_secs(5))).ok();
                 let server =
                     rustls::ServerConnection::new(Arc::clone(&origin_config)).expect("session");
                 let mut tls = drive_server_handshake(server, sock);
                 let mut head = vec![0u8; 4096];
-                // One head per connection (the denied request never
-                // arrives; the timeout below proves it).
+                // One head per connection (a denied request never
+                // arrives; the timeout moves past it and the transcript
+                // assert below proves the absence).
                 tls.sock.set_read_timeout(Some(Duration::from_secs(2))).ok();
                 match tls.read(&mut head) {
                     Ok(n) => seen.extend_from_slice(&head[..n]),
-                    Err(_) => break,
+                    Err(_) => continue,
                 }
                 let _ = tls.write_all(
                     b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi",
@@ -3950,7 +3998,14 @@ mod tests {
 
         // One MITM leg pair per request: dial the origin directly
         // (no netns in unit tests), handshake both sides, filter.
-        for target in ["/pub/a", "/secret/a"] {
+        // Origin-form and https absolute-form judge identically: the
+        // scheme matches the proved transport on this leg.
+        for target in [
+            "/pub/a",
+            "https://o.test/pub/a",
+            "/secret/a",
+            "https://o.test/secret/a",
+        ] {
             let (mitm_side, client_side) = tcp_pair();
             let ca_pem = ca_pem.clone();
             let target = target.to_string();
@@ -4024,7 +4079,7 @@ mod tests {
             );
             let out = client_thread.join().expect("client");
             let text = String::from_utf8_lossy(&out).into_owned();
-            if want == "/pub/a" {
+            if want.contains("/pub/a") {
                 assert!(text.contains("200 OK") && text.contains("hi"), "{text}");
             } else {
                 assert!(text.contains("403"), "{text}");
@@ -4033,23 +4088,35 @@ mod tests {
         let seen = stub.join().expect("stub");
         let seen = String::from_utf8_lossy(&seen).into_owned();
         assert!(seen.contains("GET /pub/a"), "{seen}");
+        assert!(seen.contains("GET https://o.test/pub/a"), "{seen}");
         assert!(
             !seen.contains("/secret/a"),
             "denied request reached origin: {seen}"
         );
-        // T4 records carry the https URLs.
-        let mut records: Vec<_> = (0..2)
+        // T4 records carry the https URLs, one per judged request.
+        let records: Vec<_> = (0..4)
             .map(|_| {
                 records
                     .recv_timeout(Duration::from_secs(5))
                     .expect("record")
             })
             .collect();
-        records.sort_by(|left, right| left.name.cmp(&right.name).then(left.url.cmp(&right.url)));
-        assert_eq!(records[0].verdict, RecordVerdict::Allow);
-        assert_eq!(records[0].url.as_deref(), Some("https://o.test/pub/a"));
-        assert_eq!(records[1].verdict, RecordVerdict::Deny);
-        assert_eq!(records[1].url.as_deref(), Some("https://o.test/secret/a"));
+        let allows = records
+            .iter()
+            .filter(|record| record.verdict == RecordVerdict::Allow)
+            .collect::<Vec<_>>();
+        let denies = records
+            .iter()
+            .filter(|record| record.verdict == RecordVerdict::Deny)
+            .collect::<Vec<_>>();
+        assert_eq!(allows.len(), 2);
+        assert_eq!(denies.len(), 2);
+        for record in &allows {
+            assert_eq!(record.url.as_deref(), Some("https://o.test/pub/a"));
+        }
+        for record in &denies {
+            assert_eq!(record.url.as_deref(), Some("https://o.test/secret/a"));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

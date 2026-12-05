@@ -2824,6 +2824,63 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                     && entry["dst_port"] == 443),
             "foreign upstream must log: {bad_upstream:?}"
         );
+        // N4-G: a client trusting the wrong CA rejects the issued leaf
+        // and the flow dies unrelayed with a T3 deny record.
+        let foreign_pem =
+            std::fs::read_to_string(&foreign_ca.0).expect("read foreign ca");
+        let (ok, _) = exec_in(
+            &client,
+            "filed",
+            &[
+                "sh",
+                "-c",
+                &format!("cat > /tmp/foreign-ca.crt <<'EOF'\n{foreign_pem}EOF"),
+            ],
+        );
+        assert!(ok, "foreign ca must land in the workspace");
+        let (ok, _) = exec_in(
+            &client,
+            "filed",
+            &[
+                "tlsprobe",
+                "--ca",
+                "/tmp/foreign-ca.crt",
+                "--sni",
+                "files.test",
+                "--connect",
+                "10.200.0.2:443",
+                "--request",
+                "/tmp/req-pub.txt",
+            ],
+        );
+        assert!(!ok, "wrong-CA client must fail closed");
+        let bad_client: Vec<serde_json::Value> = {
+            let mut found = Vec::new();
+            for _ in 0..50 {
+                found = std::fs::read_to_string(state.join("network").join("decisions.log"))
+                    .expect("read decision log")
+                    .lines()
+                    .filter_map(|line| serde_json::from_str(line).ok())
+                    .filter(|entry: &serde_json::Value| {
+                        entry["tier"] == "T3"
+                            && entry["reason"] == "unknown_protocol"
+                            && entry["name"] == "files.test"
+                            && entry["dst_ip"] == "10.200.0.2"
+                            && entry["dst_port"] == 443
+                            && entry["policy_generation"] == 13
+                    })
+                    .collect();
+                if !found.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            found
+        };
+        assert!(
+            !bad_client.is_empty(),
+            "wrong-CA close must log: {bad_client:?}"
+        );
         // Excluded hosts splice opaque: the same request the filter
         // denied now flows unjudged to the origin.
         let mut open_layers = BTreeMap::new();
