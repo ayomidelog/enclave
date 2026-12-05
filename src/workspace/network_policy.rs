@@ -421,6 +421,9 @@ pub(crate) fn apply_netpolicy_to_target(
             format!("stored policy no longer compiles: {error}"),
         )
     })?;
+    // List references resolve before anything mutates: an unresolvable
+    // list or category fails the apply, never half-gates it.
+    policy_doc::validate_list_refs(state_dir, &compiled.policy)?;
     let backend = policy_doc::select_backend(&doc.bundle)?;
     apply_with_backend(state_dir, &target, doc, &compiled, backend)
 }
@@ -486,6 +489,9 @@ fn apply_with_backend(
                     "workspace has no assigned IP; cannot enforce policy without an identity",
                 )
             })?;
+        // Snapshots before the push: a policy whose lists are not
+        // installed never goes live half-gated.
+        crate::network::netd::ensure_policy_snapshots(state_dir, &compiled.policy)?;
         crate::network::netd::set_policy(
             state_dir,
             ip,
@@ -494,6 +500,7 @@ fn apply_with_backend(
             AdminFlags::default(),
             ipv6_egress,
             crate::network::nftgen::rule_ids_in_order(&compiled.policy),
+            crate::network::nftgen::list_ids_in_order(&compiled.policy),
             target.pid.map(|pid| (pid, target.runtime_starttime_ticks)),
         )?;
     }
@@ -534,6 +541,7 @@ fn apply_with_backend(
         bundle_digest: compiled.report.digest.clone(),
         ruleset_digest: ruleset_digest.clone(),
         rule_ids: crate::network::nftgen::rule_ids_in_order(&compiled.policy),
+        list_ids: crate::network::nftgen::list_ids_in_order(&compiled.policy),
         mode: compiled.policy.mode,
         backend,
         applied_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -565,6 +573,9 @@ fn snapshot_attribution(workspace_path: &Path, pid: u32) -> Result<HashMap<IpAdd
     if let Some(old) = old {
         for index in 0..old.rule_ids.len() {
             sets.push(crate::network::nftgen::insertion_sets(Some(index)));
+        }
+        for index in 0..old.list_ids.len() {
+            sets.push(crate::network::nftgen::list_insertion_sets(index));
         }
     }
     for (set_v4, set_v6) in &sets {

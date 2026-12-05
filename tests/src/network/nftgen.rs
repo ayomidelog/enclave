@@ -322,6 +322,71 @@ fn t3_redirect_follows_enforcement_level_and_default() {
 }
 
 #[test]
+fn allow_lists_get_indexed_dynamic_sets_and_redirects() {
+    use enclave_netpolicy::policy::RawListReference;
+    let mut doc = bundle(Mode::Enforce, DefaultAction::Deny, Vec::new());
+    if let Some(layer) = doc
+        .layers
+        .get_mut(&enclave_netpolicy::policy::Layer::Workspace)
+    {
+        layer.lists = vec![
+            RawListReference {
+                reference: "ads@1".to_string(),
+                action: Action::Allow,
+                exceptions: Vec::new(),
+                categories: Vec::new(),
+            },
+            RawListReference {
+                reference: "trackers@2".to_string(),
+                action: Action::Deny,
+                exceptions: Vec::new(),
+                categories: Vec::new(),
+            },
+        ];
+    }
+    let policy = compiled(doc);
+    assert_eq!(
+        list_ids_in_order(&policy),
+        vec!["list:ads@1".to_string()],
+        "deny lists admit nothing, so only allows index"
+    );
+    let script = ruleset(&input(&policy));
+    assert!(script.contains("set list_v4_0"), "{script}");
+    assert!(script.contains("set list_v6_0"), "{script}");
+    assert!(!script.contains("list_v4_1"), "{script}");
+    assert!(
+        script.contains("ip daddr @list_v4_0 counter accept"),
+        "{script}"
+    );
+    assert!(
+        script.contains("ip6 daddr @list_v6_0 counter accept"),
+        "{script}"
+    );
+    // Ip level: no T3 redirect for the list set.
+    assert!(!script.contains("redirect"), "{script}");
+    // SNI level: the gated redirect covers the list set too.
+    let mut sni = bundle(Mode::Enforce, DefaultAction::Deny, Vec::new());
+    if let Some(layer) = sni
+        .layers
+        .get_mut(&enclave_netpolicy::policy::Layer::Workspace)
+    {
+        layer.lists = vec![RawListReference {
+            reference: "ads@1".to_string(),
+            action: Action::Allow,
+            exceptions: Vec::new(),
+            categories: Vec::new(),
+        }];
+    }
+    sni.enforcement = EnforcementLevel::Sni;
+    let policy = compiled(sni);
+    let script = ruleset(&input(&policy));
+    assert!(
+        script.contains("ip daddr @list_v4_0 meta mark != 0xeac1 counter redirect to :8443"),
+        "{script}"
+    );
+}
+
+#[test]
 fn protocol_drops_sort_between_port_naming_and_portless_allows() {
     // B3/B11: only a rule naming the port wins over DoT/QUIC drops; a
     // portless allow (even a wide static one) must not preempt them.

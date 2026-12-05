@@ -18,6 +18,44 @@ use sha2::{Digest, Sha256};
 
 use crate::network::decision_log;
 
+/// `POST /v1/network/lists`: compile `text` as `format` into a new
+/// immutable version of the named list. Returns the version record
+/// (version, digest, stats). Malformed requests and unparseable feeds
+/// are `INVALID_ARGUMENT`; nothing is stored on failure.
+pub(super) fn list_create(state_dir: &std::path::Path, body: &Value) -> Result<Value, ApiError> {
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("missing 'name'".to_string()))?;
+    let format = body
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or("plain")
+        .parse::<enclave_netpolicy::lists::ListFormat>()
+        .map_err(|message| ApiError::new(ErrorCode::InvalidArgument, message))?;
+    let text = body
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("missing 'text'".to_string()))?;
+    let strict = body.get("strict").and_then(Value::as_bool).unwrap_or(false);
+    let record = crate::network::lists::compile_version(state_dir, name, format, text, strict)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    Ok(json!({
+        "name": name,
+        "version": record.version,
+        "digest": record.digest,
+        "entries": record.entries,
+        "categories": record.categories,
+        "accepted": record.accepted,
+        "duplicates": record.duplicates,
+        "rejected": record.rejected,
+        "skipped": record.skipped,
+        "unsupported_lines": record.unsupported_lines,
+        "created_at": record.created_at,
+    }))
+}
+
 /// `POST /v1/network/validate`: compile only; always succeeds at the HTTP
 /// layer. A present-but-broken policy is a report (`valid: false`), not a
 /// request error — only a missing or non-object `policy` field is

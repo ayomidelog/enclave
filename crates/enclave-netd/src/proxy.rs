@@ -38,7 +38,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use enclave_netpolicy::decide::{
-    decide, name_admitted, Decision, EmptyLists, NormalizedView, Reason, RequestCtx, Terminal,
+    decide, name_admitted, Decision, ListMatcher, NormalizedView, Reason, RequestCtx, Terminal,
     Tier, Verdict,
 };
 use enclave_netpolicy::name::{normalize_name, NormalizedName};
@@ -83,6 +83,7 @@ pub struct Proxy {
     shutdown: Arc<AtomicBool>,
     counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
     listeners: Arc<Mutex<HashMap<IpAddr, ListenerHandle>>>,
+    snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
     /// The workspace resolver (the forwarder's own listen address).
     /// Explicit-mode dials resolve through it from inside the workspace
     /// netns, so the real T2 decides, collapses, and grants.
@@ -105,6 +106,7 @@ impl Proxy {
         observed: Arc<ObservedTable>,
         shutdown: Arc<AtomicBool>,
         resolver: SocketAddr,
+        snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
     ) -> Self {
         Self {
             policies,
@@ -115,6 +117,7 @@ impl Proxy {
             counts: Arc::new(Mutex::new(HashMap::new())),
             listeners: Arc::new(Mutex::new(HashMap::new())),
             resolver,
+            snapshots,
         }
     }
 
@@ -127,6 +130,7 @@ impl Proxy {
             shutdown: Arc::clone(&self.shutdown),
             counts: Arc::clone(&self.counts),
             resolver: self.resolver,
+            snapshots: Arc::clone(&self.snapshots),
         }
     }
 
@@ -284,6 +288,7 @@ struct Shared {
     shutdown: Arc<AtomicBool>,
     counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
     resolver: SocketAddr,
+    snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
 }
 
 /// One connection's verdict: splice it, or answer the denial this way.
@@ -456,6 +461,7 @@ impl Shared {
             policy.host_local_allowed,
             &peeked,
             &original,
+            &*self.snapshots,
         );
         // SNI/IP consistency (opt-in): a named allow whose destination
         // the resolver never observed for this name is spoofed. The
@@ -681,7 +687,7 @@ impl Shared {
         // The name gate pre-checks quickly with correct attribution;
         // the stub resolution below is authoritative (T2 may still
         // refuse via collapse, CNAME scan, or rebinding).
-        let admitted = name_admitted(&policy.compiled.policy, &name, &EmptyLists);
+        let admitted = name_admitted(&policy.compiled.policy, &name, &*self.snapshots);
         if admitted.is_none() {
             let outcome = named_outcome(
                 soft,
@@ -1118,6 +1124,7 @@ fn decide_connection(
     host_local_allowed: bool,
     peeked: &Peeked,
     dst: &SocketAddr,
+    lists: &dyn ListMatcher,
 ) -> T3Outcome {
     let soft = policy.mode != Mode::Enforce;
     match peeked {
@@ -1150,7 +1157,7 @@ fn decide_connection(
                                 method: None,
                                 host_local_allowed,
                             },
-                            &EmptyLists,
+                            lists,
                         );
                         apply_name_gate(
                             soft,
@@ -1160,6 +1167,7 @@ fn decide_connection(
                             sni.to_string(),
                             None,
                             DenyHow::for_tls(policy),
+                            lists,
                         )
                     }
                 },
@@ -1190,7 +1198,7 @@ fn decide_connection(
                                 method: None,
                                 host_local_allowed,
                             },
-                            &EmptyLists,
+                            lists,
                         );
                         apply_name_gate(
                             soft,
@@ -1200,6 +1208,7 @@ fn decide_connection(
                             host.to_string(),
                             Some(request.method.clone()),
                             DenyHow::for_http(policy, &request.method, host, &request.target),
+                            lists,
                         )
                     }
                 },
@@ -1247,11 +1256,12 @@ fn apply_name_gate(
     raw: String,
     method: Option<String>,
     deny: DenyHow,
+    lists: &dyn ListMatcher,
 ) -> T3Outcome {
     if decision.verdict == Verdict::Deny {
         return named_outcome(soft, decision, Some(raw), method, deny);
     }
-    let gated = match name_admitted(policy, name, &EmptyLists) {
+    let gated = match name_admitted(policy, name, lists) {
         Some((rule_id, layer)) => {
             let reason = if rule_id == "default" {
                 Reason::Default
@@ -1918,6 +1928,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
+    use enclave_netpolicy::decide::EmptyLists;
     use enclave_netpolicy::policy::{
         AdminFlags, DefaultAction, DnsPolicy, Layer, RawLayerDocument,
     };
@@ -1999,6 +2010,7 @@ mod tests {
             false,
             &tls(Some("example.com")),
             &dst("93.184.216.34"),
+            &EmptyLists,
         );
         assert!(matches!(allowed.verdict, T3Verdict::Splice));
         assert_eq!(allowed.record, RecordVerdict::Allow);
@@ -2009,6 +2021,7 @@ mod tests {
             false,
             &tls(Some("evil.example")),
             &dst("93.184.216.34"),
+            &EmptyLists,
         );
         assert!(matches!(denied.verdict, T3Verdict::Deny(DenyHow::Close)));
         assert_eq!(denied.record, RecordVerdict::Deny);
@@ -2018,6 +2031,7 @@ mod tests {
             false,
             &http(Some("evil.example")),
             &"93.184.216.34:80".parse().unwrap(),
+            &EmptyLists,
         );
         assert!(matches!(
             http_denied.verdict,
@@ -2043,6 +2057,7 @@ mod tests {
             false,
             &tls(Some("example.com")),
             &dst("93.184.216.34"),
+            &EmptyLists,
         );
         assert!(matches!(allowed.verdict, T3Verdict::Splice));
         assert_eq!(allowed.record, RecordVerdict::Allow);
@@ -2053,6 +2068,7 @@ mod tests {
             false,
             &tls(Some("evil.test")),
             &dst("93.184.216.34"),
+            &EmptyLists,
         );
         assert!(matches!(denied.verdict, T3Verdict::Deny(_)));
         assert_eq!(denied.record, RecordVerdict::Deny);
@@ -2074,6 +2090,7 @@ mod tests {
             false,
             &tls(Some("random.test")),
             &dst("93.184.216.34"),
+            &EmptyLists,
         );
         assert!(matches!(open.verdict, T3Verdict::Splice));
         assert_eq!(open.record, RecordVerdict::Allow);
@@ -2083,6 +2100,7 @@ mod tests {
             false,
             &tls(Some("evil.test")),
             &dst("93.184.216.34"),
+            &EmptyLists,
         );
         assert!(matches!(blocked.verdict, T3Verdict::Deny(_)));
         assert_eq!(blocked.record, RecordVerdict::Deny);
@@ -2103,22 +2121,22 @@ mod tests {
                 ),
             ],
         );
-        let covered = decide_connection(&policy, false, &tls(None), &dst("10.20.1.9"));
+        let covered = decide_connection(&policy, false, &tls(None), &dst("10.20.1.9"), &EmptyLists);
         assert!(matches!(covered.verdict, T3Verdict::Splice));
         assert_eq!(covered.rule_id.as_deref(), Some("lan"));
         // A domain rule's CIDR does not cover nameless access: the name
         // is required.
-        let named = decide_connection(&policy, false, &tls(None), &dst("10.30.1.9"));
+        let named = decide_connection(&policy, false, &tls(None), &dst("10.30.1.9"), &EmptyLists);
         assert!(matches!(named.verdict, T3Verdict::Deny(_)));
         assert_eq!(named.reason, Reason::NoSni);
 
-        let bare = decide_connection(&policy, false, &tls(None), &dst("8.8.8.8"));
+        let bare = decide_connection(&policy, false, &tls(None), &dst("8.8.8.8"), &EmptyLists);
         assert!(matches!(bare.verdict, T3Verdict::Deny(_)));
         assert_eq!(bare.reason, Reason::NoSni);
 
         let mut open = policy;
         open.tls.allow_no_sni = true;
-        let permitted = decide_connection(&open, false, &tls(None), &dst("8.8.8.8"));
+        let permitted = decide_connection(&open, false, &tls(None), &dst("8.8.8.8"), &EmptyLists);
         assert!(matches!(permitted.verdict, T3Verdict::Splice));
     }
 
@@ -2133,25 +2151,33 @@ mod tests {
             alpn: Vec::new(),
             has_ech: true,
         });
-        let blocked = decide_connection(&policy, false, &peeked, &dst("93.184.216.34"));
+        let blocked =
+            decide_connection(&policy, false, &peeked, &dst("93.184.216.34"), &EmptyLists);
         assert!(matches!(blocked.verdict, T3Verdict::Deny(_)));
         assert_eq!(blocked.reason, Reason::EchBlocked);
 
         let mut outer = policy;
         outer.tls.ech = enclave_netpolicy::policy::EchMode::OuterSniOnly;
-        let allowed = decide_connection(&outer, false, &peeked, &dst("93.184.216.34"));
+        let allowed = decide_connection(&outer, false, &peeked, &dst("93.184.216.34"), &EmptyLists);
         assert!(matches!(allowed.verdict, T3Verdict::Splice));
     }
 
     #[test]
     fn unknown_and_invalid_follow_mode_and_knob() {
         let policy = policy(DefaultAction::Deny, Vec::new());
-        let unknown = decide_connection(&policy, false, &Peeked::Unknown, &dst("8.8.8.8"));
+        let unknown = decide_connection(
+            &policy,
+            false,
+            &Peeked::Unknown,
+            &dst("8.8.8.8"),
+            &EmptyLists,
+        );
         assert!(matches!(unknown.verdict, T3Verdict::Deny(DenyHow::Reset)));
 
         let mut soft = policy;
         soft.mode = Mode::Monitor;
-        let observed = decide_connection(&soft, false, &Peeked::Unknown, &dst("8.8.8.8"));
+        let observed =
+            decide_connection(&soft, false, &Peeked::Unknown, &dst("8.8.8.8"), &EmptyLists);
         assert!(matches!(observed.verdict, T3Verdict::Splice));
         assert_eq!(observed.record, RecordVerdict::WouldDeny);
     }
@@ -2246,7 +2272,8 @@ mod tests {
             target: "example.com:443".to_string(),
             host: Some("example.com".to_string()),
         });
-        let denied = decide_connection(&policy, false, &request, &dst("93.184.216.34"));
+        let denied =
+            decide_connection(&policy, false, &request, &dst("93.184.216.34"), &EmptyLists);
         assert!(matches!(denied.verdict, T3Verdict::Deny(DenyHow::Reset)));
         assert_eq!(denied.record, RecordVerdict::Deny);
         assert_eq!(denied.reason, Reason::UnknownProtocol);

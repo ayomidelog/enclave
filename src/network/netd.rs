@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use enclave_netd::control::{
     connect, read_line, send_line, DaemonToNetd, NetdToDaemon, READY_TIMEOUT,
+    SNAPSHOT_INSTALL_TIMEOUT,
 };
 use enclave_netpolicy::compiler::RawPolicyBundle;
 use enclave_netpolicy::policy::AdminFlags;
@@ -116,10 +117,20 @@ struct InsertionGate {
 }
 
 /// What one workspace currently enforces: the generation `netd` must
-/// quote, and the rule ids in generator order for set attribution.
+/// quote, and the rule and allow-list ids in generator order for set
+/// attribution.
 struct AppliedInfo {
     generation: u64,
     rule_ids: Vec<String>,
+    list_ids: Vec<String>,
+}
+
+/// Where one insertion lands: the shared default sets, a rule's
+/// per-rule sets, or an allow-list's per-list sets.
+enum InsertSets {
+    Shared,
+    Rule(usize),
+    List(usize),
 }
 
 struct Bucket {
@@ -137,12 +148,19 @@ impl InsertionGate {
         }
     }
 
-    fn set_applied(&mut self, workspace: IpAddr, generation: u64, rule_ids: Vec<String>) {
+    fn set_applied(
+        &mut self,
+        workspace: IpAddr,
+        generation: u64,
+        rule_ids: Vec<String>,
+        list_ids: Vec<String>,
+    ) {
         self.applied.insert(
             workspace,
             AppliedInfo {
                 generation,
                 rule_ids,
+                list_ids,
             },
         );
         self.buckets.remove(&workspace);
@@ -164,21 +182,24 @@ impl InsertionGate {
         }
     }
 
-    /// Map `netd`'s rule attribution to a generator index. `None` (the
-    /// decision came from the default) maps to the shared default sets.
-    fn rule_index(&self, workspace: IpAddr, rule: Option<&str>) -> Result<Option<usize>, Refusal> {
+    /// Map `netd`'s rule attribution to its sets. `None` (the decision
+    /// came from the default) maps to the shared default sets;
+    /// `list:<reference>` maps to that allow-list's sets; anything
+    /// unapplied refuses.
+    fn insert_target(&self, workspace: IpAddr, rule: Option<&str>) -> Result<InsertSets, Refusal> {
         let Some(rule) = rule else {
-            return Ok(None);
+            return Ok(InsertSets::Shared);
         };
         let Some(applied) = self.applied.get(&workspace) else {
             return Err(Refusal::UnknownWorkspace);
         };
-        applied
-            .rule_ids
-            .iter()
-            .position(|id| id == rule)
-            .map(Some)
-            .ok_or(Refusal::UnknownRule)
+        if let Some(index) = applied.rule_ids.iter().position(|id| id == rule) {
+            return Ok(InsertSets::Rule(index));
+        }
+        if let Some(index) = applied.list_ids.iter().position(|id| id == rule) {
+            return Ok(InsertSets::List(index));
+        }
+        Err(Refusal::UnknownRule)
     }
 
     fn consume_rate(&mut self, workspace: IpAddr) -> Result<(), Refusal> {
@@ -255,8 +276,8 @@ fn handle_insert(
     if let Err(refusal) = gate.check_generation(workspace_ip, generation) {
         return (false, Some(refusal.reason().to_string()));
     }
-    let rule_index = match gate.rule_index(workspace_ip, rule) {
-        Ok(index) => index,
+    let target_sets = match gate.insert_target(workspace_ip, rule) {
+        Ok(target) => target,
         Err(refusal) => return (false, Some(refusal.reason().to_string())),
     };
     let Some(target) = lookup(workspace_ip) else {
@@ -276,7 +297,11 @@ fn handle_insert(
         return (false, Some(refusal.reason().to_string()));
     }
     let ttl = ttl_secs.clamp(1, MAX_INSERT_TTL_SECS);
-    let (set_v4, set_v6) = super::nftgen::insertion_sets(rule_index);
+    let (set_v4, set_v6) = match target_sets {
+        InsertSets::Shared => super::nftgen::insertion_sets(None),
+        InsertSets::Rule(index) => super::nftgen::insertion_sets(Some(index)),
+        InsertSets::List(index) => super::nftgen::list_insertion_sets(index),
+    };
     let comment = format!("{name} {}", rule.unwrap_or("default"));
     if let Err(error) = exec(target.pid, &set_v4, &set_v6, addrs, ttl, &comment) {
         tracing::warn!("nft insertion for {workspace_ip} failed: {error:#}");
@@ -376,6 +401,39 @@ fn gate() -> &'static Mutex<InsertionGate> {
 
 fn gate_lock() -> std::sync::MutexGuard<'static, InsertionGate> {
     gate().lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// Waiters for snapshot install acks, keyed by request id. Applies
+/// block on these so a policy whose lists are not installed never
+/// goes live half-gated; a dead `netd` fails them at reap instead
+/// of hanging them to the timeout.
+struct SnapshotWaits {
+    next_id: u64,
+    pending: HashMap<u64, std::sync::mpsc::SyncSender<Result<(), String>>>,
+}
+
+static SNAPSHOT_WAITS: OnceLock<Mutex<SnapshotWaits>> = OnceLock::new();
+
+fn snapshot_waits() -> &'static Mutex<SnapshotWaits> {
+    SNAPSHOT_WAITS.get_or_init(|| {
+        Mutex::new(SnapshotWaits {
+            next_id: 1,
+            pending: HashMap::new(),
+        })
+    })
+}
+
+fn snapshot_waits_lock() -> std::sync::MutexGuard<'static, SnapshotWaits> {
+    snapshot_waits()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+fn complete_snapshot_install(id: u64, result: Result<(), String>) {
+    let sender = snapshot_waits_lock().pending.remove(&id);
+    if let Some(sender) = sender {
+        let _ = sender.try_send(result);
+    }
 }
 
 /// Locate the `enclave-netd` binary: explicit override, beside the current
@@ -530,6 +588,7 @@ pub fn set_policy(
     admin: AdminFlags,
     ipv6_egress: bool,
     rule_ids: Vec<String>,
+    list_ids: Vec<String>,
     runtime: Option<(u32, Option<u64>)>,
 ) -> Result<()> {
     ensure_running(state_dir)?;
@@ -544,7 +603,85 @@ pub fn set_policy(
         runtime_pid,
         runtime_starttime_ticks: runtime_starttime_ticks.flatten(),
     })?;
-    gate_lock().set_applied(workspace_ip, generation, rule_ids);
+    gate_lock().set_applied(workspace_ip, generation, rule_ids, list_ids);
+    Ok(())
+}
+
+/// Install one resolved snapshot into `netd`, waiting for its ack.
+/// Fails closed (timeout or refusal) so applies never go live
+/// half-gated on lists.
+pub fn install_snapshot(state_dir: &Path, resolved: &super::lists::ResolvedSnapshot) -> Result<()> {
+    ensure_running(state_dir)?;
+    let (id, receiver) = {
+        let mut waits = snapshot_waits_lock();
+        let id = waits.next_id;
+        waits.next_id += 1;
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        waits.pending.insert(id, sender);
+        (id, receiver)
+    };
+    if let Err(error) = send_op(&DaemonToNetd::SnapshotInstall {
+        id,
+        name: resolved.name.clone(),
+        version: resolved.version.clone(),
+        path: resolved.path.clone(),
+        digest: resolved.digest.clone(),
+        entry_count: resolved.entry_count as u64,
+    }) {
+        complete_snapshot_install(id, Err("control write failed".to_string()));
+        return Err(error);
+    }
+    match receiver.recv_timeout(SNAPSHOT_INSTALL_TIMEOUT) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyApplyFailed,
+            format!(
+                "snapshot {}@{} refused by enclave-netd: {error}",
+                resolved.name, resolved.version
+            ),
+        )),
+        Err(_) => {
+            complete_snapshot_install(id, Err("install timed out".to_string()));
+            Err(crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyApplyFailed,
+                format!(
+                    "snapshot {}@{} install timed out",
+                    resolved.name, resolved.version
+                ),
+            ))
+        }
+    }
+}
+
+/// Ensure every list a compiled policy references is installed in
+/// `netd`: resolve each reference against the store, then install
+/// with ack. Fails the apply closed on the first miss.
+pub fn ensure_policy_snapshots(
+    state_dir: &Path,
+    policy: &enclave_netpolicy::policy::Policy,
+) -> Result<()> {
+    for layer in policy.layers.values() {
+        for list in &layer.lists {
+            let (name, reference) =
+                super::lists::split_reference(&list.reference).ok_or_else(|| {
+                    crate::error::coded(
+                        crate::error::ErrorCode::NetworkPolicyInvalid,
+                        format!("malformed list reference '{}'", list.reference),
+                    )
+                })?;
+            let resolved =
+                super::lists::resolve(state_dir, &name, &reference).map_err(|error| {
+                    crate::error::coded(
+                        crate::error::ErrorCode::NetworkPolicyInvalid,
+                        format!(
+                            "unresolvable list reference '{}': {error:#}",
+                            list.reference
+                        ),
+                    )
+                })?;
+            install_snapshot(state_dir, &resolved)?;
+        }
+    }
     Ok(())
 }
 
@@ -663,8 +800,17 @@ fn run_generation(
     lock().ready = true;
     lock().control_write = stream.try_clone().ok();
     tracing::info!("enclave-netd is ready");
+    // The pump runs first: repush installs snapshots synchronously and
+    // blocks on their acks, so the ack reader must already be live or
+    // the first install deadlocks the generation to its timeout.
+    let pump_state = state_dir.to_path_buf();
+    let pump_shutdown = Arc::clone(shutdown);
+    let pump_thread = std::thread::Builder::new()
+        .name("netd-pump".to_string())
+        .spawn(move || pump(&pump_state, &mut reader, &pump_shutdown))
+        .context("spawn netd pump")?;
     repush_all_policies(state_dir);
-    pump(state_dir, &mut reader, shutdown);
+    let _ = pump_thread.join();
     reap_child();
     Ok(())
 }
@@ -692,11 +838,11 @@ pub(crate) fn repush_at_startup(state_dir: &Path) {
 /// would enforce a dead policy on a live stranger.
 fn repush_all_policies(state_dir: &Path) {
     for (workspace_ip, pid, starttime, doc) in collect_push_list(state_dir) {
-        let rule_ids = match enclave_netpolicy::compiler::compile(
+        let compiled = match enclave_netpolicy::compiler::compile(
             doc.bundle.clone(),
             AdminFlags::default(),
         ) {
-            Ok(compiled) => super::nftgen::rule_ids_in_order(&compiled.policy),
+            Ok(compiled) => compiled,
             Err(error) => {
                 tracing::error!(
                     "stored policy for {workspace_ip} no longer compiles; leaving it unenforced: {error}"
@@ -704,6 +850,17 @@ fn repush_all_policies(state_dir: &Path) {
                 continue;
             }
         };
+        let rule_ids = super::nftgen::rule_ids_in_order(&compiled.policy);
+        let list_ids = super::nftgen::list_ids_in_order(&compiled.policy);
+        // Snapshots before the push, like the apply path; a repush that
+        // cannot install skips the workspace loudly rather than
+        // enforcing it half-gated.
+        if let Err(error) = ensure_policy_snapshots(state_dir, &compiled.policy) {
+            tracing::error!(
+                "policy repush to {workspace_ip} skipped, lists not installed: {error:#}"
+            );
+            continue;
+        }
         // The apply path probes once for the ruleset and the push
         // together; the repush honors the same probe so a fresh `netd`
         // never disagrees with the installed ruleset about v6.
@@ -716,6 +873,7 @@ fn repush_all_policies(state_dir: &Path) {
             AdminFlags::default(),
             ipv6_egress,
             rule_ids,
+            list_ids,
             Some((pid, starttime)),
         ) {
             tracing::warn!("policy repush to {workspace_ip} failed: {error:#}");
@@ -870,6 +1028,14 @@ fn pump(state_dir: &Path, reader: &mut BufReader<UnixStream>, shutdown: &Arc<Ato
                 gate_lock().clear(workspace_ip);
                 tracing::error!("enclave-netd rejected the policy for {workspace_ip}: {error}");
             }
+            Ok(NetdToDaemon::SnapshotInstalled { id, ok, error, .. }) => {
+                complete_snapshot_install(
+                    id,
+                    ok.then_some(()).ok_or_else(|| {
+                        error.unwrap_or_else(|| "snapshot install refused".to_string())
+                    }),
+                );
+            }
             Ok(NetdToDaemon::Ready { .. }) => {}
             Err(error) => tracing::warn!("bad netd control line: {error}"),
         }
@@ -879,6 +1045,11 @@ fn pump(state_dir: &Path, reader: &mut BufReader<UnixStream>, shutdown: &Arc<Ato
 fn reap_child() {
     let mut guard = lock();
     guard.control_write = None;
+    // A dead child answers no acks: fail install waiters now instead
+    // of hanging them to the timeout.
+    for (_, sender) in snapshot_waits_lock().pending.drain() {
+        let _ = sender.try_send(Err("enclave-netd died during install".to_string()));
+    }
     if let Some(mut child) = guard.child.take() {
         match child.try_wait() {
             Ok(Some(status)) => tracing::debug!("enclave-netd exited: {status}"),

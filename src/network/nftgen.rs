@@ -95,10 +95,11 @@ struct RuleFootprint {
 pub fn ruleset(input: &GenInput<'_>) -> String {
     let policy = input.policy;
     let footprints = footprints(policy);
+    let list_sets = list_ids_in_order(policy).len();
     let mut script = format!("destroy table inet {TABLE}\ntable inet {TABLE} {{\n");
-    render_sets(&mut script, &footprints, input);
-    render_dstnat(&mut script, &footprints, input);
-    render_filter(&mut script, &footprints, input);
+    render_sets(&mut script, &footprints, list_sets, input);
+    render_dstnat(&mut script, &footprints, list_sets, input);
+    render_filter(&mut script, &footprints, list_sets, input);
     script.push_str("}\n");
     script
 }
@@ -292,6 +293,36 @@ pub fn insertion_sets(rule_index: Option<usize>) -> (String, String) {
     }
 }
 
+/// Every allow-list reference in render order (layer authority then
+/// document order), as `list:<reference>` strings matching the
+/// decision terminal. Deny lists admit nothing, so they need no sets.
+/// The generator and the insertion mapping both walk this, so indices
+/// agree exactly like `ordered_rules`.
+pub fn list_ids_in_order(policy: &Policy) -> Vec<String> {
+    let mut ids = Vec::new();
+    for layer in [
+        Layer::System,
+        Layer::Project,
+        Layer::Template,
+        Layer::Workspace,
+    ] {
+        let Some(layer_policy) = policy.layers.get(&layer) else {
+            continue;
+        };
+        for list in &layer_policy.lists {
+            if list.action == Action::Allow {
+                ids.push(format!("list:{}", list.reference));
+            }
+        }
+    }
+    ids
+}
+
+/// The dynamic sets one list admission lands in, per allow-list index.
+pub fn list_insertion_sets(index: usize) -> (String, String) {
+    (format!("list_v4_{index}"), format!("list_v6_{index}"))
+}
+
 /// Translate a CIDRs-only policy for hosts without nft (PRD 25.1), where
 /// the old iptables backend enforces it. Anything richer — domains, urls,
 /// port ranges, icmp — fails loud with `NETWORK_POLICY_UNSUPPORTED`
@@ -453,7 +484,12 @@ fn static_set(action: Action, family: &str, index: usize) -> String {
     format!("static_{side}_{family}_{index}")
 }
 
-fn render_sets(script: &mut String, footprints: &[RuleFootprint], input: &GenInput<'_>) {
+fn render_sets(
+    script: &mut String,
+    footprints: &[RuleFootprint],
+    list_sets: usize,
+    input: &GenInput<'_>,
+) {
     // Monitor and learn observe without enforcing: no per-rule verdicts,
     // so no per-rule sets (`netd` skips insertion to match). The
     // hardcoded and DoH sets stay as the stable skeleton.
@@ -461,6 +497,11 @@ fn render_sets(script: &mut String, footprints: &[RuleFootprint], input: &GenInp
         footprints
     } else {
         &[]
+    };
+    let list_sets = if input.policy.mode == Mode::Enforce {
+        list_sets
+    } else {
+        0
     };
     for footprint in footprints {
         if footprint.dynamic.is_some() {
@@ -487,6 +528,18 @@ fn render_sets(script: &mut String, footprints: &[RuleFootprint], input: &GenInp
                 cidrs.join(", "),
             ));
         }
+    }
+    // Per-allow-list dynamic sets, indexed like rule sets: list
+    // admissions land attributed per reference. Deny lists admit
+    // nothing and define no sets.
+    for index in 0..list_sets {
+        let (set_v4, set_v6) = list_insertion_sets(index);
+        script.push_str(&format!(
+            "\tset {set_v4} {{\n\t\ttype ipv4_addr;\n\t\tflags timeout;\n\t\tsize {DYNAMIC_SET_SIZE};\n\t}}\n"
+        ));
+        script.push_str(&format!(
+            "\tset {set_v6} {{\n\t\ttype ipv6_addr;\n\t\tflags timeout;\n\t\tsize {DYNAMIC_SET_SIZE};\n\t}}\n"
+        ));
     }
     // Shared sets for default-allowed resolutions: decisions from the
     // default carry no rule, so their addresses land here under an
@@ -585,7 +638,12 @@ fn t3_ports(policy: &Policy) -> Vec<u16> {
     ports
 }
 
-fn render_dstnat(script: &mut String, footprints: &[RuleFootprint], input: &GenInput<'_>) {
+fn render_dstnat(
+    script: &mut String,
+    footprints: &[RuleFootprint],
+    list_sets: usize,
+    input: &GenInput<'_>,
+) {
     script.push_str(&format!(
         "\tchain {DSTNAT_CHAIN} {{\n\t\ttype nat hook output priority dstnat;\n\
          \t\tudp dport 53 counter dnat ip to {}:53 comment \"enclave-dns\"\n\
@@ -628,6 +686,12 @@ fn render_dstnat(script: &mut String, footprints: &[RuleFootprint], input: &GenI
                     dynamic_set("v4", index),
                 ));
             }
+            for index in 0..list_sets {
+                let (set_v4, _) = list_insertion_sets(index);
+                script.push_str(&format!(
+                    "\t\ttcp dport {{ {ports} }} ip daddr @{set_v4} meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
+                ));
+            }
         } else {
             script.push_str(&format!(
                 "\t\ttcp dport {{ {ports} }} meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
@@ -649,7 +713,12 @@ fn render_dstnat(script: &mut String, footprints: &[RuleFootprint], input: &GenI
     script.push_str("\t}\n");
 }
 
-fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenInput<'_>) {
+fn render_filter(
+    script: &mut String,
+    footprints: &[RuleFootprint],
+    list_sets: usize,
+    input: &GenInput<'_>,
+) {
     let policy = input.policy;
     let enforcing = policy.mode == Mode::Enforce;
     let chain_policy = match (enforcing, policy.effective_default()) {
@@ -765,6 +834,15 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
             .filter(|footprint| footprint.action == Action::Allow && !footprint.names_ports)
         {
             render_footprint(script, footprint);
+        }
+        // Allow-list admissions sort with the portless allows: lists
+        // name no ports, so protocol drops keep precedence over them.
+        for index in 0..list_sets {
+            let (set_v4, set_v6) = list_insertion_sets(index);
+            script.push_str(&format!(
+                "\t\tip daddr @{set_v4} counter accept comment \"{ALLOW_TAG}\"\n\
+                 \t\tip6 daddr @{set_v6} counter accept comment \"{ALLOW_TAG}\"\n"
+            ));
         }
         if policy.effective_default() == DefaultAction::Allow {
             let (shared_v4, shared_v6) = insertion_sets(None);

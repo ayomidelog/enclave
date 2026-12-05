@@ -5,6 +5,7 @@ pub mod dns;
 pub mod dns_proxy;
 pub(crate) mod fqdn;
 pub mod ipam;
+pub mod lists;
 pub mod nat;
 pub mod netd;
 pub mod nft;

@@ -104,6 +104,11 @@ pub struct AppliedPolicy {
     /// Rule ids in generator order (denies first); the insertion gate
     /// maps `netd`'s rule attribution to per-rule sets through this.
     pub rule_ids: Vec<String>,
+    /// Allow-list ids (`list:<reference>`) in generator order; the
+    /// gate maps list admissions to per-list sets through this.
+    /// Defaults empty for pre-N3 applied files.
+    #[serde(default)]
+    pub list_ids: Vec<String>,
     pub mode: Mode,
     pub backend: AppliedBackend,
     pub applied_at: String,
@@ -218,12 +223,6 @@ pub fn validate_for_apply(bundle: &RawPolicyBundle, admin: AdminFlags) -> Result
         }
     }
     for layer_doc in bundle.layers.values() {
-        if !layer_doc.lists.is_empty() {
-            return Err(crate::error::coded(
-                crate::error::ErrorCode::NetworkPolicyUnsupported,
-                "list references arrive with N3 feeds; inline the rules instead",
-            ));
-        }
         for rule in &layer_doc.rules {
             if rule.expires_at.is_some() {
                 return Err(crate::error::coded(
@@ -268,6 +267,47 @@ pub fn validate_for_apply(bundle: &RawPolicyBundle, admin: AdminFlags) -> Result
             error.to_string(),
         )
     })?;
+    Ok(())
+}
+
+/// Resolve every list a compiled policy references against the store,
+/// validating category selections against recorded tables. Runs at
+/// apply (which owns the state dir), not at store: a reference that
+/// stops resolving fails the apply closed instead of enforcing
+/// half-gated.
+pub fn validate_list_refs(
+    state_dir: &Path,
+    policy: &enclave_netpolicy::policy::Policy,
+) -> Result<()> {
+    for layer in policy.layers.values() {
+        for list in &layer.lists {
+            let (name, reference) =
+                super::lists::split_reference(&list.reference).ok_or_else(|| {
+                    crate::error::coded(
+                        crate::error::ErrorCode::NetworkPolicyInvalid,
+                        format!("malformed list reference '{}'", list.reference),
+                    )
+                })?;
+            let resolved =
+                super::lists::resolve(state_dir, &name, &reference).map_err(|error| {
+                    crate::error::coded(
+                        crate::error::ErrorCode::NetworkPolicyInvalid,
+                        format!(
+                            "unresolvable list reference '{}': {error:#}",
+                            list.reference
+                        ),
+                    )
+                })?;
+            for wanted in &list.categories {
+                if !resolved.categories.contains(wanted) {
+                    return Err(crate::error::coded(
+                        crate::error::ErrorCode::NetworkPolicyInvalid,
+                        format!("list '{}' has no category '{}'", list.reference, wanted),
+                    ));
+                }
+            }
+        }
+    }
     Ok(())
 }
 

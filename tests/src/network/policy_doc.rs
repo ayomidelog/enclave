@@ -141,6 +141,48 @@ fn explicit_proxy_env_needs_the_knob_on_nft() {
 }
 
 #[test]
+fn list_refs_resolve_against_the_store_with_categories() {
+    use enclave_netpolicy::lists::ListFormat;
+    let dir = workspace_dir("list-refs");
+    let state = dir.join("state");
+    std::fs::create_dir_all(&state).expect("state dir");
+    super::super::lists::compile_version(
+        &state,
+        "ads",
+        ListFormat::Json,
+        r#"[
+        {"domain": "a.test", "category": "banners"}
+    ]"#,
+        false,
+    )
+    .expect("compile");
+    let compiled_ok = |reference: &str, categories: Vec<String>| {
+        let mut doc = bundle(Vec::new());
+        doc.layers.get_mut(&Layer::Workspace).unwrap().lists =
+            vec![enclave_netpolicy::policy::RawListReference {
+                reference: reference.to_string(),
+                action: Action::Deny,
+                exceptions: Vec::new(),
+                categories,
+            }];
+        enclave_netpolicy::compiler::compile(doc, AdminFlags::default())
+            .expect("compiles")
+            .policy
+    };
+    let policy = compiled_ok("ads@1", Vec::new());
+    assert!(validate_list_refs(&state, &policy).is_ok());
+    let policy = compiled_ok("ads@1", vec!["banners".to_string()]);
+    assert!(validate_list_refs(&state, &policy).is_ok());
+    let policy = compiled_ok("ads@1", vec!["nope".to_string()]);
+    assert!(validate_list_refs(&state, &policy).is_err());
+    let policy = compiled_ok("ads@9", Vec::new());
+    assert!(validate_list_refs(&state, &policy).is_err());
+    let policy = compiled_ok("missing@1", Vec::new());
+    assert!(validate_list_refs(&state, &policy).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn validation_rejects_future_phases_and_bad_bundles() {
     let admin = AdminFlags::default();
     // System layers belong to N5.
@@ -156,11 +198,19 @@ fn validation_rejects_future_phases_and_bad_bundles() {
         },
     );
     assert!(validate_for_apply(&system, admin).is_err());
-    // Lists belong to N3.
+    // Lists validate by shape (references resolve at apply).
     let mut listed = bundle(vec![raw_rule("a")]);
     listed.layers.get_mut(&Layer::Workspace).unwrap().lists =
         vec![enclave_netpolicy::policy::RawListReference {
             reference: "ads@latest".to_string(),
+            action: Action::Deny,
+            exceptions: Vec::new(),
+            categories: Vec::new(),
+        }];
+    assert!(validate_for_apply(&listed, admin).is_ok());
+    listed.layers.get_mut(&Layer::Workspace).unwrap().lists =
+        vec![enclave_netpolicy::policy::RawListReference {
+            reference: "no-version-here".to_string(),
             action: Action::Deny,
             exceptions: Vec::new(),
             categories: Vec::new(),
@@ -210,6 +260,7 @@ fn clearing_removes_both_files() {
             bundle_digest: "abc".to_string(),
             ruleset_digest: "def".to_string(),
             rule_ids: vec!["a".to_string()],
+            list_ids: Vec::new(),
             mode: Mode::Enforce,
             backend: AppliedBackend::Nft,
             applied_at: "2026-01-01T00:00:00Z".to_string(),

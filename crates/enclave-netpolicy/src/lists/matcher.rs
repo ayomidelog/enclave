@@ -261,8 +261,7 @@ impl Snapshot {
                 })
                 .or_insert((kind, mask));
         }
-        let (suffix_base, suffix_rest): (Vec<_>, Vec<_>) =
-            suffix_merged.into_iter().unzip();
+        let (suffix_base, suffix_rest): (Vec<_>, Vec<_>) = suffix_merged.into_iter().unzip();
         let (suffix_kind, suffix_mask): (Vec<_>, Vec<_>) = suffix_rest.into_iter().unzip();
         for nets in cidr_v4.values_mut() {
             nets.sort_by_key(|(net, _)| *net);
@@ -501,6 +500,12 @@ impl SnapshotStore {
             .read()
             .map(|guard| guard.contains_key(&(name.to_string(), version.to_string())))
             .unwrap_or(false)
+    }
+
+    pub fn remove(&self, name: &str, version: &str) {
+        if let Ok(mut guard) = self.inner.write() {
+            guard.remove(&(name.to_string(), version.to_string()));
+        }
     }
 
     fn lookup(&self, name: &str, version: &str) -> Option<std::sync::Arc<Snapshot>> {

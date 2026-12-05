@@ -113,6 +113,12 @@ fn capabilities() -> Vec<Capability> {
             detail: None,
         },
         Capability {
+            name: "network_lists",
+            available: netd_proxy_available(),
+            missing: "list references are unavailable; policies using lists fail closed at apply",
+            detail: None,
+        },
+        Capability {
             name: "network_ingress",
             available: crate::network::nft::available(),
             missing: "source-restricted published ports are unavailable",

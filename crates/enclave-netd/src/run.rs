@@ -75,12 +75,14 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
     }
 
     let observed = Arc::new(super::enforce::ObservedTable::new());
+    let snapshots = Arc::new(enclave_netpolicy::lists::SnapshotStore::new());
     let enforcer = Enforcer::new(
         Arc::clone(&policies),
         InsertClient::new(Arc::clone(&writer), Arc::clone(&pending)),
         records_send.clone(),
         Arc::clone(&stats),
         Arc::clone(&observed),
+        Arc::clone(&snapshots),
     );
     // Built before the forwarder takes `policies`; served after the pump.
     // Explicit-mode dials resolve through the same listen address the
@@ -92,6 +94,7 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
         Arc::clone(&observed),
         Arc::clone(&shutdown),
         listen,
+        Arc::clone(&snapshots),
     );
     forwarder.set_enforcer(enforcer);
     spawn_op_thread(
@@ -101,6 +104,7 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
         pending,
         Arc::clone(&writer),
         proxy.clone(),
+        snapshots,
     )?;
     let pump = spawn_pump(writer, records_recv, Arc::clone(&stats))?;
 
@@ -136,6 +140,7 @@ fn await_daemon(listener: &std::os::unix::net::UnixListener) -> anyhow::Result<U
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_op_thread(
     control: UnixStream,
     shutdown: Arc<AtomicBool>,
@@ -143,6 +148,7 @@ fn spawn_op_thread(
     pending: PendingInserts,
     writer: Arc<Mutex<UnixStream>>,
     proxy: super::proxy::Proxy,
+    snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
     let mut reader = BufReader::new(control);
     std::thread::Builder::new()
@@ -192,6 +198,45 @@ fn spawn_op_thread(
                         proxy.remove_workspace(workspace_ip);
                         eprintln!("netd: policy removed for {workspace_ip}");
                     }
+                    Ok(DaemonToNetd::SnapshotInstall {
+                        id,
+                        name,
+                        version,
+                        path,
+                        digest,
+                        entry_count,
+                    }) => {
+                        // Installs rebuild multi-million-entry tables, so
+                        // they run off-thread; the op loop keeps serving
+                        // policy pushes meanwhile. Queries keep matching
+                        // the previous snapshot until the swap lands.
+                        let snapshots = Arc::clone(&snapshots);
+                        let writer = Arc::clone(&writer);
+                        let label = format!("{name}@{version}");
+                        let thread = format!("netd-snapshot-{label}");
+                        if std::thread::Builder::new()
+                            .name(thread)
+                            .spawn(move || {
+                                install_snapshot(
+                                    &snapshots,
+                                    &writer,
+                                    id,
+                                    &name,
+                                    &version,
+                                    &path,
+                                    &digest,
+                                    entry_count,
+                                );
+                            })
+                            .is_err()
+                        {
+                            eprintln!("netd: cannot spawn snapshot install for {label}");
+                        }
+                    }
+                    Ok(DaemonToNetd::SnapshotRemove { name, version }) => {
+                        snapshots.remove(&name, &version);
+                        eprintln!("netd: snapshot removed for {name}@{version}");
+                    }
                     Ok(DaemonToNetd::InsertResult { id, admitted, .. }) => {
                         complete_insert(&pending, id, admitted);
                     }
@@ -210,6 +255,70 @@ fn spawn_op_thread(
             }
         })
         .map_err(|error| anyhow::anyhow!("netd: cannot spawn control thread: {error}"))
+}
+
+/// Install one list snapshot from its file: read, digest-check,
+/// load, rebuild, swap, ack. Every failure acks `ok: false` so the
+/// daemon fails the apply closed instead of going live half-gated.
+#[allow(clippy::too_many_arguments)]
+fn install_snapshot(
+    snapshots: &enclave_netpolicy::lists::SnapshotStore,
+    writer: &Arc<Mutex<UnixStream>>,
+    id: u64,
+    name: &str,
+    version: &str,
+    path: &std::path::Path,
+    digest: &str,
+    entry_count: u64,
+) {
+    let outcome: Result<(), String> = (|| {
+        let bytes = std::fs::read(path).map_err(|error| format!("read: {error}"))?;
+        if hex_digest(&bytes) != digest {
+            return Err("digest mismatch".to_string());
+        }
+        let entries = enclave_netpolicy::lists::snapshot::load(&bytes)
+            .map_err(|error| format!("load: {error}"))?;
+        if entries.len() as u64 != entry_count {
+            return Err(format!(
+                "entry count {} != manifest {}",
+                entries.len(),
+                entry_count
+            ));
+        }
+        let snapshot = enclave_netpolicy::lists::Snapshot::build(&entries)
+            .map_err(|error| format!("build: {error}"))?;
+        snapshots.install(name, version, snapshot);
+        Ok(())
+    })();
+    let (ok, error) = match outcome {
+        Ok(()) => {
+            eprintln!("netd: snapshot installed for {name}@{version}");
+            (true, None)
+        }
+        Err(error) => {
+            eprintln!("netd: snapshot install for {name}@{version} failed: {error}");
+            (false, Some(error))
+        }
+    };
+    if let Ok(mut writer) = writer.lock() {
+        let _ = send_line(
+            &mut writer,
+            &NetdToDaemon::SnapshotInstalled {
+                id,
+                name: name.to_string(),
+                version: version.to_string(),
+                ok,
+                error,
+            },
+        );
+    }
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
 }
 
 /// Compile and install one workspace's policy. A bundle that does not

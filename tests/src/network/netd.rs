@@ -86,6 +86,7 @@ fn applied_gate(ip: &str, generation: u64, rules: &[&str]) -> InsertionGate {
         ip.parse().unwrap(),
         generation,
         rules.iter().map(ToString::to_string).collect(),
+        Vec::new(),
     );
     gate
 }
@@ -115,6 +116,58 @@ fn insertions_refuse_without_an_applied_policy() {
     );
     assert!(!admitted);
     assert_eq!(reason.as_deref(), Some(Refusal::UnknownWorkspace.reason()));
+}
+
+#[test]
+fn list_admissions_land_in_per_list_sets() {
+    let mut gate = InsertionGate::new();
+    gate.set_applied(
+        "10.200.9.20".parse().unwrap(),
+        1,
+        vec!["web".to_string()],
+        vec!["list:ads@3".to_string()],
+    );
+    let seen = std::sync::Mutex::new(Vec::new());
+    let (admitted, reason) = handle_insert(
+        &mut gate,
+        "10.200.9.20".parse().unwrap(),
+        1,
+        "evil.test",
+        Some("list:ads@3"),
+        &["203.0.113.7".parse().unwrap()],
+        300,
+        &|_| Some(stub_target()),
+        &|_, set_v4, set_v6, _, _, comment| {
+            seen.lock().unwrap().push((
+                set_v4.to_string(),
+                set_v6.to_string(),
+                comment.to_string(),
+            ));
+            Ok(())
+        },
+    );
+    assert!(admitted, "{reason:?}");
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        &[(
+            "list_v4_0".to_string(),
+            "list_v6_0".to_string(),
+            "evil.test list:ads@3".to_string()
+        )]
+    );
+    // Unapplied list references refuse like unknown rules.
+    let (admitted, _) = handle_insert(
+        &mut gate,
+        "10.200.9.20".parse().unwrap(),
+        1,
+        "evil.test",
+        Some("list:other@1"),
+        &["203.0.113.7".parse().unwrap()],
+        300,
+        &|_| Some(stub_target()),
+        &|_, _, _, _, _, _| panic!("exec must not run"),
+    );
+    assert!(!admitted);
 }
 
 #[test]

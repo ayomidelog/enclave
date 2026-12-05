@@ -17,8 +17,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use enclave_netpolicy::decide::{
-    collapse_with_answers, decide, matches_deny, Decision, EmptyLists, Reason, RequestCtx, Tier,
-    Verdict,
+    collapse_with_answers, decide, matches_deny, Decision, Reason, RequestCtx, Tier, Verdict,
 };
 use enclave_netpolicy::name::{normalize_name, NormalizedName};
 use enclave_netpolicy::policy::{CnameMode, Mode, OnDeny};
@@ -378,6 +377,7 @@ pub struct Enforcer {
     records: mpsc::SyncSender<DecisionRecord>,
     stats: Arc<Mutex<ForwarderStats>>,
     observed: Arc<ObservedTable>,
+    snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
 }
 
 impl Enforcer {
@@ -387,6 +387,7 @@ impl Enforcer {
         records: mpsc::SyncSender<DecisionRecord>,
         stats: Arc<Mutex<ForwarderStats>>,
         observed: Arc<ObservedTable>,
+        snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
     ) -> Self {
         Self {
             policies,
@@ -396,7 +397,12 @@ impl Enforcer {
             records,
             stats,
             observed,
+            snapshots,
         }
+    }
+
+    fn lists(&self) -> &enclave_netpolicy::lists::SnapshotStore {
+        &self.snapshots
     }
 
     /// The enforcing policy for a querier, if the daemon pushed one.
@@ -628,7 +634,15 @@ impl Enforcer {
         // each answer address known; the first address that stops granting
         // collapses the relay before anything inserts or caches. Soft modes
         // record the collapse as would_deny and relay, like a name deny.
-        if decision.verdict == Verdict::Allow {
+        // When collapse stands, re-attribute to what actually decided with
+        // the address known: the provisional terminal may name a rule that
+        // only granted through unknowns, while a list (or another rule)
+        // decided. Insertion sets and the record must name the decider.
+        // Multi-answer replies share the first address's attribution;
+        // collapse already proved every address allows. The owned copy
+        // below is what insertion and the record attribute to.
+        let mut owned = (*decision).clone();
+        if owned.verdict == Verdict::Allow {
             let prototype = RequestCtx {
                 tier: Tier::T2,
                 protocol: None,
@@ -640,13 +654,17 @@ impl Enforcer {
                 host_local_allowed: policy.host_local_allowed,
             };
             if let Some(collapsed) =
-                collapse_with_answers(&policy.compiled.policy, &prototype, &addrs, &EmptyLists)
+                collapse_with_answers(&policy.compiled.policy, &prototype, &addrs, self.lists())
             {
                 if enforce_deny(policy.compiled.policy.mode, collapsed.reason) {
                     return self
                         .answer_denied(packet, peer, transport, query, name, policy, &collapsed);
                 }
                 would_deny = true;
+            } else if let Some(first) = addrs.first() {
+                let mut full = prototype.clone();
+                full.dst_ip = Some(*first);
+                owned = decide(&policy.compiled.policy, &full, self.lists());
             }
         }
         let effective = effective_ttl(&records, &answer);
@@ -666,8 +684,7 @@ impl Enforcer {
             // The default admits without a rule; anything else carries
             // the terminal rule's id. The discriminator is the reason, so
             // a user rule literally named "default" still maps by id.
-            let rule =
-                (decision.reason != Reason::Default).then_some(decision.terminal.rule_id.as_str());
+            let rule = (owned.reason != Reason::Default).then_some(owned.terminal.rule_id.as_str());
             let admitted = self.inserts.request(
                 peer.ip(),
                 policy.generation,
@@ -687,8 +704,8 @@ impl Enforcer {
                     name.as_str(),
                     RecordVerdict::Deny,
                     Reason::Capacity,
-                    decision.terminal.rule_id.clone(),
-                    decision.terminal.layer,
+                    owned.terminal.rule_id.clone(),
+                    owned.terminal.layer,
                     Vec::new(),
                     used,
                     elapsed_ms,
@@ -715,7 +732,7 @@ impl Enforcer {
             transport,
             query,
             name,
-            decision,
+            &owned,
             soft_verdict(would_deny),
             answer_strings,
             used,
@@ -737,7 +754,7 @@ impl Enforcer {
                 method: None,
                 host_local_allowed: policy.host_local_allowed,
             },
-            &EmptyLists,
+            self.lists(),
         )
     }
 
@@ -776,7 +793,7 @@ impl Enforcer {
             match policy.compiled.policy.dns.cname {
                 CnameMode::ChainAware => {
                     if let Some((id, layer)) =
-                        matches_deny(&policy.compiled.policy, &ctx, &EmptyLists)
+                        matches_deny(&policy.compiled.policy, &ctx, self.lists())
                     {
                         let reason = if id.starts_with("list:") {
                             Reason::List
@@ -787,7 +804,7 @@ impl Enforcer {
                     }
                 }
                 CnameMode::Strict => {
-                    let decision = decide(&policy.compiled.policy, &ctx, &EmptyLists);
+                    let decision = decide(&policy.compiled.policy, &ctx, self.lists());
                     if decision.verdict != Verdict::Allow {
                         return Some((
                             decision.terminal.rule_id,
@@ -1440,6 +1457,7 @@ mod tests {
             records_send,
             Arc::new(Mutex::new(ForwarderStats::default())),
             Arc::new(ObservedTable::new()),
+            Arc::new(enclave_netpolicy::lists::SnapshotStore::new()),
         );
         Harness {
             enforcer,
@@ -1514,6 +1532,33 @@ mod tests {
 
     fn a_answer(ip: [u8; 4], ttl: u32) -> Vec<u8> {
         rr(&[0xc0, 0x0c], dns_wire::RTYPE_A, ttl, &ip)
+    }
+
+    #[test]
+    fn answer_time_reattributes_to_the_decider() {
+        // Both rules grant the name provisionally through unknown
+        // CIDRs; "wide" wins the query-time tie by document order.
+        // The 8.x answer only the second rule covers, so the record
+        // must name it, not the provisional granter.
+        let split = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Deny,
+                vec![
+                    allow_cidrs("wide", &["a.test"], &["10.0.0.0/8"]),
+                    allow_cidrs("narrow", &["b.test"], &["8.0.0.0/8"]),
+                ],
+                DnsPolicy::default(),
+            ),
+            1,
+            vec![a_answer([8, 8, 8, 8], 300)],
+            true,
+        );
+        let response = ask(&split, 0x1011, b"\x01x\x04test\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 0);
+        let record = next_record(&split);
+        assert_eq!(record.verdict, RecordVerdict::Allow);
+        assert_eq!(record.rule_id.as_deref(), Some("narrow"));
     }
 
     #[test]

@@ -641,6 +641,7 @@ pub(super) fn execute(
             )
         }
         Route::NetworkValidate => super::network::validate(body),
+        Route::NetworkListCreate => super::network::list_create(&env.config.state_dir, body),
         Route::NetworkExplain => super::network::explain(body),
         Route::NetworkLog => super::network::log(&env.config.state_dir, &request.query),
         Route::NetworkSummary => super::network::summary(&env.config.state_dir, &request.query),

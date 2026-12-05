@@ -21,6 +21,7 @@ fn the_capability_report_names_every_capability_it_probes() {
         "network_dns",
         "network_sni",
         "network_explicit_proxy",
+        "network_lists",
         "network_ingress",
         "network_ipv6",
         "user_namespaces",

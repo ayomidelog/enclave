@@ -23,6 +23,9 @@ pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long `netd` waits for an insertion verdict before failing the
 /// resolution closed (SERVFAIL) rather than relaying an unadmitted answer.
 pub const INSERT_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long the daemon waits for a snapshot install before failing
+/// the apply closed. Covers multi-million-entry rebuilds.
+pub const SNAPSHOT_INSTALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Daemon → `netd`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,24 @@ pub enum DaemonToNetd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// Install one list snapshot version: `netd` reads, digest-checks,
+    /// and rebuilds the file, then acks [`NetdToDaemon::SnapshotInstalled`].
+    /// Files are immutable once written, so a stable path plus digest
+    /// names the content exactly.
+    SnapshotInstall {
+        id: u64,
+        name: String,
+        version: String,
+        path: std::path::PathBuf,
+        digest: String,
+        entry_count: u64,
+    },
+    /// Drop one installed snapshot version. The daemon only sends this
+    /// for versions no live policy references.
+    SnapshotRemove {
+        name: String,
+        version: String,
+    },
 }
 
 /// `netd` → daemon.
@@ -96,6 +117,17 @@ pub enum NetdToDaemon {
     PolicyRejected {
         workspace_ip: IpAddr,
         error: String,
+    },
+    /// Verdict on one [`DaemonToNetd::SnapshotInstall`] request. The
+    /// daemon blocks applies on this ack, so a policy whose lists are
+    /// not installed never goes live half-gated.
+    SnapshotInstalled {
+        id: u64,
+        name: String,
+        version: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
 }
 
