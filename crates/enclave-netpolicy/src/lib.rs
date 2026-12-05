@@ -8,6 +8,7 @@
 pub mod cidr;
 pub mod compiler;
 pub mod decide;
+pub mod lists;
 pub mod name;
 pub mod pattern;
 pub mod peek;
