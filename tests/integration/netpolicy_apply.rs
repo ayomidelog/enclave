@@ -2191,6 +2191,46 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             "DoH :443 must drop even when the name is allowed"
         );
 
+        // N3-G: learn aggregates the decision log per workspace, and
+        // generates candidates from it. Filed ran enforce (allows and
+        // denies); app ran monitor (would-deny).
+        let learned: serde_json::Value = client
+            .get("/v1/network/learn?workspace=filed&top=100")
+            .expect("learn show");
+        assert!(
+            learned["total_names"].as_u64().unwrap_or(0) >= 5,
+            "filed must have observations: {learned}"
+        );
+        let names = learned["names"].as_array().cloned().unwrap_or_default();
+        assert!(
+            names.iter().any(|entry| entry["name"] == "server.test"
+                && entry["allowed"].as_u64().unwrap_or(0) >= 1),
+            "server.test must aggregate allows: {names:?}"
+        );
+        assert!(
+            names
+                .iter()
+                .any(|entry| entry["name"] == "dns.google"
+                    && entry["hits"].as_u64().unwrap_or(0) >= 1),
+            "dns.google must aggregate: {names:?}"
+        );
+        let generated: serde_json::Value = client
+            .get("/v1/network/learn/generate?workspace=app&verdict=would_deny")
+            .expect("learn generate");
+        assert!(
+            generated["names"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .any(|name| name == PUB_NAME),
+            "monitor observations must generate: {generated}"
+        );
+        assert!(
+            generated["text"].as_str().unwrap_or("").contains(PUB_NAME),
+            "generated text must carry the name: {generated}"
+        );
+
         // A daemon crash keeps enforcement: runtimes survive with their
         // kernel state, the orphaned netd exits on EOF, and boot repushes
         // every live document before serving.

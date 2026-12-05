@@ -487,6 +487,80 @@ pub(super) fn explain(body: &Value) -> Result<Value, ApiError> {
 /// Query: `workspace`, `verdict` (allow|deny|would_deny), `name` (exact or
 /// `*.suffix`), `since_seq`, `limit`. Reads the in-memory ring; history
 /// beyond it lives in the JSONL file the ring spilled.
+/// Parse an optional positive query scalar, defaulting when absent.
+fn query_usize(
+    query: &BTreeMap<String, String>,
+    key: &str,
+    default: usize,
+) -> Result<usize, ApiError> {
+    match query.get(key) {
+        None => Ok(default),
+        Some(raw) => raw.parse::<usize>().map_err(|_| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("'{key}' must be a positive integer"),
+            )
+        }),
+    }
+}
+
+/// `GET /v1/network/learn`: aggregate one workspace's observed names
+/// (`workspace` required, `sandbox`/`top`/`limit` optional).
+pub(super) fn learn_show(
+    state_dir: &std::path::Path,
+    query: &BTreeMap<String, String>,
+) -> Result<Value, ApiError> {
+    let workspace = query.get("workspace").ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            "missing 'workspace'".to_string(),
+        )
+    })?;
+    let top = query_usize(query, "top", 20)?;
+    let limit = query_usize(query, "limit", 10_000)?;
+    Ok(crate::network::learn::show_workspace(
+        state_dir,
+        query.get("sandbox").map(String::as_str),
+        workspace,
+        limit,
+        top,
+    ))
+}
+
+/// `GET /v1/network/learn/generate`: candidate names, list text, and
+/// allow rules from one workspace's observations (`verdict` any by
+/// default; `min_hits`/`top`/`limit` optional).
+pub(super) fn learn_generate(
+    state_dir: &std::path::Path,
+    query: &BTreeMap<String, String>,
+) -> Result<Value, ApiError> {
+    let workspace = query.get("workspace").ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            "missing 'workspace'".to_string(),
+        )
+    })?;
+    let verdict = query.get("verdict").map(String::as_str).unwrap_or("any");
+    let verdict = crate::network::learn::GenerateVerdict::parse(verdict).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("unknown verdict '{verdict}'"),
+        )
+    })?;
+    let min_hits = query_usize(query, "min_hits", 1)? as u64;
+    let top = query_usize(query, "top", 100)?;
+    let limit = query_usize(query, "limit", 10_000)?;
+    Ok(crate::network::learn::generate_workspace(
+        state_dir,
+        query.get("sandbox").map(String::as_str),
+        workspace,
+        verdict,
+        min_hits,
+        limit,
+        top,
+    ))
+}
+
 pub(super) fn log(
     state_dir: &std::path::Path,
     query: &BTreeMap<String, String>,

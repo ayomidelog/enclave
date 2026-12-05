@@ -660,6 +660,12 @@ pub(super) fn execute(
         }
         Route::NetworkExplain => super::network::explain(body),
         Route::NetworkLog => super::network::log(&env.config.state_dir, &request.query),
+        Route::NetworkLearnShow => {
+            super::network::learn_show(&env.config.state_dir, &request.query)
+        }
+        Route::NetworkLearnGenerate => {
+            super::network::learn_generate(&env.config.state_dir, &request.query)
+        }
         Route::NetworkSummary => super::network::summary(&env.config.state_dir, &request.query),
         Route::WorkspaceNetworkMonitor(sandbox, workspace) => {
             // Passed through untouched: a missing `on` must fail, never

@@ -39,6 +39,11 @@ pub enum NetworkCommands {
         #[command(subcommand)]
         command: NetworkListsCommand,
     },
+    /// Show what a workspace talks to, or generate candidates from it.
+    Learn {
+        #[command(subcommand)]
+        command: NetworkLearnCommand,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -339,4 +344,45 @@ pub struct NetworkListsDeleteArgs {
     /// Delete only this version (default: the whole list).
     #[arg(long)]
     pub version: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkLearnCommand {
+    /// Show one workspace's observed names with verdicts and ports.
+    Show(NetworkLearnShowArgs),
+    /// Generate candidate names, list text, and allow rules.
+    Generate(NetworkLearnGenerateArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkLearnShowArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    /// How many top names to show.
+    #[arg(long)]
+    pub top: Option<u64>,
+    /// How many recent records to aggregate.
+    #[arg(long)]
+    pub limit: Option<u64>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkLearnGenerateArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    /// Only names with this verdict count.
+    #[arg(long, value_parser = ["any", "allow", "deny", "would_deny"])]
+    pub verdict: Option<String>,
+    /// Only names with at least this many matching hits count.
+    #[arg(long)]
+    pub min_hits: Option<u64>,
+    /// How many top names to generate.
+    #[arg(long)]
+    pub top: Option<u64>,
+    /// How many recent records to aggregate.
+    #[arg(long)]
+    pub limit: Option<u64>,
+    /// Print only the plain list text (pipeable into lists create).
+    #[arg(long)]
+    pub text: bool,
 }

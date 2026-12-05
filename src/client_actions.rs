@@ -250,6 +250,24 @@ fn route_workspace_action(action: &str, params: &Value) -> Result<(HttpCall, Ada
             "/v1/network/summary",
             query(params, &["sandbox", "workspace", "top"]),
         ),
+        "network.learn.show" => get(
+            "/v1/network/learn",
+            query(params, &["sandbox", "workspace", "top", "limit"]),
+        ),
+        "network.learn.generate" => get(
+            "/v1/network/learn/generate",
+            query(
+                params,
+                &[
+                    "sandbox",
+                    "workspace",
+                    "verdict",
+                    "min_hits",
+                    "top",
+                    "limit",
+                ],
+            ),
+        ),
         "network.lists.catalog" => get("/v1/network/lists", None),
         "network.lists.show" => get(
             &format!("/v1/network/lists/{}", segment(&required(params, "name")?)),

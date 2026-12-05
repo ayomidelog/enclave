@@ -16,11 +16,12 @@ use serde_json::json;
 use super::{emit_json, is_json, send_managed};
 use crate::cli::{
     NetworkAllowArgs, NetworkCommands, NetworkDenyArgs, NetworkDriftArgs, NetworkExplainArgs,
-    NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs, NetworkListsDeleteArgs,
-    NetworkListsEntriesArgs, NetworkListsRefreshArgs, NetworkListsShowArgs, NetworkListsUpdateArgs,
-    NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand,
-    NetworkPresetShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs,
-    NetworkShowArgs, NetworkSummaryArgs, NetworkValidateArgs,
+    NetworkLearnCommand, NetworkLearnGenerateArgs, NetworkLearnShowArgs, NetworkListsChannelArgs,
+    NetworkListsCommand, NetworkListsCreateArgs, NetworkListsDeleteArgs, NetworkListsEntriesArgs,
+    NetworkListsRefreshArgs, NetworkListsShowArgs, NetworkListsUpdateArgs, NetworkLogArgs,
+    NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand, NetworkPresetShowArgs,
+    NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs,
+    NetworkValidateArgs,
 };
 
 pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Result<()> {
@@ -52,6 +53,10 @@ pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Re
             NetworkListsCommand::Channel(args) => run_lists_channel(socket, args),
             NetworkListsCommand::Refresh(args) => run_lists_refresh(socket, args),
             NetworkListsCommand::Delete(args) => run_lists_delete(socket, args),
+        },
+        NetworkCommands::Learn { command } => match command {
+            NetworkLearnCommand::Show(args) => run_learn_show(socket, args),
+            NetworkLearnCommand::Generate(args) => run_learn_generate(socket, args),
         },
     }
 }
@@ -1133,6 +1138,151 @@ fn report_refresh_outcome(outcome: &serde_json::Value) {
         }
         None => println!("{name}: no change"),
     }
+}
+
+fn run_learn_show(socket: &Path, args: NetworkLearnShowArgs) -> Result<()> {
+    let mut params = json!({
+        "sandbox": args.sandbox,
+        "workspace": args.workspace,
+    });
+    if let Some(top) = args.top {
+        params["top"] = json!(top);
+    }
+    if let Some(limit) = args.limit {
+        params["limit"] = json!(limit);
+    }
+    let response = send_managed(socket, "network.learn.show", params)?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let names = response
+        .get("names")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if names.is_empty() {
+        println!("{}/{}: no observations", args.sandbox, args.workspace);
+        return Ok(());
+    }
+    for name in names {
+        let ports = name
+            .get("ports")
+            .and_then(|value| value.as_array())
+            .map(|ports| {
+                ports
+                    .iter()
+                    .filter_map(|port| port.as_u64().map(|port| port.to_string()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default();
+        println!(
+            "{}: {} hits ({} allow, {} deny, {} would-deny){}",
+            name.get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or("?"),
+            name.get("hits")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0),
+            name.get("allowed")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0),
+            name.get("denied")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0),
+            name.get("would_deny")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0),
+            if ports.is_empty() {
+                String::new()
+            } else {
+                format!(" ports {ports}")
+            },
+        );
+    }
+    Ok(())
+}
+
+fn run_learn_generate(socket: &Path, args: NetworkLearnGenerateArgs) -> Result<()> {
+    let mut params = json!({
+        "sandbox": args.sandbox,
+        "workspace": args.workspace,
+    });
+    if let Some(verdict) = &args.verdict {
+        params["verdict"] = json!(verdict);
+    }
+    if let Some(min_hits) = args.min_hits {
+        params["min_hits"] = json!(min_hits);
+    }
+    if let Some(top) = args.top {
+        params["top"] = json!(top);
+    }
+    if let Some(limit) = args.limit {
+        params["limit"] = json!(limit);
+    }
+    let response = send_managed(socket, "network.learn.generate", params)?;
+    if args.text {
+        print!(
+            "{}",
+            response
+                .get("text")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+        );
+        return Ok(());
+    }
+    if is_json() {
+        return emit_json(response);
+    }
+    let names = response
+        .get("names")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if names.is_empty() {
+        println!("{}/{}: nothing to generate", args.sandbox, args.workspace);
+        return Ok(());
+    }
+    println!("names:");
+    for name in &names {
+        println!("  {}", name.as_str().unwrap_or("?"));
+    }
+    println!("rules:");
+    for rule in response
+        .get("rules")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
+        let ports = rule
+            .get("ports")
+            .and_then(|value| value.as_array())
+            .map(|ports| {
+                ports
+                    .iter()
+                    .filter_map(|port| port.as_u64().map(|port| port.to_string()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default();
+        println!(
+            "  {}: allow {}{}",
+            rule.get("id")
+                .and_then(|value| value.as_str())
+                .unwrap_or("?"),
+            rule.get("domains")
+                .and_then(|value| value.as_array())
+                .and_then(|domains| domains.first())
+                .and_then(|domain| domain.as_str())
+                .unwrap_or("?"),
+            if ports.is_empty() {
+                String::new()
+            } else {
+                format!(" ports {ports}")
+            },
+        );
+    }
+    Ok(())
 }
 
 fn run_lists_delete(socket: &Path, args: NetworkListsDeleteArgs) -> Result<()> {

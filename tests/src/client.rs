@@ -200,6 +200,16 @@ fn lists_actions_map_to_their_http_routes() {
             json!({"name": "team", "version": "2"}),
             "DELETE /v1/network/lists/team/versions/2 HTTP/1.1\r\n",
         ),
+        (
+            "network.learn.show",
+            json!({"sandbox": "demo", "workspace": "app", "top": 5}),
+            "GET /v1/network/learn?sandbox=demo&workspace=app&top=5 HTTP/1.1\r\n",
+        ),
+        (
+            "network.learn.generate",
+            json!({"workspace": "app", "verdict": "would_deny"}),
+            "GET /v1/network/learn/generate?workspace=app&verdict=would_deny HTTP/1.1\r\n",
+        ),
     ];
     for (action, params, head) in cases {
         let (dir, path, seen, server) = serve_one_response(200, &envelope(json!({"status": "ok"})));

@@ -393,6 +393,81 @@ fn lists_updates_guard_formats_builtins_and_names() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn learn_fixture(workspace: &str) {
+    // Unique workspace isolates from the shared singleton store.
+    use enclave_netpolicy::decide::Tier;
+    let dir = std::env::temp_dir();
+    for _ in 0..2 {
+        let mut allow = DecisionRecord::monitor_dns(
+            "learn-a.example".to_string(),
+            1,
+            "10.200.0.10".parse().unwrap(),
+            Protocol::Udp,
+            "1.1.1.1:53".parse().unwrap(),
+        );
+        allow.workspace = Some(workspace.to_string());
+        allow.answers = vec!["93.184.216.34".to_string()];
+        decision_log::ingest(&dir, allow).expect("ingest");
+    }
+    let mut would = DecisionRecord::monitor_dns(
+        "learn-b.example".to_string(),
+        1,
+        "10.200.0.10".parse().unwrap(),
+        Protocol::Udp,
+        "1.1.1.1:53".parse().unwrap(),
+    );
+    would.workspace = Some(workspace.to_string());
+    would.tier = Tier::T3;
+    would.verdict = RecordVerdict::WouldDeny;
+    would.dst_port = Some(443);
+    decision_log::ingest(&dir, would).expect("ingest");
+}
+
+#[test]
+fn learn_show_aggregates_a_workspace() {
+    let workspace = format!("learn-show-{}", std::process::id());
+    learn_fixture(&workspace);
+    let dir = std::env::temp_dir();
+    let shown = learn_show(&dir, &log_query(&[("workspace", &workspace)])).expect("show");
+    assert_eq!(shown["workspace"], json!(workspace));
+    assert_eq!(shown["total_names"], json!(2));
+    assert_eq!(shown["total_hits"], json!(3));
+    let names = shown["names"].as_array().expect("names");
+    assert_eq!(names[0]["name"], json!("learn-a.example"));
+    assert_eq!(names[0]["hits"], json!(2));
+    assert_eq!(names[0]["sample_ips"], json!(["93.184.216.34"]));
+    assert_eq!(names[1]["would_deny"], json!(1));
+    assert_eq!(names[1]["ports"], json!([443]));
+    learn_show(&dir, &log_query(&[])).expect_err("workspace required");
+}
+
+#[test]
+fn learn_generate_filters_and_suggests() {
+    let workspace = format!("learn-gen-{}", std::process::id());
+    learn_fixture(&workspace);
+    let dir = std::env::temp_dir();
+    let generated = learn_generate(
+        &dir,
+        &log_query(&[("workspace", &workspace), ("verdict", "would_deny")]),
+    )
+    .expect("generate");
+    assert_eq!(generated["names"], json!(["learn-b.example"]));
+    assert_eq!(generated["text"], json!("learn-b.example\n"));
+    assert_eq!(generated["rules"][0]["id"], json!("learn-learn-b-example"));
+    assert_eq!(generated["rules"][0]["ports"], json!([443]));
+    let empty = learn_generate(
+        &dir,
+        &log_query(&[("workspace", &workspace), ("min_hits", "9")]),
+    )
+    .expect("generate");
+    assert_eq!(empty["names"], json!([]));
+    learn_generate(
+        &dir,
+        &log_query(&[("workspace", &workspace), ("verdict", "bogus")]),
+    )
+    .expect_err("bad verdict");
+}
+
 #[test]
 fn summary_aggregates_the_window() {
     let workspace = format!("sum-ws-{}", std::process::id());
