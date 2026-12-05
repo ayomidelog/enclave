@@ -121,6 +121,7 @@ pub fn run(
         proxy.clone(),
         snapshots,
         cache,
+        Arc::clone(&stats),
     )?;
     let pump = spawn_pump(writer, records_recv, Arc::clone(&stats))?;
 
@@ -167,6 +168,7 @@ fn spawn_op_thread(
     proxy: super::proxy::Proxy,
     snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
     cache: Arc<super::enforce::DnsCache>,
+    stats: Arc<Mutex<ForwarderStats>>,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
     let mut reader = BufReader::new(control);
     std::thread::Builder::new()
@@ -261,6 +263,16 @@ fn spawn_op_thread(
                     }
                     Ok(DaemonToNetd::InsertResult { id, admitted, .. }) => {
                         complete_insert(&pending, id, admitted);
+                    }
+                    Ok(DaemonToNetd::StatsRequest { id }) => {
+                        let snapshot = stats.lock().map(|stats| stats.clone()).unwrap_or_default();
+                        let message = NetdToDaemon::StatsSnapshot {
+                            id,
+                            stats: snapshot,
+                        };
+                        if let Ok(mut writer) = writer.lock() {
+                            let _ = send_line(&mut writer, &message);
+                        }
                     }
                     Err(error) => eprintln!("netd: ignoring bad control line: {error}"),
                 },

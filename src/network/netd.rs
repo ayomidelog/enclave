@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use enclave_netd::control::{
-    connect, read_line, send_line, DaemonToNetd, NetdToDaemon, READY_TIMEOUT,
-    SNAPSHOT_INSTALL_TIMEOUT,
+    connect, read_line, send_line, DaemonToNetd, ForwarderStats, NetdToDaemon, READY_TIMEOUT,
+    SNAPSHOT_INSTALL_TIMEOUT, STATS_QUERY_TIMEOUT,
 };
 use enclave_netpolicy::compiler::RawPolicyBundle;
 use enclave_netpolicy::policy::AdminFlags;
@@ -449,6 +449,38 @@ fn complete_snapshot_install(id: u64, result: Result<(), String>) {
     }
 }
 
+/// Waiters for live stats snapshots, keyed by request id. Reads never
+/// start `netd`: a missing supervisor answers through `send_op`'s
+/// loud failure instead of hanging to the timeout.
+struct StatsWaits {
+    next_id: u64,
+    pending: HashMap<u64, std::sync::mpsc::SyncSender<Result<ForwarderStats, String>>>,
+}
+
+static STATS_WAITS: OnceLock<Mutex<StatsWaits>> = OnceLock::new();
+
+fn stats_waits() -> &'static Mutex<StatsWaits> {
+    STATS_WAITS.get_or_init(|| {
+        Mutex::new(StatsWaits {
+            next_id: 1,
+            pending: HashMap::new(),
+        })
+    })
+}
+
+fn stats_waits_lock() -> std::sync::MutexGuard<'static, StatsWaits> {
+    stats_waits()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+fn complete_stats_query(id: u64, result: Result<ForwarderStats, String>) {
+    let sender = stats_waits_lock().pending.remove(&id);
+    if let Some(sender) = sender {
+        let _ = sender.try_send(result);
+    }
+}
+
 /// Locate the `enclave-netd` binary: explicit override, beside the current
 /// executable (including the `deps/` layout under `cargo test`), else PATH.
 pub fn netd_binary() -> PathBuf {
@@ -677,6 +709,38 @@ pub fn install_snapshot(state_dir: &Path, resolved: &super::lists::ResolvedSnaps
                     "snapshot {}@{} install timed out",
                     resolved.name, resolved.version
                 ),
+            ))
+        }
+    }
+}
+
+/// Read the live forwarder counters from the running `netd`. Unlike
+/// installs this never starts the supervisor: a missing `netd` fails
+/// with `NetworkEnforcerUnavailable` so callers can report it down.
+pub fn stats_snapshot() -> Result<ForwarderStats> {
+    let (id, receiver) = {
+        let mut waits = stats_waits_lock();
+        let id = waits.next_id;
+        waits.next_id += 1;
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        waits.pending.insert(id, sender);
+        (id, receiver)
+    };
+    if let Err(error) = send_op(&DaemonToNetd::StatsRequest { id }) {
+        complete_stats_query(id, Err("control write failed".to_string()));
+        return Err(error);
+    }
+    match receiver.recv_timeout(STATS_QUERY_TIMEOUT) {
+        Ok(Ok(stats)) => Ok(stats),
+        Ok(Err(error)) => Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkEnforcerUnavailable,
+            format!("enclave-netd stats query failed: {error}"),
+        )),
+        Err(_) => {
+            complete_stats_query(id, Err("stats query timed out".to_string()));
+            Err(crate::error::coded(
+                crate::error::ErrorCode::NetworkEnforcerUnavailable,
+                "enclave-netd stats query timed out".to_string(),
             ))
         }
     }
@@ -1283,6 +1347,9 @@ fn pump(state_dir: &Path, reader: &mut BufReader<UnixStream>, shutdown: &Arc<Ato
                     }),
                 );
             }
+            Ok(NetdToDaemon::StatsSnapshot { id, stats }) => {
+                complete_stats_query(id, Ok(stats));
+            }
             Ok(NetdToDaemon::Ready { .. }) => {}
             Err(error) => tracing::warn!("bad netd control line: {error}"),
         }
@@ -1296,6 +1363,9 @@ fn reap_child() {
     // of hanging them to the timeout.
     for (_, sender) in snapshot_waits_lock().pending.drain() {
         let _ = sender.try_send(Err("enclave-netd died during install".to_string()));
+    }
+    for (_, sender) in stats_waits_lock().pending.drain() {
+        let _ = sender.try_send(Err("enclave-netd died during stats query".to_string()));
     }
     if let Some(mut child) = guard.child.take() {
         match child.try_wait() {

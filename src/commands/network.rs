@@ -11,7 +11,7 @@ use enclave_netpolicy::compiler::{compile, CompiledPolicy, RawPolicyBundle};
 use enclave_netpolicy::decide::{decide, request_ctx, Decision, EmptyLists, Tier, Verdict};
 use enclave_netpolicy::policy::AdminFlags;
 use enclave_protocol::{ApiError, ErrorCode};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{emit_json, is_json, send_managed};
 use crate::cli::{
@@ -33,6 +33,7 @@ pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Re
         NetworkCommands::Monitor(args) => run_monitor(socket, args),
         NetworkCommands::Log(args) => run_log(socket, args),
         NetworkCommands::Summary(args) => run_summary(socket, args),
+        NetworkCommands::Stats => run_stats(socket),
         NetworkCommands::Show(args) => run_show(socket, args),
         NetworkCommands::Set(args) => run_set(socket, args),
         NetworkCommands::Allow(args) => run_allow(socket, args),
@@ -241,6 +242,50 @@ fn render_log_entry(entry: &serde_json::Value) -> String {
         get("name").unwrap_or("?"),
         get("workspace").unwrap_or("-"),
     )
+}
+
+fn run_stats(socket: &Path) -> Result<()> {
+    let response = send_managed(socket, "network.stats", json!({}))?;
+    if is_json() {
+        return emit_json(response);
+    }
+    if !response
+        .get("running")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+    {
+        println!("netd is not running");
+        return Ok(());
+    }
+    let stats = response.get("stats").cloned().unwrap_or(Value::Null);
+    let get = |key: &str| {
+        stats
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+    };
+    println!(
+        "dns: {} queries ({} forwarded, {} cache hits, {} policy denies)",
+        get("queries"),
+        get("forwarded"),
+        get("cache_hits"),
+        get("denied_policy"),
+    );
+    println!(
+        "proxy: {} spliced, {} denied, {} http requests ({} denied)",
+        get("proxied"),
+        get("proxy_denied"),
+        get("http_requests"),
+        get("http_denied"),
+    );
+    println!(
+        "drops: {} malformed, {} rebinding, {} refused inserts, {} upstream errors",
+        get("dropped_malformed"),
+        get("denied_rebinding"),
+        get("insert_refused"),
+        get("upstream_errors"),
+    );
+    Ok(())
 }
 
 fn run_summary(socket: &Path, args: NetworkSummaryArgs) -> Result<()> {

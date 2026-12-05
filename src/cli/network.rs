@@ -12,6 +12,8 @@ pub enum NetworkCommands {
     Log(NetworkLogArgs),
     /// Show aggregate decision counts and top destinations.
     Summary(NetworkSummaryArgs),
+    /// Show live forwarder counters from the running netd.
+    Stats,
     /// Show a workspace's network policy.
     Show(NetworkShowArgs),
     /// Replace a workspace's network policy from a preset or file.

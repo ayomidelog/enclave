@@ -542,3 +542,12 @@ fn network_layers_system_show_set_clear_parse() {
         NetworkSystemLayerCommand::Clear
     ));
 }
+
+#[test]
+fn network_stats_parses() {
+    let cli = Cli::parse_from(["enclave", "network", "stats"]);
+    let Commands::Network { command } = cli.command else {
+        panic!("expected network command");
+    };
+    assert!(matches!(command, NetworkCommands::Stats));
+}

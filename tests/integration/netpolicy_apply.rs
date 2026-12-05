@@ -1688,6 +1688,13 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "tls.test"]);
         assert!(ok, "re-seed must resolve: {out}");
         assert_eq!(extract_address(&out), "10.200.0.1");
+        // N5-C: live forwarder counters read from the running netd.
+        let stats: serde_json::Value = client.get("/v1/network/stats").expect("show stats");
+        assert_eq!(stats["running"], true);
+        assert!(
+            stats["stats"]["queries"].as_u64().unwrap_or(0) > 0,
+            "queries must count live traffic: {stats}"
+        );
         // Pipe raw bytes at a proxied destination; returns what came back.
         let pipe_to = |payload: &[u8], host: &str, port: u16| {
             let cmd = format!(

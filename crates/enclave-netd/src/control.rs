@@ -26,6 +26,9 @@ pub const INSERT_TIMEOUT: Duration = Duration::from_millis(500);
 /// How long the daemon waits for a snapshot install before failing
 /// the apply closed. Covers multi-million-entry rebuilds.
 pub const SNAPSHOT_INSTALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the daemon waits for a live stats snapshot. Short: the
+/// answer is one counter read, never a rebuild.
+pub const STATS_QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Daemon → `netd`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +93,12 @@ pub enum DaemonToNetd {
         name: String,
         version: String,
     },
+    /// Ask for the live forwarder counters, answered by
+    /// [`NetdToDaemon::StatsSnapshot`]. Unlike the shutdown
+    /// [`NetdToDaemon::Stats`] flush, this reads the running process.
+    StatsRequest {
+        id: u64,
+    },
 }
 
 /// `netd` → daemon.
@@ -147,6 +156,12 @@ pub enum NetdToDaemon {
         ok: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+    },
+    /// Live forwarder counters answering one
+    /// [`DaemonToNetd::StatsRequest`].
+    StatsSnapshot {
+        id: u64,
+        stats: ForwarderStats,
     },
 }
 
@@ -262,6 +277,30 @@ mod tests {
         let line = read_line(&mut client_read).expect("read").expect("line");
         let decoded: NetdToDaemon = serde_json::from_str(&line).expect("decode");
         assert!(matches!(decoded, NetdToDaemon::Record(_)));
+
+        send_line(&mut client, &DaemonToNetd::StatsRequest { id: 9 }).expect("send stats");
+        let line = read_line(&mut server_read).expect("read").expect("line");
+        let decoded: DaemonToNetd = serde_json::from_str(&line).expect("decode");
+        assert_eq!(decoded, DaemonToNetd::StatsRequest { id: 9 });
+
+        let stats = ForwarderStats {
+            queries: 12,
+            ..ForwarderStats::default()
+        };
+        send_line(
+            &mut server_write,
+            &NetdToDaemon::StatsSnapshot { id: 9, stats },
+        )
+        .expect("send snapshot");
+        let line = read_line(&mut client_read).expect("read").expect("line");
+        let decoded: NetdToDaemon = serde_json::from_str(&line).expect("decode");
+        match decoded {
+            NetdToDaemon::StatsSnapshot { id, stats } => {
+                assert_eq!(id, 9);
+                assert_eq!(stats.queries, 12);
+            }
+            other => panic!("expected stats snapshot, got {other:?}"),
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

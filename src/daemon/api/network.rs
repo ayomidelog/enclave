@@ -370,6 +370,24 @@ pub(super) fn ca_show(state_dir: &std::path::Path) -> Result<Value, ApiError> {
     Ok(json!({ "certificate_pem": pem, "sha256": sha256 }))
 }
 
+/// `GET /v1/network/stats`: the live forwarder counters from the
+/// running `netd`, or `{running: false}` when it is down. Reads never
+/// start the supervisor: a missing `netd` is a state, not an error.
+pub(super) fn stats() -> Result<Value, ApiError> {
+    match crate::network::netd::stats_snapshot() {
+        Ok(stats) => {
+            let stats = serde_json::to_value(stats).map_err(|error| {
+                ApiError::new(
+                    ErrorCode::Internal,
+                    format!("cannot render forwarder stats: {error}"),
+                )
+            })?;
+            Ok(json!({ "running": true, "stats": stats }))
+        }
+        Err(_) => Ok(json!({ "running": false, "stats": Value::Null })),
+    }
+}
+
 /// `GET /v1/network/layers/system`: the stored system layer document,
 /// or null when none governs.
 pub(super) fn system_layer_show(state_dir: &std::path::Path) -> Result<Value, ApiError> {
