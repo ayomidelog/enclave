@@ -48,6 +48,15 @@ impl CidrRule {
         matches!(self.0, ipnet::IpNet::V6(_))
     }
 
+    /// The masked network address plus prefix length, for indexed
+    /// CIDR tables (list snapshots group networks by length).
+    pub fn network(&self) -> (IpAddr, u8) {
+        match &self.0 {
+            ipnet::IpNet::V4(net) => (IpAddr::V4(net.network()), net.prefix_len()),
+            ipnet::IpNet::V6(net) => (IpAddr::V6(net.network()), net.prefix_len()),
+        }
+    }
+
     /// True when `other` is fully inside this network.
     pub fn covers(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {

@@ -472,7 +472,13 @@ impl RequestUrl {
             RequestScheme::Http => 80,
             RequestScheme::Https => 443,
         });
-        let raw_path = path.split('/').map(str::to_string).collect();
+        // Raw keeps every segment anomaly (double slashes, dot
+        // segments) for deny matching, except the leading empty from
+        // the path's own slash, which would break all raw matches.
+        let mut raw_path: Vec<String> = path.split('/').map(str::to_string).collect();
+        if raw_path.first().is_some_and(|segment| segment.is_empty()) {
+            raw_path.remove(0);
+        }
         let path = if path.is_empty() {
             Vec::new()
         } else {

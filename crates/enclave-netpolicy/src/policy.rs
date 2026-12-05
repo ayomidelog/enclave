@@ -317,6 +317,10 @@ pub struct RawListReference {
     pub action: Action,
     #[serde(default)]
     pub exceptions: Vec<String>,
+    /// Category selection: only entries carrying one of these count.
+    /// Empty selects everything in the list.
+    #[serde(default)]
+    pub categories: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -324,6 +328,7 @@ pub struct ListReference {
     pub reference: String,
     pub action: Action,
     pub exceptions: Vec<DomainPattern>,
+    pub categories: Vec<String>,
 }
 
 impl ListReference {
@@ -335,10 +340,14 @@ impl ListReference {
         for pattern in &raw.exceptions {
             exceptions.push(DomainPattern::parse(pattern).map_err(PolicyError::Domain)?);
         }
+        let mut categories = raw.categories;
+        categories.sort();
+        categories.dedup();
         Ok(Self {
             reference: raw.reference,
             action: raw.action,
             exceptions,
+            categories,
         })
     }
 }
@@ -752,6 +761,7 @@ mod tests {
                 reference: "no-version-here".to_string(),
                 action: Action::Deny,
                 exceptions: Vec::new(),
+                categories: Vec::new(),
             }],
             ..RawLayerDocument::default()
         };

@@ -13,10 +13,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::cidr::CidrRule;
-use super::name::normalize_name;
-use super::pattern::DomainPattern;
-use super::url::UrlPattern;
+use super::super::cidr::CidrRule;
+use super::super::name::normalize_name;
+use super::super::pattern::DomainPattern;
+use super::super::url::UrlPattern;
 
 /// A feed file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,10 +51,12 @@ impl std::str::FromStr for ListFormat {
 
 /// One parsed list entry: what it matches plus its annotations.
 /// Categories union across duplicate lines; `expires_at` is validated
-/// RFC3339 (expired entries skip instead of loading).
+/// RFC3339 (expired entries skip instead of loading). `source_text`
+/// re-parses to the same entry, so snapshots round-trip through it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedEntry {
     pub kind: EntryKind,
+    pub source_text: String,
     pub categories: Vec<String>,
     pub source: Option<String>,
     pub expires_at: Option<String>,
@@ -194,13 +196,14 @@ impl Loader {
         Ok(())
     }
 
-    fn accept(&mut self, kind: EntryKind) {
-        self.accept_annotated(kind, Vec::new(), None, None);
+    fn accept(&mut self, kind: EntryKind, source_text: &str) {
+        self.accept_annotated(kind, source_text, Vec::new(), None, None);
     }
 
     fn accept_annotated(
         &mut self,
         kind: EntryKind,
+        source_text: &str,
         categories: Vec<String>,
         source: Option<String>,
         expires_at: Option<String>,
@@ -227,6 +230,7 @@ impl Loader {
         self.stats.accepted += 1;
         self.entries.push(ParsedEntry {
             kind,
+            source_text: source_text.to_string(),
             categories,
             source,
             expires_at,
@@ -246,7 +250,7 @@ fn entry_key(kind: &EntryKind) -> String {
 fn parse_plain(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), ParseError> {
     match normalize_name(line) {
         Ok(name) => {
-            loader.accept(EntryKind::Name(DomainPattern::Exact(name)));
+            loader.accept(EntryKind::Name(DomainPattern::Exact(name)), line);
             Ok(())
         }
         Err(error) => loader.reject(line_no, format!("invalid domain: {error}")),
@@ -277,7 +281,7 @@ fn parse_hosts(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), Pa
         any = true;
         match normalize_name(name) {
             Ok(normalized) => {
-                loader.accept(EntryKind::Name(DomainPattern::Exact(normalized)));
+                loader.accept(EntryKind::Name(DomainPattern::Exact(normalized)), name);
             }
             Err(error) => loader.reject(line_no, format!("invalid domain '{name}': {error}"))?,
         }
@@ -292,7 +296,7 @@ fn parse_hosts(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), Pa
 fn parse_wildcard(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), ParseError> {
     match DomainPattern::parse(line) {
         Ok(pattern) => {
-            loader.accept(EntryKind::Name(pattern));
+            loader.accept(EntryKind::Name(pattern), line);
             Ok(())
         }
         Err(error) => loader.reject(line_no, error.to_string()),
@@ -328,7 +332,10 @@ fn parse_adblock(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), 
     }
     match normalize_name(domain) {
         Ok(name) => {
-            loader.accept(EntryKind::Name(DomainPattern::ApexAndSubdomains(name)));
+            loader.accept(
+                EntryKind::Name(DomainPattern::ApexAndSubdomains(name)),
+                line,
+            );
             Ok(())
         }
         Err(error) => loader.reject(line_no, format!("invalid adblock domain: {error}")),
@@ -374,7 +381,10 @@ fn parse_rpz(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), Pars
     let base = tokens[0].strip_suffix('.').unwrap_or(tokens[0]);
     match normalize_name(base) {
         Ok(name) => {
-            loader.accept(EntryKind::Name(DomainPattern::ApexAndSubdomains(name)));
+            loader.accept(
+                EntryKind::Name(DomainPattern::ApexAndSubdomains(name)),
+                body,
+            );
             Ok(())
         }
         Err(error) => loader.reject(line_no, format!("invalid RPZ name: {error}")),
@@ -385,7 +395,7 @@ fn parse_rpz(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), Pars
 fn parse_url(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), ParseError> {
     match UrlPattern::parse(line) {
         Ok(pattern) => {
-            loader.accept(EntryKind::Url(pattern));
+            loader.accept(EntryKind::Url(pattern), line);
             Ok(())
         }
         Err(error) => loader.reject(line_no, error.to_string()),
@@ -396,7 +406,7 @@ fn parse_url(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), Pars
 fn parse_cidr(line: &str, line_no: usize, loader: &mut Loader) -> Result<(), ParseError> {
     match CidrRule::parse(line) {
         Ok(rule) => {
-            loader.accept(EntryKind::Cidr(rule));
+            loader.accept(EntryKind::Cidr(rule), line);
             Ok(())
         }
         Err(error) => loader.reject(line_no, error.to_string()),
@@ -476,6 +486,7 @@ fn parse_json(text: &str, loader: &mut Loader) -> Result<(), ParseError> {
         }
         loader.accept_annotated(
             EntryKind::Name(pattern),
+            domain,
             category.into_iter().collect(),
             source,
             expires_at,

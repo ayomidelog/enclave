@@ -163,6 +163,7 @@ fn validation_rejects_future_phases_and_bad_bundles() {
             reference: "ads@latest".to_string(),
             action: Action::Deny,
             exceptions: Vec::new(),
+            categories: Vec::new(),
         }];
     assert!(validate_for_apply(&listed, admin).is_err());
     // Expiry belongs to N3.

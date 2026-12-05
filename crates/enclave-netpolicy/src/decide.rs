@@ -158,13 +158,25 @@ impl Match3 {
 }
 
 pub trait ListMatcher {
-    fn matches(&self, reference: &str, ctx: &RequestCtx) -> Match3;
+    fn matches(
+        &self,
+        reference: &str,
+        ctx: &RequestCtx,
+        categories: &[String],
+        action: Action,
+    ) -> Match3;
 }
 
 pub struct EmptyLists;
 
 impl ListMatcher for EmptyLists {
-    fn matches(&self, _reference: &str, _ctx: &RequestCtx) -> Match3 {
+    fn matches(
+        &self,
+        _reference: &str,
+        _ctx: &RequestCtx,
+        _categories: &[String],
+        _action: Action,
+    ) -> Match3 {
         Match3::No
     }
 }
@@ -644,7 +656,7 @@ fn match_list(
             return Match3::No;
         }
     }
-    lists.matches(&list.reference, ctx)
+    lists.matches(&list.reference, ctx, &list.categories, list.action)
 }
 
 /// Whether T3 admits a bare SNI/Host name, independent of the
