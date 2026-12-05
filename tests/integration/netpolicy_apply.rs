@@ -603,8 +603,14 @@ impl TlsOrigin {
             state.join("network").join("ca.crt"),
             state.join("network").join("ca.key"),
         );
+        Self::start_on(&ca_paths, "10.200.0.2", 443)
+    }
+
+    /// An origin on `ip`:`port` with a leaf from `ca_paths`: a
+    /// foreign CA's leaf fails the proxy's upstream verification.
+    fn start_on(ca_paths: &(std::path::PathBuf, std::path::PathBuf), ip: &str, port: u16) -> Self {
         let (leaf_pem, key_pem) =
-            enclave_ca::issue_leaf(&ca_paths, "files.test").expect("origin leaf");
+            enclave_ca::issue_leaf(ca_paths, "files.test").expect("origin leaf");
         let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
         let mut cert_cursor = std::io::BufReader::new(leaf_pem.as_bytes());
         let chain: Vec<_> = rustls_pemfile::certs(&mut cert_cursor)
@@ -622,7 +628,7 @@ impl TlsOrigin {
             .expect("single cert");
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         let config = std::sync::Arc::new(config);
-        let listener = std::net::TcpListener::bind(("10.200.0.2", 443)).expect("bind tls origin");
+        let listener = std::net::TcpListener::bind((ip, port)).expect("bind tls origin");
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen_task = Arc::clone(&seen);
         std::thread::spawn(move || {
@@ -2743,6 +2749,69 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         assert!(
             t4_tls.iter().any(|entry| entry["verdict"] == "deny"),
             "T4 https deny must log: {t4_tls:?}"
+        );
+        // N4-D: verified upstream origination. A foreign CA's leaf for
+        // the same name fails verification: the flow closes without a
+        // relay and records UpstreamCertInvalid. The foreign origin
+        // takes .3:443 (443 stays inside the host filter's web ports;
+        // a fresh port would need host-rule coverage per tls_ports).
+        // enclave0 is the daemon-owned bridge (see network::bridge);
+        // the alias is idempotent across reruns via replace.
+        let addr_out = std::process::Command::new("ip")
+            .args(["addr", "replace", "10.200.0.3/32", "dev", "enclave0"])
+            .output()
+            .expect("alias .3 on the bridge");
+        assert!(
+            addr_out.status.success(),
+            "bridge alias must apply: {addr_out:?}"
+        );
+        let foreign_dir = state.join("foreign-ca");
+        std::fs::create_dir_all(&foreign_dir).expect("foreign ca dir");
+        let foreign_ca = enclave_ca::ensure_ca(&foreign_dir).expect("foreign ca");
+        let _foreign = TlsOrigin::start_on(&foreign_ca, "10.200.0.3", 443);
+        let (ok, out) = exec_in(
+            &client,
+            "filed",
+            &[
+                "tlsprobe",
+                "--ca",
+                "/tmp/ca.crt",
+                "--sni",
+                "files.test",
+                "--connect",
+                "10.200.0.3:443",
+                "--request",
+                "/tmp/req-pub.txt",
+            ],
+        );
+        assert!(!ok, "foreign upstream must fail closed: {out:?}");
+        // The deny races the probe's failure: poll briefly so async
+        // record ingestion lands before the assert judges it.
+        let bad_upstream: Vec<serde_json::Value> = {
+            let mut found = Vec::new();
+            for _ in 0..50 {
+                found = std::fs::read_to_string(state.join("network").join("decisions.log"))
+                    .expect("read decision log")
+                    .lines()
+                    .filter_map(|line| serde_json::from_str(line).ok())
+                    .filter(|entry: &serde_json::Value| {
+                        entry["tier"] == "T3" && entry["reason"] == "upstream_cert_invalid"
+                    })
+                    .collect();
+                if !found.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            found
+        };
+        assert!(
+            bad_upstream
+                .iter()
+                .any(|entry| entry["name"] == "files.test"
+                    && entry["dst_ip"] == "10.200.0.3"
+                    && entry["dst_port"] == 443),
+            "foreign upstream must log: {bad_upstream:?}"
         );
         // Excluded hosts splice opaque: the same request the filter
         // denied now flows unjudged to the origin.

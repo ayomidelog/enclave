@@ -3816,6 +3816,27 @@ mod tests {
     }
 
     #[test]
+    fn cert_failures_classify_apart_from_transport_errors() {
+        // Only certificate rejections map to UpstreamCertInvalid;
+        // transport and alert failures stay silent upstream errors.
+        let cert = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
+        );
+        assert!(is_cert_failure(&cert));
+        let bare = rustls::Error::NoCertificatesPresented;
+        let missing = std::io::Error::new(std::io::ErrorKind::InvalidData, bare);
+        assert!(is_cert_failure(&missing));
+        let alert = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::AlertReceived(rustls::AlertDescription::HandshakeFailure),
+        );
+        assert!(!is_cert_failure(&alert));
+        let plain = std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "eof");
+        assert!(!is_cert_failure(&plain));
+    }
+
+    #[test]
     fn peeked_prefix_feeds_a_complete_server_handshake() {
         // The intercept client leg, minus dial/upstream: peek a real
         // ClientHello, feed the consumed prefix via read_tls, then

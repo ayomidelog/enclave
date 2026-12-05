@@ -334,4 +334,37 @@ mod tests {
             &name("files.test")
         ));
     }
+
+    #[test]
+    fn both_legs_offer_http11_only() {
+        // h1-only, both directions: the filter speaks HTTP/1.1, so the
+        // handshake must never negotiate anything else.
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config =
+            TlsInterception::client_config_with_roots(&provider, rustls::RootCertStore::empty())
+                .expect("client config builds");
+        assert_eq!(config.alpn_protocols, vec![b"http/1.1".to_vec()]);
+
+        let dir = std::env::temp_dir().join(format!("enclave-alpn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
+        let interception =
+            TlsInterception::with_roots_for_test(ca_paths, rustls::RootCertStore::empty())
+                .expect("interception builds");
+        let (leaf_pem, key_pem) = enclave_ca::issue_leaf(&interception.ca, "o.test").expect("leaf");
+        let mut cert_cursor = std::io::BufReader::new(leaf_pem.as_bytes());
+        let chain: Vec<_> = rustls_pemfile::certs(&mut cert_cursor)
+            .collect::<Result<_, _>>()
+            .expect("chain parses");
+        let mut key_cursor = std::io::BufReader::new(key_pem.as_bytes());
+        let key = rustls_pemfile::private_key(&mut key_cursor)
+            .expect("key parses")
+            .expect("key present");
+        let server = interception
+            .server_config(chain, key)
+            .expect("server config builds");
+        assert_eq!(server.alpn_protocols, vec![b"http/1.1".to_vec()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
