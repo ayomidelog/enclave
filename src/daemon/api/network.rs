@@ -60,7 +60,24 @@ pub(super) fn list_create(state_dir: &std::path::Path, body: &Value) -> Result<V
         crate::network::lists::set_feed(state_dir, name, config)
             .map_err(|error| invalid(format!("{error:#}")))?;
     }
-    Ok(json!({
+    Ok(version_response(name, &record))
+}
+
+/// Reject path-parameter names that could escape the store
+/// directory (routes decode `%2F`, so this runs per handler).
+fn check_list_name(name: &str) -> Result<(), ApiError> {
+    if crate::network::lists::valid_name(name) {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorCode::InvalidArgument,
+        format!("invalid list name '{name}'"),
+    ))
+}
+
+/// One version record, as creation and update responses render it.
+fn version_response(name: &str, record: &crate::network::lists::VersionRecord) -> Value {
+    json!({
         "name": name,
         "version": record.version,
         "digest": record.digest,
@@ -72,7 +89,246 @@ pub(super) fn list_create(state_dir: &std::path::Path, body: &Value) -> Result<V
         "skipped": record.skipped,
         "unsupported_lines": record.unsupported_lines,
         "created_at": record.created_at,
+    })
+}
+
+/// `GET /v1/network/lists`: every list with its version count, latest
+/// stats, channels, and feed URL. Built-ins sort first; names sort
+/// within each group.
+pub(super) fn list_catalog(state_dir: &std::path::Path) -> Result<Value, ApiError> {
+    let dir = crate::network::lists::lists_dir(state_dir);
+    let mut lists = Vec::new();
+    let entries = std::fs::read_dir(&dir).map_err(|error| {
+        ApiError::new(
+            ErrorCode::Internal,
+            format!("cannot read list store: {error}"),
+        )
+    })?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !crate::network::lists::valid_name(&name) {
+            continue;
+        }
+        let Ok(Some(manifest)) = crate::network::lists::read_manifest(state_dir, &name) else {
+            continue;
+        };
+        let latest = manifest
+            .versions
+            .iter()
+            .max_by_key(|(version, _)| version.parse::<u64>().unwrap_or(0));
+        lists.push(json!({
+            "name": name,
+            "builtin": crate::network::lists::is_builtin(&name),
+            "versions": manifest.versions.len(),
+            "latest": latest.map(|(version, _)| version.clone()),
+            "entries": latest.map(|(_, record)| record.entries).unwrap_or(0),
+            "channels": manifest.channels,
+            "feed": manifest.feed.as_ref().map(|feed| feed.url.clone()),
+        }));
+    }
+    lists.sort_by(|left, right| {
+        let builtin = |entry: &Value| entry["builtin"].as_bool().unwrap_or(false);
+        builtin(right)
+            .cmp(&builtin(left))
+            .then(left["name"].as_str().cmp(&right["name"].as_str()))
+    });
+    Ok(json!({ "lists": lists }))
+}
+
+/// `GET /v1/network/lists/{name}`: the manifest (versions, channels,
+/// feed config and state) with the latest format.
+pub(super) fn list_show(state_dir: &std::path::Path, name: &str) -> Result<Value, ApiError> {
+    check_list_name(name)?;
+    let manifest = crate::network::lists::read_manifest(state_dir, name)
+        .map_err(|error| ApiError::new(ErrorCode::Internal, format!("{error:#}")))?
+        .ok_or_else(|| {
+            ApiError::new(ErrorCode::InvalidArgument, format!("unknown list '{name}'"))
+        })?;
+    let mut versions: Vec<&crate::network::lists::VersionRecord> =
+        manifest.versions.values().collect();
+    versions.sort_by_key(|record| record.version.parse::<u64>().unwrap_or(u64::MAX));
+    Ok(json!({
+        "name": name,
+        "builtin": crate::network::lists::is_builtin(name),
+        "format": versions.last().and_then(|record| record.format),
+        "versions": versions,
+        "channels": manifest.channels,
+        "feed": manifest.feed,
+        "feed_state": manifest.feed_state,
     }))
+}
+
+/// `POST /v1/network/lists/{name}/versions`: compile full `text` as a
+/// new version of an existing list. Manual versions never move
+/// channels (stage, then move explicitly); built-ins refuse.
+pub(super) fn list_version(
+    state_dir: &std::path::Path,
+    name: &str,
+    body: &Value,
+) -> Result<Value, ApiError> {
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    check_list_name(name)?;
+    if crate::network::lists::is_builtin(name) {
+        return Err(invalid(format!(
+            "'{name}' is a built-in list and cannot be edited"
+        )));
+    }
+    let exists = crate::network::lists::read_manifest(state_dir, name)
+        .map_err(|error| invalid(format!("{error:#}")))?
+        .is_some();
+    if !exists {
+        return Err(invalid(format!("unknown list '{name}'")));
+    }
+    let format = body
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or("plain")
+        .parse::<enclave_netpolicy::lists::ListFormat>()
+        .map_err(|message| ApiError::new(ErrorCode::InvalidArgument, message))?;
+    let text = body
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("missing 'text'".to_string()))?;
+    let strict = body.get("strict").and_then(Value::as_bool).unwrap_or(false);
+    let record = crate::network::lists::compile_version(state_dir, name, format, text, strict)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    Ok(version_response(name, &record))
+}
+
+/// `POST /v1/network/lists/{name}/entries`: incrementally add/remove
+/// lines, compiling the merged source as a new version of the latest
+/// format. JSON lists refuse (re-post full text instead); built-ins
+/// refuse; empty edits refuse.
+pub(super) fn list_entries(
+    state_dir: &std::path::Path,
+    name: &str,
+    body: &Value,
+) -> Result<Value, ApiError> {
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    check_list_name(name)?;
+    if crate::network::lists::is_builtin(name) {
+        return Err(invalid(format!(
+            "'{name}' is a built-in list and cannot be edited"
+        )));
+    }
+    let manifest = crate::network::lists::read_manifest(state_dir, name)
+        .map_err(|error| invalid(format!("{error:#}")))?
+        .ok_or_else(|| invalid(format!("unknown list '{name}'")))?;
+    let latest = manifest
+        .versions
+        .values()
+        .max_by_key(|record| record.version.parse::<u64>().unwrap_or(0))
+        .ok_or_else(|| invalid(format!("list '{name}' has no versions")))?;
+    let source = crate::network::lists::read_source(state_dir, name, &latest.version)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    let format = match latest.format {
+        Some(format) => format,
+        None if crate::network::lists::sniffed_json(&source) => {
+            return Err(invalid(format!(
+                "list '{name}' looks like JSON; re-post full text with a format instead"
+            )));
+        }
+        None => {
+            return Err(invalid(format!(
+                "list '{name}' predates recorded formats; re-post full text with a format once"
+            )));
+        }
+    };
+    if format == enclave_netpolicy::lists::ListFormat::Json {
+        return Err(invalid(format!(
+            "list '{name}' is JSON; re-post full text instead of patching lines"
+        )));
+    }
+    let lines = |key: &str| -> Result<Vec<String>, ApiError> {
+        match body.get(key) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(lines)) => lines
+                .iter()
+                .map(|line| {
+                    line.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| invalid(format!("'{key}' entries must be strings")))
+                })
+                .collect(),
+            Some(_) => Err(invalid(format!("'{key}' must be an array of strings"))),
+        }
+    };
+    let add = lines("add")?;
+    let remove = lines("remove")?;
+    if add.is_empty() && remove.is_empty() {
+        return Err(invalid(
+            "nothing to change: 'add' and 'remove' are both empty".to_string(),
+        ));
+    }
+    let merged = crate::network::lists::merge_entries(&source, &add, &remove);
+    let strict = body.get("strict").and_then(Value::as_bool).unwrap_or(false);
+    let record = crate::network::lists::compile_version(state_dir, name, format, &merged, strict)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    let mut response = version_response(name, &record);
+    response["added"] = json!(add.len());
+    response["removed"] = json!(remove.len());
+    Ok(response)
+}
+
+/// `POST /v1/network/lists/{name}/channels`: point `channel` at an
+/// existing version, re-pushing consuming policies at once so the
+/// move takes effect without a manual apply. Built-ins refuse.
+pub(super) fn list_channel(
+    state_dir: &std::path::Path,
+    name: &str,
+    body: &Value,
+) -> Result<Value, ApiError> {
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    check_list_name(name)?;
+    if crate::network::lists::is_builtin(name) {
+        return Err(invalid(format!(
+            "'{name}' is a built-in list and cannot be edited"
+        )));
+    }
+    let channel = body
+        .get("channel")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("missing 'channel'".to_string()))?;
+    let version = body
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("missing 'version'".to_string()))?;
+    crate::network::lists::set_channel(state_dir, name, channel, version)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    crate::network::netd::reapply_list_consumers(state_dir, name, channel);
+    Ok(json!({ "name": name, "channel": channel, "version": version }))
+}
+
+/// `DELETE /v1/network/lists/{name}`: drop the list with all versions.
+/// Referenced lists refuse with their consumers named; built-ins
+/// refuse. Dropped versions leave `netd`'s store too.
+pub(super) fn list_delete(state_dir: &std::path::Path, name: &str) -> Result<Value, ApiError> {
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    check_list_name(name)?;
+    let versions: Vec<String> = crate::network::lists::read_manifest(state_dir, name)
+        .map_err(|error| invalid(format!("{error:#}")))?
+        .map(|manifest| manifest.versions.keys().cloned().collect())
+        .unwrap_or_default();
+    let dropped = crate::network::lists::delete_list(state_dir, name)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    crate::network::netd::remove_snapshots(name, &versions);
+    Ok(json!({ "name": name, "deleted_versions": dropped }))
+}
+
+/// `DELETE /v1/network/lists/{name}/versions/{version}`: drop one
+/// version. Channel targets, pinned versions, and last versions
+/// refuse; the dropped version leaves `netd`'s store too.
+pub(super) fn list_delete_version(
+    state_dir: &std::path::Path,
+    name: &str,
+    version: &str,
+) -> Result<Value, ApiError> {
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    check_list_name(name)?;
+    crate::network::lists::delete_version(state_dir, name, version)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    crate::network::netd::remove_snapshots(name, &[version.to_string()]);
+    Ok(json!({ "name": name, "version": version }))
 }
 
 /// `POST /v1/network/lists/refresh`: refresh one feed-backed list

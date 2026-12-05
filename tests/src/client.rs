@@ -153,6 +153,69 @@ fn send_request_posts_action_bodies() {
 }
 
 #[test]
+fn lists_actions_map_to_their_http_routes() {
+    let cases = [
+        (
+            "network.lists.catalog",
+            json!({}),
+            "GET /v1/network/lists HTTP/1.1\r\n",
+        ),
+        (
+            "network.lists.show",
+            json!({"name": "team"}),
+            "GET /v1/network/lists/team HTTP/1.1\r\n",
+        ),
+        (
+            "network.lists.create",
+            json!({"name": "team"}),
+            "POST /v1/network/lists HTTP/1.1\r\n",
+        ),
+        (
+            "network.lists.refresh",
+            json!({"name": "team"}),
+            "POST /v1/network/lists/refresh HTTP/1.1\r\n",
+        ),
+        (
+            "network.lists.version",
+            json!({"name": "team"}),
+            "POST /v1/network/lists/team/versions HTTP/1.1\r\n",
+        ),
+        (
+            "network.lists.entries",
+            json!({"name": "team"}),
+            "POST /v1/network/lists/team/entries HTTP/1.1\r\n",
+        ),
+        (
+            "network.lists.channel",
+            json!({"name": "team"}),
+            "POST /v1/network/lists/team/channels HTTP/1.1\r\n",
+        ),
+        (
+            "network.lists.delete",
+            json!({"name": "team"}),
+            "DELETE /v1/network/lists/team HTTP/1.1\r\n",
+        ),
+        (
+            "network.lists.delete_version",
+            json!({"name": "team", "version": "2"}),
+            "DELETE /v1/network/lists/team/versions/2 HTTP/1.1\r\n",
+        ),
+    ];
+    for (action, params, head) in cases {
+        let (dir, path, seen, server) = serve_one_response(200, &envelope(json!({"status": "ok"})));
+        send_request(&path, action, params).expect("mapped");
+        let seen = seen.lock().expect("seen");
+        assert!(
+            seen.head.starts_with(head),
+            "{action}: unexpected request: {}",
+            seen.head
+        );
+        server.join().expect("server thread");
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn a_missing_socket_is_reported_as_unreachable() {
     let path = std::env::temp_dir().join(format!("enclave-missing-{}", uuid::Uuid::new_v4()));
     let err = send_request(&path, "ping", json!({})).expect_err("missing socket");

@@ -105,6 +105,9 @@ fn minisign_key_b64(text: &str) -> Option<String> {
 /// list: concurrent scheduler and manual refreshes must not interleave
 /// version assignment.
 pub fn refresh_one(state_dir: &Path, name: &str) -> Result<RefreshOutcome> {
+    if !lists::valid_name(name) {
+        anyhow::bail!("invalid list name '{name}'");
+    }
     let guard = lists::list_dir(state_dir, name).join("refresh.lock");
     crate::fsutil::with_file_lock(&guard, || refresh_locked(state_dir, name))
 }
@@ -307,7 +310,13 @@ fn refresh_fetch(
             );
         }
     }
-    let record = lists::store_compiled(state_dir, name, &parsed, &String::from_utf8_lossy(&body))?;
+    let record = lists::store_compiled(
+        state_dir,
+        name,
+        config.format,
+        &parsed,
+        &String::from_utf8_lossy(&body),
+    )?;
     lists::set_channel(state_dir, name, &config.channel, &record.version)?;
     let _ = lists::prune_versions(state_dir, name, PRUNE_KEEP);
     Ok(RefreshAttempt::Accepted {

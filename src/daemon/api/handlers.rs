@@ -643,6 +643,21 @@ pub(super) fn execute(
         Route::NetworkValidate => super::network::validate(body),
         Route::NetworkListCreate => super::network::list_create(&env.config.state_dir, body),
         Route::NetworkListRefresh => super::network::list_refresh(&env.config.state_dir, body),
+        Route::NetworkListCatalog => super::network::list_catalog(&env.config.state_dir),
+        Route::NetworkListShow(name) => super::network::list_show(&env.config.state_dir, name),
+        Route::NetworkListVersion(name) => {
+            super::network::list_version(&env.config.state_dir, name, body)
+        }
+        Route::NetworkListEntries(name) => {
+            super::network::list_entries(&env.config.state_dir, name, body)
+        }
+        Route::NetworkListChannel(name) => {
+            super::network::list_channel(&env.config.state_dir, name, body)
+        }
+        Route::NetworkListDelete(name) => super::network::list_delete(&env.config.state_dir, name),
+        Route::NetworkListDeleteVersion(name, version) => {
+            super::network::list_delete_version(&env.config.state_dir, name, version)
+        }
         Route::NetworkExplain => super::network::explain(body),
         Route::NetworkLog => super::network::log(&env.config.state_dir, &request.query),
         Route::NetworkSummary => super::network::summary(&env.config.state_dir, &request.query),

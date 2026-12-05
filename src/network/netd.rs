@@ -808,6 +808,20 @@ fn handle_insert_doh(
     (true, None)
 }
 
+/// Drop deleted list versions from `netd`'s store. Fire-and-forget
+/// like policy removal: a `netd` that is down has nothing to drop,
+/// and callers only name versions no live policy references.
+pub fn remove_snapshots(name: &str, versions: &[String]) {
+    for version in versions {
+        if let Err(error) = send_op(&DaemonToNetd::SnapshotRemove {
+            name: name.to_string(),
+            version: version.clone(),
+        }) {
+            tracing::debug!("snapshot removal for {name}@{version} did not send: {error:#}");
+        }
+    }
+}
+
 /// Drop one workspace's policy from `netd` and the insertion gate. The
 /// gate clears first, so insertions stop admitting even when `netd` is
 /// already gone; a send failure then only logs, because a restarted `netd`

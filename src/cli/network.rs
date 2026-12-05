@@ -34,6 +34,11 @@ pub enum NetworkCommands {
         #[command(subcommand)]
         command: NetworkPresetCommand,
     },
+    /// Manage domain/IP block and allow lists.
+    Lists {
+        #[command(subcommand)]
+        command: NetworkListsCommand,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -48,6 +53,26 @@ pub enum NetworkPresetCommand {
     List,
     /// Show one preset's contents.
     Show(NetworkPresetShowArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkListsCommand {
+    /// List every list with version counts and channels.
+    Catalog,
+    /// Show one list's versions, channels, and feed state.
+    Show(NetworkListsShowArgs),
+    /// Create a list from text or a file, with an optional feed.
+    Create(NetworkListsCreateArgs),
+    /// Compile a new full-text version of a list.
+    Update(NetworkListsUpdateArgs),
+    /// Incrementally add or remove entries as a new version.
+    Entries(NetworkListsEntriesArgs),
+    /// Point a channel at a version (consumers re-push at once).
+    Channel(NetworkListsChannelArgs),
+    /// Refresh one feed-backed list, or every due feed.
+    Refresh(NetworkListsRefreshArgs),
+    /// Delete a list, or one version of it.
+    Delete(NetworkListsDeleteArgs),
 }
 
 #[derive(Args, Debug)]
@@ -212,4 +237,106 @@ pub struct NetworkDriftArgs {
 #[derive(Args, Debug)]
 pub struct NetworkPresetShowArgs {
     pub name: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkListsShowArgs {
+    pub name: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkListsCreateArgs {
+    pub name: String,
+    /// List format.
+    #[arg(long, value_parser = ["plain", "hosts", "wildcard", "adblock", "rpz", "url", "cidr", "json"], default_value = "plain")]
+    pub format: String,
+    /// Read the list text from a file.
+    #[arg(
+        long,
+        value_name = "PATH",
+        required_unless_present = "text",
+        conflicts_with = "text"
+    )]
+    pub file: Option<std::path::PathBuf>,
+    /// List text inline.
+    #[arg(long, required_unless_present = "file")]
+    pub text: Option<String>,
+    /// Reject the whole version when any line fails to parse.
+    #[arg(long)]
+    pub strict: bool,
+    /// Feed URL to refresh from (https, or http for loopback only).
+    #[arg(long, value_name = "URL")]
+    pub feed_url: Option<String>,
+    /// Feed format.
+    #[arg(long, value_parser = ["plain", "hosts", "wildcard", "adblock", "rpz", "url", "cidr", "json"], default_value = "plain")]
+    pub feed_format: String,
+    /// Channel accepted feed versions move.
+    #[arg(long, default_value = "stable")]
+    pub feed_channel: String,
+    /// Seconds between feed refresh checks.
+    #[arg(long, default_value_t = 86400)]
+    pub feed_refresh: u64,
+    /// Trusted minisign key for feed signatures.
+    #[arg(long)]
+    pub feed_key: Option<String>,
+    /// Pinned sha256 hex the feed body must match.
+    #[arg(long)]
+    pub feed_digest: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkListsUpdateArgs {
+    pub name: String,
+    /// List format.
+    #[arg(long, value_parser = ["plain", "hosts", "wildcard", "adblock", "rpz", "url", "cidr", "json"], default_value = "plain")]
+    pub format: String,
+    /// Read the list text from a file.
+    #[arg(
+        long,
+        value_name = "PATH",
+        required_unless_present = "text",
+        conflicts_with = "text"
+    )]
+    pub file: Option<std::path::PathBuf>,
+    /// List text inline.
+    #[arg(long, required_unless_present = "file")]
+    pub text: Option<String>,
+    /// Reject the whole version when any line fails to parse.
+    #[arg(long)]
+    pub strict: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkListsEntriesArgs {
+    pub name: String,
+    /// Entry lines to add (repeatable).
+    #[arg(long)]
+    pub add: Vec<String>,
+    /// Entry lines to remove (repeatable, exact match).
+    #[arg(long)]
+    pub remove: Vec<String>,
+    /// Reject the whole version when any line fails to parse.
+    #[arg(long)]
+    pub strict: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkListsChannelArgs {
+    pub name: String,
+    pub channel: String,
+    pub version: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkListsRefreshArgs {
+    /// Refresh only this list (default: every due feed).
+    pub name: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkListsDeleteArgs {
+    pub name: String,
+    /// Delete only this version (default: the whole list).
+    #[arg(long)]
+    pub version: Option<String>,
 }

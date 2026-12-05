@@ -117,6 +117,13 @@ pub(super) enum Route {
     NetworkSummary,
     NetworkListCreate,
     NetworkListRefresh,
+    NetworkListCatalog,
+    NetworkListShow(String),
+    NetworkListVersion(String),
+    NetworkListEntries(String),
+    NetworkListChannel(String),
+    NetworkListDelete(String),
+    NetworkListDeleteVersion(String, String),
     WorkspaceRuntime(String, String),
     Up,
     Down,
@@ -530,6 +537,23 @@ impl Route {
             (Method::Post, ["network", "validate"]) => Ok(Self::NetworkValidate),
             (Method::Post, ["network", "lists"]) => Ok(Self::NetworkListCreate),
             (Method::Post, ["network", "lists", "refresh"]) => Ok(Self::NetworkListRefresh),
+            (Method::Get, ["network", "lists"]) => Ok(Self::NetworkListCatalog),
+            (Method::Get, ["network", "lists", name]) => Ok(Self::NetworkListShow(decode(name))),
+            (Method::Post, ["network", "lists", name, "versions"]) => {
+                Ok(Self::NetworkListVersion(decode(name)))
+            }
+            (Method::Post, ["network", "lists", name, "entries"]) => {
+                Ok(Self::NetworkListEntries(decode(name)))
+            }
+            (Method::Post, ["network", "lists", name, "channels"]) => {
+                Ok(Self::NetworkListChannel(decode(name)))
+            }
+            (Method::Delete, ["network", "lists", name]) => {
+                Ok(Self::NetworkListDelete(decode(name)))
+            }
+            (Method::Delete, ["network", "lists", name, "versions", version]) => Ok(
+                Self::NetworkListDeleteVersion(decode(name), decode(version)),
+            ),
             (Method::Post, ["network", "explain"]) => Ok(Self::NetworkExplain),
             (Method::Get, ["network", "log"]) => Ok(Self::NetworkLog),
             (Method::Get, ["network", "summary"]) => Ok(Self::NetworkSummary),
@@ -647,6 +671,12 @@ impl Route {
             Self::NetworkSummary => "network.read",
             Self::NetworkListCreate => "network.update",
             Self::NetworkListRefresh => "network.update",
+            Self::NetworkListCatalog | Self::NetworkListShow(_) => "network.read",
+            Self::NetworkListVersion(_)
+            | Self::NetworkListEntries(_)
+            | Self::NetworkListChannel(_)
+            | Self::NetworkListDelete(_)
+            | Self::NetworkListDeleteVersion(_, _) => "network.update",
             Self::WorkspaceRuntime(_, _) => "workspace.status",
             Self::Processes(_, _) | Self::Process(_, _, _) | Self::Jobs(_, _) => "workspace.status",
             Self::ProcessesAll => "process.list",
@@ -892,6 +922,11 @@ impl Route {
                 | Self::WorkspaceNetworkMode(_, _)
                 | Self::NetworkListCreate
                 | Self::NetworkListRefresh
+                | Self::NetworkListVersion(_)
+                | Self::NetworkListEntries(_)
+                | Self::NetworkListChannel(_)
+                | Self::NetworkListDelete(_)
+                | Self::NetworkListDeleteVersion(_, _)
                 | Self::SnapshotImportStream(_, _)
                 | Self::Up
                 | Self::Down
@@ -1067,6 +1102,13 @@ impl Route {
             Self::NetworkSummary => "network.summary",
             Self::NetworkListCreate => "network.lists.create",
             Self::NetworkListRefresh => "network.lists.refresh",
+            Self::NetworkListCatalog => "network.lists.catalog",
+            Self::NetworkListShow(_) => "network.lists.show",
+            Self::NetworkListVersion(_) => "network.lists.version",
+            Self::NetworkListEntries(_) => "network.lists.entries",
+            Self::NetworkListChannel(_) => "network.lists.channel",
+            Self::NetworkListDelete(_) => "network.lists.delete",
+            Self::NetworkListDeleteVersion(_, _) => "network.lists.delete_version",
             Self::WorkspaceRuntime(_, _) => "workspace.runtime",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",

@@ -47,6 +47,8 @@ pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use migrate::{MigrateCheckArgs, MigrateCommands};
 pub use network::{
     NetworkAllowArgs, NetworkCommands, NetworkDenyArgs, NetworkDriftArgs, NetworkExplainArgs,
+    NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs, NetworkListsDeleteArgs,
+    NetworkListsEntriesArgs, NetworkListsRefreshArgs, NetworkListsShowArgs, NetworkListsUpdateArgs,
     NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand,
     NetworkPresetShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs,
     NetworkShowArgs, NetworkSummaryArgs, NetworkValidateArgs,

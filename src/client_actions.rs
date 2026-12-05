@@ -250,6 +250,43 @@ fn route_workspace_action(action: &str, params: &Value) -> Result<(HttpCall, Ada
             "/v1/network/summary",
             query(params, &["sandbox", "workspace", "top"]),
         ),
+        "network.lists.catalog" => get("/v1/network/lists", None),
+        "network.lists.show" => get(
+            &format!("/v1/network/lists/{}", segment(&required(params, "name")?)),
+            None,
+        ),
+        "network.lists.create" => post("/v1/network/lists", params.clone()),
+        "network.lists.refresh" => post("/v1/network/lists/refresh", params.clone()),
+        "network.lists.version" => post(
+            &format!(
+                "/v1/network/lists/{}/versions",
+                segment(&required(params, "name")?)
+            ),
+            params.clone(),
+        ),
+        "network.lists.entries" => post(
+            &format!(
+                "/v1/network/lists/{}/entries",
+                segment(&required(params, "name")?)
+            ),
+            params.clone(),
+        ),
+        "network.lists.channel" => post(
+            &format!(
+                "/v1/network/lists/{}/channels",
+                segment(&required(params, "name")?)
+            ),
+            params.clone(),
+        ),
+        "network.lists.delete" => delete(&format!(
+            "/v1/network/lists/{}",
+            segment(&required(params, "name")?)
+        )),
+        "network.lists.delete_version" => delete(&format!(
+            "/v1/network/lists/{}/versions/{}",
+            segment(&required(params, "name")?),
+            segment(&required(params, "version")?)
+        )),
         "workspace.port.list" => get(&format!("{}/ports", base()?), None),
         "workspace.port.publish" => post(&format!("{}/ports", base()?), params.clone()),
         "workspace.port.unpublish" => {

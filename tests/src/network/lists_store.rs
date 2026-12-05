@@ -88,6 +88,166 @@ fn builtins_seed_once_and_repair_their_channel() {
 }
 
 #[test]
+fn merge_adds_appends_and_removes_drop_exact_lines() {
+    let source = "# keep me\na.test\n\nb.test\n";
+    let merged = merge_entries(
+        source,
+        &["c.test".to_string()],
+        &["b.test".to_string(), "missing.test".to_string()],
+    );
+    assert_eq!(merged, "# keep me\na.test\n\nc.test\n");
+    // Empty merges round-trip with a trailing newline.
+    assert_eq!(merge_entries("a.test", &[], &[]), "a.test\n");
+    assert_eq!(merge_entries("", &[], &[]), "");
+    assert!(sniffed_json("  [{\"domain\": \"a.test\"}]"));
+    assert!(sniffed_json("{\"entries\": []}"));
+    assert!(!sniffed_json("a.test\n"));
+    assert!(!sniffed_json(""));
+}
+
+fn workspace_meta(
+    id: &str,
+    workspace_path: &std::path::Path,
+) -> crate::workspace::WorkspaceMetadata {
+    crate::workspace::WorkspaceMetadata {
+        id: id.to_string(),
+        sandbox_id: "sb".to_string(),
+        name: id.to_string(),
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        last_request_at: None,
+        last_process_activity_at: None,
+        last_auto_snapshot_at: None,
+        last_stopped_at: None,
+        workspace_path: workspace_path.to_string_lossy().to_string(),
+        filesystem_path: String::new(),
+        filesystem_mount_target: "/home".to_string(),
+        home_mount_source_path: None,
+        sandbox_rootfs_path: String::new(),
+        overlay_home_base_path: String::new(),
+        overlay_home_upper_path: String::new(),
+        overlay_home_work_path: String::new(),
+        overlay_home_merged_path: String::new(),
+        auth_providers: Vec::new(),
+        owner: None,
+        env_tokens: Vec::new(),
+        published_ports: Vec::new(),
+        status: Default::default(),
+        runtime_pid: None,
+        runtime_starttime_ticks: None,
+        namespace_refs: Default::default(),
+        keep_running: false,
+        idle_stop_after_secs: None,
+        destroy_after_secs: None,
+        clear_tmp_on_restart: false,
+        limits: Default::default(),
+        assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
+    }
+}
+
+/// A registry workspace whose stored policy references `refs`.
+fn registry_with_doc(dir: &std::path::Path, workspace: &str, refs: &[&str]) {
+    let workspace_path = dir.join(format!("ws-{workspace}"));
+    std::fs::create_dir_all(&workspace_path).expect("ws dir");
+    let lists = refs
+        .iter()
+        .map(|reference| serde_json::json!({"use": reference, "action": "deny"}))
+        .collect::<Vec<_>>();
+    let doc = serde_json::json!({
+        "generation": 1,
+        "bundle": {
+            "layers": {"workspace": {"lists": lists}},
+            "mode": "enforce",
+            "enforcement": "ip",
+        },
+    });
+    std::fs::write(
+        workspace_path.join("netpolicy.json"),
+        serde_json::to_string(&doc).unwrap(),
+    )
+    .expect("doc");
+    crate::registry::with_registry_mut(dir, |registry| {
+        let sandbox = registry
+            .sandboxes
+            .entry("sb".to_string())
+            .or_insert_with(|| crate::registry::RegistrySandbox {
+                metadata: crate::sandbox::SandboxMetadata {
+                    id: "sb".to_string(),
+                    name: "sb".to_string(),
+                    ..Default::default()
+                },
+                workspaces: Default::default(),
+            });
+        sandbox.workspaces.insert(
+            workspace.to_string(),
+            workspace_meta(workspace, &workspace_path),
+        );
+        Ok(())
+    })
+    .expect("registry");
+}
+
+#[test]
+fn references_scan_names_consumers_and_narrow_to_pins() {
+    let dir = state_dir("refs");
+    compile_version(&dir, "ads", ListFormat::Plain, "a.test\n", false).expect("v1");
+    registry_with_doc(&dir, "one", &["ads@1"]);
+    registry_with_doc(&dir, "two", &["ads@stable", "other@1"]);
+    let refs = list_references(&dir, "ads", None);
+    assert_eq!(refs, vec!["sb/one (ads@1)", "sb/two (ads@stable)"]);
+    // Narrowing matches exact pins only; channel followers leave via
+    // channel moves, never by deleting the version under them.
+    assert_eq!(
+        list_references(&dir, "ads", Some("1")),
+        vec!["sb/one (ads@1)"]
+    );
+    assert!(list_references(&dir, "ads", Some("2")).is_empty());
+    assert!(list_references(&dir, "missing", None).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn deletes_refuse_builtins_references_and_pins() {
+    let dir = state_dir("deletes");
+    assert!(delete_list(&dir, "missing").is_err());
+    assert!(delete_list(&dir, BUILTIN_DOH_NAMES).is_err());
+    compile_version(&dir, "ads", ListFormat::Plain, "a.test\n", false).expect("v1");
+    compile_version(&dir, "ads", ListFormat::Plain, "a.test\nb.test\n", false).expect("v2");
+    set_channel(&dir, "ads", "stable", "2").expect("channel");
+    registry_with_doc(&dir, "one", &["ads@stable"]);
+    // Referenced lists refuse with the consumer named.
+    let error = delete_list(&dir, "ads").expect_err("referenced");
+    assert!(
+        error.to_string().contains("sb/one (ads@stable)"),
+        "{error:#}"
+    );
+    // Channel targets refuse even unreferenced; move first.
+    registry_with_doc(&dir, "one", &["other@1"]);
+    assert!(delete_version(&dir, "ads", "2").is_err());
+    assert!(delete_version(&dir, "ads", "99").is_err());
+    assert!(delete_version(&dir, "ads", "../x").is_err());
+    assert!(delete_version(&dir, "missing", "1").is_err());
+    set_channel(&dir, "ads", "stable", "1").expect("move");
+    delete_version(&dir, "ads", "2").expect("unpinned drops");
+    assert!(!list_dir(&dir, "ads").join("snap/2.snap").exists());
+    // Exact pins refuse; the last version refuses too.
+    registry_with_doc(&dir, "one", &["ads@1"]);
+    let error = delete_version(&dir, "ads", "1").expect_err("last");
+    assert!(error.to_string().contains("delete the list"), "{error:#}");
+    compile_version(&dir, "ads", ListFormat::Plain, "a.test\n", false).expect("v3");
+    set_channel(&dir, "ads", "stable", "3").expect("move off");
+    let error = delete_version(&dir, "ads", "1").expect_err("pinned");
+    assert!(error.to_string().contains("sb/one (ads@1)"), "{error:#}");
+    registry_with_doc(&dir, "one", &["other@1"]);
+    let dropped = delete_list(&dir, "ads").expect("unreferenced drops");
+    assert_eq!(dropped, 2);
+    assert!(!list_dir(&dir, "ads").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn references_split_and_validate() {
     assert_eq!(
         split_reference("ads@3"),
