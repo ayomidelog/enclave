@@ -902,3 +902,70 @@ test("sandbox ensure sends plugin bootstrap fields", async () => {
     await daemon.close();
   }
 });
+
+test("manages network lists, profiles, layers, ca and stats", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    const payload = await body({ req: request });
+    seen.push({ method: request.method, url: request.url, payload: payload.toString() });
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/network/lists") {
+      envelope({ res: response }, 200, { lists: [{ name: "team" }] });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/lists") {
+      envelope({ res: response }, 200, { name: "team", version: "1" });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/network/lists/team") {
+      envelope({ res: response }, 200, { name: "team", versions: 1 });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/lists/team/entries") {
+      envelope({ res: response }, 200, { name: "team", version: "2", added: 1, removed: 0 });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/network/ca") {
+      envelope({ res: response }, 200, { certificate_pem: "PEM", sha256: "ab".repeat(32) });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/network/stats") {
+      envelope({ res: response }, 200, { running: true, stats: { queries: 9 } });
+      return;
+    }
+    if (request.method === "PUT" && request.url === "/v1/network/layers/system") {
+      envelope({ res: response }, 200, { generation: 1, layer: {} });
+      return;
+    }
+    if (request.method === "DELETE" && request.url === "/v1/network/layers/system") {
+      envelope({ res: response }, 200, { cleared: true });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/validate") {
+      envelope({ res: response }, 200, { valid: true });
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: "no", retryable: false });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    assert.equal((await enc.network.listCatalog()).lists[0].name, "team");
+    const created = await enc.network.listCreate({ name: "team", text: "a.test\n" });
+    assert.equal(created.version, "1");
+    assert.equal((await enc.network.listShow("team")).versions, 1);
+    const patched = await enc.network.listEntries("team", { add: ["b.test"] });
+    assert.equal(patched.added, 1);
+    assert.equal((await enc.network.caShow()).sha256.length, 64);
+    assert.equal((await enc.network.stats()).stats.queries, 9);
+    assert.equal((await enc.network.systemLayerSet({ rules: [] })).generation, 1);
+    assert.equal((await enc.network.systemLayerClear()).cleared, true);
+    assert.equal((await enc.network.validate({ mode: "enforce" })).valid, true);
+    assert.ok(seen.some((entry) => entry.url === "/v1/network/lists" && entry.payload.includes("\"team\"")));
+    assert.ok(seen.some((entry) => entry.url === "/v1/network/lists/team/entries" && entry.payload.includes("b.test")));
+  } finally {
+    await daemon.close();
+  }
+});

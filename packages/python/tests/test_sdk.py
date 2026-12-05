@@ -261,6 +261,18 @@ class Handler(BaseHTTPRequestHandler):
             self._envelope({"allowed": 3, "denied": 1})
         elif method == "GET" and "/network/log?" in self.path:
             self._envelope({"entries": [{"seq": 1, "verdict": "deny"}], "next_seq": 2})
+        elif method == "GET" and self.path == "/v1/network/lists":
+            self._envelope({"lists": [{"name": "team"}]})
+        elif method == "POST" and self.path == "/v1/network/lists":
+            self._envelope({"name": "team", "version": "1"})
+        elif method == "GET" and self.path == "/v1/network/ca":
+            self._envelope({"certificate_pem": "PEM", "sha256": "ab" * 32})
+        elif method == "GET" and self.path == "/v1/network/stats":
+            self._envelope({"running": True, "stats": {"queries": 9}})
+        elif method == "PUT" and self.path == "/v1/network/layers/system":
+            self._envelope({"generation": 1, "layer": {}})
+        elif method == "DELETE" and self.path == "/v1/network/layers/system":
+            self._envelope({"cleared": True})
         elif method == "GET" and self.path == "/v1/templates/node/1":
             self._envelope({"name": "node", "version": "1"})
         elif method == "GET" and "/archive?" in self.path:
@@ -526,6 +538,27 @@ class SdkTest(unittest.TestCase):
         self.assertTrue(Handler.records[-1]["path"].endswith("since_seq=0&limit=100"))
         with self.assertRaises(ValueError):
             ws.network_log(verdict="maybe")
+
+    def test_network_resource_lists_ca_stats_layers(self):
+        enc = Enclave.connect(self.socket_path)
+        catalog = enc.network.list_catalog()
+        self.assertEqual(catalog["lists"][0]["name"], "team")
+        created = enc.network.list_create("team", "a.test\n")
+        self.assertEqual(created["version"], "1")
+        call = Handler.records[-1]
+        self.assertEqual(call["method"], "POST")
+        body = json.loads(call["body"])
+        self.assertEqual(body["name"], "team")
+        self.assertEqual(body["text"], "a.test\n")
+        self.assertEqual(enc.network.ca_show()["sha256"], "ab" * 32)
+        self.assertEqual(enc.network.stats()["stats"]["queries"], 9)
+        stored = enc.network.system_layer_set({"rules": []})
+        self.assertEqual(stored["generation"], 1)
+        call = Handler.records[-1]
+        self.assertEqual(call["method"], "PUT")
+        self.assertEqual(json.loads(call["body"]), {"layer": {"rules": []}})
+        cleared = enc.network.system_layer_clear()
+        self.assertTrue(cleared["cleared"])
 
     def test_snapshot_archive_download_and_upload(self):
         enc = Enclave.connect(self.socket_path)

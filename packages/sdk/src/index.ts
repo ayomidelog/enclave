@@ -14,6 +14,7 @@ export {
   LeasesResource,
   BoundLease,
   TemplatesResource,
+  NetworkResource,
 } from "./resources.js";
 export {
   EnclaveError,

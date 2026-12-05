@@ -66,6 +66,7 @@ class Enclave:
         self.operations = Operations(transport)
         self.leases = Leases(transport)
         self.templates = Templates(transport)
+        self.network = Network(transport)
 
     @classmethod
     def connect(
@@ -871,6 +872,196 @@ class Templates:
             "DELETE",
             f"/v1/templates/{segment(name)}/{segment(version)}",
             None,
+            _idempotency_key(),
+        )
+
+
+class Network:
+    def __init__(self, transport: Transport):
+        self.transport = transport
+
+    def list_catalog(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/network/lists")
+
+    def list_show(self, name: str) -> dict[str, Any]:
+        return self.transport.request_json("GET", f"/v1/network/lists/{segment(name)}")
+
+    def list_create(
+        self,
+        name: str,
+        text: str,
+        format: str | None = None,
+        strict: bool = False,
+        feed: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            "/v1/network/lists",
+            _without_none(
+                {"name": name, "format": format, "text": text, "strict": strict, "feed": feed}
+            ),
+            _idempotency_key(),
+        )
+
+    def list_update(
+        self,
+        name: str,
+        text: str,
+        format: str | None = None,
+        strict: bool = False,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"/v1/network/lists/{segment(name)}/versions",
+            _without_none({"format": format, "text": text, "strict": strict}),
+            _idempotency_key(),
+        )
+
+    def list_entries(
+        self,
+        name: str,
+        add: list[str] | None = None,
+        remove: list[str] | None = None,
+        strict: bool = False,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"/v1/network/lists/{segment(name)}/entries",
+            _without_none({"add": add, "remove": remove, "strict": strict}),
+            _idempotency_key(),
+        )
+
+    def list_channel(self, name: str, channel: str, version: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"/v1/network/lists/{segment(name)}/channels",
+            {"channel": channel, "version": version},
+            _idempotency_key(),
+        )
+
+    def list_refresh(self, name: str | None = None) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            "/v1/network/lists/refresh",
+            _without_none({"name": name}),
+            _idempotency_key(),
+        )
+
+    def list_delete(self, name: str, version: str | None = None) -> dict[str, Any]:
+        path = (
+            f"/v1/network/lists/{segment(name)}/versions/{segment(version)}"
+            if version is not None
+            else f"/v1/network/lists/{segment(name)}"
+        )
+        return self.transport.request_json("DELETE", path, None, _idempotency_key())
+
+    def learn_show(
+        self,
+        workspace: str,
+        sandbox: str | None = None,
+        top: int | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET",
+            "/v1/network/learn"
+            + query({"workspace": workspace, "sandbox": sandbox, "top": top, "limit": limit}),
+        )
+
+    def learn_generate(
+        self,
+        workspace: str,
+        sandbox: str | None = None,
+        verdict: str | None = None,
+        min_hits: int | None = None,
+        top: int | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET",
+            "/v1/network/learn/generate"
+            + query(
+                {
+                    "workspace": workspace,
+                    "sandbox": sandbox,
+                    "verdict": verdict,
+                    "min_hits": min_hits,
+                    "top": top,
+                    "limit": limit,
+                }
+            ),
+        )
+
+    def profile_catalog(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/network/profiles")
+
+    def profile_show(self, name: str) -> dict[str, Any]:
+        return self.transport.request_json("GET", f"/v1/network/profiles/{segment(name)}")
+
+    def profile_set(
+        self,
+        name: str,
+        lists: list[dict[str, Any]],
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "PUT",
+            f"/v1/network/profiles/{segment(name)}",
+            _without_none({"description": description, "lists": lists}),
+            _idempotency_key(),
+        )
+
+    def profile_delete(self, name: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "DELETE", f"/v1/network/profiles/{segment(name)}", None, _idempotency_key()
+        )
+
+    def ca_show(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/network/ca")
+
+    def stats(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/network/stats")
+
+    def system_layer_show(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/network/layers/system")
+
+    def system_layer_set(self, layer: dict[str, Any]) -> dict[str, Any]:
+        return self.transport.request_json(
+            "PUT", "/v1/network/layers/system", {"layer": layer}, _idempotency_key()
+        )
+
+    def system_layer_clear(self) -> dict[str, Any]:
+        return self.transport.request_json(
+            "DELETE", "/v1/network/layers/system", None, _idempotency_key()
+        )
+
+    def validate(self, policy: dict[str, Any]) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST", "/v1/network/validate", {"policy": policy}, _idempotency_key()
+        )
+
+    def explain(
+        self,
+        policy: dict[str, Any],
+        target: str,
+        method: str | None = None,
+        port: int | None = None,
+        ip: str | None = None,
+        tier: str | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            "/v1/network/explain",
+            _without_none(
+                {
+                    "policy": policy,
+                    "target": target,
+                    "method": method,
+                    "port": port,
+                    "ip": ip,
+                    "tier": tier,
+                }
+            ),
             _idempotency_key(),
         )
 
