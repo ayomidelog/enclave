@@ -17,7 +17,8 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use enclave_netpolicy::decide::{
-    collapse_with_answers, decide, matches_deny, Decision, Reason, RequestCtx, Tier, Verdict,
+    collapse_with_answers, decide, matches_deny, Decision, ListMatcher, Match3, Reason, RequestCtx,
+    Tier, Verdict,
 };
 use enclave_netpolicy::name::{normalize_name, NormalizedName};
 use enclave_netpolicy::policy::{CnameMode, Mode, OnDeny};
@@ -55,6 +56,9 @@ pub struct WorkspacePolicy {
     pub compiled: enclave_netpolicy::compiler::CompiledPolicy,
     pub ipv6_egress: bool,
     pub host_local_allowed: bool,
+    /// Exact built-in DoH reference whose matching answers feed the T1
+    /// doh sets. `None` disables the dynamic feed.
+    pub doh: Option<String>,
     /// Pinned workspace netns for proxied upstream dials. The FD pins the
     /// namespace against pid reuse; the starttime is checked at open.
     /// `None` means DNS-only: T3 dials refuse until a push pins one.
@@ -214,6 +218,50 @@ impl InsertClient {
             generation,
             name: name.to_string(),
             rule: rule.map(str::to_string),
+            addrs: addrs.to_vec(),
+            ttl_secs,
+        };
+        let sent = self
+            .writer
+            .lock()
+            .map(|mut writer| send_line(&mut writer, &message).is_ok())
+            .unwrap_or(false);
+        if !sent {
+            complete_insert(&self.pending, id, false);
+            return false;
+        }
+        let admitted = recv.recv_timeout(INSERT_TIMEOUT).unwrap_or(false);
+        complete_insert(&self.pending, id, false);
+        admitted
+    }
+
+    /// Ask the daemon to feed DoH endpoint `addrs` into the workspace's
+    /// T1 doh sets. Same round-trip as [`InsertClient::request`]: only an
+    /// admitting verdict lets the answer relay, so an endpoint whose
+    /// addresses missed the doh sets never resolves into a bypass.
+    pub fn request_doh(
+        &self,
+        workspace_ip: IpAddr,
+        generation: u64,
+        name: &str,
+        addrs: &[IpAddr],
+        ttl_secs: u64,
+    ) -> bool {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (send, recv) = mpsc::sync_channel(1);
+        if self
+            .pending
+            .lock()
+            .map(|mut guard| guard.insert(id, send))
+            .is_err()
+        {
+            return false;
+        }
+        let message = NetdToDaemon::InsertDoh {
+            id,
+            workspace_ip,
+            generation,
+            name: name.to_string(),
             addrs: addrs.to_vec(),
             ttl_secs,
         };
@@ -716,6 +764,40 @@ impl Enforcer {
             // consistency check, with the same lifetime as the T1 entry.
             self.observed
                 .note(peer.ip(), name.as_str(), &addrs, effective + SET_GRACE_SECS);
+            // DoH endpoints feed the doh sets on top of whatever the
+            // policy admitted: protocol drops keep precedence over
+            // portless allows, so a refused feed fails the answer
+            // closed rather than resolving into a bypass.
+            if let Some(doh) = policy.doh.as_deref() {
+                if self.doh_endpoint(doh, policy.host_local_allowed, name, &records) {
+                    let fed = self.inserts.request_doh(
+                        peer.ip(),
+                        policy.generation,
+                        name.as_str(),
+                        &addrs,
+                        effective + SET_GRACE_SECS,
+                    );
+                    if !fed {
+                        self.bump(|stats| stats.insert_refused += 1);
+                        let response = dns_wire::server_failure(packet)?;
+                        self.emit_reason(
+                            policy,
+                            peer,
+                            transport,
+                            query.qtype,
+                            name.as_str(),
+                            RecordVerdict::Deny,
+                            Reason::Capacity,
+                            "doh-feed".to_string(),
+                            None,
+                            Vec::new(),
+                            used,
+                            elapsed_ms,
+                        );
+                        return Some(response);
+                    }
+                }
+            }
         }
         let answer_strings: Vec<String> = addrs.iter().map(ToString::to_string).collect();
         if let Some(key) = cache_key {
@@ -739,6 +821,44 @@ impl Enforcer {
             elapsed_ms,
         );
         Some(relayed)
+    }
+
+    /// Whether the queried name or any CNAME target in the answer
+    /// matches the built-in DoH reference. Scanning the chain closes
+    /// CNAME-cloaked endpoints (an allow for the queried name must not
+    /// smuggle a DoH endpoint's addresses past the doh sets).
+    fn doh_endpoint(
+        &self,
+        reference: &str,
+        host_local_allowed: bool,
+        name: &NormalizedName,
+        records: &[dns_wire::AnswerRecord],
+    ) -> bool {
+        let mut candidates = vec![name.clone()];
+        for record in records {
+            if let Some(target) = record.cname_target.as_deref() {
+                if let Ok(parsed) = normalize_name(target) {
+                    candidates.push(parsed);
+                }
+            }
+        }
+        let lists = self.lists();
+        candidates.iter().any(|candidate| {
+            let ctx = RequestCtx {
+                tier: Tier::T2,
+                protocol: None,
+                dst_ip: None,
+                dst_port: None,
+                name: Some(candidate.clone()),
+                url: None,
+                method: None,
+                host_local_allowed,
+            };
+            matches!(
+                lists.matches(reference, &ctx, &[], Action::Deny),
+                Match3::Yes
+            )
+        })
     }
 
     fn decide_name(&self, policy: &WorkspacePolicy, name: &NormalizedName) -> Decision {
@@ -1326,6 +1446,14 @@ mod tests {
     }
 
     fn workspace_policy(bundle: RawPolicyBundle, generation: u64) -> Arc<WorkspacePolicy> {
+        workspace_policy_doh(bundle, generation, None)
+    }
+
+    fn workspace_policy_doh(
+        bundle: RawPolicyBundle,
+        generation: u64,
+        doh: Option<String>,
+    ) -> Arc<WorkspacePolicy> {
         let compiled = compile(bundle, AdminFlags::default()).expect("test bundle compiles");
         Arc::new(WorkspacePolicy {
             generation,
@@ -1333,6 +1461,7 @@ mod tests {
             ipv6_egress: false,
             host_local_allowed: false,
             netns: Mutex::new(None),
+            doh,
         })
     }
 
@@ -1342,17 +1471,20 @@ mod tests {
         _thread: std::thread::JoinHandle<()>,
     }
 
-    fn fake_daemon(admit: bool) -> (UnixStream, FakeDaemon) {
+    fn fake_daemon_split(admit_addrs: bool, admit_doh: bool) -> (UnixStream, FakeDaemon) {
         let (client, server) = UnixStream::pair().expect("socketpair");
         let (send, requests) = mpsc::sync_channel(32);
         let thread = std::thread::spawn(move || {
             let mut reader = BufReader::new(server.try_clone().expect("clone"));
             let mut writer = server;
             while let Ok(Some(line)) = read_line(&mut reader) {
-                let Ok(parsed @ NetdToDaemon::InsertAddrs { id, .. }) =
-                    serde_json::from_str::<NetdToDaemon>(&line)
-                else {
+                let Ok(parsed) = serde_json::from_str::<NetdToDaemon>(&line) else {
                     continue;
+                };
+                let (id, admit) = match &parsed {
+                    NetdToDaemon::InsertAddrs { id, .. } => (*id, admit_addrs),
+                    NetdToDaemon::InsertDoh { id, .. } => (*id, admit_doh),
+                    _ => continue,
                 };
                 let _ = send.send(parsed);
                 let _ = send_line(
@@ -1396,7 +1528,24 @@ mod tests {
         answers: Vec<Vec<u8>>,
         admit: bool,
     ) -> Harness {
-        harness_with(bundle, generation, answers, Vec::new(), 0, admit)
+        harness_with(bundle, generation, answers, Vec::new(), 0, (admit, admit))
+    }
+
+    fn harness_split(
+        bundle: RawPolicyBundle,
+        generation: u64,
+        answers: Vec<Vec<u8>>,
+        admit_addrs: bool,
+        admit_doh: bool,
+    ) -> Harness {
+        harness_with(
+            bundle,
+            generation,
+            answers,
+            Vec::new(),
+            0,
+            (admit_addrs, admit_doh),
+        )
     }
 
     fn harness_with(
@@ -1405,7 +1554,7 @@ mod tests {
         answers: Vec<Vec<u8>>,
         authority: Vec<Vec<u8>>,
         rcode: u8,
-        admit: bool,
+        admit: (bool, bool),
     ) -> Harness {
         let socket = UdpSocket::bind("127.0.0.1:0").expect("bind upstream");
         let upstream_addr = socket.local_addr().expect("upstream addr");
@@ -1433,7 +1582,7 @@ mod tests {
         let mut table = HashMap::new();
         table.insert(WORKSPACE.parse().unwrap(), Arc::clone(&policy));
         let policies: PolicyTable = Arc::new(Mutex::new(table));
-        let (client, daemon) = fake_daemon(admit);
+        let (client, daemon) = fake_daemon_split(admit.0, admit.1);
         let pending: PendingInserts = Arc::new(Mutex::new(HashMap::new()));
         // A shim op thread routes the fake daemon's replies into the
         // pending map, the way the real op thread routes InsertResult.
@@ -1532,6 +1681,80 @@ mod tests {
 
     fn a_answer(ip: [u8; 4], ttl: u32) -> Vec<u8> {
         rr(&[0xc0, 0x0c], dns_wire::RTYPE_A, ttl, &ip)
+    }
+
+    fn doh_bundle() -> RawPolicyBundle {
+        bundle(
+            Mode::Enforce,
+            DefaultAction::Deny,
+            vec![allow_rule("doh", &["dns.google"])],
+            DnsPolicy::default(),
+        )
+    }
+
+    fn install_doh(harness: &Harness) {
+        let parsed = enclave_netpolicy::lists::parse::parse(
+            enclave_netpolicy::lists::ListFormat::Plain,
+            "dns.google\n",
+            false,
+        )
+        .expect("parses");
+        let snapshot = enclave_netpolicy::lists::Snapshot::build(&parsed.entries).expect("builds");
+        harness
+            .enforcer
+            .snapshots
+            .install("doh-endpoints", "1", snapshot);
+    }
+
+    #[test]
+    fn doh_endpoint_answers_emit_policy_and_feed_insertions() {
+        // An allowed DoH endpoint emits the policy insertion plus a
+        // DoH feed insertion; the answer relays when both admit.
+        let bundle = doh_bundle();
+        let mut fed = harness(bundle.clone(), 1, vec![a_answer([8, 8, 8, 8], 300)], true);
+        install_doh(&fed);
+        fed.policy = workspace_policy_doh(bundle, 1, Some("doh-endpoints@1".to_string()));
+        let response = ask(&fed, 0x2022, b"\x03dns\x06google\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 0);
+        let first = fed
+            .daemon
+            .requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("policy insert");
+        assert!(matches!(first, NetdToDaemon::InsertAddrs { .. }));
+        let second = fed
+            .daemon
+            .requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("doh insert");
+        match second {
+            NetdToDaemon::InsertDoh { name, addrs, .. } => {
+                assert_eq!(name, "dns.google");
+                assert_eq!(addrs, vec!["8.8.8.8".parse::<IpAddr>().unwrap()]);
+            }
+            other => panic!("expected InsertDoh, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn refused_doh_feed_fails_the_answer_closed() {
+        // The policy admits but the doh feed refuses: the endpoint's
+        // addresses missed the doh sets, so the answer must not relay
+        // them into a bypass.
+        let bundle = doh_bundle();
+        let mut fed = harness_split(
+            bundle.clone(),
+            1,
+            vec![a_answer([8, 8, 8, 8], 300)],
+            true,
+            false,
+        );
+        install_doh(&fed);
+        fed.policy = workspace_policy_doh(bundle, 1, Some("doh-endpoints@1".to_string()));
+        let response = ask(&fed, 0x2023, b"\x03dns\x06google\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 2, "SERVFAIL, not a bypass");
+        let record = next_record(&fed);
+        assert_eq!(record.rule_id.as_deref(), Some("doh-feed"));
     }
 
     #[test]
@@ -2044,7 +2267,7 @@ mod tests {
             Vec::new(),
             vec![soa],
             3,
-            true,
+            (true, true),
         );
         let first = ask(&nx, 0x100f, b"\x07missing\x07example\x03com\x00", 1).expect("relayed");
         assert_eq!(first[3] & 0x0f, 3);

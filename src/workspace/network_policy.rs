@@ -482,6 +482,25 @@ fn apply_with_backend(
             }
         }
     }
+    // Static DoH networks fill the doh sets in every mode; only
+    // Enforce renders readers, so monitor and learn observe unaffected.
+    if backend == AppliedBackend::Nft {
+        if let Some(pid) = target.pid {
+            let (doh_v4, doh_v6) = crate::network::netd::doh_network_elements(state_dir)?;
+            crate::network::nft::install_static_elements(
+                pid,
+                "doh_v4",
+                &doh_v4,
+                "doh-networks static",
+            )?;
+            crate::network::nft::install_static_elements(
+                pid,
+                "doh_v6",
+                &doh_v6,
+                "doh-networks static",
+            )?;
+        }
+    }
     // Stopped workspaces record the intent; the start hook pushes when
     // the runtime exists, so `netd` never holds entries for the dead.
     if backend == AppliedBackend::Nft && target.running {
@@ -498,6 +517,7 @@ fn apply_with_backend(
         // Snapshots before the push: a policy whose lists are not
         // installed never goes live half-gated.
         crate::network::netd::ensure_policy_snapshots(state_dir, &compiled.policy)?;
+        let doh = crate::network::netd::ensure_doh_builtin(state_dir)?;
         crate::network::netd::set_policy(
             state_dir,
             ip,
@@ -508,6 +528,7 @@ fn apply_with_backend(
             crate::network::nftgen::rule_ids_in_order(&compiled.policy),
             crate::network::nftgen::list_ids_in_order(&compiled.policy),
             target.pid.map(|pid| (pid, target.runtime_starttime_ticks)),
+            Some(doh),
         )?;
     }
     // Revocation runs only under enforcement on a live netns: relaxing to

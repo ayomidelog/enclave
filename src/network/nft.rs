@@ -391,6 +391,39 @@ fn admit_into_set<T: std::fmt::Display>(
     Ok(())
 }
 
+/// Install permanent attributed elements into one set (no timeout):
+/// static protections like the built-in DoH networks. Idempotent:
+/// re-adding identical elements is a no-op.
+pub fn install_static_elements(
+    pid: u32,
+    set: &str,
+    elements: &[String],
+    comment: &str,
+) -> Result<()> {
+    if elements.is_empty() {
+        return Ok(());
+    }
+    let quoted = quote_comment(comment);
+    let literal = elements
+        .iter()
+        .map(|element| format!("{element} comment {quoted}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    HostCommand::new("nft")
+        .args([
+            "add".to_string(),
+            "element".to_string(),
+            "inet".to_string(),
+            TABLE.to_string(),
+            set.to_string(),
+            format!("{{ {literal} }}"),
+        ])
+        .netns(pid)
+        .run_checked()
+        .with_context(|| format!("failed to install static elements into nft set {set}"))?;
+    Ok(())
+}
+
 /// Render one `add element` set literal: timed, attributed elements.
 fn admit_elements_arg<T: std::fmt::Display>(addrs: &[T], ttl_secs: u64, comment: &str) -> String {
     let quoted = quote_comment(comment);

@@ -28,6 +28,11 @@ pub(super) fn list_create(state_dir: &std::path::Path, body: &Value) -> Result<V
         .get("name")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("missing 'name'".to_string()))?;
+    if crate::network::lists::is_builtin(name) {
+        return Err(invalid(format!(
+            "'{name}' is a built-in list and cannot be created or replaced"
+        )));
+    }
     let format = body
         .get("format")
         .and_then(Value::as_str)

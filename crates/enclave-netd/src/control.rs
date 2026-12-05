@@ -55,6 +55,11 @@ pub enum DaemonToNetd {
         runtime_pid: Option<u32>,
         #[serde(default)]
         runtime_starttime_ticks: Option<u64>,
+        /// Exact built-in DoH reference (`doh-endpoints@N`) whose
+        /// matching answers feed the T1 doh sets. `None` disables the
+        /// dynamic feed (the static networks still install at apply).
+        #[serde(default)]
+        doh: Option<String>,
     },
     /// Drop one workspace's policy; its queries forward unfiltered again.
     RemovePolicy {
@@ -109,6 +114,20 @@ pub enum NetdToDaemon {
         /// Attributing rule, or `None` when the default admitted the name
         /// (the daemon's shared default sets take those addresses).
         rule: Option<String>,
+        addrs: Vec<IpAddr>,
+        ttl_secs: u64,
+    },
+    /// Ask the daemon to feed resolved DoH endpoint addresses into the
+    /// workspace's T1 doh sets. Same gating as [`NetdToDaemon::InsertAddrs`]
+    /// (generation, rate, capacity; the target sets are fixed): `netd`
+    /// relays the answer only after an admitting
+    /// [`DaemonToNetd::InsertResult`], so an endpoint whose addresses
+    /// missed the doh sets never resolves into a bypass.
+    InsertDoh {
+        id: u64,
+        workspace_ip: IpAddr,
+        generation: u64,
+        name: String,
         addrs: Vec<IpAddr>,
         ttl_secs: u64,
     },
@@ -267,6 +286,7 @@ mod tests {
             host_local_allowed: false,
             runtime_pid: Some(4242),
             runtime_starttime_ticks: Some(99),
+            doh: Some("doh-endpoints@1".to_string()),
         };
         let rendered = serde_json::to_string(&set).expect("serialize");
         assert!(rendered.contains("\"op\":\"set_policy\""));

@@ -298,6 +298,21 @@ fn log_lists_and_filters_entries() {
 }
 
 #[test]
+fn create_rejects_builtin_names() {
+    let dir = std::env::temp_dir().join(format!("enclave-lists-builtin-{}", std::process::id()));
+    for name in ["doh-endpoints", "doh-networks"] {
+        let error = list_create(
+            &dir,
+            &json!({"name": name, "format": "plain", "text": "evil.test\n"}),
+        )
+        .expect_err("builtin create refuses");
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert!(error.message.contains("built-in"), "{}", error.message);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn summary_aggregates_the_window() {
     let workspace = format!("sum-ws-{}", std::process::id());
     log_fixture(&workspace);

@@ -789,12 +789,23 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                     "redirect.test".to_string(),
                     "10.200.0.2".parse().expect("netd ip"),
                 ),
+                (
+                    "dns.google".to_string(),
+                    "203.0.113.9".parse().expect("doh ip"),
+                ),
             ],
-            vec![(
-                "cloaked.test".to_string(),
-                "tracker.test".to_string(),
-                "203.0.113.7".parse().expect("tracker ip"),
-            )],
+            vec![
+                (
+                    "cloaked.test".to_string(),
+                    "tracker.test".to_string(),
+                    "203.0.113.7".parse().expect("tracker ip"),
+                ),
+                (
+                    "shroud.test".to_string(),
+                    "dns.google".to_string(),
+                    "203.0.113.10".parse().expect("cloaked doh ip"),
+                ),
+            ],
         );
 
         // Apply a default-deny document allowing the one name.
@@ -2106,6 +2117,80 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "tracker.test"]);
         assert!(!ok, "last-good must still block after poison and shrink");
 
+        // N3-E: built-in DoH lists feed the T1 doh sets. Static
+        // networks install at apply; resolved endpoint addresses
+        // (direct or CNAME-cloaked) feed dynamically; and the :443
+        // drops hold even though the policy allows the names.
+        let mut doh_layers = BTreeMap::new();
+        doh_layers.insert(
+            Layer::Workspace,
+            RawLayerDocument {
+                default: Some(DefaultAction::Deny),
+                rules: vec![
+                    raw_allow_rule("doh", &["dns.google"], &[]),
+                    raw_allow_rule("shroud", &["shroud.test"], &[]),
+                ],
+                lists: Vec::new(),
+                ceiling: None,
+                ingress: RawIngressPolicy::default(),
+            },
+        );
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": RawPolicyBundle {
+                        layers: doh_layers,
+                        mode: Mode::Enforce,
+                        enforcement: EnforcementLevel::Ip,
+                        dns: DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            ..DnsPolicy::default()
+                        },
+                        response: Default::default(),
+                        quic: Default::default(),
+                        tls: Default::default(),
+                    }
+                })),
+            )
+            .expect("set doh policy");
+        assert_eq!(report["generation"], 10);
+        let (_, filed_pid) = workspace_record(&state, "filed");
+        let doh_v4 = || {
+            nft_json(filed_pid, &["list", "set", "inet", "enclave_ws", "doh_v4"])
+                .map(|rendered| rendered.to_string())
+                .unwrap_or_default()
+        };
+        assert!(
+            doh_v4().contains("8.8.8.8"),
+            "static DoH networks must install at apply"
+        );
+        // Allowed names still resolve: the drops only take :443.
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "dns.google"]);
+        assert!(ok, "allowed DoH name must resolve: {out}");
+        assert_eq!(extract_address(&out), "203.0.113.9");
+        assert!(
+            doh_v4().contains("203.0.113.9"),
+            "resolved endpoint must feed the doh sets"
+        );
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "shroud.test"]);
+        assert!(ok, "allowed CNAME must resolve: {out}");
+        assert!(
+            doh_v4().contains("203.0.113.10"),
+            "CNAME-cloaked endpoint must feed the doh sets"
+        );
+        // ...while :443 to a fed address drops despite the allow.
+        let denied_before = chain_counters(filed_pid, "enclave-deny");
+        exec_in(
+            &client,
+            "filed",
+            &["sh", "-c", "echo | busybox nc -w 3 203.0.113.9 443"],
+        );
+        assert!(
+            chain_counters(filed_pid, "enclave-deny") > denied_before,
+            "DoH :443 must drop even when the name is allowed"
+        );
+
         // A daemon crash keeps enforcement: runtimes survive with their
         // kernel state, the orphaned netd exits on EOF, and boot repushes
         // every live document before serving.
@@ -2123,16 +2208,18 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         }
         daemon.start_with_env(&[("ENCLAVE_NETD_BIN", netd.as_str())], &[]);
         let client = Client::new(socket_dir.join("manager.sock"));
-        // The SNI bundle is still filed's policy across the restart,
+        // The DoH bundle is still filed's policy across the restart,
         // so the recovery probe uses a name it admits; the fake
-        // upstream answers it with the server address either way.
+        // upstream answers it with the DoH address either way. The
+        // repush also reinstalls the built-in snapshot, so the feed
+        // survives the restart with the policy.
         let (after_crash, after_crash_out) =
-            exec_in(&client, "filed", &["busybox", "nslookup", "server.test"]);
+            exec_in(&client, "filed", &["busybox", "nslookup", "dns.google"]);
         assert!(
             after_crash,
             "repush must restore resolution: {after_crash_out}"
         );
-        assert_eq!(extract_address(&after_crash_out), server_ip);
+        assert_eq!(extract_address(&after_crash_out), "203.0.113.9");
         let report = set_policy(&client, &deny_all_bundle());
         assert_eq!(report["generation"], 14);
     }));

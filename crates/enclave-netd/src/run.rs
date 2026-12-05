@@ -170,6 +170,7 @@ fn spawn_op_thread(
                         host_local_allowed,
                         runtime_pid,
                         runtime_starttime_ticks,
+                        doh,
                     }) => {
                         apply_policy(
                             &policies,
@@ -182,6 +183,7 @@ fn spawn_op_thread(
                             host_local_allowed,
                             runtime_pid,
                             runtime_starttime_ticks,
+                            doh,
                         );
                         if let Some(installed) = policies
                             .lock()
@@ -337,6 +339,7 @@ fn apply_policy(
     host_local_allowed: bool,
     runtime_pid: Option<u32>,
     runtime_starttime_ticks: Option<u64>,
+    doh: Option<String>,
 ) {
     match enclave_netpolicy::compiler::compile(bundle, admin) {
         Ok(compiled) => {
@@ -348,6 +351,7 @@ fn apply_policy(
                 ipv6_egress,
                 host_local_allowed,
                 netns: std::sync::Mutex::new(netns),
+                doh,
             };
             if let Ok(mut table) = policies.lock() {
                 table.insert(workspace_ip, Arc::new(workspace));

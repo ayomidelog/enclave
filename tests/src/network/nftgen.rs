@@ -252,11 +252,14 @@ fn icmp_denies_with_ports_render_nothing_like_the_engine() {
 #[test]
 fn doh_sets_and_drops_render_empty_until_feeds_populate() {
     // B4 at N1: the mechanism (interval sets plus 443 drops naming
-    // them) ships; list contents arrive with N3 feeds.
+    // them) ships; list contents arrive with N3 feeds. N3-E adds the
+    // timeout flag so resolved endpoints expire with the answer TTL
+    // while static networks install without one.
     let policy = compiled(bundle(Mode::Enforce, DefaultAction::Deny, Vec::new()));
     let script = ruleset(&input(&policy));
     assert!(script.contains("set doh_v4 {"), "{script}");
     assert!(script.contains("set doh_v6 {"), "{script}");
+    assert!(script.contains("flags interval,timeout;"), "{script}");
     assert!(
         script.contains("ip daddr @doh_v4 tcp dport 443 counter drop"),
         "{script}"

@@ -590,6 +590,7 @@ pub fn set_policy(
     rule_ids: Vec<String>,
     list_ids: Vec<String>,
     runtime: Option<(u32, Option<u64>)>,
+    doh: Option<String>,
 ) -> Result<()> {
     ensure_running(state_dir)?;
     let (runtime_pid, runtime_starttime_ticks) = runtime.unzip();
@@ -602,6 +603,7 @@ pub fn set_policy(
         host_local_allowed: super::allow_host_local(),
         runtime_pid,
         runtime_starttime_ticks: runtime_starttime_ticks.flatten(),
+        doh,
     })?;
     gate_lock().set_applied(workspace_ip, generation, rule_ids, list_ids);
     Ok(())
@@ -683,6 +685,127 @@ pub fn ensure_policy_snapshots(
         }
     }
     Ok(())
+}
+
+/// Ensure the built-in DoH names snapshot is installed in `netd` and
+/// return its exact reference for the policy push. Seeds on first use;
+/// fails the apply closed when the seed or install fails, so DoH
+/// endpoints never resolve past an uninstalled matcher.
+pub fn ensure_doh_builtin(state_dir: &Path) -> Result<String> {
+    let resolved = super::lists::ensure_builtin(state_dir, super::lists::BUILTIN_DOH_NAMES)?;
+    install_snapshot(state_dir, &resolved)?;
+    Ok(format!("{}@{}", resolved.name, resolved.version))
+}
+
+/// Addresses not already covered by the static DoH networks. The
+/// dynamic feed skips covered addresses: re-adding a permanent static
+/// element with a TTL would convert it to an expiring one, opening a
+/// bypass when it lapses. Load failures feed everything (protective:
+/// a missed insert opens a bypass, a redundant one only refreshes).
+fn doh_uncovered_addrs(state_dir: &Path, addrs: &[IpAddr]) -> Vec<IpAddr> {
+    let covered = || -> Result<Vec<bool>> {
+        let resolved = super::lists::ensure_builtin(state_dir, super::lists::BUILTIN_DOH_NETWORKS)?;
+        let bytes = std::fs::read(&resolved.path)?;
+        let entries = enclave_netpolicy::lists::snapshot::load(&bytes)?;
+        let rules: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| match &entry.kind {
+                enclave_netpolicy::lists::parse::EntryKind::Cidr(rule) => Some(rule),
+                _ => None,
+            })
+            .collect();
+        Ok(addrs
+            .iter()
+            .map(|addr| rules.iter().any(|rule| rule.contains(*addr)))
+            .collect())
+    };
+    match covered() {
+        Ok(covered) => addrs
+            .iter()
+            .zip(covered)
+            .filter(|(_, skip)| !skip)
+            .map(|(addr, _)| *addr)
+            .collect(),
+        Err(error) => {
+            tracing::warn!("doh coverage check failed, feeding all: {error:#}");
+            addrs.to_vec()
+        }
+    }
+}
+
+/// Static networks behind the built-in DoH endpoints, in nft `addr/bits`
+/// spelling split by family. Installed into the T1 doh sets at apply.
+pub fn doh_network_elements(state_dir: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    let resolved = super::lists::ensure_builtin(state_dir, super::lists::BUILTIN_DOH_NETWORKS)?;
+    let bytes = std::fs::read(&resolved.path)?;
+    let entries = enclave_netpolicy::lists::snapshot::load(&bytes)?;
+    let mut v4 = Vec::new();
+    let mut v6 = Vec::new();
+    for entry in &entries {
+        if let enclave_netpolicy::lists::parse::EntryKind::Cidr(rule) = &entry.kind {
+            if rule.is_ipv6() {
+                v6.push(rule.as_cidr());
+            } else {
+                v4.push(rule.as_cidr());
+            }
+        }
+    }
+    Ok((v4, v6))
+}
+
+/// Feed resolved DoH endpoint addresses into the workspace's T1 doh
+/// sets. Same gating as policy insertions (generation, rate, capacity)
+/// with fixed target sets: no rule attribution, since the matcher that
+/// decided lives in `netd`, not the policy.
+#[allow(clippy::too_many_arguments)]
+fn handle_insert_doh(
+    gate: &mut InsertionGate,
+    workspace_ip: IpAddr,
+    generation: u64,
+    name: &str,
+    addrs: &[IpAddr],
+    ttl_secs: u64,
+    uncovered: &dyn Fn(&[IpAddr]) -> Vec<IpAddr>,
+    lookup: &dyn Fn(IpAddr) -> Option<InsertTarget>,
+    exec: InsertExec<'_>,
+) -> (bool, Option<String>) {
+    // Covered addresses admit without executing: they are already
+    // protected permanently, and re-adding them with a TTL would
+    // convert the static element into an expiring one.
+    let fresh = uncovered(addrs);
+    if fresh.is_empty() {
+        return (true, None);
+    }
+    if fresh.len() > MAX_ADDRS_PER_REQUEST {
+        return (false, Some(Refusal::Oversized.reason().to_string()));
+    }
+    if let Err(refusal) = gate.check_generation(workspace_ip, generation) {
+        return (false, Some(refusal.reason().to_string()));
+    }
+    let Some(target) = lookup(workspace_ip) else {
+        return (false, Some(Refusal::UnknownWorkspace.reason().to_string()));
+    };
+    if let Err(refusal) = gate.consume_rate(workspace_ip) {
+        tracing::warn!("doh insertion rate exceeded for workspace {workspace_ip}");
+        return (false, Some(refusal.reason().to_string()));
+    }
+    if let Err(refusal) = gate.check_cap(workspace_ip, fresh.len()) {
+        if gate.capacity_event_due(workspace_ip) {
+            publish_capacity_event(
+                &target,
+                gate.counts.get(&workspace_ip).copied().unwrap_or(0),
+            );
+        }
+        return (false, Some(refusal.reason().to_string()));
+    }
+    let ttl = ttl_secs.clamp(1, MAX_INSERT_TTL_SECS);
+    let comment = format!("{name} doh-feed");
+    if let Err(error) = exec(target.pid, "doh_v4", "doh_v6", &fresh, ttl, &comment) {
+        tracing::warn!("nft doh insertion for {workspace_ip} failed: {error:#}");
+        return (false, Some(format!("nft insertion failed: {error:#}")));
+    }
+    gate.commit(workspace_ip, fresh.len());
+    (true, None)
 }
 
 /// Drop one workspace's policy from `netd` and the insertion gate. The
@@ -897,6 +1020,15 @@ fn push_resolved_policy(
         tracing::error!("policy repush to {workspace_ip} skipped, lists not installed: {error:#}");
         return;
     }
+    let doh = match ensure_doh_builtin(state_dir) {
+        Ok(doh) => doh,
+        Err(error) => {
+            tracing::error!(
+                "policy repush to {workspace_ip} skipped, doh builtin not installed: {error:#}"
+            );
+            return;
+        }
+    };
     // The apply path probes once for the ruleset and the push
     // together; the repush honors the same probe so a fresh `netd`
     // never disagrees with the installed ruleset about v6.
@@ -911,6 +1043,7 @@ fn push_resolved_policy(
         rule_ids,
         list_ids,
         Some((pid, starttime)),
+        Some(doh),
     ) {
         tracing::warn!("policy repush to {workspace_ip} failed: {error:#}");
     }
@@ -1050,6 +1183,34 @@ fn pump(state_dir: &Path, reader: &mut BufReader<UnixStream>, shutdown: &Arc<Ato
                 };
                 if let Err(error) = send_op(&result) {
                     tracing::warn!("insertion verdict did not send: {error:#}");
+                }
+            }
+            Ok(NetdToDaemon::InsertDoh {
+                id,
+                workspace_ip,
+                generation,
+                name,
+                addrs,
+                ttl_secs,
+            }) => {
+                let (admitted, reason) = handle_insert_doh(
+                    &mut gate_lock(),
+                    workspace_ip,
+                    generation,
+                    &name,
+                    &addrs,
+                    ttl_secs,
+                    &|addrs| doh_uncovered_addrs(state_dir, addrs),
+                    &|ip| resolve_insertion_target(state_dir, ip),
+                    &exec_insertion,
+                );
+                let result = DaemonToNetd::InsertResult {
+                    id,
+                    admitted,
+                    reason,
+                };
+                if let Err(error) = send_op(&result) {
+                    tracing::warn!("doh insertion verdict did not send: {error:#}");
                 }
             }
             Ok(NetdToDaemon::PolicyRejected {

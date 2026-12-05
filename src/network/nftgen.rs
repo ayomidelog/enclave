@@ -46,6 +46,9 @@ pub const EGRESS_CHAIN: &str = "enclave_out";
 /// Dynamic-set size backstop per rule; the daemon enforces the
 /// per-workspace cap across sets, so this only bounds one runaway rule.
 const DYNAMIC_SET_SIZE: usize = 65_536;
+/// DoH set capacity: dozens of static networks plus resolved endpoint
+/// addresses, several orders past any legitimate answer count.
+const DOH_SET_SIZE: usize = 4096;
 
 /// What the generator needs beyond the compiled policy.
 pub struct GenInput<'a> {
@@ -566,10 +569,16 @@ fn render_sets(
         "\tset static_deny_v6 {{\n\t\ttype ipv6_addr;\n\t\tflags interval;\n\t\telements = {{ {} }};\n\t}}\n",
         deny_v6.join(", "),
     ));
-    // DoH endpoints, fed by the built-in list from N3; the drop rules
-    // below already reference these sets, so N3 only fills them.
-    script.push_str("\tset doh_v4 {\n\t\ttype ipv4_addr;\n\t\tflags interval;\n\t}\n");
-    script.push_str("\tset doh_v6 {\n\t\ttype ipv6_addr;\n\t\tflags interval;\n\t}\n");
+    // DoH endpoints, fed by the N3-E built-ins: static networks
+    // install at apply without a timeout (permanent), while resolved
+    // endpoint addresses insert with the answer TTL. Both share the
+    // interval flag for CIDR elements and the timeout flag for expiry.
+    script.push_str(&format!(
+        "\tset doh_v4 {{\n\t\ttype ipv4_addr;\n\t\tflags interval,timeout;\n\t\tsize {DOH_SET_SIZE};\n\t}}\n"
+    ));
+    script.push_str(&format!(
+        "\tset doh_v6 {{\n\t\ttype ipv6_addr;\n\t\tflags interval,timeout;\n\t\tsize {DOH_SET_SIZE};\n\t}}\n"
+    ));
     // An operator-owned sinkhole address, reachable on web ports so its
     // block page loads. The default sinkhole needs no set: T3 redirects
     // it to the proxy, whose deny path serves the page.

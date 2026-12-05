@@ -57,6 +57,37 @@ fn strict_and_bad_names_fail_compile() {
 }
 
 #[test]
+fn builtins_seed_once_and_repair_their_channel() {
+    let dir = state_dir("builtin");
+    assert!(is_builtin(BUILTIN_DOH_NAMES));
+    assert!(is_builtin(BUILTIN_DOH_NETWORKS));
+    assert!(!is_builtin("ads"));
+    assert!(ensure_builtin(&dir, "ads").is_err());
+    let names = ensure_builtin(&dir, BUILTIN_DOH_NAMES).expect("seeds");
+    assert_eq!(names.version, "1");
+    assert_eq!(names.entry_count, 8);
+    let networks = ensure_builtin(&dir, BUILTIN_DOH_NETWORKS).expect("seeds");
+    assert_eq!(networks.version, "1");
+    assert_eq!(networks.entry_count, 25);
+    // Second call neither recompiles nor moves the channel.
+    let again = ensure_builtin(&dir, BUILTIN_DOH_NAMES).expect("idempotent");
+    assert_eq!(again.version, "1");
+    assert_eq!(again.digest, names.digest);
+    // A tampered channel repairs to the latest version instead of
+    // failing every apply that resolves the built-in.
+    let mut manifest = read_manifest(&dir, BUILTIN_DOH_NAMES)
+        .expect("read")
+        .expect("manifest");
+    manifest
+        .channels
+        .insert(BUILTIN_CHANNEL.to_string(), "9".to_string());
+    write_manifest(&dir, &manifest).expect("tamper");
+    let repaired = ensure_builtin(&dir, BUILTIN_DOH_NAMES).expect("repairs");
+    assert_eq!(repaired.version, "1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn references_split_and_validate() {
     assert_eq!(
         split_reference("ads@3"),
