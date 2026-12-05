@@ -588,6 +588,67 @@ impl FeedOrigin {
     }
 }
 
+/// A keep-alive HTTP origin on the bridge, port 80: serves /pub/**
+/// with 200 and everything else with 404, so the only way to see a
+/// 403 is the T4 filter denying first. Binds netd's bridge address
+/// (the echo server holds the gateway's :80 for the whole test).
+const ORIGIN_IP: &str = "10.200.0.2";
+struct MiniOrigin;
+
+impl MiniOrigin {
+    fn start() -> Self {
+        let listener = std::net::TcpListener::bind((ORIGIN_IP, 80)).expect("bind origin");
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut stream = stream;
+                    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
+                    let mut buffered = Vec::new();
+                    let mut chunk = vec![0u8; 4096];
+                    loop {
+                        let end = buffered
+                            .windows(4)
+                            .position(|window| window == b"\r\n\r\n")
+                            .map(|pos| pos + 4);
+                        let Some(end) = end else {
+                            match stream.read(&mut chunk) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => {
+                                    buffered.extend_from_slice(&chunk[..n]);
+                                    continue;
+                                }
+                            };
+                        };
+                        let head = String::from_utf8_lossy(&buffered[..end]).into_owned();
+                        buffered.drain(..end);
+                        let target = head
+                            .lines()
+                            .next()
+                            .and_then(|line| line.split_whitespace().nth(1))
+                            .unwrap_or("/");
+                        let (status, body) = if target.starts_with("/pub/") {
+                            ("200 OK", "good\n")
+                        } else if target.starts_with("/secret/") {
+                            ("200 OK", "classified\n")
+                        } else {
+                            ("404 nope", "missing\n")
+                        };
+                        let response = format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        if stream.write_all(response.as_bytes()).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        Self
+    }
+}
+
 /// One TLS record wrapping a ClientHello offering `sni`, for piping
 /// through `nc` at a proxied port.
 fn client_hello_bytes(sni: Option<&str>, ech: bool) -> Vec<u8> {
@@ -2301,6 +2362,107 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         assert_eq!(report["generation"], 11);
         let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "tracker.test"]);
         assert!(!ok, "profile deny must block through expansion");
+
+        // N4-A: T4 filters plaintext requests by URL and method. The
+        // origin serves both paths, so only the filter explains the
+        // 403; dials go direct to the origin IP (no DNS), with the
+        // name carried in Host, so rebinding never enters the picture.
+        let _origin = MiniOrigin::start();
+        let mut url_layers = BTreeMap::new();
+        url_layers.insert(
+            Layer::Workspace,
+            RawLayerDocument {
+                default: Some(DefaultAction::Deny),
+                rules: vec![
+                    raw_allow_rule("server", &["server.test"], &["10.200.0.0/24"]),
+                    RawRule {
+                        id: Some("files".to_string()),
+                        action: Action::Allow,
+                        domains: Vec::new(),
+                        urls: vec!["http://files.test/pub/**".to_string()],
+                        cidrs: Vec::new(),
+                        ports: Vec::new(),
+                        protocol: None,
+                        methods: vec!["GET".to_string()],
+                        enforcement: None,
+                        comment: None,
+                        expires_at: None,
+                        labels: BTreeMap::new(),
+                    },
+                ],
+                lists: Vec::new(),
+                profiles: Vec::new(),
+                ceiling: None,
+                ingress: RawIngressPolicy::default(),
+            },
+        );
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": RawPolicyBundle {
+                        layers: url_layers,
+                        mode: Mode::Enforce,
+                        enforcement: EnforcementLevel::Url,
+                        dns: DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            ..DnsPolicy::default()
+                        },
+                        response: Default::default(),
+                        quic: Default::default(),
+                        tls: Default::default(),
+                    }
+                })),
+            )
+            .expect("set url policy");
+        assert_eq!(report["generation"], 12);
+        let get = |target: &str| {
+            pipe_to(
+                format!("GET {target} HTTP/1.1\r\nHost: files.test\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+                ORIGIN_IP,
+                80,
+            )
+        };
+        let back = get("/pub/a");
+        assert!(
+            back.contains("200 OK") && back.contains("good"),
+            "allowed path must relay: {back:?}"
+        );
+        let back = get("/secret/a");
+        assert!(
+            back.contains("403") && back.contains("Blocked by Enclave"),
+            "denied path must 403: {back:?}"
+        );
+        // Pipelined keep-alive: one connection, two verdicts, paired.
+        let back = pipe_to(
+            b"GET /pub/a HTTP/1.1\r\nHost: files.test\r\n\r\nGET /secret/a HTTP/1.1\r\nHost: files.test\r\n\r\n",
+            ORIGIN_IP,
+            80,
+        );
+        assert!(
+            back.contains("200 OK") && back.contains("403"),
+            "pipelined pair must split: {back:?}"
+        );
+        let t4_records: Vec<serde_json::Value> =
+            std::fs::read_to_string(state.join("network").join("decisions.log"))
+                .expect("read decision log")
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .filter(|entry: &serde_json::Value| entry["tier"] == "T4")
+                .collect();
+        assert!(
+            t4_records.iter().any(|entry| entry["name"] == "files.test"
+                && entry["verdict"] == "allow"
+                && entry["url"] == "http://files.test/pub/a"),
+            "T4 allow must log: {t4_records:?}"
+        );
+        assert!(
+            t4_records.iter().any(|entry| entry["name"] == "files.test"
+                && entry["verdict"] == "deny"
+                && entry["url"] == "http://files.test/secret/a"),
+            "T4 deny must log: {t4_records:?}"
+        );
 
         // A daemon crash keeps enforcement: runtimes survive with their
         // kernel state, the orphaned netd exits on EOF, and boot repushes

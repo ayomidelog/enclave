@@ -44,7 +44,8 @@ use enclave_netpolicy::decide::{
 use enclave_netpolicy::name::{normalize_name, NormalizedName};
 use enclave_netpolicy::peek::{self, PeekResult, Peeked};
 use enclave_netpolicy::policy::{HttpResponse, Layer, Mode, TlsResponse};
-use enclave_netpolicy::rule::{Action, Protocol};
+use enclave_netpolicy::rule::{Action, EnforcementLevel, Protocol};
+use enclave_netpolicy::url::{HostRef, RequestScheme, RequestUrl};
 
 use super::control::ForwarderStats;
 use super::enforce::{ObservedTable, PolicyTable, WorkspacePolicy};
@@ -542,6 +543,16 @@ impl Shared {
         match verdict {
             T3Verdict::Splice => {
                 self.bump(|stats| stats.proxied += 1);
+                // Url enforcement filters plaintext request by
+                // request (T4); anything else splices as before.
+                if policy.compiled.policy.enforcement >= EnforcementLevel::Url {
+                    if let Peeked::Http(request) = &peeked {
+                        if !request.method.eq_ignore_ascii_case("connect") {
+                            self.filter_http(client, &policy, peer, workspace, original, prefix);
+                            return;
+                        }
+                    }
+                }
                 self.splice(client, &policy, original, peer, prefix);
             }
             T3Verdict::Deny(how) => {
@@ -600,7 +611,7 @@ impl Shared {
                 peer.ip(),
             ));
             self.bump(|stats| stats.proxy_denied += 1);
-            answer_bad_request(client);
+            answer_bad_request(client, "Bad explicit proxy request\n");
             return;
         };
         // IP literals skip resolution; the dial faces T1 directly.
@@ -680,7 +691,7 @@ impl Shared {
                     peer.ip(),
                 ));
                 self.bump(|stats| stats.proxy_denied += 1);
-                answer_bad_request(client);
+                answer_bad_request(client, "Bad explicit proxy request\n");
                 return;
             }
         };
@@ -989,6 +1000,293 @@ impl Shared {
         }
     }
 
+    /// One T3-admitted plaintext connection at Url enforcement: filter
+    /// every request head by URL and method (T4), relaying allowed
+    /// exchanges framed so keep-alive pairs correctly. Each request is
+    /// judged on its own Host — a keep-alive host-switch cannot smuggle
+    /// past the first request's verdict. Denials answer 403 and close;
+    /// soft modes forward with `would_deny` records instead.
+    #[allow(clippy::too_many_arguments)]
+    fn filter_http(
+        &self,
+        client: TcpStream,
+        policy: &Arc<WorkspacePolicy>,
+        peer: SocketAddr,
+        _workspace: IpAddr,
+        original: SocketAddr,
+        prefix: Vec<u8>,
+    ) {
+        let upstream = match dial_upstream(policy, original) {
+            Ok(upstream) => upstream,
+            Err(error) => {
+                eprintln!("netd: filter dial to {original} for {peer} failed: {error}");
+                self.bump(|stats| stats.upstream_errors += 1);
+                return;
+            }
+        };
+        let idle = policy.compiled.policy.tls.resolve_idle_timeout();
+        let _ = client.set_read_timeout(Some(idle));
+        let _ = upstream.set_read_timeout(Some(idle));
+        let mut pump = FilterPump::new(client, upstream, prefix, idle);
+        for _ in 0..MAX_FILTERED_REQUESTS {
+            match pump.next_request() {
+                Ok(None) => return,
+                Err(error) => {
+                    eprintln!("netd: filter read for {peer} failed: {error}");
+                    self.emit(self.record(
+                        policy,
+                        RecordVerdict::Deny,
+                        Reason::UnknownProtocol,
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some(original),
+                        peer.ip(),
+                    ));
+                    self.bump(|stats| stats.proxy_denied += 1);
+                    return;
+                }
+                Ok(Some((head, head_bytes))) => {
+                    if head.method.eq_ignore_ascii_case("connect") {
+                        // CONNECT names no URL and transparent mode has
+                        // nothing to tunnel to: close like N2's unknown
+                        // bytes, never splice.
+                        self.emit(self.record(
+                            policy,
+                            RecordVerdict::Deny,
+                            Reason::UnknownProtocol,
+                            None,
+                            None,
+                            None,
+                            Some(head.method),
+                            Some(original),
+                            peer.ip(),
+                        ));
+                        self.bump(|stats| stats.proxy_denied += 1);
+                        return;
+                    }
+                    let Some((name, url, url_logged)) =
+                        self.filter_url(&pump, policy, &head, &original, peer)
+                    else {
+                        return;
+                    };
+                    let decision = decide(
+                        &policy.compiled.policy,
+                        &RequestCtx {
+                            tier: Tier::T4,
+                            protocol: Some(Protocol::Tcp),
+                            dst_ip: Some(original.ip()),
+                            dst_port: Some(original.port()),
+                            name: name.clone(),
+                            url: Some(url),
+                            method: Some(head.method.to_ascii_uppercase()),
+                            host_local_allowed: policy.host_local_allowed,
+                        },
+                        &*self.snapshots,
+                    );
+                    let soft = policy.compiled.policy.mode != Mode::Enforce;
+                    if decision.verdict == Verdict::Deny && !soft {
+                        self.emit(self.record_t4(
+                            policy,
+                            RecordVerdict::Deny,
+                            decision.reason,
+                            Some(decision.terminal.rule_id.clone()),
+                            decision.terminal.layer,
+                            name.as_ref().map(|name| name.as_str().to_string()),
+                            Some(head.method.clone()),
+                            Some(original),
+                            peer.ip(),
+                            url_logged,
+                        ));
+                        self.bump(|stats| stats.proxy_denied += 1);
+                        self.bump(|stats| stats.http_denied += 1);
+                        if let Some(client) = pump.client() {
+                            answer_deny(
+                                client,
+                                DenyHow::for_http(
+                                    &policy.compiled.policy,
+                                    &head.method,
+                                    head.host.as_deref().unwrap_or_default(),
+                                    &head.target,
+                                ),
+                                policy,
+                                Some(&decision.terminal.rule_id),
+                                decision.terminal.layer,
+                                peer.ip(),
+                            );
+                        }
+                        return;
+                    }
+                    // Hard denies returned above, so a deny here is a
+                    // soft-mode `would_deny` with the bytes forwarded.
+                    let recorded = if decision.verdict == Verdict::Deny {
+                        RecordVerdict::WouldDeny
+                    } else {
+                        RecordVerdict::Allow
+                    };
+                    self.emit(self.record_t4(
+                        policy,
+                        recorded,
+                        decision.reason,
+                        Some(decision.terminal.rule_id.clone()),
+                        decision.terminal.layer,
+                        name.as_ref().map(|name| name.as_str().to_string()),
+                        Some(head.method.clone()),
+                        Some(original),
+                        peer.ip(),
+                        url_logged,
+                    ));
+                    self.bump(|stats| stats.http_requests += 1);
+                    match pump.relay_exchange(&head, &head_bytes) {
+                        Ok(ExchangeEnd::Again) => {}
+                        Ok(ExchangeEnd::Close) => return,
+                        Ok(ExchangeEnd::Splice) => {
+                            pump.into_splice(&self.shutdown);
+                            return;
+                        }
+                        Err(_) => return,
+                    }
+                }
+            }
+        }
+    }
+
+    /// Build the decision URL for one filtered request: absolute-form
+    /// targets parse directly (and must agree with Host when both are
+    /// present); origin-form needs the Host header, else the URL names
+    /// the destination IP literally. Plaintext forces the http scheme:
+    /// no TLS happened on this leg, so https patterns must not match.
+    /// Returns the decision name (None for IP URLs), the URL, and the
+    /// query-stripped URL for records. Malformed or smuggling-shaped
+    /// requests answer 400 and return None.
+    fn filter_url(
+        &self,
+        pump: &FilterPump,
+        policy: &Arc<WorkspacePolicy>,
+        head: &peek::HttpHead,
+        original: &SocketAddr,
+        peer: SocketAddr,
+    ) -> Option<(Option<NormalizedName>, RequestUrl, Option<String>)> {
+        // Malformed or smuggling-shaped requests answer 400: the
+        // framing parsed, but no URL can be judged from it.
+        macro_rules! bad {
+            () => {{
+                self.emit(self.record(
+                    policy,
+                    RecordVerdict::Deny,
+                    Reason::UnknownProtocol,
+                    None,
+                    None,
+                    None,
+                    Some(head.method.clone()),
+                    Some(*original),
+                    peer.ip(),
+                ));
+                self.bump(|stats| stats.proxy_denied += 1);
+                if let Some(client) = pump.client() {
+                    answer_bad_request(client, "Bad transparent proxy request\n");
+                }
+                return None;
+            }};
+        }
+        let url = if head.target.contains("://") {
+            let Ok(parsed) = RequestUrl::parse(&head.target) else {
+                bad!();
+            };
+            // Plaintext never carried TLS: an https absolute-form here
+            // claims a transport that did not happen.
+            if parsed.scheme != RequestScheme::Http {
+                bad!();
+            }
+            if let Some(host) = head.host.as_deref() {
+                let bare = host
+                    .strip_prefix('[')
+                    .and_then(|rest| rest.split(']').next())
+                    .unwrap_or_else(|| host.rsplit(':').next().unwrap_or(host));
+                let matches = match &parsed.host {
+                    HostRef::Name(name) => bare.eq_ignore_ascii_case(name.as_str()),
+                    HostRef::Ip(ip) => bare.parse::<IpAddr>().is_ok_and(|held| held == *ip),
+                };
+                // Host/authority mismatch is smuggling: which name
+                // would the decision even judge?
+                if !matches {
+                    bad!();
+                }
+            }
+            parsed
+        } else {
+            if !head.target.starts_with('/') {
+                bad!();
+            }
+            match head.host.as_deref() {
+                Some(host) => {
+                    let Ok(parsed) = RequestUrl::parse(&format!("http://{host}{}", head.target))
+                    else {
+                        bad!();
+                    };
+                    parsed
+                }
+                None => {
+                    // HTTP/1.0 without Host: judge the destination IP,
+                    // never a name the bytes did not carry.
+                    let authority = match original.ip() {
+                        IpAddr::V4(ip) => ip.to_string(),
+                        IpAddr::V6(ip) => format!("[{ip}]"),
+                    };
+                    let Ok(parsed) = RequestUrl::parse(&format!(
+                        "http://{authority}:{}{}",
+                        original.port(),
+                        head.target
+                    )) else {
+                        bad!();
+                    };
+                    parsed
+                }
+            }
+        };
+        let name = match &url.host {
+            HostRef::Name(name) => Some(name.clone()),
+            HostRef::Ip(_) => None,
+        };
+        // Records carry the URL without its query string: paths decide
+        // policy, queries carry user data.
+        let authority = match &url.host {
+            HostRef::Name(name) => {
+                if url.port == 80 {
+                    name.as_str().to_string()
+                } else {
+                    format!("{}:{}", name.as_str(), url.port)
+                }
+            }
+            HostRef::Ip(ip) => format!("{ip}:{}", url.port),
+        };
+        let logged = format!("http://{authority}{}", url.path_string());
+        Some((name, url, Some(logged)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_t4(
+        &self,
+        policy: &Arc<WorkspacePolicy>,
+        verdict: RecordVerdict,
+        reason: Reason,
+        rule_id: Option<String>,
+        layer: Option<Layer>,
+        name: Option<String>,
+        method: Option<String>,
+        original: Option<SocketAddr>,
+        client: IpAddr,
+        url: Option<String>,
+    ) -> DecisionRecord {
+        let mut record = self.record(
+            policy, verdict, reason, rule_id, layer, name, method, original, client,
+        );
+        record.tier = Tier::T4;
+        record.url = url;
+        record
+    }
+
     /// Splice after the peek gave up (observe-only modes): the bytes flow
     /// untouched and unjudged.
     fn splice_uninspected(
@@ -1083,6 +1381,329 @@ impl Drop for ConnGuard {
 /// carries the partial prefix for the same reason; it is only the
 /// deadline/client failure, never a peek verdict: malformed and unknown
 /// inputs are decisions, not errors.
+/// Max requests filtered on one connection. Past it the connection
+/// closes (clients reconnect transparently); without a bound, one
+/// keep-alive client could spam records forever.
+const MAX_FILTERED_REQUESTS: u64 = 1024;
+/// Max bytes in one chunk-size line (extensions included).
+const MAX_CHUNK_LINE: usize = 16 * 1024;
+
+/// How one relayed exchange ends: filter the next request, close, or
+/// hand the rest to the opaque splice (101 protocol switch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExchangeEnd {
+    Again,
+    Close,
+    Splice,
+}
+
+/// The T4 byte pump: framed request/response relay between a client
+/// and one upstream connection. Heads forward verbatim; bodies stream
+/// without buffering past one chunk.
+struct FilterPump {
+    client: TcpStream,
+    upstream: TcpStream,
+    cbuf: Vec<u8>,
+    ubuf: Vec<u8>,
+    idle: Duration,
+}
+
+impl FilterPump {
+    fn new(client: TcpStream, upstream: TcpStream, prefix: Vec<u8>, idle: Duration) -> Self {
+        Self {
+            client,
+            upstream,
+            cbuf: prefix,
+            ubuf: Vec::new(),
+            idle,
+        }
+    }
+
+    /// A duplicate client handle for answering (the pump keeps its
+    /// own; dropping the pump closes the originals).
+    fn client(&self) -> Option<TcpStream> {
+        self.client.try_clone().ok()
+    }
+
+    /// Hand the connection to the opaque splice (101 upgrade): flush
+    /// buffered bytes first so nothing captured is lost.
+    fn into_splice(self, shutdown: &Arc<AtomicBool>) {
+        let Self {
+            client,
+            upstream,
+            cbuf,
+            ubuf,
+            idle,
+        } = self;
+        if !ubuf.is_empty() {
+            let mut client = match client.try_clone() {
+                Ok(stream) => stream,
+                Err(_) => return,
+            };
+            if client.write_all(&ubuf).is_err() {
+                return;
+            }
+        }
+        splice(client, upstream, shutdown, &cbuf, idle);
+    }
+
+    /// Read the next request head from the client. `Ok(None)` is a
+    /// clean EOF with nothing buffered; anything truncated or
+    /// malformed is an error.
+    fn next_request(&mut self) -> std::io::Result<Option<(peek::HttpHead, Vec<u8>)>> {
+        loop {
+            match peek::parse_request_head(&self.cbuf) {
+                Ok(Some((head, used))) => {
+                    let bytes: Vec<u8> = self.cbuf.drain(..used).collect();
+                    return Ok(Some((head, bytes)));
+                }
+                Ok(None) => {
+                    if !self.fill_client()? {
+                        return if self.cbuf.is_empty() {
+                            Ok(None)
+                        } else {
+                            Err(std::io::Error::other("truncated head"))
+                        };
+                    }
+                }
+                Err(error) => return Err(std::io::Error::other(error.to_string())),
+            }
+        }
+    }
+
+    fn fill_client(&mut self) -> std::io::Result<bool> {
+        if self.cbuf.len() > peek::MAX_HTTP_HEADERS {
+            return Err(std::io::Error::other("head too long"));
+        }
+        let mut chunk = vec![0u8; 4096];
+        match self.client.read(&mut chunk) {
+            Ok(0) => Ok(false),
+            Ok(n) => {
+                self.cbuf.extend_from_slice(&chunk[..n]);
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn fill_upstream(&mut self) -> std::io::Result<bool> {
+        if self.ubuf.len() > peek::MAX_HTTP_HEADERS {
+            return Err(std::io::Error::other("head too long"));
+        }
+        let mut chunk = vec![0u8; 4096];
+        match self.upstream.read(&mut chunk) {
+            Ok(0) => Ok(false),
+            Ok(n) => {
+                self.ubuf.extend_from_slice(&chunk[..n]);
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Relay one allowed exchange: request head (already judged) plus
+    /// body, then the response head plus body. Returns how the
+    /// connection continues.
+    fn relay_exchange(
+        &mut self,
+        head: &peek::HttpHead,
+        head_bytes: &[u8],
+    ) -> std::io::Result<ExchangeEnd> {
+        self.upstream.write_all(head_bytes)?;
+        self.relay_request_body(head)?;
+        // Interim 1xx heads relay verbatim until the final status;
+        // 101 is final (the switch), not interim.
+        let response = loop {
+            let (response, used) = self.next_response()?;
+            let bytes: Vec<u8> = self.ubuf.drain(..used).collect();
+            self.client.write_all(&bytes)?;
+            if response.status == 101 || response.status >= 200 {
+                break response;
+            }
+        };
+        if response.status == 101 {
+            // Switched protocols: the rest is opaque frames, not HTTP.
+            return Ok(ExchangeEnd::Splice);
+        }
+        let must_close = self.relay_response_body(&head.method, &response)?;
+        if must_close || head.connection_close || response.connection_close {
+            return Ok(ExchangeEnd::Close);
+        }
+        Ok(ExchangeEnd::Again)
+    }
+
+    fn next_response(&mut self) -> std::io::Result<(peek::HttpResponseHead, usize)> {
+        loop {
+            match peek::parse_response_head(&self.ubuf) {
+                Ok(Some(found)) => return Ok(found),
+                Ok(None) => {
+                    if !self.fill_upstream()? {
+                        return Err(std::io::Error::other("truncated head"));
+                    }
+                }
+                Err(error) => return Err(std::io::Error::other(error.to_string())),
+            }
+        }
+    }
+
+    /// Relay exactly `n` bytes from `reader` (+ its buffer) to `writer`.
+    fn relay_sized(
+        reader: &mut TcpStream,
+        buffer: &mut Vec<u8>,
+        writer: &mut TcpStream,
+        mut n: u64,
+    ) -> std::io::Result<()> {
+        while n > 0 {
+            if buffer.is_empty() {
+                let mut chunk = vec![0u8; 64 * 1024];
+                match reader.read(&mut chunk) {
+                    Ok(0) => return Err(std::io::Error::other("truncated body")),
+                    Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+                    Err(error) => return Err(error),
+                }
+            }
+            let take = n.min(buffer.len() as u64) as usize;
+            writer.write_all(&buffer.drain(..take).collect::<Vec<u8>>())?;
+            n -= take as u64;
+        }
+        Ok(())
+    }
+
+    /// Relay a chunked body verbatim through the terminating chunk and
+    /// its trailers. Chunk lines cap at [`MAX_CHUNK_LINE`]; data
+    /// streams unbounded (the idle timeout bounds stalls, exactly
+    /// like the opaque splice).
+    fn relay_chunked(
+        reader: &mut TcpStream,
+        buffer: &mut Vec<u8>,
+        writer: &mut TcpStream,
+    ) -> std::io::Result<()> {
+        loop {
+            let line = Self::chunk_line(reader, buffer, writer)?;
+            let size_text = line.split(';').next().unwrap_or("").trim();
+            let size = u64::from_str_radix(size_text, 16)
+                .map_err(|_| std::io::Error::other("bad chunk size"))?;
+            if size == 0 {
+                // Trailers to the terminating empty line, then done.
+                loop {
+                    let trailer = Self::chunk_line(reader, buffer, writer)?;
+                    if trailer.is_empty() {
+                        return Ok(());
+                    }
+                }
+            }
+            Self::relay_sized(reader, buffer, writer, size)?;
+            // Each chunk's data ends in CRLF.
+            let mut crlf = [0u8; 2];
+            Self::read_exact_line(reader, buffer, &mut crlf)?;
+            if crlf != [b'\r', b'\n'] {
+                return Err(std::io::Error::other("bad chunk end"));
+            }
+            writer.write_all(&crlf)?;
+        }
+    }
+
+    /// Read one CRLF-terminated line, forward it verbatim, and return
+    /// it without the terminator.
+    fn chunk_line(
+        reader: &mut TcpStream,
+        buffer: &mut Vec<u8>,
+        writer: &mut TcpStream,
+    ) -> std::io::Result<String> {
+        loop {
+            if let Some(pos) = buffer.windows(2).position(|window| window == b"\r\n") {
+                let line: Vec<u8> = buffer.drain(..pos + 2).collect();
+                writer.write_all(&line)?;
+                let text = String::from_utf8(line[..pos].to_vec())
+                    .map_err(|_| std::io::Error::other("bad chunk line"))?;
+                return Ok(text);
+            }
+            if buffer.len() > MAX_CHUNK_LINE {
+                return Err(std::io::Error::other("chunk line too long"));
+            }
+            let mut chunk = vec![0u8; 4096];
+            match reader.read(&mut chunk) {
+                Ok(0) => return Err(std::io::Error::other("truncated chunks")),
+                Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn read_exact_line(
+        reader: &mut TcpStream,
+        buffer: &mut Vec<u8>,
+        out: &mut [u8],
+    ) -> std::io::Result<()> {
+        let mut filled = 0;
+        while filled < out.len() {
+            if buffer.is_empty() {
+                let mut chunk = vec![0u8; 4096];
+                match reader.read(&mut chunk) {
+                    Ok(0) => return Err(std::io::Error::other("truncated chunks")),
+                    Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+                    Err(error) => return Err(error),
+                }
+            }
+            let take = (out.len() - filled).min(buffer.len());
+            out[filled..filled + take].copy_from_slice(&buffer.drain(..take).collect::<Vec<u8>>());
+            filled += take;
+        }
+        Ok(())
+    }
+
+    fn relay_request_body(&mut self, head: &peek::HttpHead) -> std::io::Result<()> {
+        if let Some(length) = head.content_length {
+            let (reader, buffer, writer) = (&mut self.client, &mut self.cbuf, &mut self.upstream);
+            return Self::relay_sized(reader, buffer, writer, length);
+        }
+        if head.chunked {
+            let (reader, buffer, writer) = (&mut self.client, &mut self.cbuf, &mut self.upstream);
+            return Self::relay_chunked(reader, buffer, writer);
+        }
+        Ok(())
+    }
+
+    /// Relay the response body; returns whether the exchange must
+    /// close afterwards (unframed bodies run to EOF).
+    fn relay_response_body(
+        &mut self,
+        method: &str,
+        response: &peek::HttpResponseHead,
+    ) -> std::io::Result<bool> {
+        // 1xx, 204, and 304 never carry bodies, whatever the headers
+        // claim; HEAD responses describe a body they never send.
+        if method.eq_ignore_ascii_case("head") || matches!(response.status, 100..=199 | 204 | 304) {
+            return Ok(false);
+        }
+        if response.chunked {
+            let (reader, buffer, writer) = (&mut self.upstream, &mut self.ubuf, &mut self.client);
+            Self::relay_chunked(reader, buffer, writer)?;
+            return Ok(false);
+        }
+        if let Some(length) = response.content_length {
+            let (reader, buffer, writer) = (&mut self.upstream, &mut self.ubuf, &mut self.client);
+            Self::relay_sized(reader, buffer, writer, length)?;
+            return Ok(false);
+        }
+        // No framing: the body runs to EOF, so this exchange ends the
+        // connection however the tokens read. Drain to close.
+        loop {
+            let mut chunk = vec![0u8; 64 * 1024];
+            if !self.ubuf.is_empty() {
+                let bytes: Vec<u8> = self.ubuf.drain(..).collect();
+                self.client.write_all(&bytes)?;
+                continue;
+            }
+            match self.upstream.read(&mut chunk) {
+                Ok(0) => return Ok(true),
+                Ok(n) => self.client.write_all(&chunk[..n])?,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
 fn peek_client(mut client: &TcpStream, peer: SocketAddr) -> Result<(Peeked, Vec<u8>), Vec<u8>> {
     let deadline = Instant::now() + HANDSHAKE_DEADLINE;
     let mut buffered = Vec::new();
@@ -1631,8 +2252,7 @@ fn explicit_deny_how(
 }
 
 /// Answer a malformed explicit request: plain 400, no policy detail.
-fn answer_bad_request(mut client: TcpStream) {
-    let body = "Bad explicit proxy request\n";
+fn answer_bad_request(mut client: TcpStream, body: &str) {
     let response = format!(
         "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
@@ -2260,6 +2880,313 @@ mod tests {
             Some(("::1".to_string(), 443, true))
         );
         assert_eq!(explicit_target("CONNECT", "::1", None), None);
+    }
+
+    fn test_proxy() -> (Shared, mpsc::Receiver<DecisionRecord>) {
+        let (send, records) = mpsc::sync_channel(64);
+        let proxy = Proxy::new(
+            Arc::new(Mutex::new(HashMap::new())),
+            send,
+            Arc::new(Mutex::new(ForwarderStats::default())),
+            Arc::new(ObservedTable::new()),
+            Arc::new(AtomicBool::new(false)),
+            "127.0.0.1:53".parse().unwrap(),
+            Arc::new(enclave_netpolicy::lists::SnapshotStore::new()),
+        );
+        (proxy.shared(), records)
+    }
+
+    fn workspace_policy() -> Arc<WorkspacePolicy> {
+        Arc::new(WorkspacePolicy {
+            generation: 1,
+            compiled: compile(
+                RawPolicyBundle {
+                    layers: BTreeMap::from([(
+                        Layer::Workspace,
+                        enclave_netpolicy::policy::RawLayerDocument {
+                            default: Some(DefaultAction::Deny),
+                            rules: Vec::new(),
+                            lists: Vec::new(),
+                            profiles: Vec::new(),
+                            ceiling: None,
+                            ingress: Default::default(),
+                        },
+                    )]),
+                    mode: Mode::Enforce,
+                    enforcement: EnforcementLevel::Url,
+                    dns: DnsPolicy::default(),
+                    response: Default::default(),
+                    quic: Default::default(),
+                    tls: Default::default(),
+                },
+                AdminFlags::default(),
+            )
+            .expect("compiles"),
+            ipv6_egress: false,
+            host_local_allowed: true,
+            netns: Mutex::new(None),
+            doh: None,
+        })
+    }
+
+    /// A connected loopback TCP pair (timeouts fail tests fast, never hang).
+    fn tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let peer = TcpStream::connect(addr).expect("connect");
+        let (local, _) = listener.accept().expect("accept");
+        local
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        peer.set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        (local, peer)
+    }
+
+    fn filter_head(method: &str, target: &str, host: Option<&str>) -> peek::HttpHead {
+        peek::HttpHead {
+            method: method.to_string(),
+            target: target.to_string(),
+            host: host.map(str::to_string),
+            content_length: None,
+            chunked: false,
+            connection_close: false,
+            upgrade: None,
+        }
+    }
+
+    #[test]
+    fn filter_urls_judge_origin_absolute_and_hostless_forms() {
+        let (proxy, _) = test_proxy();
+        let workspace = workspace_policy();
+        let (client, _peer) = tcp_pair();
+        let (upstream, _stub) = tcp_pair();
+        let pump = FilterPump::new(client, upstream, Vec::new(), Duration::from_secs(5));
+        let original: SocketAddr = "93.184.216.34:80".parse().unwrap();
+        let peer: SocketAddr = "10.200.0.9:40000".parse().unwrap();
+        // Origin-form with Host: name and full URL.
+        let (name, url, logged) = proxy
+            .filter_url(
+                &pump,
+                &workspace,
+                &filter_head("GET", "/a?x=1", Some("h.test")),
+                &original,
+                peer,
+            )
+            .expect("origin-form builds");
+        assert_eq!(name.unwrap().as_str(), "h.test");
+        assert_eq!(url.path_string(), "/a");
+        assert_eq!(url.query, Some(vec![("x".to_string(), "1".to_string())]));
+        assert_eq!(logged.as_deref(), Some("http://h.test/a"));
+        // Matching absolute-form agrees with Host.
+        let (name, _, _) = proxy
+            .filter_url(
+                &pump,
+                &workspace,
+                &filter_head("GET", "http://h.test/b", Some("h.test")),
+                &original,
+                peer,
+            )
+            .expect("absolute-form builds");
+        assert_eq!(name.unwrap().as_str(), "h.test");
+        // Hostless origin-form judges the destination IP, never a name.
+        let (name, url, _) = proxy
+            .filter_url(
+                &pump,
+                &workspace,
+                &filter_head("GET", "/c", None),
+                &original,
+                peer,
+            )
+            .expect("hostless builds");
+        assert!(name.is_none());
+        assert!(matches!(url.host, HostRef::Ip(_)));
+        // Smuggling shapes answer 400: scheme lies, Host mismatch,
+        // non-path targets.
+        for (target, host) in [
+            ("https://h.test/a", Some("h.test")),
+            ("http://evil.test/a", Some("h.test")),
+            ("*", Some("h.test")),
+            ("OPTIONS", Some("h.test")),
+        ] {
+            assert!(
+                proxy
+                    .filter_url(
+                        &pump,
+                        &workspace,
+                        &filter_head("GET", target, host),
+                        &original,
+                        peer
+                    )
+                    .is_none(),
+                "{target} must not build"
+            );
+        }
+    }
+
+    fn pump_with_stub(
+        scripts: Vec<Vec<u8>>,
+    ) -> (FilterPump, TcpStream, std::thread::JoinHandle<Vec<u8>>) {
+        let (client_side, test) = tcp_pair();
+        let (upstream_side, stub_end) = tcp_pair();
+        let seen = std::thread::spawn(move || {
+            let mut stub = stub_end;
+            let mut seen = Vec::new();
+            let mut chunk = vec![0u8; 4096];
+            // Answer each request head as it arrives, however TCP
+            // segments the stream: waiting for all heads first would
+            // deadlock against the pump's framed reads.
+            let mut answered = 0usize;
+            loop {
+                let heads = seen
+                    .windows(4)
+                    .filter(|window| *window == b"\r\n\r\n")
+                    .count();
+                while answered < heads.min(scripts.len()) {
+                    let _ = stub.write_all(&scripts[answered]);
+                    answered += 1;
+                }
+                if answered >= scripts.len() {
+                    break;
+                }
+                match stub.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => seen.extend_from_slice(&chunk[..n]),
+                }
+            }
+            seen
+        });
+        let pump = FilterPump::new(
+            client_side,
+            upstream_side,
+            Vec::new(),
+            Duration::from_secs(5),
+        );
+        (pump, test, seen)
+    }
+
+    fn read_all(test: &mut TcpStream) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut chunk = vec![0u8; 4096];
+        loop {
+            match test.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => out.extend_from_slice(&chunk[..n]),
+                Err(_) => break,
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn pump_relays_pipelined_exchanges_framed() {
+        let (mut pump, mut test, seen) = pump_with_stub(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi".to_vec(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec(),
+        ]);
+        // Two pipelined requests in one write: framing pairs them.
+        test.write_all(
+            b"GET /a HTTP/1.1\r\nHost: h.test\r\n\r\nGET /b HTTP/1.1\r\nHost: h.test\r\n\r\n",
+        )
+        .expect("write");
+        for _ in 0..2 {
+            let (head, bytes) = pump.next_request().expect("head").expect("some");
+            assert_eq!(
+                pump.relay_exchange(&head, &bytes).expect("relay"),
+                ExchangeEnd::Again
+            );
+        }
+        drop(pump);
+        let out = read_all(&mut test);
+        assert_eq!(
+            out,
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhiHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        );
+        let seen = seen.join().expect("stub");
+        assert!(seen.starts_with(b"GET /a HTTP/1.1"));
+        assert!(seen
+            .windows(17)
+            .any(|window| window == b"GET /b HTTP/1.1\r\n"));
+    }
+
+    #[test]
+    fn pump_relays_chunked_bodies_and_switches_on_101() {
+        let (mut pump, mut test, _) = pump_with_stub(vec![
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n".to_vec(),
+        ]);
+        test.write_all(b"GET /c HTTP/1.1\r\nHost: h.test\r\n\r\n")
+            .expect("write");
+        let (head, bytes) = pump.next_request().expect("head").expect("some");
+        assert_eq!(
+            pump.relay_exchange(&head, &bytes).expect("relay"),
+            ExchangeEnd::Again
+        );
+        drop(pump);
+        assert_eq!(
+            read_all(&mut test),
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+        );
+        // 101 hands the rest to the opaque splice.
+        let (mut pump, mut test, _) = pump_with_stub(vec![
+            b"HTTP/1.1 101 Switching\r\nUpgrade: websocket\r\n\r\n".to_vec(),
+        ]);
+        test.write_all(
+            b"GET /ws HTTP/1.1\r\nHost: h.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+        )
+        .expect("write");
+        let (head, bytes) = pump.next_request().expect("head").expect("some");
+        assert_eq!(
+            pump.relay_exchange(&head, &bytes).expect("relay"),
+            ExchangeEnd::Splice
+        );
+        drop(pump);
+        let out = read_all(&mut test);
+        assert!(out.starts_with(b"HTTP/1.1 101 Switching"));
+    }
+
+    #[test]
+    fn pump_closes_on_tokens_and_unframed_bodies() {
+        // Explicit close token.
+        let (mut pump, mut test, _) = pump_with_stub(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx".to_vec(),
+        ]);
+        test.write_all(b"GET / HTTP/1.1\r\nHost: h.test\r\n\r\n")
+            .expect("write");
+        let (head, bytes) = pump.next_request().expect("head").expect("some");
+        assert_eq!(
+            pump.relay_exchange(&head, &bytes).expect("relay"),
+            ExchangeEnd::Close
+        );
+        drop(pump);
+        assert!(read_all(&mut test).ends_with(b"x"));
+        // Unframed bodies drain to EOF, then close however tokens read.
+        let (listener, _) = (TcpListener::bind("127.0.0.1:0").expect("bind"), ());
+        let addr = listener.local_addr().expect("addr");
+        let stub = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut head = vec![0u8; 1024];
+            let _ = stream.read(&mut head);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\n\r\nhello")
+                .expect("reply");
+            stream.shutdown(std::net::Shutdown::Write).expect("eof");
+        });
+        let (client_side, mut test) = tcp_pair();
+        let upstream = TcpStream::connect(addr).expect("dial stub");
+        upstream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        let mut pump = FilterPump::new(client_side, upstream, Vec::new(), Duration::from_secs(5));
+        test.write_all(b"GET / HTTP/1.1\r\nHost: h.test\r\n\r\n")
+            .expect("write");
+        let (head, bytes) = pump.next_request().expect("head").expect("some");
+        assert_eq!(
+            pump.relay_exchange(&head, &bytes).expect("relay"),
+            ExchangeEnd::Close
+        );
+        drop(pump);
+        assert!(read_all(&mut test).ends_with(b"hello"));
+        stub.join().expect("stub");
     }
 
     #[test]

@@ -684,8 +684,9 @@ fn match_list(
 /// [`first_match`]), else the highest default: default-allow admits
 /// unlisted names (deny rules still block), default-deny refuses them.
 /// Returns the admitting rule or `list:<reference>` (`"default"` for
-/// the fall-through) with its layer. URL rules do not admit names yet:
-/// N4 must let URL-rule hosts through T3 or T4 never sees them.
+/// the fall-through) with its layer. URL-rule hosts admit the
+/// connection (paths and methods judge at T4); URL denies stay
+/// T4-only so a path deny never kills its host at the gate.
 pub fn name_admitted(
     policy: &Policy,
     name: &NormalizedName,
@@ -737,7 +738,13 @@ pub fn name_admitted(
             if !rule.is_live(now) {
                 continue;
             }
-            if !rule.domains.iter().any(|pattern| pattern.matches(name)) {
+            // URL-rule hosts admit the connection so T4 can judge the
+            // request; paths and methods decide there, not here. Deny
+            // legs stay T4-only on purpose: a path deny must not kill
+            // its whole host at the gate.
+            let host_covered = rule.domains.iter().any(|pattern| pattern.matches(name))
+                || rule.urls.iter().any(|pattern| pattern.host.matches(name));
+            if !host_covered {
                 continue;
             }
             let specificity = rule.specificity();
@@ -909,6 +916,46 @@ mod tests {
     }
 
     #[test]
+    fn t4_judges_method_and_url_per_request() {
+        // URL-only legs: matchers OR, so a domain leg would grant
+        // past the URL regardless of path.
+        let mut rule = raw_rule("files", Action::Allow, &[]);
+        rule.urls = vec!["http://files.test/pub/**".to_string()];
+        rule.methods = vec!["GET".to_string()];
+        let policy = workspace_policy(vec![rule], DefaultAction::Deny);
+        let lists = EmptyLists;
+        let t4 = |target: &str, method: &str| RequestCtx {
+            tier: Tier::T4,
+            protocol: Some(crate::rule::Protocol::Tcp),
+            dst_ip: Some("93.184.216.34".parse().unwrap()),
+            dst_port: Some(80),
+            name: Some(normalize_name("files.test").unwrap()),
+            url: Some(RequestUrl::parse(target).unwrap()),
+            method: Some(method.to_string()),
+            host_local_allowed: false,
+        };
+        assert_eq!(
+            decide(&policy, &t4("http://files.test/pub/a", "GET"), &lists).verdict,
+            Verdict::Allow
+        );
+        // Wrong path denies; wrong method denies. The name alone
+        // (no URL, as below T4) grants only provisionally through
+        // unknowns — which is why the filter must judge per request.
+        assert_eq!(
+            decide(&policy, &t4("http://files.test/priv/a", "GET"), &lists).verdict,
+            Verdict::Deny
+        );
+        assert_eq!(
+            decide(&policy, &t4("http://files.test/pub/a", "POST"), &lists).verdict,
+            Verdict::Deny
+        );
+        assert_eq!(
+            decide(&policy, &ctx("files.test"), &lists).verdict,
+            Verdict::Allow
+        );
+    }
+
+    #[test]
     fn expired_rules_match_nothing() {
         let mut lapsed = raw_rule("lapsed", Action::Allow, &["old.test"]);
         lapsed.expires_at = Some("2001-01-01T00:00:00Z".to_string());
@@ -941,6 +988,22 @@ mod tests {
         assert_eq!(decision.verdict, Verdict::Allow);
         // ...including through the CNAME-cloak scanner.
         assert_eq!(matches_deny(&policy, &ctx("evil.test"), &lists), None);
+    }
+
+    #[test]
+    fn name_gate_admits_url_hosts_for_t4() {
+        let mut rule = raw_rule("files", Action::Allow, &[]);
+        rule.urls = vec!["http://files.test/pub/**".to_string()];
+        let policy = workspace_policy(vec![rule], DefaultAction::Deny);
+        let lists = EmptyLists;
+        // The host passes the gate (paths judge at T4); strangers refuse.
+        let admitted = name_admitted(&policy, &normalize_name("files.test").unwrap(), &lists);
+        assert_eq!(
+            admitted,
+            Some(("files".to_string(), Some(Layer::Workspace)))
+        );
+        let denied = name_admitted(&policy, &normalize_name("other.test").unwrap(), &lists);
+        assert_eq!(denied, None);
     }
 
     #[test]

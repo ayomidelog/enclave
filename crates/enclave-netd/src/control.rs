@@ -180,6 +180,12 @@ pub struct ForwarderStats {
     /// Transparent-proxy connections denied (or refused at capacity).
     #[serde(default)]
     pub proxy_denied: u64,
+    /// HTTP requests filtered at T4 (Url enforcement).
+    #[serde(default)]
+    pub http_requests: u64,
+    /// HTTP requests denied at T4.
+    #[serde(default)]
+    pub http_denied: u64,
 }
 
 /// Bind the control socket, replacing a stale one from a dead `netd`.

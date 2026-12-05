@@ -61,6 +61,240 @@ pub struct HttpRequestLine {
     pub host: Option<String>,
 }
 
+/// One framed HTTP request head: the request line plus the framing
+/// headers the T4 pump needs to find the body's end. Values carry the
+/// same strictness as the peek (no obs-fold, no duplicate Host or
+/// Content-Length, no CL+Transfer-Encoding mix); anything the pump
+/// cannot frame fails closed rather than guessing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpHead {
+    pub method: String,
+    pub target: String,
+    pub host: Option<String>,
+    /// Single Content-Length, when present and purely numeric.
+    pub content_length: Option<u64>,
+    /// Transfer-Encoding is exactly one `chunked` token.
+    pub chunked: bool,
+    /// A `close` connection token (request or response).
+    pub connection_close: bool,
+    /// Upgrade header value, when present.
+    pub upgrade: Option<String>,
+}
+
+/// One framed HTTP response head. Status lines carry no policy
+/// headers, only framing (plus 101 detection for the switch).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponseHead {
+    pub status: u16,
+    pub content_length: Option<u64>,
+    pub chunked: bool,
+    pub connection_close: bool,
+}
+
+/// Parse one request head from the buffer front. `Ok(None)` means the
+/// terminator has not arrived yet (the caller reads more, bounded by
+/// [`MAX_HTTP_HEADERS`]); `Err` is malformed or over the cap. Returns
+/// the head plus the bytes it consumed.
+pub fn parse_request_head(buffer: &[u8]) -> Result<Option<(HttpHead, usize)>, PeekInvalid> {
+    let Some(end) = find_headers_end(buffer) else {
+        if buffer.len() > MAX_HTTP_HEADERS {
+            return Err(PeekInvalid::HeadersTooLong);
+        }
+        return Ok(None);
+    };
+    if end > MAX_HTTP_HEADERS {
+        return Err(PeekInvalid::HeadersTooLong);
+    }
+    parse_head(&buffer[..end]).map(|head| Some((head, end)))
+}
+
+/// Parse one response head, mirroring request strictness. `Ok(None)`
+/// means the terminator has not arrived yet.
+pub fn parse_response_head(
+    buffer: &[u8],
+) -> Result<Option<(HttpResponseHead, usize)>, PeekInvalid> {
+    let Some(end) = find_headers_end(buffer) else {
+        if buffer.len() > MAX_HTTP_HEADERS {
+            return Err(PeekInvalid::HeadersTooLong);
+        }
+        return Ok(None);
+    };
+    if end > MAX_HTTP_HEADERS {
+        return Err(PeekInvalid::HeadersTooLong);
+    }
+    let text = std::str::from_utf8(&buffer[..end]).map_err(|_| PeekInvalid::BadHttp)?;
+    let mut lines = text.split("\r\n");
+    let status_line = lines.next().ok_or(PeekInvalid::BadHttp)?;
+    let mut parts = status_line.split(' ');
+    let version = parts.next().ok_or(PeekInvalid::BadHttp)?;
+    let code = parts.next().ok_or(PeekInvalid::BadHttp)?;
+    // The reason phrase may be empty, but its separator must exist.
+    parts.next().ok_or(PeekInvalid::BadHttp)?;
+    if !version.starts_with("HTTP/") {
+        return Err(PeekInvalid::BadHttp);
+    }
+    let status: u16 = code.parse().map_err(|_| PeekInvalid::BadHttp)?;
+    let framed = parse_framing(lines)?;
+    Ok(Some((
+        HttpResponseHead {
+            status,
+            content_length: framed.content_length,
+            chunked: framed.chunked,
+            connection_close: framed.connection_close,
+        },
+        end,
+    )))
+}
+
+fn parse_head(buffer: &[u8]) -> Result<HttpHead, PeekInvalid> {
+    let text = std::str::from_utf8(buffer).map_err(|_| PeekInvalid::BadHttp)?;
+    let mut lines = text.split("\r\n");
+    let request_line = lines.next().ok_or(PeekInvalid::BadHttp)?;
+    let mut parts = request_line.split(' ');
+    let method = parts.next().ok_or(PeekInvalid::BadHttp)?;
+    let target = parts.next().ok_or(PeekInvalid::BadHttp)?;
+    let version = parts.next().ok_or(PeekInvalid::BadHttp)?;
+    if parts.next().is_some() {
+        return Err(PeekInvalid::BadHttp);
+    }
+    if method.is_empty() || !method.bytes().all(is_token) {
+        return Err(PeekInvalid::BadHttp);
+    }
+    if target.is_empty() || target.contains([' ', '\t']) {
+        return Err(PeekInvalid::BadHttp);
+    }
+    if !version.starts_with("HTTP/") {
+        return Err(PeekInvalid::BadHttp);
+    }
+    let mut head = HttpHead {
+        method: method.to_string(),
+        target: target.to_string(),
+        host: None,
+        content_length: None,
+        chunked: false,
+        connection_close: false,
+        upgrade: None,
+    };
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        // obs-fold (B13): a continuation line is ambiguity, not folding.
+        if line.starts_with([' ', '\t']) {
+            return Err(PeekInvalid::BadHttp);
+        }
+        let (name, value) = line.split_once(':').ok_or(PeekInvalid::BadHttp)?;
+        if name.is_empty() || !name.bytes().all(is_token) {
+            return Err(PeekInvalid::BadHttp);
+        }
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("host") {
+            if head.host.is_some() || value.is_empty() {
+                return Err(PeekInvalid::BadHttp);
+            }
+            head.host = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("upgrade") {
+            if value.is_empty() {
+                return Err(PeekInvalid::BadHttp);
+            }
+            head.upgrade = Some(value.to_string());
+        } else {
+            apply_framing_header(head_framing(&mut head), name, value)?;
+        }
+    }
+    if head.content_length.is_some() && head.chunked {
+        return Err(PeekInvalid::BadHttp);
+    }
+    Ok(head)
+}
+
+/// The framing subset of a request head, shared with responses.
+struct Framing<'a> {
+    content_length: &'a mut Option<u64>,
+    chunked: &'a mut bool,
+    connection_close: &'a mut bool,
+}
+
+fn head_framing(head: &mut HttpHead) -> Framing<'_> {
+    Framing {
+        content_length: &mut head.content_length,
+        chunked: &mut head.chunked,
+        connection_close: &mut head.connection_close,
+    }
+}
+
+struct Framed {
+    content_length: Option<u64>,
+    chunked: bool,
+    connection_close: bool,
+}
+
+fn parse_framing<'a>(lines: impl Iterator<Item = &'a str>) -> Result<Framed, PeekInvalid> {
+    let mut framed = Framed {
+        content_length: None,
+        chunked: false,
+        connection_close: false,
+    };
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with([' ', '\t']) {
+            return Err(PeekInvalid::BadHttp);
+        }
+        let (name, value) = line.split_once(':').ok_or(PeekInvalid::BadHttp)?;
+        if name.is_empty() || !name.bytes().all(is_token) {
+            return Err(PeekInvalid::BadHttp);
+        }
+        apply_framing_header(
+            Framing {
+                content_length: &mut framed.content_length,
+                chunked: &mut framed.chunked,
+                connection_close: &mut framed.connection_close,
+            },
+            name,
+            value.trim(),
+        )?;
+    }
+    if framed.content_length.is_some() && framed.chunked {
+        return Err(PeekInvalid::BadHttp);
+    }
+    Ok(framed)
+}
+
+fn apply_framing_header(framing: Framing<'_>, name: &str, value: &str) -> Result<(), PeekInvalid> {
+    if name.eq_ignore_ascii_case("content-length") {
+        // Duplicate lengths disagree-or-not are both smuggling
+        // vectors; purely numeric alone parses.
+        if framing.content_length.is_some()
+            || value.is_empty()
+            || !value.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(PeekInvalid::BadHttp);
+        }
+        let length: u64 = value.parse().map_err(|_| PeekInvalid::BadHttp)?;
+        *framing.content_length = Some(length);
+    } else if name.eq_ignore_ascii_case("transfer-encoding") {
+        if *framing.chunked {
+            return Err(PeekInvalid::BadHttp);
+        }
+        // Only bare `chunked` is frameable; anything else (gzip,
+        // multiple codings) fails closed rather than guessing where
+        // the body ends.
+        if !value.eq_ignore_ascii_case("chunked") {
+            return Err(PeekInvalid::BadHttp);
+        }
+        *framing.chunked = true;
+    } else if name.eq_ignore_ascii_case("connection") {
+        for token in value.split(',').map(str::trim) {
+            if token.eq_ignore_ascii_case("close") {
+                *framing.connection_close = true;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Peek at `data`, returning the verdict or how many total bytes the
 /// current guess needs before it can decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -642,5 +876,78 @@ mod tests {
             peek(b"GET / HTTP/1.1\r\n"),
             PeekResult::NeedMore(_)
         ));
+    }
+
+    #[test]
+    fn framing_heads_carry_lengths_and_tokens() {
+        let (head, used) =
+            parse_request_head(b"POST /a HTTP/1.1\r\nHost: h.test\r\nContent-Length: 12\r\n\r\n")
+                .expect("parses")
+                .expect("complete");
+        assert_eq!(head.method, "POST");
+        assert_eq!(head.target, "/a");
+        assert_eq!(head.host.as_deref(), Some("h.test"));
+        assert_eq!(head.content_length, Some(12));
+        assert!(!head.chunked);
+        assert!(!head.connection_close);
+        assert_eq!(used, 54);
+        let (head, _) =
+            parse_request_head(b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\n\r\n")
+                .expect("parses")
+                .expect("complete");
+        assert!(head.chunked);
+        assert!(!head.connection_close);
+        assert_eq!(head.upgrade.as_deref(), Some("websocket"));
+        // Unterminated heads want more; over-cap heads refuse.
+        assert!(parse_request_head(b"GET / HTTP/1.1\r\nHost: a")
+            .expect("reads")
+            .is_none());
+        let mut big = b"GET / HTTP/1.1\r\n".to_vec();
+        big.resize(big.len() + MAX_HTTP_HEADERS, b'x');
+        assert_eq!(
+            parse_request_head(&big).expect_err("too long"),
+            PeekInvalid::HeadersTooLong
+        );
+    }
+
+    #[test]
+    fn framing_rejects_smuggling_shapes() {
+        for raw in [
+            // Duplicate and non-numeric lengths.
+            "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
+            "POST / HTTP/1.1\r\nContent-Length: 1x\r\n\r\n",
+            // Length plus encoding; non-chunked encodings.
+            "POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+            // Duplicate hosts and obs-fold, like the peek.
+            "GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: a\r\n b\r\n\r\n",
+        ] {
+            assert_eq!(
+                parse_request_head(raw.as_bytes()).expect_err(raw),
+                PeekInvalid::BadHttp
+            );
+        }
+    }
+
+    #[test]
+    fn response_heads_frame_status_and_length() {
+        let (head, used) = parse_response_head(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n")
+            .expect("parses")
+            .expect("complete");
+        assert_eq!(head.status, 200);
+        assert_eq!(head.content_length, Some(4));
+        assert_eq!(used, 38);
+        let (head, _) =
+            parse_response_head(b"HTTP/1.1 101 Switching\r\nUpgrade: websocket\r\n\r\n")
+                .expect("parses")
+                .expect("complete");
+        assert_eq!(head.status, 101);
+        assert!(parse_response_head(b"HTTP/1.1 200\r\n\r\n").is_err());
+        assert!(parse_response_head(b"NOTASTATUS\r\n\r\n").is_err());
+        assert!(parse_response_head(b"HTTP/1.1 200 OK\r\n")
+            .expect("reads")
+            .is_none());
     }
 }
