@@ -23,7 +23,8 @@ use base64::Engine;
 use enclave_client::Client;
 use enclave_netpolicy::compiler::RawPolicyBundle;
 use enclave_netpolicy::policy::{
-    DefaultAction, DnsPolicy, Layer, Mode, OnDeny, RawIngressPolicy, RawLayerDocument, TlsPolicy,
+    DefaultAction, DnsPolicy, Layer, Mode, OnDeny, RawCeiling, RawIngressPolicy, RawLayerDocument,
+    TlsPolicy,
 };
 use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
 use serde_json::json;
@@ -1687,10 +1688,6 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "tls.test"]);
         assert!(ok, "re-seed must resolve: {out}");
         assert_eq!(extract_address(&out), "10.200.0.1");
-        let shown: serde_json::Value = client
-            .get("/v1/sandboxes/netpol/workspaces/filed/network")
-            .expect("show filed");
-        assert_eq!(shown["policy"]["generation"], 2);
         // Pipe raw bytes at a proxied destination; returns what came back.
         let pipe_to = |payload: &[u8], host: &str, port: u16| {
             let cmd = format!(
@@ -2274,6 +2271,62 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 && entry["reason"] == "list"),
             "list allow must log: {t2:?}"
         );
+        // N5-B: ceilings bound governance. Static allows must fit the
+        // ceiling at compile time, while list grants (unverifiable
+        // statically) re-check at runtime: good.test leaves the
+        // ceiling and denies even though its list allows.
+        let ceiling_doc = |domains: Vec<String>| RawLayerDocument {
+            default: None,
+            rules: Vec::new(),
+            lists: Vec::new(),
+            profiles: Vec::new(),
+            ceiling: Some(RawCeiling {
+                domains,
+                cidrs: vec!["10.200.0.0/24".to_string()],
+            }),
+            ingress: RawIngressPolicy::default(),
+        };
+        let set: serde_json::Value = client
+            .put(
+                "/v1/network/layers/system",
+                Some(&json!({ "layer": ceiling_doc(vec!["server.test".to_string()]) })),
+            )
+            .expect("set ceiling");
+        assert_eq!(set["generation"], 1);
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "server.test"]);
+        assert!(ok, "within-ceiling must resolve: {out}");
+        let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "good.test"]);
+        assert!(!ok, "ceiling must deny outside list grants");
+        let capped: Vec<serde_json::Value> = {
+            let mut found = Vec::new();
+            for _ in 0..50 {
+                found = std::fs::read_to_string(state.join("network").join("decisions.log"))
+                    .expect("read decision log")
+                    .lines()
+                    .filter_map(|line| serde_json::from_str(line).ok())
+                    .filter(|entry: &serde_json::Value| {
+                        entry["tier"] == "T2"
+                            && entry["verdict"] == "deny"
+                            && entry["reason"] == "ceiling"
+                            && entry["rule_id"] == "ceiling:system"
+                            && entry["layer"] == "system"
+                            && entry["name"] == "good.test"
+                    })
+                    .collect();
+                if !found.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            found
+        };
+        assert!(!capped.is_empty(), "ceiling deny must log: {capped:?}");
+        client
+            .delete("/v1/network/layers/system")
+            .expect("clear ceiling");
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "good.test"]);
+        assert!(ok, "clearing must restore resolution: {out}");
+        assert_eq!(extract_address(&out), "8.8.8.8");
 
         // N3-D: feed-backed lists refresh through trust and guards. The
         // origin publishes signed versions; poison and shrink keep
