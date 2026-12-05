@@ -1,0 +1,21 @@
+[package]
+name = "enclave-ca"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Enclave local certificate authority for TLS interception"
+license = "MIT"
+
+[lib]
+name = "enclave_ca"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1.0"
+rcgen = { version = "0.14", features = ["x509-parser"] }
+time = { version = "0.3.45", features = ["std"] }
+
+
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pemfile = "2.2"

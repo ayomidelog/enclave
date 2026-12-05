@@ -1,5 +1,13 @@
 [workspace]
-members = [".", "crates/enclave-protocol", "crates/enclave-client", "crates/enclave-testd", "crates/enclave-netpolicy", "crates/enclave-netd"]
+members = [
+    ".",
+    "crates/enclave-protocol",
+    "crates/enclave-client",
+    "crates/enclave-testd",
+    "crates/enclave-netpolicy",
+    "crates/enclave-netd",
+    "crates/enclave-ca",
+]
 resolver = "3"
 
 [package]
@@ -37,6 +45,7 @@ enclave-protocol = { path = "crates/enclave-protocol", version = "0.1.0" }
 enclave-client = { path = "crates/enclave-client", version = "0.1.0" }
 enclave-netpolicy = { path = "crates/enclave-netpolicy", version = "0.1.0" }
 enclave-netd = { path = "crates/enclave-netd", version = "0.1.0" }
+enclave-ca = { path = "crates/enclave-ca", version = "0.1.0" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 ring = "0.17"
 x509-parser = { version = "0.16", default-features = false }

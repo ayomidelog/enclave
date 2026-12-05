@@ -325,6 +325,13 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     } else {
         None
     };
+    // The interception CA exists from boot (created once, then
+    // reused), so `netd` can issue leaves the moment a Url policy
+    // applies and `network ca` works with no policy at all.
+    match enclave_ca::ensure_ca(&config.state_dir) {
+        Ok((cert, _)) => tracing::info!("interception CA ready at {}", cert.display()),
+        Err(error) => tracing::warn!("interception CA unavailable: {error:#}"),
+    }
     // Scheduled channel moves re-push their consumers, so feeds
     // take effect without a manual apply.
     let feed_state_dir = config.state_dir.clone();
