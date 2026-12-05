@@ -645,6 +645,20 @@ fn t3_active(policy: &Policy) -> bool {
     policy.enforcement >= EnforcementLevel::Sni
 }
 
+/// Whether L7 steering must also cover statically-allowed CIDRs: any
+/// live rule with URL matchers needs its hosts' traffic judged past
+/// T1, and a direct-IP dial into a statically-allowed CIDR carries no
+/// DNS pin to steer it. Without this the proxy never sees those flows
+/// and URL rules go unenforced for IP dials (the static accept relays
+/// them direct). Scoped to URL-bearing policies only: plain CIDR
+/// allows keep flowing direct, so an owned sinkhole still refuses
+/// fast, unredirected, and non-URL phases pay no proxying cost.
+fn needs_l7_static_steering(policy: &Policy) -> bool {
+    ordered_rules(policy)
+        .iter()
+        .any(|rule| !rule.urls.is_empty())
+}
+
 /// The proxied TCP ports: 80, 443, and configured extras, deduped.
 fn t3_ports(policy: &Policy) -> Vec<u16> {
     let mut ports = vec![80, 443];
@@ -701,6 +715,22 @@ fn render_dstnat(
                     "\t\ttcp dport {{ {ports} }} ip daddr @{} meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
                     dynamic_set("v4", index),
                 ));
+            }
+            // L7 static steering (see needs_l7_static_steering): precise
+            // dynamic pins first, then the broader static catch for
+            // URL-bearing policies. Same proxy either way, so order only
+            // shapes counters. Deny statics stay unredirected: denied
+            // traffic drops at T1 and must never reach the proxy.
+            if needs_l7_static_steering(input.policy) {
+                for footprint in footprints {
+                    if footprint.action != Action::Allow || footprint.static_v4.is_empty() {
+                        continue;
+                    }
+                    script.push_str(&format!(
+                        "\t\ttcp dport {{ {ports} }} ip daddr @{} meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
+                        static_set(Action::Allow, "v4", footprint.index),
+                    ));
+                }
             }
             for index in 0..list_sets {
                 let (set_v4, _) = list_insertion_sets(index);

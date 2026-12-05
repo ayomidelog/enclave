@@ -345,9 +345,11 @@ fn apply_policy(
         Ok(compiled) => {
             let netns =
                 runtime_pid.and_then(|pid| super::enforce::pin_netns(pid, runtime_starttime_ticks));
+            let url_scoped = compiled.policy.url_projection();
             let workspace = super::enforce::WorkspacePolicy {
                 generation,
                 compiled,
+                url_scoped,
                 ipv6_egress,
                 host_local_allowed,
                 netns: std::sync::Mutex::new(netns),

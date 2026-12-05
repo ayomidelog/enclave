@@ -608,6 +608,28 @@ impl Policy {
         }
         DefaultAction::Deny
     }
+
+    /// The URL-scoped projection for T4: the policy with only
+    /// URL-bearing rules retained (every layer) and lists cleared.
+    /// `None` when no rule carries URL matchers. The T4 filter decides
+    /// covered hosts against this so a connection-level CIDR, domain,
+    /// or list leg cannot grant a request its URL rules do not cover;
+    /// uncovered hosts and hostless requests keep the full policy.
+    pub fn url_projection(&self) -> Option<Policy> {
+        if !self
+            .layers
+            .values()
+            .any(|layer| layer.rules.iter().any(|rule| !rule.urls.is_empty()))
+        {
+            return None;
+        }
+        let mut scoped = self.clone();
+        for layer in scoped.layers.values_mut() {
+            layer.rules.retain(|rule| !rule.urls.is_empty());
+            layer.lists.clear();
+        }
+        Some(scoped)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -714,6 +736,51 @@ mod tests {
             rules,
             ..RawLayerDocument::default()
         }
+    }
+
+    fn assembled(rules: Vec<RawRule>) -> Policy {
+        let layer = LayerPolicy::parse(
+            layer_with_rules(rules),
+            Layer::Workspace,
+            EnforcementLevel::Sni,
+            admin(),
+        )
+        .unwrap();
+        let mut layers = BTreeMap::new();
+        layers.insert(Layer::Workspace, layer);
+        Policy::assemble(
+            layers,
+            Mode::Enforce,
+            EnforcementLevel::Sni,
+            DnsPolicy::default(),
+            ResponsePolicy::default(),
+            QuicPolicy::default(),
+            TlsPolicy::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn url_projection_keeps_only_url_rules_and_drops_lists() {
+        let mut server = raw_rule(&["server.test"]);
+        server.id = Some("server".to_string());
+        server.cidrs = vec!["10.200.0.0/24".to_string()];
+        let mut files = raw_rule(&[]);
+        files.id = Some("files".to_string());
+        files.urls = vec!["http://files.test/pub/**".to_string()];
+        let policy = assembled(vec![server, files]);
+        let scoped = policy.url_projection().expect("projection exists");
+        let workspace = scoped.layers.get(&Layer::Workspace).unwrap();
+        assert_eq!(workspace.rules.len(), 1);
+        assert_eq!(workspace.rules[0].id, "files");
+        assert!(workspace.lists.is_empty());
+        // Mode, default, and builtins survive: the projection decides
+        // like the full policy minus connection-level grant legs.
+        assert_eq!(scoped.mode, Mode::Enforce);
+        assert_eq!(scoped.effective_default(), policy.effective_default());
+
+        let plain = assembled(vec![raw_rule(&["server.test"])]);
+        assert!(plain.url_projection().is_none());
     }
 
     #[test]

@@ -54,6 +54,11 @@ const DNS_PORT: u16 = 53;
 pub struct WorkspacePolicy {
     pub generation: u64,
     pub compiled: enclave_netpolicy::compiler::CompiledPolicy,
+    /// URL-scoped projection for T4 (see
+    /// [`Policy::url_projection`](enclave_netpolicy::policy::Policy::url_projection)):
+    /// `None` when no rule carries URL matchers. Computed once per
+    /// push so the per-request path pays no clone.
+    pub url_scoped: Option<enclave_netpolicy::policy::Policy>,
     pub ipv6_egress: bool,
     pub host_local_allowed: bool,
     /// Exact built-in DoH reference whose matching answers feed the T1
@@ -1456,9 +1461,11 @@ mod tests {
         doh: Option<String>,
     ) -> Arc<WorkspacePolicy> {
         let compiled = compile(bundle, AdminFlags::default()).expect("test bundle compiles");
+        let url_scoped = compiled.policy.url_projection();
         Arc::new(WorkspacePolicy {
             generation,
             compiled,
+            url_scoped,
             ipv6_egress: false,
             host_local_allowed: false,
             netns: Mutex::new(None),

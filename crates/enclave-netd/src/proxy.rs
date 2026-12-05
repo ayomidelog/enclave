@@ -1071,8 +1071,27 @@ impl Shared {
                     else {
                         return;
                     };
+                    // URL-scoped T4: when URL rules cover the request
+                    // host, the request judges against the URL
+                    // projection, not the full policy, so a
+                    // connection-level CIDR, domain, or list leg cannot
+                    // grant a path its URL rules do not cover.
+                    // Uncovered hosts and hostless requests keep the
+                    // full policy (judged by destination IP).
+                    let scope = match (&policy.url_scoped, &name) {
+                        (Some(scoped), Some(name))
+                            if scoped.layers.values().any(|layer| {
+                                layer.rules.iter().any(|rule| {
+                                    rule.urls.iter().any(|pattern| pattern.host.matches(name))
+                                })
+                            }) =>
+                        {
+                            scoped
+                        }
+                        _ => &policy.compiled.policy,
+                    };
                     let decision = decide(
-                        &policy.compiled.policy,
+                        scope,
                         &RequestCtx {
                             tier: Tier::T4,
                             protocol: Some(Protocol::Tcp),
@@ -2897,31 +2916,34 @@ mod tests {
     }
 
     fn workspace_policy() -> Arc<WorkspacePolicy> {
+        let compiled = compile(
+            RawPolicyBundle {
+                layers: BTreeMap::from([(
+                    Layer::Workspace,
+                    enclave_netpolicy::policy::RawLayerDocument {
+                        default: Some(DefaultAction::Deny),
+                        rules: Vec::new(),
+                        lists: Vec::new(),
+                        profiles: Vec::new(),
+                        ceiling: None,
+                        ingress: Default::default(),
+                    },
+                )]),
+                mode: Mode::Enforce,
+                enforcement: EnforcementLevel::Url,
+                dns: DnsPolicy::default(),
+                response: Default::default(),
+                quic: Default::default(),
+                tls: Default::default(),
+            },
+            AdminFlags::default(),
+        )
+        .expect("compiles");
+        let url_scoped = compiled.policy.url_projection();
         Arc::new(WorkspacePolicy {
             generation: 1,
-            compiled: compile(
-                RawPolicyBundle {
-                    layers: BTreeMap::from([(
-                        Layer::Workspace,
-                        enclave_netpolicy::policy::RawLayerDocument {
-                            default: Some(DefaultAction::Deny),
-                            rules: Vec::new(),
-                            lists: Vec::new(),
-                            profiles: Vec::new(),
-                            ceiling: None,
-                            ingress: Default::default(),
-                        },
-                    )]),
-                    mode: Mode::Enforce,
-                    enforcement: EnforcementLevel::Url,
-                    dns: DnsPolicy::default(),
-                    response: Default::default(),
-                    quic: Default::default(),
-                    tls: Default::default(),
-                },
-                AdminFlags::default(),
-            )
-            .expect("compiles"),
+            compiled,
+            url_scoped,
             ipv6_egress: false,
             host_local_allowed: true,
             netns: Mutex::new(None),
