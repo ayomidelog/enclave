@@ -3,8 +3,8 @@
 
 use super::*;
 use enclave::cli::{
-    NetworkCommands, NetworkLearnCommand, NetworkListsCommand, NetworkPresetCommand,
-    NetworkProfilesCommand, NetworkRuleCommand,
+    NetworkCaCommand, NetworkCommands, NetworkLearnCommand, NetworkListsCommand,
+    NetworkPresetCommand, NetworkProfilesCommand, NetworkRuleCommand,
 };
 
 #[test]
@@ -491,4 +491,20 @@ fn network_profiles_catalog_show_set_delete_parse() {
         panic!("expected profiles delete command");
     };
     assert_eq!(args.name, "strict");
+}
+
+fn network_ca(argv: &[&str]) -> NetworkCaCommand {
+    let command = network_command(argv);
+    let NetworkCommands::Ca { command } = command else {
+        panic!("expected network ca command");
+    };
+    command
+}
+
+#[test]
+fn network_ca_show_parses() {
+    assert!(matches!(
+        network_ca(&["enclave", "network", "ca", "show"]),
+        NetworkCaCommand::Show
+    ));
 }

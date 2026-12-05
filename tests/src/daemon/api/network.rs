@@ -515,3 +515,43 @@ fn summary_aggregates_the_window() {
     assert_eq!(summarized["top_names"].as_array().expect("names").len(), 2);
     assert_eq!(summarized["rules"][0]["rule_id"], json!("block-b"));
 }
+
+#[test]
+fn ca_show_provisions_pem_with_fingerprint() {
+    let dir = std::env::temp_dir().join(format!("enclave-ca-show-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (cert_path, _) = enclave_ca::ensure_ca(&dir).expect("ca");
+    let shown = ca_show(&dir).expect("ca shows");
+    let pem = shown["certificate_pem"].as_str().expect("pem");
+    assert_eq!(
+        pem,
+        std::fs::read_to_string(&cert_path)
+            .expect("read ca")
+            .as_str()
+    );
+    let sha256 = shown["sha256"].as_str().expect("fingerprint");
+    assert_eq!(sha256.len(), 64);
+    // The fingerprint recomputes over the DER bytes.
+    let mut cursor = std::io::BufReader::new(pem.as_bytes());
+    let der: Vec<_> = rustls_pemfile::certs(&mut cursor)
+        .collect::<Result<_, _>>()
+        .expect("parse");
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    let mut recomputed = String::with_capacity(64);
+    for byte in Sha256::digest(der[0].as_ref()) {
+        write!(recomputed, "{byte:02x}").expect("hex push");
+    }
+    assert_eq!(sha256, recomputed);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ca_show_without_a_ca_fails_closed() {
+    let dir = std::env::temp_dir().join(format!("enclave-ca-miss-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let error = ca_show(&dir).expect_err("missing ca must fail");
+    assert_eq!(error.code, enclave_protocol::ErrorCode::Internal);
+    let _ = std::fs::remove_dir_all(&dir);
+}

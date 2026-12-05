@@ -2598,8 +2598,15 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         // leaf, verifies upstream, and filters the decrypted requests.
         // The origin transcript proves /secret never arrived.
         let origin = TlsOrigin::start(&state);
-        let ca_pem =
-            std::fs::read_to_string(state.join("network").join("ca.crt")).expect("read ca");
+        // N4-E: provision trust through the API, not the state dir.
+        let ca: serde_json::Value = client.get("/v1/network/ca").expect("show ca");
+        let ca_pem = ca["certificate_pem"].as_str().expect("ca pem").to_string();
+        let fingerprint = ca["sha256"].as_str().expect("ca fingerprint");
+        assert_eq!(fingerprint.len(), 64, "sha256 must be 64 hex chars");
+        assert!(
+            ca_pem.contains("BEGIN CERTIFICATE"),
+            "ca must provision PEM"
+        );
         let (ok, _) = exec_in(
             &client,
             "filed",

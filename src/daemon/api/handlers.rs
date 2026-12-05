@@ -658,6 +658,7 @@ pub(super) fn execute(
         Route::NetworkListDeleteVersion(name, version) => {
             super::network::list_delete_version(&env.config.state_dir, name, version)
         }
+        Route::NetworkCaShow => super::network::ca_show(&env.config.state_dir),
         Route::NetworkExplain => super::network::explain(body),
         Route::NetworkLog => super::network::log(&env.config.state_dir, &request.query),
         Route::NetworkLearnShow => {

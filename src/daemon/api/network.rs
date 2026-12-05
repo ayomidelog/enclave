@@ -331,6 +331,45 @@ pub(super) fn list_delete_version(
     Ok(json!({ "name": name, "version": version }))
 }
 
+/// `GET /v1/network/ca`: the state dir's interception CA certificate
+/// (PEM) plus its SHA-256 fingerprint over the DER bytes, so callers
+/// can verify out-of-band before trusting. Read-only: the daemon
+/// ensures the CA at boot, so a missing file is an internal failure,
+/// never an implicit creation.
+pub(super) fn ca_show(state_dir: &std::path::Path) -> Result<Value, ApiError> {
+    let path = enclave_ca::ca_cert_path(state_dir);
+    let pem = std::fs::read_to_string(&path).map_err(|_| {
+        ApiError::new(
+            ErrorCode::Internal,
+            "no interception CA provisioned for this state dir".to_string(),
+        )
+    })?;
+    let mut cursor = std::io::BufReader::new(pem.as_bytes());
+    let der = rustls_pemfile::certs(&mut cursor)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            ApiError::new(
+                ErrorCode::Internal,
+                format!("stored CA certificate unreadable: {error}"),
+            )
+        })?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::Internal,
+                "stored CA certificate unreadable: empty PEM".to_string(),
+            )
+        })?;
+    let digest = Sha256::digest(der.as_ref());
+    let mut sha256 = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        write!(sha256, "{byte:02x}").expect("hex push");
+    }
+    Ok(json!({ "certificate_pem": pem, "sha256": sha256 }))
+}
+
 /// `GET /v1/network/profiles`: every profile with its list count.
 pub(super) fn profile_catalog(state_dir: &std::path::Path) -> Result<Value, ApiError> {
     let mut profiles = Vec::new();

@@ -49,6 +49,7 @@ enclave-netd = { path = "crates/enclave-netd", version = "0.1.0" }
 enclave-ca = { path = "crates/enclave-ca", version = "0.1.0" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 ring = "0.17"
+rustls-pemfile = "2.2"
 x509-parser = { version = "0.16", default-features = false }
 
 [dev-dependencies]
@@ -57,7 +58,6 @@ enclave-client = { path = "crates/enclave-client", version = "0.1.0" }
 enclave-netpolicy = { path = "crates/enclave-netpolicy", version = "0.1.0" }
 enclave-testd = { path = "crates/enclave-testd", version = "0.1.0" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-rustls-pemfile = "2.2"
 
 [package.metadata.deb]
 maintainer = "ayomidelog <raphscript@gmail.com>"

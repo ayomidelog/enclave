@@ -15,14 +15,14 @@ use serde_json::json;
 
 use super::{emit_json, is_json, send_managed};
 use crate::cli::{
-    NetworkAllowArgs, NetworkCommands, NetworkDenyArgs, NetworkDriftArgs, NetworkExplainArgs,
-    NetworkLearnCommand, NetworkLearnGenerateArgs, NetworkLearnShowArgs, NetworkListsChannelArgs,
-    NetworkListsCommand, NetworkListsCreateArgs, NetworkListsDeleteArgs, NetworkListsEntriesArgs,
-    NetworkListsRefreshArgs, NetworkListsShowArgs, NetworkListsUpdateArgs, NetworkLogArgs,
-    NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand, NetworkPresetShowArgs,
-    NetworkProfilesCommand, NetworkProfilesDeleteArgs, NetworkProfilesSetArgs,
-    NetworkProfilesShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs,
-    NetworkShowArgs, NetworkSummaryArgs, NetworkValidateArgs,
+    NetworkAllowArgs, NetworkCaCommand, NetworkCommands, NetworkDenyArgs, NetworkDriftArgs,
+    NetworkExplainArgs, NetworkLearnCommand, NetworkLearnGenerateArgs, NetworkLearnShowArgs,
+    NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs, NetworkListsDeleteArgs,
+    NetworkListsEntriesArgs, NetworkListsRefreshArgs, NetworkListsShowArgs, NetworkListsUpdateArgs,
+    NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand,
+    NetworkPresetShowArgs, NetworkProfilesCommand, NetworkProfilesDeleteArgs,
+    NetworkProfilesSetArgs, NetworkProfilesShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs,
+    NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs, NetworkValidateArgs,
 };
 
 pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Result<()> {
@@ -65,7 +65,31 @@ pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Re
             NetworkProfilesCommand::Set(args) => run_profiles_set(socket, args),
             NetworkProfilesCommand::Delete(args) => run_profiles_delete(socket, args),
         },
+        NetworkCommands::Ca { command } => match command {
+            NetworkCaCommand::Show => run_ca_show(socket),
+        },
     }
+}
+
+fn run_ca_show(socket: &Path) -> Result<()> {
+    let response = send_managed(socket, "network.ca.show", json!({}))?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let pem = response
+        .get("certificate_pem")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let sha256 = response
+        .get("sha256")
+        .and_then(|value| value.as_str())
+        .unwrap_or("?");
+    print!("{pem}");
+    if !pem.ends_with('\n') {
+        println!();
+    }
+    println!("sha256: {sha256}");
+    Ok(())
 }
 
 fn run_monitor(socket: &Path, args: NetworkMonitorArgs) -> Result<()> {

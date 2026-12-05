@@ -49,6 +49,17 @@ pub enum NetworkCommands {
         #[command(subcommand)]
         command: NetworkProfilesCommand,
     },
+    /// Show the interception CA certificate for trust provisioning.
+    Ca {
+        #[command(subcommand)]
+        command: NetworkCaCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkCaCommand {
+    /// Print the CA certificate (PEM) and its SHA-256 fingerprint.
+    Show,
 }
 
 #[derive(Subcommand, Debug)]

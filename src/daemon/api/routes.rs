@@ -124,6 +124,7 @@ pub(super) enum Route {
     NetworkListChannel(String),
     NetworkListDelete(String),
     NetworkListDeleteVersion(String, String),
+    NetworkCaShow,
     NetworkLearnShow,
     NetworkLearnGenerate,
     NetworkProfileCatalog,
@@ -560,6 +561,7 @@ impl Route {
             (Method::Delete, ["network", "lists", name, "versions", version]) => Ok(
                 Self::NetworkListDeleteVersion(decode(name), decode(version)),
             ),
+            (Method::Get, ["network", "ca"]) => Ok(Self::NetworkCaShow),
             (Method::Get, ["network", "learn"]) => Ok(Self::NetworkLearnShow),
             (Method::Get, ["network", "learn", "generate"]) => Ok(Self::NetworkLearnGenerate),
             (Method::Get, ["network", "profiles"]) => Ok(Self::NetworkProfileCatalog),
@@ -693,6 +695,7 @@ impl Route {
             Self::NetworkListCreate => "network.update",
             Self::NetworkListRefresh => "network.update",
             Self::NetworkListCatalog | Self::NetworkListShow(_) => "network.read",
+            Self::NetworkCaShow => "network.read",
             Self::NetworkListVersion(_)
             | Self::NetworkListEntries(_)
             | Self::NetworkListChannel(_)
@@ -1132,6 +1135,7 @@ impl Route {
             Self::NetworkListChannel(_) => "network.lists.channel",
             Self::NetworkListDelete(_) => "network.lists.delete",
             Self::NetworkListDeleteVersion(_, _) => "network.lists.delete_version",
+            Self::NetworkCaShow => "network.ca.show",
             Self::NetworkLearnShow => "network.learn.show",
             Self::NetworkLearnGenerate => "network.learn.generate",
             Self::NetworkProfileCatalog => "network.profiles.catalog",
