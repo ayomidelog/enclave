@@ -3,6 +3,7 @@ mod cleanup;
 pub mod decision_log;
 pub mod dns;
 pub mod dns_proxy;
+pub mod feeds;
 pub(crate) mod fqdn;
 pub mod ipam;
 pub mod lists;

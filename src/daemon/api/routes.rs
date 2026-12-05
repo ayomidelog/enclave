@@ -116,6 +116,7 @@ pub(super) enum Route {
     NetworkLog,
     NetworkSummary,
     NetworkListCreate,
+    NetworkListRefresh,
     WorkspaceRuntime(String, String),
     Up,
     Down,
@@ -528,6 +529,7 @@ impl Route {
             ),
             (Method::Post, ["network", "validate"]) => Ok(Self::NetworkValidate),
             (Method::Post, ["network", "lists"]) => Ok(Self::NetworkListCreate),
+            (Method::Post, ["network", "lists", "refresh"]) => Ok(Self::NetworkListRefresh),
             (Method::Post, ["network", "explain"]) => Ok(Self::NetworkExplain),
             (Method::Get, ["network", "log"]) => Ok(Self::NetworkLog),
             (Method::Get, ["network", "summary"]) => Ok(Self::NetworkSummary),
@@ -644,6 +646,7 @@ impl Route {
             Self::NetworkLog => "network.read",
             Self::NetworkSummary => "network.read",
             Self::NetworkListCreate => "network.update",
+            Self::NetworkListRefresh => "network.update",
             Self::WorkspaceRuntime(_, _) => "workspace.status",
             Self::Processes(_, _) | Self::Process(_, _, _) | Self::Jobs(_, _) => "workspace.status",
             Self::ProcessesAll => "process.list",
@@ -888,6 +891,7 @@ impl Route {
                 | Self::WorkspaceNetworkRuleRemove(_, _, _)
                 | Self::WorkspaceNetworkMode(_, _)
                 | Self::NetworkListCreate
+                | Self::NetworkListRefresh
                 | Self::SnapshotImportStream(_, _)
                 | Self::Up
                 | Self::Down
@@ -1062,6 +1066,7 @@ impl Route {
             Self::NetworkLog => "network.log",
             Self::NetworkSummary => "network.summary",
             Self::NetworkListCreate => "network.lists.create",
+            Self::NetworkListRefresh => "network.lists.refresh",
             Self::WorkspaceRuntime(_, _) => "workspace.runtime",
             Self::WorkspaceAction(_, _, action) => match action {
                 WorkspaceAction::Start => "workspace.start",

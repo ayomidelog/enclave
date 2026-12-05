@@ -13,13 +13,16 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use super::super::cidr::CidrRule;
 use super::super::name::normalize_name;
 use super::super::pattern::DomainPattern;
 use super::super::url::UrlPattern;
 
 /// A feed file format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ListFormat {
     Plain,
     Hosts,

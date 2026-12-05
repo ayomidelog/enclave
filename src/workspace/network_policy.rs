@@ -415,7 +415,12 @@ pub(crate) fn apply_netpolicy_to_target(
     doc: &policy_doc::PolicyDocument,
 ) -> Result<serde_json::Value> {
     crate::operation::check_cancelled()?;
-    let compiled = compile(doc.bundle.clone(), AdminFlags::default()).map_err(|error| {
+    // Channels resolve daemon-side before compiling: validation,
+    // snapshots, nft, and netd all see exact pins, and the next push
+    // of a channel reference picks up whatever it points at now.
+    let mut resolved = doc.bundle.clone();
+    crate::network::lists::rewrite_refs_to_exact(state_dir, &mut resolved)?;
+    let compiled = compile(resolved.clone(), AdminFlags::default()).map_err(|error| {
         crate::error::coded(
             crate::error::ErrorCode::NetworkPolicyInvalid,
             format!("stored policy no longer compiles: {error}"),
@@ -425,13 +430,14 @@ pub(crate) fn apply_netpolicy_to_target(
     // list or category fails the apply, never half-gates it.
     policy_doc::validate_list_refs(state_dir, &compiled.policy)?;
     let backend = policy_doc::select_backend(&doc.bundle)?;
-    apply_with_backend(state_dir, &target, doc, &compiled, backend)
+    apply_with_backend(state_dir, &target, doc, resolved, &compiled, backend)
 }
 
 fn apply_with_backend(
     state_dir: &Path,
     target: &ApplyTarget,
     doc: &policy_doc::PolicyDocument,
+    resolved_bundle: enclave_netpolicy::compiler::RawPolicyBundle,
     compiled: &enclave_netpolicy::compiler::CompiledPolicy,
     backend: AppliedBackend,
 ) -> Result<serde_json::Value> {
@@ -496,7 +502,7 @@ fn apply_with_backend(
             state_dir,
             ip,
             doc.generation,
-            doc.bundle.clone(),
+            resolved_bundle,
             AdminFlags::default(),
             ipv6_egress,
             crate::network::nftgen::rule_ids_in_order(&compiled.policy),

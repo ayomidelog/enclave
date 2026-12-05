@@ -377,12 +377,15 @@ pub(crate) fn select_backend_with(
 
 /// Whether the bundle names any domain or URL matcher (and therefore
 /// needs DNS-fed dynamic sets, which only the nft backend provides).
+/// List references always need them: allow-lists grant into per-list
+/// dynamic sets whatever their entries hold.
 pub fn needs_dynamic_sets(bundle: &RawPolicyBundle) -> bool {
     bundle.layers.values().any(|layer| {
-        layer
-            .rules
-            .iter()
-            .any(|rule| !rule.domains.is_empty() || !rule.urls.is_empty())
+        !layer.lists.is_empty()
+            || layer
+                .rules
+                .iter()
+                .any(|rule| !rule.domains.is_empty() || !rule.urls.is_empty())
     })
 }
 

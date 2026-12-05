@@ -489,6 +489,103 @@ impl Drop for MiniRedirect {
     }
 }
 
+/// Minisign vectors for the feed E2E (key `RWSF9LoKT2...`, generated
+/// once with the minisign CLI; ed25519 signatures are deterministic).
+const FEED_KEY_B64: &str = "RWSF9LoKT2+G62LQNX+4jQCQjo7N5+mQ7RETEodKeVSS0rkJp0hPqSka";
+const FEED_V1: &str = "evil.test\n";
+const FEED_SIG_V1: &str = "untrusted comment: signature from minisign secret key\nRUSF9LoKT2+G6yefh/nPt2lc8rjCWM3+v/dbjui4PrIM/aKf36CVVe8fxMIMwTFEUAjdSg6ax6y3MdoE+OsITTaNEpPz6qwhBwA=\ntrusted comment: timestamp:1796434308\tfile:feed.txt\thashed\nRDllGi/slS+iDCmC1652gQn1QSWoXwDLEwWb186gTtOpSBaOUtN/WOp+YMPwYJkTHxb4MHaaAuomjBCP4M1MAA==\n";
+const FEED_V2: &str = "evil.test\ntracker.test\n";
+const FEED_SIG_V2: &str = "untrusted comment: signature from minisign secret key\nRUSF9LoKT2+G634lZQwvYGY1ZNfEx2An0Pak3j6gtVzdAZ0/WB5U7vjVwJmPAFoVphx3+qwjtrekRLc/vcy1HZA52NwGWHrSigQ=\ntrusted comment: timestamp:1796434317\tfile:feed2.txt\thashed\n5VcvXd3ylRydKE3jwiqFFKXi8bc4HtZo1aHDh+/J8G9fiiB9bO6FspYiNODQaBO0UhaPlfEwTTsOFrsDxWqqDg==\n";
+const FEED_EMPTY_SIG: &str = "untrusted comment: signature from minisign secret key\nRUSF9LoKT2+G62ETVNyapngu+8DMA0heq4wJLp6F8uCUQwZMlZ1220QK4dtWRi3Ls1owlcfFcKrYZ28Icq31hzWMZtERWdGtcQE=\ntrusted comment: timestamp:1796434891\tfile:empty.txt\thashed\nA7YhS61VBrivSMeoX92JRcBULN6vkYMbC2zUghJQLiEH2ZFBOEiHQuLlVcKjdh3n81DavT82emN3TnCEpyF8Cg==\n";
+
+/// A mutable feed origin: serves `/feed.txt` (+ etag/304) and
+/// `/feed.txt.minisig` from memory so the test can publish, poison,
+/// and shrink the feed mid-run.
+struct FeedOrigin {
+    addr: std::net::SocketAddr,
+    body: Arc<std::sync::Mutex<String>>,
+    sig: Arc<std::sync::Mutex<String>>,
+    etag: Arc<std::sync::Mutex<String>>,
+}
+
+impl FeedOrigin {
+    fn start(body: &str, sig: &str) -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind feed origin");
+        let addr = listener.local_addr().expect("origin addr");
+        listener.set_nonblocking(true).expect("origin nonblocking");
+        let body = Arc::new(std::sync::Mutex::new(body.to_string()));
+        let sig = Arc::new(std::sync::Mutex::new(sig.to_string()));
+        let etag = Arc::new(std::sync::Mutex::new("\"v1\"".to_string()));
+        let (body_task, sig_task, etag_task) =
+            (Arc::clone(&body), Arc::clone(&sig), Arc::clone(&etag));
+        std::thread::spawn(move || {
+            let mut head = vec![0u8; 4096];
+            loop {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+                let Ok(n) = stream.read(&mut head) else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&head[..n]).into_owned();
+                let path = head
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let tag = etag_task.lock().unwrap().clone();
+                let payload = if path == "/feed.txt" {
+                    Some(body_task.lock().unwrap().clone())
+                } else if path == "/feed.txt.minisig" {
+                    Some(sig_task.lock().unwrap().clone())
+                } else {
+                    None
+                };
+                let response = match payload {
+                    None => "HTTP/1.0 404 nope\r\nContent-Length: 0\r\n\r\n".to_string(),
+                    Some(_)
+                        if path == "/feed.txt"
+                            && head.to_ascii_lowercase().contains(&format!(
+                                "if-none-match: {}",
+                                tag.to_ascii_lowercase()
+                            )) =>
+                    {
+                        format!(
+                            "HTTP/1.0 304 Not Modified\r\nETag: {tag}\r\nContent-Length: 0\r\n\r\n"
+                        )
+                    }
+                    Some(text) => {
+                        format!(
+                            "HTTP/1.0 200 OK\r\nETag: {tag}\r\nContent-Length: {}\r\n\r\n{}",
+                            text.len(),
+                            text
+                        )
+                    }
+                };
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        Self {
+            addr,
+            body,
+            sig,
+            etag,
+        }
+    }
+
+    fn publish(&self, body: &str, sig: &str, etag: &str) {
+        *self.body.lock().unwrap() = body.to_string();
+        *self.sig.lock().unwrap() = sig.to_string();
+        *self.etag.lock().unwrap() = etag.to_string();
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}/feed.txt", self.addr)
+    }
+}
+
 /// One TLS record wrapping a ClientHello offering `sni`, for piping
 /// through `nc` at a proxied port.
 fn client_hello_bytes(sni: Option<&str>, ech: bool) -> Vec<u8> {
@@ -1900,6 +1997,114 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 && entry["reason"] == "list"),
             "list allow must log: {t2:?}"
         );
+
+        // N3-D: feed-backed lists refresh through trust and guards. The
+        // origin publishes signed versions; poison and shrink keep
+        // last-good with errors instead of widening.
+        let origin = FeedOrigin::start(FEED_V1, FEED_SIG_V1);
+        let created: serde_json::Value = client
+            .post(
+                "/v1/network/lists",
+                Some(&json!({
+                    "name": "e2e-feed",
+                    "format": "plain",
+                    "text": "seed.test\n",
+                    "feed": {
+                        "url": origin.url(),
+                        "format": "plain",
+                        "channel": "stable",
+                        "refresh_secs": 3600,
+                        "minisign_key": FEED_KEY_B64,
+                    },
+                })),
+            )
+            .expect("create feed list");
+        assert_eq!(created["version"], "1");
+        let refreshed: serde_json::Value = client
+            .post(
+                "/v1/network/lists/refresh",
+                Some(&json!({"name": "e2e-feed"})),
+            )
+            .expect("refresh feed");
+        assert_eq!(refreshed["version"], "2");
+        assert_eq!(refreshed["entries"], 1);
+        let mut feed_layers = BTreeMap::new();
+        feed_layers.insert(
+            Layer::Workspace,
+            RawLayerDocument {
+                default: Some(DefaultAction::Deny),
+                rules: vec![raw_allow_rule(
+                    "server",
+                    &["server.test"],
+                    &["10.200.0.0/24"],
+                )],
+                lists: vec![enclave_netpolicy::policy::RawListReference {
+                    reference: "e2e-feed@stable".to_string(),
+                    action: Action::Deny,
+                    exceptions: Vec::new(),
+                    categories: Vec::new(),
+                }],
+                ceiling: None,
+                ingress: RawIngressPolicy::default(),
+            },
+        );
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": RawPolicyBundle {
+                        layers: feed_layers,
+                        mode: Mode::Enforce,
+                        enforcement: EnforcementLevel::Sni,
+                        dns: DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            ..DnsPolicy::default()
+                        },
+                        response: Default::default(),
+                        quic: Default::default(),
+                        tls: base_tls(),
+                    }
+                })),
+            )
+            .expect("set feed policy");
+        assert_eq!(report["generation"], 9);
+        let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "evil.test"]);
+        assert!(!ok, "feed-listed name must not resolve");
+        // Publish v2: the channel follows and the new name blocks.
+        origin.publish(FEED_V2, FEED_SIG_V2, "\"v2\"");
+        let refreshed: serde_json::Value = client
+            .post(
+                "/v1/network/lists/refresh",
+                Some(&json!({"name": "e2e-feed"})),
+            )
+            .expect("refresh feed v2");
+        assert_eq!(refreshed["version"], "3");
+        let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "tracker.test"]);
+        assert!(!ok, "updated feed name must not resolve");
+        // Poison (stale signature over new bytes) keeps last-good.
+        origin.publish("garbage\n", FEED_SIG_V2, "\"v3\"");
+        let poisoned: serde_json::Value = client
+            .post(
+                "/v1/network/lists/refresh",
+                Some(&json!({"name": "e2e-feed"})),
+            )
+            .expect("refresh poison");
+        assert!(poisoned["kept_last_good"].as_bool().unwrap());
+        assert!(poisoned["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("minisign"));
+        // Validly signed emptiness trips the shrink floor instead.
+        origin.publish("", FEED_EMPTY_SIG, "\"v4\"");
+        let shrunk: serde_json::Value = client
+            .post(
+                "/v1/network/lists/refresh",
+                Some(&json!({"name": "e2e-feed"})),
+            )
+            .expect("refresh shrink");
+        assert!(shrunk["kept_last_good"].as_bool().unwrap());
+        let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "tracker.test"]);
+        assert!(!ok, "last-good must still block after poison and shrink");
 
         // A daemon crash keeps enforcement: runtimes survive with their
         // kernel state, the orphaned netd exits on EOF, and boot repushes

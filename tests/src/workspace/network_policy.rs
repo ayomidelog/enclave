@@ -214,8 +214,15 @@ fn stopped_applies_record_intent_on_both_backends() {
             rootfs_path: None,
         };
         let compiled_full = compile(doc.bundle.clone(), AdminFlags::default()).expect("compiles");
-        let report = apply_with_backend(&state, &target, &doc, &compiled_full, backend)
-            .expect("stopped applies never touch the kernel");
+        let report = apply_with_backend(
+            &state,
+            &target,
+            &doc,
+            doc.bundle.clone(),
+            &compiled_full,
+            backend,
+        )
+        .expect("stopped applies never touch the kernel");
         assert_eq!(report["generation"], serde_json::json!(1));
         assert_eq!(report["running"], serde_json::json!(false));
         assert_eq!(report["flows_revoked"], serde_json::json!(0));

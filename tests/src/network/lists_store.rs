@@ -67,3 +67,52 @@ fn references_split_and_validate() {
     assert_eq!(split_reference("@3"), None);
     assert_eq!(split_reference("../x@1"), None);
 }
+
+#[test]
+fn rewrite_resolves_channels_to_exact_pins() {
+    use enclave_netpolicy::compiler::RawPolicyBundle;
+    use enclave_netpolicy::policy::{Layer, RawLayerDocument, RawListReference};
+    use enclave_netpolicy::rule::{Action, EnforcementLevel};
+    use std::collections::BTreeMap;
+
+    let dir = state_dir("rewrite");
+    compile_version(&dir, "ads", ListFormat::Plain, "a.test\n", false).expect("v1");
+    compile_version(&dir, "ads", ListFormat::Plain, "a.test\nb.test\n", false).expect("v2");
+    set_channel(&dir, "ads", "stable", "2").expect("channel");
+    let mut layers = BTreeMap::new();
+    layers.insert(
+        Layer::Workspace,
+        RawLayerDocument {
+            default: None,
+            rules: Vec::new(),
+            lists: vec![RawListReference {
+                reference: "ads@stable".to_string(),
+                action: Action::Deny,
+                exceptions: Vec::new(),
+                categories: Vec::new(),
+            }],
+            ceiling: None,
+            ingress: Default::default(),
+        },
+    );
+    let mut bundle = RawPolicyBundle {
+        layers,
+        mode: enclave_netpolicy::policy::Mode::Enforce,
+        enforcement: EnforcementLevel::Sni,
+        dns: Default::default(),
+        response: Default::default(),
+        quic: Default::default(),
+        tls: Default::default(),
+    };
+    rewrite_refs_to_exact(&dir, &mut bundle).expect("rewrites");
+    assert_eq!(bundle.layers[&Layer::Workspace].lists[0].reference, "ads@2");
+    // Moving the channel re-resolves on the next rewrite.
+    set_channel(&dir, "ads", "stable", "1").expect("move");
+    bundle.layers.get_mut(&Layer::Workspace).unwrap().lists[0].reference = "ads@stable".to_string();
+    rewrite_refs_to_exact(&dir, &mut bundle).expect("rewrites again");
+    assert_eq!(bundle.layers[&Layer::Workspace].lists[0].reference, "ads@1");
+    // A dangling channel fails the apply closed.
+    bundle.layers.get_mut(&Layer::Workspace).unwrap().lists[0].reference = "ads@beta".to_string();
+    assert!(rewrite_refs_to_exact(&dir, &mut bundle).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

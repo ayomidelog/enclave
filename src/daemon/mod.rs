@@ -325,6 +325,16 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     } else {
         None
     };
+    // Scheduled channel moves re-push their consumers, so feeds
+    // take effect without a manual apply.
+    let feed_state_dir = config.state_dir.clone();
+    let feed_scheduler = crate::network::feeds::spawn_scheduler(
+        config.state_dir.clone(),
+        Arc::clone(&shutdown),
+        Arc::new(move |name: &str, channel: &str| {
+            crate::network::netd::reapply_list_consumers(&feed_state_dir, name, channel);
+        }),
+    );
     let workers = match serve(
         listener,
         tls_listener,
@@ -357,6 +367,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     if let Some(sweeper) = sweeper {
         let _ = sweeper.join();
     }
+    let _ = feed_scheduler.join();
     if config.ephemeral {
         destroy_all_for_ephemeral_shutdown(&config);
     }

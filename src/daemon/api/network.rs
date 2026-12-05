@@ -39,8 +39,22 @@ pub(super) fn list_create(state_dir: &std::path::Path, body: &Value) -> Result<V
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("missing 'text'".to_string()))?;
     let strict = body.get("strict").and_then(Value::as_bool).unwrap_or(false);
+    let feed: Option<crate::network::lists::FeedConfig> = body
+        .get("feed")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| invalid(format!("bad 'feed': {error}")))?;
+    if let Some(config) = feed.as_ref() {
+        crate::network::feeds::validate_feed_config(config)
+            .map_err(|error| invalid(format!("{error:#}")))?;
+    }
     let record = crate::network::lists::compile_version(state_dir, name, format, text, strict)
         .map_err(|error| invalid(format!("{error:#}")))?;
+    if let Some(config) = feed {
+        crate::network::lists::set_feed(state_dir, name, config)
+            .map_err(|error| invalid(format!("{error:#}")))?;
+    }
     Ok(json!({
         "name": name,
         "version": record.version,
@@ -53,6 +67,54 @@ pub(super) fn list_create(state_dir: &std::path::Path, body: &Value) -> Result<V
         "skipped": record.skipped,
         "unsupported_lines": record.unsupported_lines,
         "created_at": record.created_at,
+    }))
+}
+
+/// `POST /v1/network/lists/refresh`: refresh one feed-backed list
+/// (`{"name": ...}`) or every due feed-backed list (empty body).
+/// Always succeeds at the HTTP layer with per-list outcomes; feed
+/// failures keep last-good and land in the outcome, not the status.
+pub(super) fn list_refresh(state_dir: &std::path::Path, body: &Value) -> Result<Value, ApiError> {
+    if let Some(name) = body.get("name").and_then(Value::as_str) {
+        let outcome = crate::network::feeds::refresh_one(state_dir, name).map_err(|error| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("cannot refresh '{name}': {error:#}"),
+            )
+        })?;
+        // A moved channel re-pushes its consumers at once; the refresh
+        // response only returns after the new pins are live.
+        if outcome.version.is_some() {
+            if let Ok(Some(manifest)) = crate::network::lists::read_manifest(state_dir, name) {
+                if let Some(feed) = manifest.feed.as_ref() {
+                    crate::network::netd::reapply_list_consumers(state_dir, name, &feed.channel);
+                }
+            }
+        }
+        return Ok(json!({
+            "name": name,
+            "version": outcome.version,
+            "entries": outcome.entries,
+            "kept_last_good": outcome.kept_last_good,
+            "error": outcome.error,
+        }));
+    }
+    let outcomes = crate::network::feeds::refresh_due(state_dir, &|name, channel| {
+        crate::network::netd::reapply_list_consumers(state_dir, name, channel);
+    });
+    Ok(json!({
+        "refreshed": outcomes
+            .iter()
+            .map(|(name, outcome)| {
+                json!({
+                    "name": name,
+                    "version": outcome.version,
+                    "entries": outcome.entries,
+                    "kept_last_good": outcome.kept_last_good,
+                    "error": outcome.error,
+                })
+            })
+            .collect::<Vec<_>>(),
     }))
 }
 

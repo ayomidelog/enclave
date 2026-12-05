@@ -838,46 +838,81 @@ pub(crate) fn repush_at_startup(state_dir: &Path) {
 /// would enforce a dead policy on a live stranger.
 fn repush_all_policies(state_dir: &Path) {
     for (workspace_ip, pid, starttime, doc) in collect_push_list(state_dir) {
-        let compiled = match enclave_netpolicy::compiler::compile(
-            doc.bundle.clone(),
-            AdminFlags::default(),
-        ) {
-            Ok(compiled) => compiled,
-            Err(error) => {
-                tracing::error!(
-                    "stored policy for {workspace_ip} no longer compiles; leaving it unenforced: {error}"
-                );
-                continue;
-            }
-        };
-        let rule_ids = super::nftgen::rule_ids_in_order(&compiled.policy);
-        let list_ids = super::nftgen::list_ids_in_order(&compiled.policy);
-        // Snapshots before the push, like the apply path; a repush that
-        // cannot install skips the workspace loudly rather than
-        // enforcing it half-gated.
-        if let Err(error) = ensure_policy_snapshots(state_dir, &compiled.policy) {
+        push_resolved_policy(state_dir, workspace_ip, pid, starttime, &doc);
+    }
+}
+
+/// Re-push every live policy that follows `name@channel`, after a feed
+/// moved the channel. The kernel ruleset needs no touch: list sets
+/// are index-addressed, so a channel move changes neither the script
+/// nor its digest — only `netd` needs the new snapshot and the
+/// re-resolved pins.
+pub(crate) fn reapply_list_consumers(state_dir: &Path, name: &str, channel: &str) {
+    let reference = format!("{name}@{channel}");
+    for (workspace_ip, pid, starttime, doc) in collect_push_list(state_dir) {
+        let follows = doc
+            .bundle
+            .layers
+            .values()
+            .any(|layer| layer.lists.iter().any(|list| list.reference == reference));
+        if follows {
+            push_resolved_policy(state_dir, workspace_ip, pid, starttime, &doc);
+        }
+    }
+}
+
+/// Resolve channels, install snapshots, and push one workspace's
+/// policy. Unresolvable references skip the workspace loudly rather
+/// than enforcing it half-gated.
+fn push_resolved_policy(
+    state_dir: &Path,
+    workspace_ip: IpAddr,
+    pid: u32,
+    starttime: Option<u64>,
+    doc: &super::policy_doc::PolicyDocument,
+) {
+    let mut resolved = doc.bundle.clone();
+    if let Err(error) = super::lists::rewrite_refs_to_exact(state_dir, &mut resolved) {
+        tracing::error!("policy repush to {workspace_ip} skipped, lists unresolvable: {error:#}");
+        return;
+    }
+    let compiled = match enclave_netpolicy::compiler::compile(
+        resolved.clone(),
+        AdminFlags::default(),
+    ) {
+        Ok(compiled) => compiled,
+        Err(error) => {
             tracing::error!(
-                "policy repush to {workspace_ip} skipped, lists not installed: {error:#}"
+                "stored policy for {workspace_ip} no longer compiles; leaving it unenforced: {error}"
             );
-            continue;
+            return;
         }
-        // The apply path probes once for the ruleset and the push
-        // together; the repush honors the same probe so a fresh `netd`
-        // never disagrees with the installed ruleset about v6.
-        let ipv6_egress = super::veth::ipv6_egress_available(pid);
-        if let Err(error) = set_policy(
-            state_dir,
-            workspace_ip,
-            doc.generation,
-            doc.bundle,
-            AdminFlags::default(),
-            ipv6_egress,
-            rule_ids,
-            list_ids,
-            Some((pid, starttime)),
-        ) {
-            tracing::warn!("policy repush to {workspace_ip} failed: {error:#}");
-        }
+    };
+    let rule_ids = super::nftgen::rule_ids_in_order(&compiled.policy);
+    let list_ids = super::nftgen::list_ids_in_order(&compiled.policy);
+    // Snapshots before the push, like the apply path; a repush that
+    // cannot install skips the workspace loudly rather than
+    // enforcing it half-gated.
+    if let Err(error) = ensure_policy_snapshots(state_dir, &compiled.policy) {
+        tracing::error!("policy repush to {workspace_ip} skipped, lists not installed: {error:#}");
+        return;
+    }
+    // The apply path probes once for the ruleset and the push
+    // together; the repush honors the same probe so a fresh `netd`
+    // never disagrees with the installed ruleset about v6.
+    let ipv6_egress = super::veth::ipv6_egress_available(pid);
+    if let Err(error) = set_policy(
+        state_dir,
+        workspace_ip,
+        doc.generation,
+        resolved,
+        AdminFlags::default(),
+        ipv6_egress,
+        rule_ids,
+        list_ids,
+        Some((pid, starttime)),
+    ) {
+        tracing::warn!("policy repush to {workspace_ip} failed: {error:#}");
     }
 }
 

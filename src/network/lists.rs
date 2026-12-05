@@ -47,6 +47,82 @@ pub struct ListManifest {
     pub versions: BTreeMap<String, VersionRecord>,
     #[serde(default)]
     pub channels: BTreeMap<String, String>,
+    /// Feed backing, when the list refreshes from a URL instead of
+    /// standing on manual compiles.
+    #[serde(default)]
+    pub feed: Option<FeedConfig>,
+    #[serde(default)]
+    pub feed_state: Option<FeedState>,
+}
+
+/// How one list refreshes from a feed (PRD 13.3).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeedConfig {
+    /// Feed URL: https, or plain http for loopback hosts only.
+    pub url: String,
+    pub format: ListFormat,
+    #[serde(default)]
+    pub strict: bool,
+    /// Channel each accepted version moves (policies pin channels).
+    pub channel: String,
+    /// Seconds between refresh checks.
+    pub refresh_secs: u64,
+    /// Exact sha256 hex the body must match, when pinned.
+    #[serde(default)]
+    pub digest: Option<String>,
+    /// Trusted minisign key (bare base64 or full .pub text);
+    /// signatures fetch from `<url>.minisig` and are required when set.
+    #[serde(default)]
+    pub minisign_key: Option<String>,
+    /// Shrink floor: fewer accepted entries keeps last-good.
+    #[serde(default)]
+    pub min_entries: Option<usize>,
+    /// Growth guard: more than this multiple of last-good's entries
+    /// keeps last-good. Defaults to 10x.
+    #[serde(default = "default_growth_ratio")]
+    pub max_growth_ratio: f64,
+    /// Body size cap in bytes. Defaults to 128 MiB.
+    #[serde(default = "default_max_bytes")]
+    pub max_bytes: u64,
+}
+
+fn default_growth_ratio() -> f64 {
+    10.0
+}
+
+fn default_max_bytes() -> u64 {
+    128 * 1024 * 1024
+}
+
+/// Mutable feed refresh state, persisted with the manifest.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FeedState {
+    #[serde(default)]
+    pub last_checked: Option<String>,
+    #[serde(default)]
+    pub last_good_version: Option<String>,
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default)]
+    pub last_modified: Option<String>,
+    #[serde(default)]
+    pub consecutive_failures: u32,
+    /// Latest outcomes first, capped.
+    #[serde(default)]
+    pub history: Vec<FeedOutcome>,
+}
+
+/// One refresh attempt's outcome, for status and audit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeedOutcome {
+    pub at: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub entries: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// A resolved reference: exact version plus its snapshot location.
@@ -94,7 +170,7 @@ fn source_path(state_dir: &Path, name: &str, version: &str) -> PathBuf {
         .join(format!("{version}.txt"))
 }
 
-fn read_manifest(state_dir: &Path, name: &str) -> Result<Option<ListManifest>> {
+pub(crate) fn read_manifest(state_dir: &Path, name: &str) -> Result<Option<ListManifest>> {
     let path = manifest_path(state_dir, name);
     match std::fs::read(&path) {
         Ok(raw) => {
@@ -107,7 +183,7 @@ fn read_manifest(state_dir: &Path, name: &str) -> Result<Option<ListManifest>> {
     }
 }
 
-fn write_manifest(state_dir: &Path, manifest: &ListManifest) -> Result<()> {
+pub(crate) fn write_manifest(state_dir: &Path, manifest: &ListManifest) -> Result<()> {
     let path = manifest_path(state_dir, &manifest.name);
     crate::fsutil::write_file_atomic(&path, &serde_json::to_vec_pretty(manifest)?, 0o600)
         .with_context(|| format!("failed to write {}", path.display()))
@@ -127,6 +203,20 @@ pub fn compile_version(
     }
     let parsed = parse(format, text, strict)
         .map_err(|error| anyhow::anyhow!("list '{name}' failed to parse: {error}"))?;
+    store_compiled(state_dir, name, &parsed, text)
+}
+
+/// Store already-parsed entries as a new immutable version (feeds
+/// parse once for guards, then store without re-parsing).
+pub fn store_compiled(
+    state_dir: &Path,
+    name: &str,
+    parsed: &enclave_netpolicy::lists::ParsedList,
+    text: &str,
+) -> Result<VersionRecord> {
+    if !valid_name(name) {
+        anyhow::bail!("invalid list name '{name}'");
+    }
     let snapshot = enclave_netpolicy::lists::snapshot::save(&parsed.entries)
         .map_err(|error| anyhow::anyhow!("list '{name}' failed to compile: {error}"))?;
     let digest = hex_digest(&snapshot);
@@ -212,6 +302,82 @@ pub fn resolve(state_dir: &Path, name: &str, reference: &str) -> Result<Resolved
         entry_count: record.entries,
         categories: record.categories.clone(),
     })
+}
+
+/// Attach (or replace) a list's feed backing.
+pub fn set_feed(state_dir: &Path, name: &str, feed: FeedConfig) -> Result<()> {
+    let mut manifest =
+        read_manifest(state_dir, name)?.ok_or_else(|| anyhow::anyhow!("unknown list '{name}'"))?;
+    manifest.feed = Some(feed);
+    write_manifest(state_dir, &manifest)
+}
+
+/// Point `channel` at an existing version.
+pub fn set_channel(state_dir: &Path, name: &str, channel: &str, version: &str) -> Result<()> {
+    if channel.is_empty() || channel.len() > 64 {
+        anyhow::bail!("invalid channel name");
+    }
+    let mut manifest =
+        read_manifest(state_dir, name)?.ok_or_else(|| anyhow::anyhow!("unknown list '{name}'"))?;
+    if !manifest.versions.contains_key(version) {
+        anyhow::bail!("list '{name}' has no version '{version}'");
+    }
+    manifest
+        .channels
+        .insert(channel.to_string(), version.to_string());
+    write_manifest(state_dir, &manifest)
+}
+
+/// Drop versions except channel targets and the newest `keep`,
+/// removing their snapshot and source files. netd already holds what
+/// it installed in memory, so pruning never breaks enforcement.
+pub fn prune_versions(state_dir: &Path, name: &str, keep: usize) -> Result<usize> {
+    let manifest =
+        read_manifest(state_dir, name)?.ok_or_else(|| anyhow::anyhow!("unknown list '{name}'"))?;
+    let mut pinned: std::collections::HashSet<String> =
+        manifest.channels.values().cloned().collect();
+    let mut versions: Vec<&String> = manifest.versions.keys().collect();
+    versions.sort_by_key(|version| version.parse::<u64>().unwrap_or(u64::MAX));
+    for version in versions.iter().rev().take(keep) {
+        pinned.insert((*version).clone());
+    }
+    let mut dropped = 0usize;
+    for version in manifest.versions.keys() {
+        if pinned.contains(version) {
+            continue;
+        }
+        let _ = std::fs::remove_file(snap_path(state_dir, name, version));
+        let _ = std::fs::remove_file(source_path(state_dir, name, version));
+        dropped += 1;
+    }
+    if dropped > 0 {
+        let mut manifest = manifest;
+        manifest
+            .versions
+            .retain(|version, _| pinned.contains(version));
+        write_manifest(state_dir, &manifest)?;
+    }
+    Ok(dropped)
+}
+
+/// Rewrite every list reference in the bundle to its exact resolved
+/// version (`name@channel` → `name@N`). netd only ever sees exact
+/// versions; channels resolve here, daemon-side, at every apply, so a
+/// channel move takes effect on the next push of the referencing
+/// policy. Unresolvable references fail the apply closed.
+pub fn rewrite_refs_to_exact(
+    state_dir: &Path,
+    bundle: &mut enclave_netpolicy::compiler::RawPolicyBundle,
+) -> Result<()> {
+    for layer in bundle.layers.values_mut() {
+        for list in &mut layer.lists {
+            let (name, reference) = split_reference(&list.reference)
+                .ok_or_else(|| anyhow::anyhow!("malformed list reference '{}'", list.reference))?;
+            let resolved = resolve(state_dir, &name, &reference)?;
+            list.reference = format!("{}@{}", resolved.name, resolved.version);
+        }
+    }
+    Ok(())
 }
 
 /// Split `name@version-or-channel` into its halves.
