@@ -277,6 +277,13 @@ fn validation_rejects_future_phases_and_bad_bundles() {
         .push("missing".to_string());
     assert!(validate_for_apply(&profiled, admin, Some(&dir)).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+    // Interception exclusions validate at store: exact and suffix
+    // patterns pass, garbage fails before it can reach netd.
+    let mut excluded = bundle(vec![raw_rule("a")]);
+    excluded.tls.no_intercept = vec!["pinned.test".to_string(), "*.fragile.test".to_string()];
+    assert!(validate_for_apply(&excluded, admin, None).is_ok());
+    excluded.tls.no_intercept = vec!["not a host!!".to_string()];
+    assert!(validate_for_apply(&excluded, admin, None).is_err());
 }
 
 #[test]

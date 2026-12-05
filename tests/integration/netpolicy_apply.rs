@@ -1367,6 +1367,10 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             "stored rules must list the addition: {shown}"
         );
         assert!(
+            shown["policy"]["tls"].is_object(),
+            "stored tls policy must surface: {shown}"
+        );
+        assert!(
             shown["effective"]["rules"]
                 .as_array()
                 .is_some_and(|rules| { rules.iter().any(|rule| rule["id"] == "e2e-allow") }),

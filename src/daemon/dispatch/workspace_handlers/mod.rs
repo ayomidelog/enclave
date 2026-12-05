@@ -58,6 +58,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_get(
             "default": layer.and_then(|layer| layer.default),
             "rules": layer.map(|layer| layer.rules.clone()).unwrap_or_default(),
             "ingress": layer.map(|layer| &layer.ingress),
+            "tls": doc.bundle.tls,
         });
         value["applied"] = match crate::network::policy_doc::read_applied(workspace_path)? {
             Some(applied) => serde_json::to_value(applied)?,

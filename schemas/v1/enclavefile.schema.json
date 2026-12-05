@@ -114,6 +114,13 @@
         }
       }
     },
+    "EchMode": {
+      "type": "string",
+      "enum": [
+        "block",
+        "outer-sni-only"
+      ]
+    },
     "EgressAction": {
       "type": "string",
       "enum": [
@@ -199,6 +206,13 @@
           ]
         }
       }
+    },
+    "MismatchAction": {
+      "type": "string",
+      "enum": [
+        "deny",
+        "log"
+      ]
     },
     "Mode": {
       "type": "string",
@@ -392,6 +406,14 @@
                 "null"
               ]
             },
+            "profile": {
+              "description": "Named list profiles to include. `network set --file` expands these against the daemon store; portable files (enclavefiles, templates) and offline commands reject them instead.",
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "quic": {
               "default": {
                 "mode": "block"
@@ -420,6 +442,25 @@
               "items": {
                 "$ref": "#/definitions/RawRule"
               }
+            },
+            "tls": {
+              "default": {
+                "allow_no_sni": false,
+                "ech": "block",
+                "explicit_proxy": false,
+                "idle_timeout_secs": null,
+                "mismatch_action": null,
+                "no_intercept": [],
+                "reveal_rule": true,
+                "tls_ports": [],
+                "unknown_protocol": null,
+                "verify_sni_ip": false
+              },
+              "allOf": [
+                {
+                  "$ref": "#/definitions/TlsPolicy"
+                }
+              ]
             }
           },
           "additionalProperties": false
@@ -519,6 +560,14 @@
       "properties": {
         "action": {
           "$ref": "#/definitions/Action"
+        },
+        "categories": {
+          "description": "Category selection: only entries carrying one of these count. Empty selects everything in the list.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "exceptions": {
           "default": [],
@@ -742,11 +791,102 @@
         "drop"
       ]
     },
+    "TlsPolicy": {
+      "description": "Transparent-proxy (T3) behavior: which ports peek TLS, and how the edge cases decide. `None` actions fall back to the policy default: allowlist mode denies, blocklist mode logs (mismatch) or allows (unknown protocol).",
+      "type": "object",
+      "properties": {
+        "allow_no_sni": {
+          "description": "Allow TLS without SNI even when the destination IP is not CIDR-authorized. Default false (`reason = \"no_sni\"`).",
+          "default": false,
+          "type": "boolean"
+        },
+        "ech": {
+          "default": "block",
+          "allOf": [
+            {
+              "$ref": "#/definitions/EchMode"
+            }
+          ]
+        },
+        "explicit_proxy": {
+          "description": "Serve direct dials to the proxy listener as an explicit proxy (CONNECT + absolute/origin-form GET, resolved through policy DNS so grants apply). Default false: direct dials refuse, and the transparent path rejects CONNECT. Explicit is always in addition to transparent interception, never instead of it.",
+          "default": false,
+          "type": "boolean"
+        },
+        "idle_timeout_secs": {
+          "description": "Idle seconds before a spliced connection closes, 1..=86400. Default 900 (15 min, matching NAT/conntrack expectations). Clamped, never disabled: an unclosable splice is a per-workspace resource-exhaustion vector.",
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "mismatch_action": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MismatchAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "no_intercept": {
+          "description": "Hosts never TLS-intercepted (exact or `*.suffix` patterns): pinned or fragile endpoints that must splice opaque even when https URL rules would otherwise intercept them. SNI-only enforcement still applies; URL rules never match their traffic.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reveal_rule": {
+          "description": "Name the rule in HTTP 403 bodies. Default true; false hides it.",
+          "default": true,
+          "type": "boolean"
+        },
+        "tls_ports": {
+          "description": "Extra ports (beyond 443) whose connections peek TLS. Port 80 is always HTTP-handled; detection is by first bytes regardless.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0.0
+          }
+        },
+        "unknown_protocol": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UnknownProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verify_sni_ip": {
+          "description": "Check SNI against resolver-observed addresses for the workspace. Default false (opt-in); allowlist mode already drops spoofed destinations at T1 via the proxied upstream leg.",
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    },
     "TlsResponse": {
       "type": "string",
       "enum": [
         "close",
         "alert"
+      ]
+    },
+    "UnknownProtocol": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
       ]
     },
     "WorkspaceSection": {

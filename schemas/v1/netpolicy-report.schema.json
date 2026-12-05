@@ -114,6 +114,11 @@
             "type": "string"
           }
         },
+        "expired": {
+          "description": "True when the rule already expired at compile time (it matches nothing; kept in the report so `show --effective` can say so).",
+          "default": false,
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },
