@@ -3641,6 +3641,39 @@ mod tests {
     }
 
     #[test]
+    fn pump_relay_stays_fast() {
+        // N6 perf: a steady-state framed exchange (parse head, relay
+        // to stub, stream the response) stays far under 5ms at p99,
+        // loopback and stub thread included. Guards framing-path
+        // regressions without flaking on scheduling noise.
+        const EXCHANGES: usize = 500;
+        let (mut pump, mut test, seen) = pump_with_stub(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi".to_vec();
+            EXCHANGES
+        ]);
+        let heads = "GET /a HTTP/1.1\r\nHost: h.test\r\n\r\n".repeat(EXCHANGES);
+        test.write_all(heads.as_bytes()).expect("write");
+        let mut samples = Vec::with_capacity(EXCHANGES);
+        for _ in 0..EXCHANGES {
+            let start = std::time::Instant::now();
+            let (head, bytes) = pump.next_request().expect("head").expect("some");
+            let end = pump.relay_exchange(&head, &bytes).expect("relay");
+            samples.push(start.elapsed());
+            assert_eq!(end, ExchangeEnd::Again);
+        }
+        drop(pump);
+        drop(test);
+        seen.join().expect("stub");
+        samples.sort_unstable();
+        let p99 = samples[samples.len() * 99 / 100];
+        eprintln!("perf pump/relay p99={p99:?} (n={EXCHANGES}, loopback, budget=5ms)");
+        assert!(
+            p99 < Duration::from_millis(5),
+            "pump relay p99 {p99:?} exceeds 5ms"
+        );
+    }
+
+    #[test]
     fn pump_relays_pipelined_exchanges_framed() {
         let (mut pump, mut test, seen) = pump_with_stub(vec![
             b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi".to_vec(),
