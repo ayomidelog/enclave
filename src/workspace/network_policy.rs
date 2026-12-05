@@ -550,6 +550,46 @@ fn apply_with_backend(
     }
     // Stopped workspaces record the intent; the start hook pushes when
     // the runtime exists, so `netd` never holds entries for the dead.
+    //
+    // List pins re-resolve just before the push: a channel that moved
+    // while the ruleset rendered goes live with this apply instead of
+    // losing to a concurrent consumer re-push. Channel moves preserve
+    // reference counts, so the rendered nft still fits. A mid-apply
+    // breakage falls back to the start-time pins (warned): failing
+    // after the kernel updated would split-brain T1 and `netd`.
+    let mut fresh_bundle = None;
+    let mut fresh_compiled = None;
+    let wants_lists = doc
+        .bundle
+        .layers
+        .values()
+        .any(|layer| !layer.lists.is_empty() || !layer.profiles.is_empty());
+    if backend == AppliedBackend::Nft && target.running && wants_lists {
+        let mut bundle = doc.bundle.clone();
+        let fresh = (|| -> Result<enclave_netpolicy::compiler::CompiledPolicy> {
+            crate::network::profiles::expand_profiles(state_dir, &mut bundle)?;
+            crate::network::lists::rewrite_refs_to_exact(state_dir, &mut bundle)?;
+            compile(bundle.clone(), AdminFlags::default()).map_err(|error| {
+                crate::error::coded(
+                    crate::error::ErrorCode::NetworkPolicyInvalid,
+                    format!("stored policy no longer compiles: {error}"),
+                )
+            })
+        })();
+        match fresh {
+            Ok(compiled) => {
+                fresh_bundle = Some(bundle);
+                fresh_compiled = Some(compiled);
+            }
+            Err(error) => {
+                tracing::warn!("push-time re-resolve failed, keeping start-time pins: {error:#}");
+            }
+        }
+    }
+    // What the push (and the applied record below) describe: the fresh
+    // pins when they resolved, else the start-time ones.
+    let pushed: &enclave_netpolicy::compiler::CompiledPolicy =
+        fresh_compiled.as_ref().unwrap_or(compiled);
     if backend == AppliedBackend::Nft && target.running {
         let ip: IpAddr = target
             .assigned_ip
@@ -563,17 +603,17 @@ fn apply_with_backend(
             })?;
         // Snapshots before the push: a policy whose lists are not
         // installed never goes live half-gated.
-        crate::network::netd::ensure_policy_snapshots(state_dir, &compiled.policy)?;
+        crate::network::netd::ensure_policy_snapshots(state_dir, &pushed.policy)?;
         let doh = crate::network::netd::ensure_doh_builtin(state_dir)?;
         crate::network::netd::set_policy(
             state_dir,
             ip,
             doc.generation,
-            resolved_bundle,
+            fresh_bundle.unwrap_or(resolved_bundle),
             AdminFlags::default(),
             ipv6_egress,
-            crate::network::nftgen::rule_ids_in_order(&compiled.policy),
-            crate::network::nftgen::list_ids_in_order(&compiled.policy),
+            crate::network::nftgen::rule_ids_in_order(&pushed.policy),
+            crate::network::nftgen::list_ids_in_order(&pushed.policy),
             target.pid.map(|pid| (pid, target.runtime_starttime_ticks)),
             Some(doh),
         )?;
@@ -583,10 +623,10 @@ fn apply_with_backend(
     // flows, and a netns gone mid-apply took its flows with it.
     let mut flows_revoked = 0u64;
     let mut revocation_error = None;
-    if compiled.policy.mode == Mode::Enforce {
+    if pushed.policy.mode == Mode::Enforce {
         if let Some(pid) = target.pid.filter(|_| !target.fresh) {
             if workspace_netns_alive(pid) {
-                let condemned = revoke_condemned(&compiled.policy, &attribution, host_local);
+                let condemned = revoke_condemned(&pushed.policy, &attribution, host_local);
                 match crate::network::revoke::revoke_where(pid, &condemned) {
                     Ok(report) => flows_revoked = report.deleted,
                     Err(error) => {
@@ -612,11 +652,11 @@ fn apply_with_backend(
     }
     let applied = AppliedPolicy {
         generation: doc.generation,
-        bundle_digest: compiled.report.digest.clone(),
+        bundle_digest: pushed.report.digest.clone(),
         ruleset_digest: ruleset_digest.clone(),
-        rule_ids: crate::network::nftgen::rule_ids_in_order(&compiled.policy),
-        list_ids: crate::network::nftgen::list_ids_in_order(&compiled.policy),
-        mode: compiled.policy.mode,
+        rule_ids: crate::network::nftgen::rule_ids_in_order(&pushed.policy),
+        list_ids: crate::network::nftgen::list_ids_in_order(&pushed.policy),
+        mode: pushed.policy.mode,
         backend,
         applied_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
     };

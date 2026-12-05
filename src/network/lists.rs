@@ -388,9 +388,12 @@ pub fn set_channel(state_dir: &Path, name: &str, channel: &str, version: &str) -
     write_manifest(state_dir, &manifest)
 }
 
-/// Drop versions except channel targets and the newest `keep`,
-/// removing their snapshot and source files. netd already holds what
-/// it installed in memory, so pruning never breaks enforcement.
+/// Drop versions except channel targets, exact pins live policies
+/// hold, and the newest `keep`, removing their snapshot and source
+/// files. netd already holds what it installed in memory, so pruning
+/// never breaks live enforcement — but a pruned pin would fail its
+/// next resolve (repush, re-apply), so pins stay on disk like channel
+/// targets.
 pub fn prune_versions(state_dir: &Path, name: &str, keep: usize) -> Result<usize> {
     let manifest =
         read_manifest(state_dir, name)?.ok_or_else(|| anyhow::anyhow!("unknown list '{name}'"))?;
@@ -400,6 +403,11 @@ pub fn prune_versions(state_dir: &Path, name: &str, keep: usize) -> Result<usize
     versions.sort_by_key(|version| version.parse::<u64>().unwrap_or(u64::MAX));
     for version in versions.iter().rev().take(keep) {
         pinned.insert((*version).clone());
+    }
+    for version in manifest.versions.keys() {
+        if !list_references(state_dir, name, Some(version)).is_empty() {
+            pinned.insert(version.clone());
+        }
     }
     let mut dropped = 0usize;
     for version in manifest.versions.keys() {

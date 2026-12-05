@@ -380,6 +380,9 @@ fn fetch_url(
                 });
             }
             Ok(response) => {
+                if response.status().is_redirection() {
+                    anyhow::bail!("feed '{url}' redirects outside https/loopback; refusing");
+                }
                 let response = response
                     .error_for_status()
                     .with_context(|| format!("feed '{url}' answered an error status"))?;

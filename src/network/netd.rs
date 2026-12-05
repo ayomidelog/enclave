@@ -182,6 +182,19 @@ impl InsertionGate {
         }
     }
 
+    /// Push-side generation gate: a push older than the last one sent
+    /// for the workspace refuses, so a slow channel-move re-push can
+    /// never land after a newer apply and regress `netd`'s table (and
+    /// the insertion mapping with it). Equal generations pass: repushes
+    /// and consumer re-applies re-send the current document.
+    fn check_push(&self, workspace: IpAddr, generation: u64) -> Result<(), Refusal> {
+        match self.applied.get(&workspace) {
+            None => Ok(()),
+            Some(applied) if generation >= applied.generation => Ok(()),
+            Some(_) => Err(Refusal::StaleGeneration),
+        }
+    }
+
     /// Map `netd`'s rule attribution to its sets. `None` (the decision
     /// came from the default) maps to the shared default sets;
     /// `list:<reference>` maps to that allow-list's sets; anything
@@ -594,6 +607,20 @@ pub fn set_policy(
 ) -> Result<()> {
     ensure_running(state_dir)?;
     let (runtime_pid, runtime_starttime_ticks) = runtime.unzip();
+    // Check, send, and record under one gate guard: concurrent pushes
+    // serialize, and a stale loser refuses instead of regressing the
+    // table. Lock order is gate-then-control everywhere (the pump
+    // already nests them that way), so this cannot deadlock.
+    let mut gate = gate_lock();
+    if let Err(refusal) = gate.check_push(workspace_ip, generation) {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyApplyFailed,
+            format!(
+                "stale policy push for {workspace_ip} refused: {}",
+                refusal.reason()
+            ),
+        ));
+    }
     send_op(&DaemonToNetd::SetPolicy {
         workspace_ip,
         generation,
@@ -605,7 +632,7 @@ pub fn set_policy(
         runtime_starttime_ticks: runtime_starttime_ticks.flatten(),
         doh,
     })?;
-    gate_lock().set_applied(workspace_ip, generation, rule_ids, list_ids);
+    gate.set_applied(workspace_ip, generation, rule_ids, list_ids);
     Ok(())
 }
 
@@ -1000,7 +1027,10 @@ pub(crate) fn reapply_list_consumers(state_dir: &Path, name: &str, channel: &str
 
 /// Resolve channels, install snapshots, and push one workspace's
 /// policy. Unresolvable references skip the workspace loudly rather
-/// than enforcing it half-gated.
+/// than enforcing it half-gated. One fresh-collect retry covers a
+/// lost push race (a concurrent apply landed a newer generation, or a
+/// channel moved mid-push): the retry re-reads the document and
+/// re-resolves, so it converges instead of warning on stale state.
 fn push_resolved_policy(
     state_dir: &Path,
     workspace_ip: IpAddr,
@@ -1008,52 +1038,50 @@ fn push_resolved_policy(
     starttime: Option<u64>,
     doc: &super::policy_doc::PolicyDocument,
 ) {
-    let mut resolved = doc.bundle.clone();
-    if let Err(error) = super::profiles::expand_profiles(state_dir, &mut resolved) {
-        tracing::error!(
-            "policy repush to {workspace_ip} skipped, profiles unresolvable: {error:#}"
-        );
+    if try_push_resolved(state_dir, workspace_ip, pid, starttime, doc).is_ok() {
         return;
     }
-    if let Err(error) = super::lists::rewrite_refs_to_exact(state_dir, &mut resolved) {
-        tracing::error!("policy repush to {workspace_ip} skipped, lists unresolvable: {error:#}");
+    let fresh = collect_push_list(state_dir)
+        .into_iter()
+        .find(|(ip, _, _, _)| *ip == workspace_ip);
+    let Some((ip, pid, starttime, doc)) = fresh else {
+        tracing::warn!("policy repush to {workspace_ip} failed and the workspace is gone");
         return;
-    }
-    let compiled = match enclave_netpolicy::compiler::compile(
-        resolved.clone(),
-        AdminFlags::default(),
-    ) {
-        Ok(compiled) => compiled,
-        Err(error) => {
-            tracing::error!(
-                "stored policy for {workspace_ip} no longer compiles; leaving it unenforced: {error}"
-            );
-            return;
-        }
     };
+    if let Err(error) = try_push_resolved(state_dir, ip, pid, starttime, &doc) {
+        tracing::error!("policy repush to {workspace_ip} failed: {error}");
+    }
+}
+
+/// One resolve-install-push attempt, with the failure reason.
+fn try_push_resolved(
+    state_dir: &Path,
+    workspace_ip: IpAddr,
+    pid: u32,
+    starttime: Option<u64>,
+    doc: &super::policy_doc::PolicyDocument,
+) -> Result<(), String> {
+    let mut resolved = doc.bundle.clone();
+    super::profiles::expand_profiles(state_dir, &mut resolved)
+        .map_err(|error| format!("profiles unresolvable: {error:#}"))?;
+    super::lists::rewrite_refs_to_exact(state_dir, &mut resolved)
+        .map_err(|error| format!("lists unresolvable: {error:#}"))?;
+    let compiled = enclave_netpolicy::compiler::compile(resolved.clone(), AdminFlags::default())
+        .map_err(|error| format!("stored policy no longer compiles: {error}"))?;
     let rule_ids = super::nftgen::rule_ids_in_order(&compiled.policy);
     let list_ids = super::nftgen::list_ids_in_order(&compiled.policy);
     // Snapshots before the push, like the apply path; a repush that
     // cannot install skips the workspace loudly rather than
     // enforcing it half-gated.
-    if let Err(error) = ensure_policy_snapshots(state_dir, &compiled.policy) {
-        tracing::error!("policy repush to {workspace_ip} skipped, lists not installed: {error:#}");
-        return;
-    }
-    let doh = match ensure_doh_builtin(state_dir) {
-        Ok(doh) => doh,
-        Err(error) => {
-            tracing::error!(
-                "policy repush to {workspace_ip} skipped, doh builtin not installed: {error:#}"
-            );
-            return;
-        }
-    };
+    ensure_policy_snapshots(state_dir, &compiled.policy)
+        .map_err(|error| format!("lists not installed: {error:#}"))?;
+    let doh = ensure_doh_builtin(state_dir)
+        .map_err(|error| format!("doh builtin not installed: {error:#}"))?;
     // The apply path probes once for the ruleset and the push
     // together; the repush honors the same probe so a fresh `netd`
     // never disagrees with the installed ruleset about v6.
     let ipv6_egress = super::veth::ipv6_egress_available(pid);
-    if let Err(error) = set_policy(
+    set_policy(
         state_dir,
         workspace_ip,
         doc.generation,
@@ -1064,9 +1092,8 @@ fn push_resolved_policy(
         list_ids,
         Some((pid, starttime)),
         Some(doh),
-    ) {
-        tracing::warn!("policy repush to {workspace_ip} failed: {error:#}");
-    }
+    )
+    .map_err(|error| format!("{error:#}"))
 }
 
 /// Workspaces owed a push: documented, running, and runtime-verified.

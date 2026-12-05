@@ -250,6 +250,16 @@ fn doh_feeds_land_in_the_fixed_doh_sets() {
 }
 
 #[test]
+fn pushes_refuse_older_generations_and_pass_current() {
+    let gate = applied_gate("10.200.9.22", 5, &["web"]);
+    let ip = "10.200.9.22".parse().unwrap();
+    assert!(gate.check_push(ip, 4).is_err());
+    assert!(gate.check_push(ip, 5).is_ok());
+    assert!(gate.check_push(ip, 6).is_ok());
+    assert!(gate.check_push("10.200.9.23".parse().unwrap(), 1).is_ok());
+}
+
+#[test]
 fn insertions_refuse_a_superseded_generation() {
     let mut gate = applied_gate("10.200.9.12", 3, &["npm", "r"]);
     let (admitted, reason) = handle_insert(

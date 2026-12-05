@@ -152,6 +152,47 @@ fn refresh_accepts_moves_channel_and_honors_conditional() {
 }
 
 #[test]
+fn off_policy_redirects_refuse_instead_of_parsing() {
+    let dir = state_dir("redirect");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
+    let addr = listener.local_addr().expect("stub addr");
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten().take(4) {
+            let mut head = vec![0u8; 1024];
+            stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+            let _ = stream.read(&mut head);
+            let _ = stream.write_all(
+                b"HTTP/1.0 302 Found\r\nLocation: http://example.com/feed\r\nContent-Length: 11\r\n\r\nev.example\n",
+            );
+        }
+    });
+    let name = "ads";
+    super::super::lists::compile_version(
+        &dir,
+        name,
+        enclave_netpolicy::lists::ListFormat::Plain,
+        "seed.test\n",
+        false,
+    )
+    .expect("seed");
+    let config = feed_config(&format!("http://{addr}/feed.txt"));
+    super::super::lists::set_feed(&dir, name, config).expect("attach");
+    let outcome = refresh_one(&dir, name).expect("refreshes");
+    assert!(outcome.version.is_none());
+    assert!(outcome.kept_last_good);
+    assert!(
+        outcome
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("redirects outside"),
+        "unexpected: {:?}",
+        outcome.error
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn guards_keep_last_good_on_shrink_poison_and_sig_failure() {
     let dir = state_dir("guards");
     let stub = serve_stub(FEED_V1, &[("/feed.txt.minisig", SIG_V1)]);

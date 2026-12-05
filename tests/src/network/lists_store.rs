@@ -248,6 +248,29 @@ fn deletes_refuse_builtins_references_and_pins() {
 }
 
 #[test]
+fn prune_spares_pins_channels_and_keep() {
+    let dir = state_dir("prune");
+    compile_version(&dir, "ads", ListFormat::Plain, "a.test\n", false).expect("v1");
+    compile_version(&dir, "ads", ListFormat::Plain, "b.test\n", false).expect("v2");
+    compile_version(&dir, "ads", ListFormat::Plain, "c.test\n", false).expect("v3");
+    set_channel(&dir, "ads", "stable", "3").expect("channel");
+    registry_with_doc(&dir, "one", &["ads@1"]);
+    let dropped = prune_versions(&dir, "ads", 1).expect("prune");
+    assert_eq!(dropped, 1);
+    // v1 survives on its pin (a pruned pin would fail its next
+    // resolve), v3 on channel and keep; only v2 drops.
+    let manifest = read_manifest(&dir, "ads").expect("read").expect("manifest");
+    let kept: Vec<&str> = {
+        let mut kept: Vec<&str> = manifest.versions.keys().map(String::as_str).collect();
+        kept.sort();
+        kept
+    };
+    assert_eq!(kept, vec!["1", "3"]);
+    assert!(resolve(&dir, "ads", "1").is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn references_split_and_validate() {
     assert_eq!(
         split_reference("ads@3"),
