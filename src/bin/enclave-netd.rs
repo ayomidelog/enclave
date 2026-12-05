@@ -5,7 +5,7 @@
 //! the `enclave` binary.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
@@ -21,9 +21,19 @@ struct Args {
     /// Control socket path the daemon connects to.
     #[arg(long)]
     control: PathBuf,
+    /// Daemon state directory (the interception CA lives under it).
+    /// Defaults to the control socket's parent.
+    #[arg(long)]
+    state_dir: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    enclave_netd::run::run(args.listen, args.upstream, &args.control)
+    let state_dir = args.state_dir.clone().unwrap_or_else(|| {
+        args.control
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    });
+    enclave_netd::run::run(args.listen, args.upstream, &args.control, &state_dir)
 }

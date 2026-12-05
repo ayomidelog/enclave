@@ -938,7 +938,9 @@ fn run_generation(
         .arg("--listen")
         .arg(options.listen.to_string())
         .arg("--control")
-        .arg(&options.control);
+        .arg(&options.control)
+        .arg("--state-dir")
+        .arg(state_dir);
     for upstream in &options.upstreams {
         command.arg("--upstream").arg(upstream.to_string());
     }

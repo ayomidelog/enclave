@@ -16,7 +16,7 @@ mod host;
 mod layout;
 
 pub(super) use daemon::{enclave_binary, TestDaemon};
-pub(super) use fixtures::{prepare_cached_rootfs, state_dir, SandboxCleanup};
+pub(super) use fixtures::{ensure_tlsprobe, prepare_cached_rootfs, state_dir, SandboxCleanup};
 pub(super) use host::{
     cgroup_processes, enclave_rules_by_interface, ext4_filesystem_size, is_mountpoint,
     loop_devices_backing, mounts_at_or_below, persistent_helper_is_running, process_starttime,

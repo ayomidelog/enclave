@@ -11,6 +11,7 @@ pub mod control;
 pub mod dns_wire;
 pub mod enforce;
 pub mod forwarder;
+pub mod intercept;
 pub mod proxy;
 pub mod record;
 pub mod run;

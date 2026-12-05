@@ -28,7 +28,7 @@ use enclave_netpolicy::policy::{
 use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
 use serde_json::json;
 
-use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
+use super::support::{ensure_tlsprobe, prepare_cached_rootfs, root_only, state_dir, TestDaemon};
 
 /// Fake upstream address: loopback, off the beaten path of stub resolvers.
 const FAKE_UPSTREAM: &str = "127.0.0.2";
@@ -588,6 +588,116 @@ impl FeedOrigin {
     }
 }
 
+/// A TLS origin on the bridge, port 443, presenting a leaf for
+/// `files.test` issued by the Enclave CA itself (so the MITM's
+/// upstream leg verifies it through `ENCLAVE_EXTRA_ROOTS`). Records
+/// every decrypted request target it sees, proving what the filter
+/// forwarded versus denied.
+struct TlsOrigin {
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl TlsOrigin {
+    fn start(state: &std::path::Path) -> Self {
+        let ca_paths = (
+            state.join("network").join("ca.crt"),
+            state.join("network").join("ca.key"),
+        );
+        let (leaf_pem, key_pem) =
+            enclave_ca::issue_leaf(&ca_paths, "files.test").expect("origin leaf");
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let mut cert_cursor = std::io::BufReader::new(leaf_pem.as_bytes());
+        let chain: Vec<_> = rustls_pemfile::certs(&mut cert_cursor)
+            .collect::<Result<_, _>>()
+            .expect("chain parses");
+        let mut key_cursor = std::io::BufReader::new(key_pem.as_bytes());
+        let key = rustls_pemfile::private_key(&mut key_cursor)
+            .expect("key parses")
+            .expect("key present");
+        let mut config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .expect("single cert");
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let config = std::sync::Arc::new(config);
+        let listener = std::net::TcpListener::bind(("10.200.0.2", 443)).expect("bind tls origin");
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_task = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let config = std::sync::Arc::clone(&config);
+                let seen = Arc::clone(&seen_task);
+                std::thread::spawn(move || {
+                    let mut sock = stream;
+                    sock.set_read_timeout(Some(Duration::from_secs(10))).ok();
+                    let mut conn = rustls::ServerConnection::new(config).expect("server conn");
+                    while conn.is_handshaking() {
+                        if conn.complete_io(&mut sock).is_err() {
+                            return;
+                        }
+                    }
+                    let mut tls = rustls::StreamOwned::new(conn, sock);
+                    tls.sock
+                        .set_read_timeout(Some(Duration::from_secs(10)))
+                        .ok();
+                    let mut buffered = Vec::new();
+                    let mut chunk = vec![0u8; 4096];
+                    // MiniOrigin parity: serve every head on the
+                    // connection, keep-alive unless the request asked to
+                    // close (then respond first, like a real origin).
+                    loop {
+                        let end = buffered
+                            .windows(4)
+                            .position(|window| window == b"\r\n\r\n")
+                            .map(|pos| pos + 4);
+                        let Some(end) = end else {
+                            match tls.read(&mut chunk) {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => {
+                                    buffered.extend_from_slice(&chunk[..n]);
+                                    continue;
+                                }
+                            };
+                        };
+                        let head = String::from_utf8_lossy(&buffered[..end]).into_owned();
+                        buffered.drain(..end);
+                        let target = head
+                            .lines()
+                            .next()
+                            .and_then(|line| line.split_whitespace().nth(1))
+                            .unwrap_or("/")
+                            .to_string();
+                        seen.lock().unwrap().push(target.clone());
+                        let body = if target.starts_with("/pub/") {
+                            "good\n"
+                        } else {
+                            "classified\n"
+                        };
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        if tls.write_all(response.as_bytes()).is_err() {
+                            return;
+                        }
+                        if head.to_ascii_lowercase().contains("connection: close") {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        Self { seen }
+    }
+
+    fn saw(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
 /// A keep-alive HTTP origin on the bridge, port 80: serves /pub/**
 /// with 200 and everything else with 404, so the only way to see a
 /// 403 is the T4 filter denying first. Binds netd's bridge address
@@ -813,8 +923,21 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         .to_string_lossy()
         .to_string();
     prepare_cached_rootfs(&state, "bookworm");
+    ensure_tlsprobe(&state, "bookworm");
     let mut daemon = TestDaemon::new(&state, &socket_dir);
-    daemon.start_with_env(&[("ENCLAVE_NETD_BIN", netd.as_str())], &[]);
+    // The MITM origin chains to the Enclave CA itself, so netd
+    // verifies upstream legs against it as an extra root.
+    let extra_roots = state.join("network").join("ca.crt");
+    daemon.start_with_env(
+        &[
+            ("ENCLAVE_NETD_BIN", netd.as_str()),
+            (
+                "ENCLAVE_EXTRA_ROOTS",
+                extra_roots.to_str().expect("ca path"),
+            ),
+        ],
+        &[],
+    );
     let client = Client::new(socket_dir.join("manager.sock"));
     client
         .put(
@@ -2462,6 +2585,222 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 && entry["verdict"] == "deny"
                 && entry["url"] == "http://files.test/secret/a"),
             "T4 deny must log: {t4_records:?}"
+        );
+
+        // N4-C: selective TLS interception. The origin presents a leaf
+        // for files.test; the proxy terminates with its own issued
+        // leaf, verifies upstream, and filters the decrypted requests.
+        // The origin transcript proves /secret never arrived.
+        let origin = TlsOrigin::start(&state);
+        let ca_pem =
+            std::fs::read_to_string(state.join("network").join("ca.crt")).expect("read ca");
+        let (ok, _) = exec_in(
+            &client,
+            "filed",
+            &[
+                "sh",
+                "-c",
+                &format!("cat > /tmp/ca.crt <<'EOF'\n{ca_pem}EOF"),
+            ],
+        );
+        assert!(ok, "ca must land in the workspace");
+        for (file, target) in [
+            ("/tmp/req-pub.txt", "/pub/a"),
+            ("/tmp/req-secret.txt", "/secret/a"),
+        ] {
+            let (ok, _) = exec_in(
+                &client,
+                "filed",
+                &[
+                    "sh",
+                    "-c",
+                    &format!(
+                        "printf 'GET {target} HTTP/1.1\\r\\nHost: files.test\\r\\nConnection: close\\r\\n\\r\\n' > {file}"
+                    ),
+                ],
+            );
+            assert!(ok, "request file must land: {file}");
+        }
+        let (ok, _) = exec_in(
+            &client,
+            "filed",
+            &[
+                "sh",
+                "-c",
+                "printf 'GET /pub/a HTTP/1.1\\r\\nHost: files.test\\r\\n\\r\\nGET /secret/a HTTP/1.1\\r\\nHost: files.test\\r\\n\\r\\n' > /tmp/req-both.txt",
+            ],
+        );
+        assert!(ok, "pipelined request must land");
+        let mut tls_layers = BTreeMap::new();
+        tls_layers.insert(
+            Layer::Workspace,
+            RawLayerDocument {
+                default: Some(DefaultAction::Deny),
+                rules: vec![
+                    raw_allow_rule("server", &["server.test"], &["10.200.0.0/24"]),
+                    RawRule {
+                        id: Some("files-http".to_string()),
+                        action: Action::Allow,
+                        domains: Vec::new(),
+                        urls: vec!["http://files.test/pub/**".to_string()],
+                        cidrs: Vec::new(),
+                        ports: Vec::new(),
+                        protocol: None,
+                        methods: Vec::new(),
+                        enforcement: None,
+                        comment: None,
+                        expires_at: None,
+                        labels: BTreeMap::new(),
+                    },
+                    RawRule {
+                        id: Some("files-https".to_string()),
+                        action: Action::Allow,
+                        domains: Vec::new(),
+                        urls: vec!["https://files.test/pub/**".to_string()],
+                        cidrs: Vec::new(),
+                        ports: Vec::new(),
+                        protocol: None,
+                        methods: Vec::new(),
+                        enforcement: None,
+                        comment: None,
+                        expires_at: None,
+                        labels: BTreeMap::new(),
+                    },
+                ],
+                lists: Vec::new(),
+                profiles: Vec::new(),
+                ceiling: None,
+                ingress: RawIngressPolicy::default(),
+            },
+        );
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": RawPolicyBundle {
+                        layers: tls_layers,
+                        mode: Mode::Enforce,
+                        enforcement: EnforcementLevel::Url,
+                        dns: DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            ..DnsPolicy::default()
+                        },
+                        response: Default::default(),
+                        quic: Default::default(),
+                        tls: Default::default(),
+                    }
+                })),
+            )
+            .expect("set https url policy");
+        assert_eq!(report["generation"], 13);
+        let probe = |request: &str| {
+            exec_in(
+                &client,
+                "filed",
+                &[
+                    "tlsprobe",
+                    "--ca",
+                    "/tmp/ca.crt",
+                    "--sni",
+                    "files.test",
+                    "--connect",
+                    "10.200.0.2:443",
+                    "--request",
+                    request,
+                ],
+            )
+        };
+        let (ok, out) = probe("/tmp/req-pub.txt");
+        assert!(
+            ok && out.contains("200 OK") && out.contains("good"),
+            "intercepted allow must relay: {out:?}"
+        );
+        let (ok, out) = probe("/tmp/req-secret.txt");
+        assert!(
+            ok && out.contains("403") && out.contains("Blocked by Enclave"),
+            "intercepted deny must 403: {out:?}"
+        );
+        let (ok, out) = probe("/tmp/req-both.txt");
+        assert!(
+            ok && out.contains("200 OK") && out.contains("403"),
+            "pipelined TLS pair must split: {out:?}"
+        );
+        let saw = origin.saw();
+        assert!(saw.iter().any(|target| target == "/pub/a"), "{saw:?}");
+        assert!(
+            !saw.iter().any(|target| target == "/secret/a"),
+            "denied request reached origin: {saw:?}"
+        );
+        let t4_tls: Vec<serde_json::Value> =
+            std::fs::read_to_string(state.join("network").join("decisions.log"))
+                .expect("read decision log")
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .filter(|entry: &serde_json::Value| {
+                    entry["tier"] == "T4" && entry["url"] == "https://files.test/secret/a"
+                })
+                .collect();
+        assert!(
+            t4_tls.iter().any(|entry| entry["verdict"] == "deny"),
+            "T4 https deny must log: {t4_tls:?}"
+        );
+        // Excluded hosts splice opaque: the same request the filter
+        // denied now flows unjudged to the origin.
+        let mut open_layers = BTreeMap::new();
+        open_layers.insert(
+            Layer::Workspace,
+            RawLayerDocument {
+                default: Some(DefaultAction::Deny),
+                rules: vec![
+                    raw_allow_rule("server", &["server.test"], &["10.200.0.0/24"]),
+                    RawRule {
+                        id: Some("files-https".to_string()),
+                        action: Action::Allow,
+                        domains: Vec::new(),
+                        urls: vec!["https://files.test/pub/**".to_string()],
+                        cidrs: Vec::new(),
+                        ports: Vec::new(),
+                        protocol: None,
+                        methods: Vec::new(),
+                        enforcement: None,
+                        comment: None,
+                        expires_at: None,
+                        labels: BTreeMap::new(),
+                    },
+                ],
+                lists: Vec::new(),
+                profiles: Vec::new(),
+                ceiling: None,
+                ingress: RawIngressPolicy::default(),
+            },
+        );
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": RawPolicyBundle {
+                        layers: open_layers,
+                        mode: Mode::Enforce,
+                        enforcement: EnforcementLevel::Url,
+                        dns: DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            ..DnsPolicy::default()
+                        },
+                        response: Default::default(),
+                        quic: Default::default(),
+                        tls: TlsPolicy {
+                            no_intercept: vec!["files.test".to_string()],
+                            ..Default::default()
+                        },
+                    }
+                })),
+            )
+            .expect("set no-intercept policy");
+        assert_eq!(report["generation"], 14);
+        let (ok, out) = probe("/tmp/req-secret.txt");
+        assert!(
+            ok && out.contains("200 OK") && out.contains("classified"),
+            "excluded host must splice opaque: {out:?}"
         );
 
         // A daemon crash keeps enforcement: runtimes survive with their

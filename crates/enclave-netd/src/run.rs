@@ -23,7 +23,12 @@ use super::record::DecisionRecord;
 /// Serve DNS on `listen` (forwarding to `upstreams`) until the daemon
 /// says otherwise, plus one transparent-proxy listener per pushed
 /// workspace, bound inside its netns. Returns when shutdown completes.
-pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> anyhow::Result<()> {
+pub fn run(
+    listen: SocketAddr,
+    upstreams: Vec<SocketAddr>,
+    control: &Path,
+    state_dir: &Path,
+) -> anyhow::Result<()> {
     let shutdown = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(Mutex::new(ForwarderStats::default()));
     let (records_send, records_recv) = mpsc::sync_channel(RECORD_CHANNEL_CAP);
@@ -86,7 +91,15 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
     );
     // Built before the forwarder takes `policies`; served after the pump.
     // Explicit-mode dials resolve through the same listen address the
-    // workspace resolver serves.
+    // workspace resolver serves. Interception without a CA degrades to
+    // deny-at-intercept, never to a blind splice.
+    let tls = match super::intercept::TlsInterception::new(state_dir) {
+        Ok(tls) => Some(Arc::new(tls)),
+        Err(error) => {
+            eprintln!("netd: interception unavailable: {error:#}");
+            None
+        }
+    };
     let proxy = super::proxy::Proxy::new(
         Arc::clone(&policies),
         records_send,
@@ -95,6 +108,7 @@ pub fn run(listen: SocketAddr, upstreams: Vec<SocketAddr>, control: &Path) -> an
         Arc::clone(&shutdown),
         listen,
         Arc::clone(&snapshots),
+        tls,
     );
     forwarder.set_enforcer(enforcer);
     spawn_op_thread(

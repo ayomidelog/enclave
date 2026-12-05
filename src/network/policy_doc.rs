@@ -256,6 +256,14 @@ pub fn validate_for_apply(
             format!("dns.upstream must not contain the netd address {netd_loop} (forwarding loop)"),
         ));
     }
+    for name in &bundle.tls.no_intercept {
+        if enclave_netpolicy::pattern::DomainPattern::parse(name).is_err() {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyInvalid,
+                format!("tls.no_intercept entry '{name}' is not a valid host pattern"),
+            ));
+        }
+    }
     let mut expanded = bundle.clone();
     if let Some(state_dir) = expand {
         super::profiles::expand_profiles(state_dir, &mut expanded).map_err(|error| {

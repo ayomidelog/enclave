@@ -89,6 +89,10 @@ pub struct Proxy {
     /// Explicit-mode dials resolve through it from inside the workspace
     /// netns, so the real T2 decides, collapses, and grants.
     resolver: SocketAddr,
+    /// TLS interception state, when the state dir provided a CA.
+    /// `None` means interception is unavailable: flows that want it
+    /// deny rather than splicing past their URL rules.
+    tls: Option<Arc<super::intercept::TlsInterception>>,
 }
 
 struct ListenerHandle {
@@ -100,6 +104,7 @@ struct ListenerHandle {
 }
 
 impl Proxy {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         policies: PolicyTable,
         records: mpsc::SyncSender<DecisionRecord>,
@@ -108,6 +113,7 @@ impl Proxy {
         shutdown: Arc<AtomicBool>,
         resolver: SocketAddr,
         snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
+        tls: Option<Arc<super::intercept::TlsInterception>>,
     ) -> Self {
         Self {
             policies,
@@ -119,6 +125,7 @@ impl Proxy {
             listeners: Arc::new(Mutex::new(HashMap::new())),
             resolver,
             snapshots,
+            tls,
         }
     }
 
@@ -132,6 +139,7 @@ impl Proxy {
             counts: Arc::clone(&self.counts),
             resolver: self.resolver,
             snapshots: Arc::clone(&self.snapshots),
+            tls: self.tls.clone(),
         }
     }
 
@@ -290,12 +298,96 @@ struct Shared {
     counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
     resolver: SocketAddr,
     snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
+    tls: Option<Arc<super::intercept::TlsInterception>>,
 }
 
 /// One connection's verdict: splice it, or answer the denial this way.
 enum T3Verdict {
     Splice,
     Deny(DenyHow),
+}
+
+/// Whether a spliced TLS flow intercepts: go with the normalized SNI,
+/// splice as before, or deny (attribution impossible or CA missing —
+/// splicing would bypass the URL rules that want this host).
+enum Intercept {
+    Go(NormalizedName),
+    Splice,
+    Deny(Reason),
+}
+
+fn intercept_decision(
+    tls: Option<&super::intercept::TlsInterception>,
+    policy: &enclave_netpolicy::policy::Policy,
+    hello: &peek::ClientHello,
+) -> Intercept {
+    let Some(raw) = hello.sni.as_deref() else {
+        // No SNI: T3's no-SNI policy already decided; interception
+        // cannot attribute what it cannot name.
+        return Intercept::Splice;
+    };
+    if hello.has_ech {
+        // The inner host hides behind encryption: splicing would
+        // bypass URL rules, so deny even under outer-sni-only.
+        return Intercept::Deny(Reason::EchBlocked);
+    }
+    let Ok(sni) = normalize_name(raw) else {
+        return Intercept::Splice;
+    };
+    if !super::intercept::TlsInterception::should_intercept(policy, &sni) {
+        return Intercept::Splice;
+    }
+    match tls {
+        Some(_) => Intercept::Go(sni),
+        None => Intercept::Deny(Reason::UnknownProtocol),
+    }
+}
+
+/// Drive one handshake to completion over a timeout'd socket.
+trait HandshakeDrive {
+    fn handshaking(&self) -> bool;
+    fn pump_io(&mut self, sock: &mut TcpStream) -> std::io::Result<()>;
+}
+
+impl HandshakeDrive for rustls::ServerConnection {
+    fn handshaking(&self) -> bool {
+        self.is_handshaking()
+    }
+
+    fn pump_io(&mut self, sock: &mut TcpStream) -> std::io::Result<()> {
+        self.complete_io(sock).map(|_| ())
+    }
+}
+
+impl HandshakeDrive for rustls::ClientConnection {
+    fn handshaking(&self) -> bool {
+        self.is_handshaking()
+    }
+
+    fn pump_io(&mut self, sock: &mut TcpStream) -> std::io::Result<()> {
+        self.complete_io(sock).map(|_| ())
+    }
+}
+
+fn drive_handshake(conn: &mut dyn HandshakeDrive, sock: &mut TcpStream) -> std::io::Result<()> {
+    while conn.handshaking() {
+        conn.pump_io(sock)?;
+    }
+    Ok(())
+}
+
+/// Whether a handshake I/O error wraps a certificate rejection
+/// (rustls preserves the typed error as the payload).
+fn is_cert_failure(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+        .is_some_and(|error| {
+            matches!(
+                error,
+                rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented
+            )
+        })
 }
 
 enum DenyHow {
@@ -543,13 +635,58 @@ impl Shared {
         match verdict {
             T3Verdict::Splice => {
                 self.bump(|stats| stats.proxied += 1);
-                // Url enforcement filters plaintext request by
-                // request (T4); anything else splices as before.
+                // Url enforcement filters request by request (T4):
+                // plaintext directly, TLS through interception.
                 if policy.compiled.policy.enforcement >= EnforcementLevel::Url {
                     if let Peeked::Http(request) = &peeked {
                         if !request.method.eq_ignore_ascii_case("connect") {
                             self.filter_http(client, &policy, peer, workspace, original, prefix);
                             return;
+                        }
+                    }
+                    if let Peeked::Tls(hello) = &peeked {
+                        match intercept_decision(
+                            self.tls.as_deref(),
+                            &policy.compiled.policy,
+                            hello,
+                        ) {
+                            Intercept::Go(name) => {
+                                self.intercept_tls(
+                                    client, &policy, peer, workspace, original, &name, prefix,
+                                );
+                                return;
+                            }
+                            Intercept::Deny(reason) => {
+                                self.emit(
+                                    self.record(
+                                        &policy,
+                                        RecordVerdict::Deny,
+                                        reason,
+                                        None,
+                                        None,
+                                        Some(
+                                            hello
+                                                .sni
+                                                .clone()
+                                                .unwrap_or_else(|| original.ip().to_string()),
+                                        ),
+                                        None,
+                                        Some(original),
+                                        peer.ip(),
+                                    ),
+                                );
+                                self.bump(|stats| stats.proxy_denied += 1);
+                                answer_deny(
+                                    client,
+                                    DenyHow::for_tls(&policy.compiled.policy),
+                                    &policy,
+                                    None,
+                                    None,
+                                    workspace,
+                                );
+                                return;
+                            }
+                            Intercept::Splice => {}
                         }
                     }
                 }
@@ -1012,7 +1149,7 @@ impl Shared {
         client: TcpStream,
         policy: &Arc<WorkspacePolicy>,
         peer: SocketAddr,
-        _workspace: IpAddr,
+        workspace: IpAddr,
         original: SocketAddr,
         prefix: Vec<u8>,
     ) {
@@ -1025,9 +1162,23 @@ impl Shared {
             }
         };
         let idle = policy.compiled.policy.tls.resolve_idle_timeout();
-        let _ = client.set_read_timeout(Some(idle));
-        let _ = upstream.set_read_timeout(Some(idle));
-        let mut pump = FilterPump::new(client, upstream, prefix, idle);
+        let pump = FilterPump::new(Box::new(client), Box::new(upstream), prefix, idle);
+        self.filter_loop(pump, policy, peer, workspace, original, RequestScheme::Http);
+    }
+
+    /// The per-request judge shared by plaintext and intercepted legs:
+    /// build each request's URL, decide at T4, relay or deny. The only
+    /// leg difference is the URL scheme (what the transport proved).
+    #[allow(clippy::too_many_arguments)]
+    fn filter_loop(
+        &self,
+        mut pump: FilterPump,
+        policy: &Arc<WorkspacePolicy>,
+        peer: SocketAddr,
+        workspace: IpAddr,
+        original: SocketAddr,
+        scheme: RequestScheme,
+    ) {
         for _ in 0..MAX_FILTERED_REQUESTS {
             match pump.next_request() {
                 Ok(None) => return,
@@ -1067,7 +1218,7 @@ impl Shared {
                         return;
                     }
                     let Some((name, url, url_logged)) =
-                        self.filter_url(&pump, policy, &head, &original, peer)
+                        self.filter_url(&mut pump, policy, &head, &original, peer, scheme)
                     else {
                         return;
                     };
@@ -1120,20 +1271,28 @@ impl Shared {
                         ));
                         self.bump(|stats| stats.proxy_denied += 1);
                         self.bump(|stats| stats.http_denied += 1);
-                        if let Some(client) = pump.client() {
-                            answer_deny(
-                                client,
-                                DenyHow::for_http(
+                        match DenyHow::for_http(
+                            &policy.compiled.policy,
+                            &head.method,
+                            head.host.as_deref().unwrap_or_default(),
+                            &head.target,
+                        ) {
+                            DenyHow::Http403 { request } => {
+                                let page = render_http403(
                                     &policy.compiled.policy,
-                                    &head.method,
-                                    head.host.as_deref().unwrap_or_default(),
-                                    &head.target,
-                                ),
-                                policy,
-                                Some(&decision.terminal.rule_id),
-                                decision.terminal.layer,
-                                peer.ip(),
-                            );
+                                    Some(&decision.terminal.rule_id),
+                                    decision.terminal.layer,
+                                    workspace,
+                                    &request,
+                                );
+                                pump.answer(&page);
+                            }
+                            DenyHow::Reset => {
+                                pump.reset();
+                            }
+                            _ => {
+                                pump.answer(&[]);
+                            }
                         }
                         return;
                     }
@@ -1161,7 +1320,7 @@ impl Shared {
                         Ok(ExchangeEnd::Again) => {}
                         Ok(ExchangeEnd::Close) => return,
                         Ok(ExchangeEnd::Splice) => {
-                            pump.into_splice(&self.shutdown);
+                            pump.into_opaque(&self.shutdown);
                             return;
                         }
                         Err(_) => return,
@@ -1174,18 +1333,19 @@ impl Shared {
     /// Build the decision URL for one filtered request: absolute-form
     /// targets parse directly (and must agree with Host when both are
     /// present); origin-form needs the Host header, else the URL names
-    /// the destination IP literally. Plaintext forces the http scheme:
-    /// no TLS happened on this leg, so https patterns must not match.
-    /// Returns the decision name (None for IP URLs), the URL, and the
-    /// query-stripped URL for records. Malformed or smuggling-shaped
-    /// requests answer 400 and return None.
+    /// the destination IP literally. The scheme is the leg's (what the
+    /// transport proved); a crossed absolute-form claims a transport
+    /// that did not happen. Returns the decision name (None for IP
+    /// URLs), the URL, and the query-stripped URL for records.
+    /// Malformed or smuggling-shaped requests answer 400 and None.
     fn filter_url(
         &self,
-        pump: &FilterPump,
+        pump: &mut FilterPump,
         policy: &Arc<WorkspacePolicy>,
         head: &peek::HttpHead,
         original: &SocketAddr,
         peer: SocketAddr,
+        scheme: RequestScheme,
     ) -> Option<(Option<NormalizedName>, RequestUrl, Option<String>)> {
         // Malformed or smuggling-shaped requests answer 400: the
         // framing parsed, but no URL can be judged from it.
@@ -1203,19 +1363,21 @@ impl Shared {
                     peer.ip(),
                 ));
                 self.bump(|stats| stats.proxy_denied += 1);
-                if let Some(client) = pump.client() {
-                    answer_bad_request(client, "Bad transparent proxy request\n");
-                }
+                pump.answer(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
                 return None;
             }};
         }
+        let scheme_text = match scheme {
+            RequestScheme::Http => "http",
+            RequestScheme::Https => "https",
+        };
         let url = if head.target.contains("://") {
             let Ok(parsed) = RequestUrl::parse(&head.target) else {
                 bad!();
             };
-            // Plaintext never carried TLS: an https absolute-form here
-            // claims a transport that did not happen.
-            if parsed.scheme != RequestScheme::Http {
+            if parsed.scheme != scheme {
                 bad!();
             }
             if let Some(host) = head.host.as_deref() {
@@ -1240,7 +1402,8 @@ impl Shared {
             }
             match head.host.as_deref() {
                 Some(host) => {
-                    let Ok(parsed) = RequestUrl::parse(&format!("http://{host}{}", head.target))
+                    let Ok(parsed) =
+                        RequestUrl::parse(&format!("{scheme_text}://{host}{}", head.target))
                     else {
                         bad!();
                     };
@@ -1254,7 +1417,7 @@ impl Shared {
                         IpAddr::V6(ip) => format!("[{ip}]"),
                     };
                     let Ok(parsed) = RequestUrl::parse(&format!(
-                        "http://{authority}:{}{}",
+                        "{scheme_text}://{authority}:{}{}",
                         original.port(),
                         head.target
                     )) else {
@@ -1270,9 +1433,13 @@ impl Shared {
         };
         // Records carry the URL without its query string: paths decide
         // policy, queries carry user data.
+        let default_port = match scheme {
+            RequestScheme::Http => 80,
+            RequestScheme::Https => 443,
+        };
         let authority = match &url.host {
             HostRef::Name(name) => {
-                if url.port == 80 {
+                if url.port == default_port {
                     name.as_str().to_string()
                 } else {
                     format!("{}:{}", name.as_str(), url.port)
@@ -1280,7 +1447,7 @@ impl Shared {
             }
             HostRef::Ip(ip) => format!("{ip}:{}", url.port),
         };
-        let logged = format!("http://{authority}{}", url.path_string());
+        let logged = format!("{scheme_text}://{authority}{}", url.path_string());
         Some((name, url, Some(logged)))
     }
 
@@ -1304,6 +1471,152 @@ impl Shared {
         record.tier = Tier::T4;
         record.url = url;
         record
+    }
+
+    /// Terminate the client's handshake with a leaf for `sni`,
+    /// originate a verified upstream leg to the original destination,
+    /// and filter the decrypted HTTP per request (T4). Upstream dials
+    /// and handshakes run before the client handshake completes, so
+    /// failures deny before anything was promised. Any leg failure
+    /// denies loudly; nothing here ever splices past URL rules.
+    #[allow(clippy::too_many_arguments)]
+    fn intercept_tls(
+        &self,
+        client: TcpStream,
+        policy: &Arc<WorkspacePolicy>,
+        peer: SocketAddr,
+        workspace: IpAddr,
+        original: SocketAddr,
+        sni: &NormalizedName,
+        prefix: Vec<u8>,
+    ) {
+        let tls = match self.tls.as_deref() {
+            Some(tls) => tls,
+            None => {
+                // Unreachable: the decision denies without a CA. Loud
+                // anyway, in case a caller ever skips the decision.
+                eprintln!("netd: interception unavailable for {peer}: no CA");
+                return;
+            }
+        };
+        let idle = policy.compiled.policy.tls.resolve_idle_timeout();
+        let deny = |proxy: &Self, reason: Reason| {
+            proxy.emit(proxy.record(
+                policy,
+                RecordVerdict::Deny,
+                reason,
+                None,
+                None,
+                Some(sni.as_str().to_string()),
+                None,
+                Some(original),
+                peer.ip(),
+            ));
+            proxy.bump(|stats| stats.proxy_denied += 1);
+        };
+        // Leaf first: no leaf, no MITM, deny before touching the wire.
+        let (chain, key) = match tls.leaf_for(sni.as_str()) {
+            Ok(leaf) => leaf,
+            Err(error) => {
+                eprintln!("netd: leaf issuance for {peer} failed: {error:#}");
+                deny(self, Reason::UnknownProtocol);
+                return;
+            }
+        };
+        // Upstream leg before the client leg: dial, then verify.
+        let mut upstream = match dial_upstream(policy, original) {
+            Ok(upstream) => upstream,
+            Err(error) => {
+                eprintln!("netd: intercept dial to {original} for {peer} failed: {error}");
+                self.bump(|stats| stats.upstream_errors += 1);
+                return;
+            }
+        };
+        let _ = upstream.set_read_timeout(Some(idle));
+        let server_name = match rustls::pki_types::ServerName::try_from(sni.as_str().to_string()) {
+            Ok(name) => name,
+            Err(_) => {
+                deny(self, Reason::UnknownProtocol);
+                return;
+            }
+        };
+        let mut upstream_conn =
+            match rustls::ClientConnection::new(Arc::clone(tls.client_config()), server_name) {
+                Ok(conn) => conn,
+                Err(error) => {
+                    eprintln!("netd: upstream config for {peer} failed: {error:?}");
+                    deny(self, Reason::UnknownProtocol);
+                    return;
+                }
+            };
+        if let Err(error) = drive_handshake(&mut upstream_conn, &mut upstream) {
+            if is_cert_failure(&error) {
+                eprintln!("netd: upstream certificate rejected for {peer}: {error}");
+                deny(self, Reason::UpstreamCertInvalid);
+            } else {
+                eprintln!("netd: upstream handshake to {original} for {peer} failed: {error}");
+                self.bump(|stats| stats.upstream_errors += 1);
+            }
+            return;
+        }
+        // Client leg, with the peeked flight fed first.
+        let server_config = match tls.server_config(chain, key) {
+            Ok(config) => config,
+            Err(error) => {
+                eprintln!("netd: server config for {peer} failed: {error:#}");
+                deny(self, Reason::UnknownProtocol);
+                return;
+            }
+        };
+        let mut client_conn = match rustls::ServerConnection::new(Arc::new(server_config)) {
+            Ok(conn) => conn,
+            Err(error) => {
+                eprintln!("netd: server session for {peer} failed: {error:?}");
+                deny(self, Reason::UnknownProtocol);
+                return;
+            }
+        };
+        let mut client = client;
+        let _ = client.set_read_timeout(Some(idle));
+        if let Err(error) = client_conn.read_tls(&mut &prefix[..]) {
+            eprintln!("netd: client flight for {peer} failed: {error}");
+            deny(self, Reason::UnknownProtocol);
+            return;
+        }
+        // Process the peeked flight before the first socket read:
+        // complete_io reads first, so without this the drive blocks
+        // waiting for bytes the client already sent while the client
+        // waits for our flight back (both sides time out instead of
+        // handshaking). A process failure means the peek and rustls
+        // disagree about the flight: deny, never splice.
+        if let Err(error) = client_conn.process_new_packets() {
+            eprintln!("netd: client flight for {peer} rejected: {error:?}");
+            deny(self, Reason::UnknownProtocol);
+            return;
+        }
+        if let Err(error) = drive_handshake(&mut client_conn, &mut client) {
+            eprintln!("netd: client handshake for {peer} failed: {error}");
+            deny(self, Reason::UnknownProtocol);
+            return;
+        }
+        let pump = FilterPump::new(
+            Box::new(TlsServerStream {
+                inner: rustls::StreamOwned::new(client_conn, client),
+            }),
+            Box::new(TlsClientStream {
+                inner: rustls::StreamOwned::new(upstream_conn, upstream),
+            }),
+            Vec::new(),
+            idle,
+        );
+        self.filter_loop(
+            pump,
+            policy,
+            peer,
+            workspace,
+            original,
+            RequestScheme::Https,
+        );
     }
 
     /// Splice after the peek gave up (observe-only modes): the bytes flow
@@ -1400,6 +1713,118 @@ impl Drop for ConnGuard {
 /// carries the partial prefix for the same reason; it is only the
 /// deadline/client failure, never a peek verdict: malformed and unknown
 /// inputs are decisions, not errors.
+/// A filtered leg: plaintext TCP or a terminated TLS session. The
+/// pump frames reads, writes verbatim, and closes; nothing in it
+/// knows which transport it holds.
+trait FilterStream: Read + Write + Send {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()>;
+    fn shutdown_both(&self) -> std::io::Result<()>;
+    /// Abortive close (RST): TCP sets linger-zero; TLS legs can only
+    /// shut down (no RST inside a session).
+    fn shutdown_reset(&self);
+    fn raw_fd(&self) -> std::os::unix::io::RawFd;
+}
+
+impl FilterStream for TcpStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        TcpStream::set_read_timeout(self, timeout)
+    }
+
+    fn shutdown_both(&self) -> std::io::Result<()> {
+        self.shutdown(std::net::Shutdown::Both)
+    }
+
+    fn shutdown_reset(&self) {
+        set_linger_zero(self);
+        let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+
+    fn raw_fd(&self) -> std::os::unix::io::RawFd {
+        self.as_raw_fd()
+    }
+}
+
+/// The client leg of an interception: the terminated TLS session.
+/// Dropping mid-session skips close_notify (framing already
+/// completed, so no peer decision hangs on it).
+struct TlsServerStream {
+    inner: rustls::StreamOwned<rustls::ServerConnection, TcpStream>,
+}
+
+impl Read for TlsServerStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl Write for TlsServerStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl FilterStream for TlsServerStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        self.inner.sock.set_read_timeout(timeout)
+    }
+
+    fn shutdown_both(&self) -> std::io::Result<()> {
+        self.inner.sock.shutdown(std::net::Shutdown::Both)
+    }
+
+    fn shutdown_reset(&self) {
+        // No RST inside a TLS session: shut down cleanly.
+        let _ = self.inner.sock.shutdown(std::net::Shutdown::Both);
+    }
+
+    fn raw_fd(&self) -> std::os::unix::io::RawFd {
+        self.inner.sock.as_raw_fd()
+    }
+}
+
+/// The upstream leg of an interception: the originated TLS session.
+struct TlsClientStream {
+    inner: rustls::StreamOwned<rustls::ClientConnection, TcpStream>,
+}
+
+impl Read for TlsClientStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl Write for TlsClientStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl FilterStream for TlsClientStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        self.inner.sock.set_read_timeout(timeout)
+    }
+
+    fn shutdown_both(&self) -> std::io::Result<()> {
+        self.inner.sock.shutdown(std::net::Shutdown::Both)
+    }
+
+    fn shutdown_reset(&self) {
+        let _ = self.inner.sock.shutdown(std::net::Shutdown::Both);
+    }
+
+    fn raw_fd(&self) -> std::os::unix::io::RawFd {
+        self.inner.sock.as_raw_fd()
+    }
+}
+
 /// Max requests filtered on one connection. Past it the connection
 /// closes (clients reconnect transparently); without a bound, one
 /// keep-alive client could spam records forever.
@@ -1420,15 +1845,22 @@ enum ExchangeEnd {
 /// and one upstream connection. Heads forward verbatim; bodies stream
 /// without buffering past one chunk.
 struct FilterPump {
-    client: TcpStream,
-    upstream: TcpStream,
+    client: Box<dyn FilterStream>,
+    upstream: Box<dyn FilterStream>,
     cbuf: Vec<u8>,
     ubuf: Vec<u8>,
     idle: Duration,
 }
 
 impl FilterPump {
-    fn new(client: TcpStream, upstream: TcpStream, prefix: Vec<u8>, idle: Duration) -> Self {
+    fn new(
+        client: Box<dyn FilterStream>,
+        upstream: Box<dyn FilterStream>,
+        prefix: Vec<u8>,
+        idle: Duration,
+    ) -> Self {
+        let _ = client.set_read_timeout(Some(idle));
+        let _ = upstream.set_read_timeout(Some(idle));
         Self {
             client,
             upstream,
@@ -1438,32 +1870,38 @@ impl FilterPump {
         }
     }
 
-    /// A duplicate client handle for answering (the pump keeps its
-    /// own; dropping the pump closes the originals).
-    fn client(&self) -> Option<TcpStream> {
-        self.client.try_clone().ok()
+    /// Answer on the client leg (denials) and close it. TLS legs
+    /// encrypt through the session; duplicating the stream would
+    /// corrupt it, so answering owns the pump's handle.
+    fn answer(&mut self, bytes: &[u8]) {
+        let _ = self.client.write_all(bytes);
+        let _ = self.client.flush();
+        let _ = self.client.shutdown_both();
     }
 
-    /// Hand the connection to the opaque splice (101 upgrade): flush
-    /// buffered bytes first so nothing captured is lost.
-    fn into_splice(self, shutdown: &Arc<AtomicBool>) {
+    /// Abort the client leg without answering (Reset policy).
+    fn reset(&mut self) {
+        self.client.shutdown_reset();
+    }
+
+    /// Hand the connection to the opaque relay (101 upgrade): flush
+    /// buffered bytes first so nothing captured is lost, then copy
+    /// both directions until both sides close or idle out.
+    fn into_opaque(self, shutdown: &Arc<AtomicBool>) {
         let Self {
-            client,
-            upstream,
+            mut client,
+            mut upstream,
             cbuf,
             ubuf,
             idle,
         } = self;
-        if !ubuf.is_empty() {
-            let mut client = match client.try_clone() {
-                Ok(stream) => stream,
-                Err(_) => return,
-            };
-            if client.write_all(&ubuf).is_err() {
-                return;
-            }
+        if !ubuf.is_empty() && client.write_all(&ubuf).is_err() {
+            return;
         }
-        splice(client, upstream, shutdown, &cbuf, idle);
+        if !cbuf.is_empty() && upstream.write_all(&cbuf).is_err() {
+            return;
+        }
+        relay_opaque(&mut *client, &mut *upstream, shutdown, idle);
     }
 
     /// Read the next request head from the client. `Ok(None)` is a
@@ -1567,9 +2005,9 @@ impl FilterPump {
 
     /// Relay exactly `n` bytes from `reader` (+ its buffer) to `writer`.
     fn relay_sized(
-        reader: &mut TcpStream,
+        reader: &mut dyn FilterStream,
         buffer: &mut Vec<u8>,
-        writer: &mut TcpStream,
+        writer: &mut dyn FilterStream,
         mut n: u64,
     ) -> std::io::Result<()> {
         while n > 0 {
@@ -1593,28 +2031,28 @@ impl FilterPump {
     /// streams unbounded (the idle timeout bounds stalls, exactly
     /// like the opaque splice).
     fn relay_chunked(
-        reader: &mut TcpStream,
+        reader: &mut dyn FilterStream,
         buffer: &mut Vec<u8>,
-        writer: &mut TcpStream,
+        writer: &mut dyn FilterStream,
     ) -> std::io::Result<()> {
         loop {
-            let line = Self::chunk_line(reader, buffer, writer)?;
+            let line = Self::chunk_line(&mut *reader, buffer, &mut *writer)?;
             let size_text = line.split(';').next().unwrap_or("").trim();
             let size = u64::from_str_radix(size_text, 16)
                 .map_err(|_| std::io::Error::other("bad chunk size"))?;
             if size == 0 {
                 // Trailers to the terminating empty line, then done.
                 loop {
-                    let trailer = Self::chunk_line(reader, buffer, writer)?;
+                    let trailer = Self::chunk_line(&mut *reader, buffer, &mut *writer)?;
                     if trailer.is_empty() {
                         return Ok(());
                     }
                 }
             }
-            Self::relay_sized(reader, buffer, writer, size)?;
+            Self::relay_sized(&mut *reader, buffer, &mut *writer, size)?;
             // Each chunk's data ends in CRLF.
             let mut crlf = [0u8; 2];
-            Self::read_exact_line(reader, buffer, &mut crlf)?;
+            Self::read_exact_line(&mut *reader, buffer, &mut crlf)?;
             if crlf != [b'\r', b'\n'] {
                 return Err(std::io::Error::other("bad chunk end"));
             }
@@ -1625,9 +2063,9 @@ impl FilterPump {
     /// Read one CRLF-terminated line, forward it verbatim, and return
     /// it without the terminator.
     fn chunk_line(
-        reader: &mut TcpStream,
+        reader: &mut dyn FilterStream,
         buffer: &mut Vec<u8>,
-        writer: &mut TcpStream,
+        writer: &mut dyn FilterStream,
     ) -> std::io::Result<String> {
         loop {
             if let Some(pos) = buffer.windows(2).position(|window| window == b"\r\n") {
@@ -1650,7 +2088,7 @@ impl FilterPump {
     }
 
     fn read_exact_line(
-        reader: &mut TcpStream,
+        reader: &mut dyn FilterStream,
         buffer: &mut Vec<u8>,
         out: &mut [u8],
     ) -> std::io::Result<()> {
@@ -1674,11 +2112,11 @@ impl FilterPump {
     fn relay_request_body(&mut self, head: &peek::HttpHead) -> std::io::Result<()> {
         if let Some(length) = head.content_length {
             let (reader, buffer, writer) = (&mut self.client, &mut self.cbuf, &mut self.upstream);
-            return Self::relay_sized(reader, buffer, writer, length);
+            return Self::relay_sized(&mut **reader, buffer, &mut **writer, length);
         }
         if head.chunked {
             let (reader, buffer, writer) = (&mut self.client, &mut self.cbuf, &mut self.upstream);
-            return Self::relay_chunked(reader, buffer, writer);
+            return Self::relay_chunked(&mut **reader, buffer, &mut **writer);
         }
         Ok(())
     }
@@ -1697,12 +2135,12 @@ impl FilterPump {
         }
         if response.chunked {
             let (reader, buffer, writer) = (&mut self.upstream, &mut self.ubuf, &mut self.client);
-            Self::relay_chunked(reader, buffer, writer)?;
+            Self::relay_chunked(&mut **reader, buffer, &mut **writer)?;
             return Ok(false);
         }
         if let Some(length) = response.content_length {
             let (reader, buffer, writer) = (&mut self.upstream, &mut self.ubuf, &mut self.client);
-            Self::relay_sized(reader, buffer, writer, length)?;
+            Self::relay_sized(&mut **reader, buffer, &mut **writer, length)?;
             return Ok(false);
         }
         // No framing: the body runs to EOF, so this exchange ends the
@@ -1718,6 +2156,80 @@ impl FilterPump {
                 Ok(0) => return Ok(true),
                 Ok(n) => self.client.write_all(&chunk[..n])?,
                 Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+/// Bidirectional opaque relay after a 101 switch: poll both legs,
+/// forwarding ready bytes each way, with half-close propagation (one
+/// side's EOF shuts the other's write side; the relay ends when both
+/// close, error, or idle out). Single-threaded so TLS legs never need
+/// shared session state; transport-agnostic so TCP and TLS share it.
+/// Legs stay blocking (reads carry the idle timeout): poll only picks
+/// the ready direction, so rustls writes never see WouldBlock.
+fn relay_opaque(
+    client: &mut dyn FilterStream,
+    upstream: &mut dyn FilterStream,
+    shutdown: &Arc<AtomicBool>,
+    idle: Duration,
+) {
+    let mut client_open = true;
+    let mut upstream_open = true;
+    let mut last_activity = Instant::now();
+    let mut chunk = vec![0u8; 64 * 1024];
+    while (client_open || upstream_open) && !shutdown.load(Ordering::Relaxed) {
+        if last_activity.elapsed() > idle {
+            return;
+        }
+        let mut fds = [
+            libc::pollfd {
+                fd: client.raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: upstream.raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        // SAFETY: two valid fds, borrowed for the call only.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, 1000) };
+        if ready < 0 {
+            return;
+        }
+        if ready == 0 {
+            continue;
+        }
+        // Client to upstream.
+        if client_open && fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
+            match client.read(&mut chunk) {
+                Ok(0) | Err(_) => {
+                    client_open = false;
+                    let _ = upstream.shutdown_both();
+                }
+                Ok(n) => {
+                    last_activity = Instant::now();
+                    if upstream.write_all(&chunk[..n]).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        // Upstream to client.
+        if upstream_open && fds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
+            match upstream.read(&mut chunk) {
+                Ok(0) | Err(_) => {
+                    upstream_open = false;
+                    let _ = client.shutdown_both();
+                }
+                Ok(n) => {
+                    last_activity = Instant::now();
+                    if client.write_all(&chunk[..n]).is_err() {
+                        return;
+                    }
+                }
             }
         }
     }
@@ -2373,28 +2885,42 @@ fn answer_deny(
             let _ = client.shutdown(std::net::Shutdown::Both);
         }
         DenyHow::Http403 { request } => {
-            let mut body = String::from("Blocked by Enclave network policy\n");
-            if policy.compiled.policy.tls.reveal_rule {
-                if let Some(rule) = rule_id {
-                    let layer = layer
-                        .map(|layer| format!("{layer:?}").to_lowercase() + " layer")
-                        .unwrap_or_else(|| "policy".to_string());
-                    body.push_str(&format!("rule: {rule} ({layer})\n"));
-                }
-            }
-            body.push_str(&format!("request: {request}\n"));
-            body.push_str(&format!(
-                "explain: enclave network explain {workspace} {request}\n"
-            ));
-            let response = format!(
-                "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            let _ = client.write_all(response.as_bytes());
+            let response =
+                render_http403(&policy.compiled.policy, rule_id, layer, workspace, &request);
+            let _ = client.write_all(&response);
             let _ = client.shutdown(std::net::Shutdown::Both);
         }
     }
+}
+
+/// The 403 block page, shared by the TCP answer path and the filter
+/// pump (whose legs may be TLS sessions, not sockets).
+fn render_http403(
+    policy: &enclave_netpolicy::policy::Policy,
+    rule_id: Option<&str>,
+    layer: Option<Layer>,
+    workspace: IpAddr,
+    request: &str,
+) -> Vec<u8> {
+    let mut body = String::from("Blocked by Enclave network policy\n");
+    if policy.tls.reveal_rule {
+        if let Some(rule) = rule_id {
+            let layer = layer
+                .map(|layer| format!("{layer:?}").to_lowercase() + " layer")
+                .unwrap_or_else(|| "policy".to_string());
+            body.push_str(&format!("rule: {rule} ({layer})\n"));
+        }
+    }
+    body.push_str(&format!("request: {request}\n"));
+    body.push_str(&format!(
+        "explain: enclave network explain {workspace} {request}\n"
+    ));
+    format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    )
+    .into_bytes()
 }
 
 fn set_linger_zero(stream: &TcpStream) {
@@ -2534,8 +3060,8 @@ fn splice(
 }
 
 fn copy_until_end(
-    reader: &mut TcpStream,
-    writer: &mut TcpStream,
+    reader: &mut dyn FilterStream,
+    writer: &mut dyn FilterStream,
     shutdown: &Arc<AtomicBool>,
     idle: Duration,
 ) {
@@ -2911,18 +3437,23 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             "127.0.0.1:53".parse().unwrap(),
             Arc::new(enclave_netpolicy::lists::SnapshotStore::new()),
+            None,
         );
         (proxy.shared(), records)
     }
 
     fn workspace_policy() -> Arc<WorkspacePolicy> {
+        workspace_policy_with(Vec::new())
+    }
+
+    fn workspace_policy_with(rules: Vec<RawRule>) -> Arc<WorkspacePolicy> {
         let compiled = compile(
             RawPolicyBundle {
                 layers: BTreeMap::from([(
                     Layer::Workspace,
                     enclave_netpolicy::policy::RawLayerDocument {
                         default: Some(DefaultAction::Deny),
-                        rules: Vec::new(),
+                        rules,
                         lists: Vec::new(),
                         profiles: Vec::new(),
                         ceiling: None,
@@ -2983,17 +3514,23 @@ mod tests {
         let workspace = workspace_policy();
         let (client, _peer) = tcp_pair();
         let (upstream, _stub) = tcp_pair();
-        let pump = FilterPump::new(client, upstream, Vec::new(), Duration::from_secs(5));
+        let mut pump = FilterPump::new(
+            Box::new(client),
+            Box::new(upstream),
+            Vec::new(),
+            Duration::from_secs(5),
+        );
         let original: SocketAddr = "93.184.216.34:80".parse().unwrap();
         let peer: SocketAddr = "10.200.0.9:40000".parse().unwrap();
         // Origin-form with Host: name and full URL.
         let (name, url, logged) = proxy
             .filter_url(
-                &pump,
+                &mut pump,
                 &workspace,
                 &filter_head("GET", "/a?x=1", Some("h.test")),
                 &original,
                 peer,
+                RequestScheme::Http,
             )
             .expect("origin-form builds");
         assert_eq!(name.unwrap().as_str(), "h.test");
@@ -3003,22 +3540,24 @@ mod tests {
         // Matching absolute-form agrees with Host.
         let (name, _, _) = proxy
             .filter_url(
-                &pump,
+                &mut pump,
                 &workspace,
                 &filter_head("GET", "http://h.test/b", Some("h.test")),
                 &original,
                 peer,
+                RequestScheme::Http,
             )
             .expect("absolute-form builds");
         assert_eq!(name.unwrap().as_str(), "h.test");
         // Hostless origin-form judges the destination IP, never a name.
         let (name, url, _) = proxy
             .filter_url(
-                &pump,
+                &mut pump,
                 &workspace,
                 &filter_head("GET", "/c", None),
                 &original,
                 peer,
+                RequestScheme::Http,
             )
             .expect("hostless builds");
         assert!(name.is_none());
@@ -3034,11 +3573,12 @@ mod tests {
             assert!(
                 proxy
                     .filter_url(
-                        &pump,
+                        &mut pump,
                         &workspace,
                         &filter_head("GET", target, host),
                         &original,
-                        peer
+                        peer,
+                        RequestScheme::Http,
                     )
                     .is_none(),
                 "{target} must not build"
@@ -3079,8 +3619,8 @@ mod tests {
             seen
         });
         let pump = FilterPump::new(
-            client_side,
-            upstream_side,
+            Box::new(client_side),
+            Box::new(upstream_side),
             Vec::new(),
             Duration::from_secs(5),
         );
@@ -3198,7 +3738,12 @@ mod tests {
         upstream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .expect("timeout");
-        let mut pump = FilterPump::new(client_side, upstream, Vec::new(), Duration::from_secs(5));
+        let mut pump = FilterPump::new(
+            Box::new(client_side),
+            Box::new(upstream),
+            Vec::new(),
+            Duration::from_secs(5),
+        );
         test.write_all(b"GET / HTTP/1.1\r\nHost: h.test\r\n\r\n")
             .expect("write");
         let (head, bytes) = pump.next_request().expect("head").expect("some");
@@ -3209,6 +3754,381 @@ mod tests {
         drop(pump);
         assert!(read_all(&mut test).ends_with(b"hello"));
         stub.join().expect("stub");
+    }
+
+    /// A rustls client config trusting exactly `roots_pem`.
+    fn test_client_config(roots_pem: &str) -> Arc<rustls::ClientConfig> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut roots = rustls::RootCertStore::empty();
+        let mut cursor = std::io::BufReader::new(roots_pem.as_bytes());
+        let certs: Vec<_> = rustls_pemfile::certs(&mut cursor)
+            .collect::<Result<_, _>>()
+            .expect("roots parse");
+        roots.add_parsable_certificates(certs);
+        Arc::new(
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .expect("versions")
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        )
+    }
+
+    /// A rustls server config presenting `leaf_pem`/`key_pem`.
+    fn test_server_config(leaf_pem: &str, key_pem: &str) -> Arc<rustls::ServerConfig> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut cert_cursor = std::io::BufReader::new(leaf_pem.as_bytes());
+        let chain: Vec<_> = rustls_pemfile::certs(&mut cert_cursor)
+            .collect::<Result<_, _>>()
+            .expect("chain parses");
+        let mut key_cursor = std::io::BufReader::new(key_pem.as_bytes());
+        let key = rustls_pemfile::private_key(&mut key_cursor)
+            .expect("key parses")
+            .expect("key present");
+        Arc::new(
+            rustls::ServerConfig::builder_with_provider(provider)
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .expect("versions")
+                .with_no_client_auth()
+                .with_single_cert(chain, key)
+                .expect("single cert"),
+        )
+    }
+
+    fn drive_client_handshake(
+        mut conn: rustls::ClientConnection,
+        mut sock: TcpStream,
+    ) -> rustls::StreamOwned<rustls::ClientConnection, TcpStream> {
+        while conn.is_handshaking() {
+            conn.complete_io(&mut sock).expect("client handshake");
+        }
+        rustls::StreamOwned::new(conn, sock)
+    }
+
+    fn drive_server_handshake(
+        mut conn: rustls::ServerConnection,
+        mut sock: TcpStream,
+    ) -> rustls::StreamOwned<rustls::ServerConnection, TcpStream> {
+        while conn.is_handshaking() {
+            conn.complete_io(&mut sock).expect("server handshake");
+        }
+        rustls::StreamOwned::new(conn, sock)
+    }
+
+    #[test]
+    fn peeked_prefix_feeds_a_complete_server_handshake() {
+        // The intercept client leg, minus dial/upstream: peek a real
+        // ClientHello, feed the consumed prefix via read_tls, then
+        // drive. The handshake must complete and carry bytes both ways.
+        let dir = std::env::temp_dir().join(format!("enclave-peekhs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
+        let ca_pem = std::fs::read_to_string(&ca_paths.0).expect("read ca");
+        let (leaf_pem, key_pem) = enclave_ca::issue_leaf(&ca_paths, "o.test").expect("leaf");
+        let server_config = test_server_config(&leaf_pem, &key_pem);
+
+        let (server_side, client_side) = tcp_pair();
+        server_side
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .ok();
+        let ca_clone = ca_pem.clone();
+        let client_thread = std::thread::spawn(move || {
+            let config = test_client_config(&ca_clone);
+            let name = rustls::pki_types::ServerName::try_from("o.test".to_string()).expect("name");
+            let conn = rustls::ClientConnection::new(config, name).expect("client conn");
+            let mut tls = drive_client_handshake(conn, client_side);
+            tls.write_all(b"ping").expect("write");
+            tls.flush().expect("flush");
+            let mut reply = [0u8; 4];
+            tls.read_exact(&mut reply).expect("read");
+            reply
+        });
+
+        let peer: SocketAddr = "10.200.0.9:40000".parse().unwrap();
+        let (peeked, prefix) = peek_client(&server_side, peer).expect("peek decides");
+        match &peeked {
+            Peeked::Tls(hello) => assert_eq!(hello.sni.as_deref(), Some("o.test")),
+            other => panic!("must peek TLS, got {other:?}"),
+        }
+        assert!(!prefix.is_empty(), "peek must consume the flight");
+        let mut server_conn = rustls::ServerConnection::new(server_config).expect("server conn");
+        server_conn
+            .read_tls(&mut &prefix[..])
+            .expect("prefix feeds");
+        // Same order as the intercept client leg: process the peeked
+        // flight before the first socket read, else both sides wait.
+        server_conn.process_new_packets().expect("flight processes");
+        let mut tls = drive_server_handshake(server_conn, server_side);
+        let mut got = [0u8; 4];
+        tls.read_exact(&mut got).expect("server read");
+        assert_eq!(&got, b"ping");
+        tls.write_all(b"pong").expect("server write");
+        tls.flush().expect("flush");
+        drop(tls);
+        let reply = client_thread.join().expect("client");
+        assert_eq!(&reply, b"pong");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mitm_bridge_filters_decrypted_requests_per_url() {
+        use crate::intercept::TlsInterception;
+
+        let dir = std::env::temp_dir().join(format!("enclave-mitm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
+        let ca_pem = std::fs::read_to_string(&ca_paths.0).expect("read ca");
+        let mut roots = rustls::RootCertStore::empty();
+        let mut cursor = std::io::BufReader::new(ca_pem.as_bytes());
+        let certs: Vec<_> = rustls_pemfile::certs(&mut cursor)
+            .collect::<Result<_, _>>()
+            .expect("roots parse");
+        roots.add_parsable_certificates(certs);
+        let tls = TlsInterception::with_roots_for_test(ca_paths, roots).expect("interception");
+
+        // Origin stub: real TLS (its own leaf), scripted HTTP, and a
+        // transcript proving what arrived decrypted.
+        let (origin_leaf, origin_key) =
+            enclave_ca::issue_leaf(&enclave_ca::ensure_ca(&dir).expect("ca"), "o.test")
+                .expect("origin leaf");
+        let origin_config = test_server_config(&origin_leaf, &origin_key);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind origin");
+        let origin_addr = listener.local_addr().expect("origin addr");
+        let stub = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                let (sock, _) = listener.accept().expect("accept");
+                sock.set_read_timeout(Some(Duration::from_secs(5))).ok();
+                let server =
+                    rustls::ServerConnection::new(Arc::clone(&origin_config)).expect("session");
+                let mut tls = drive_server_handshake(server, sock);
+                let mut head = vec![0u8; 4096];
+                // One head per connection (the denied request never
+                // arrives; the timeout below proves it).
+                tls.sock.set_read_timeout(Some(Duration::from_secs(2))).ok();
+                match tls.read(&mut head) {
+                    Ok(n) => seen.extend_from_slice(&head[..n]),
+                    Err(_) => break,
+                }
+                let _ = tls.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi",
+                );
+                let _ = tls.flush();
+            }
+            seen
+        });
+
+        let (proxy, records) = test_proxy();
+        let mut allow = raw_rule("files", RuleAction::Allow, &[], &[]);
+        allow.urls = vec!["https://o.test/pub/**".to_string()];
+        let workspace = workspace_policy_with(vec![allow]);
+        let peer: SocketAddr = "10.200.0.9:40000".parse().unwrap();
+        let workspace_ip: IpAddr = "10.200.0.9".parse().unwrap();
+
+        // One MITM leg pair per request: dial the origin directly
+        // (no netns in unit tests), handshake both sides, filter.
+        for target in ["/pub/a", "/secret/a"] {
+            let (mitm_side, client_side) = tcp_pair();
+            let ca_pem = ca_pem.clone();
+            let target = target.to_string();
+            let want = target.clone();
+            let client_thread = std::thread::spawn(move || {
+                let config = test_client_config(&ca_pem);
+                let name =
+                    rustls::pki_types::ServerName::try_from("o.test".to_string()).expect("name");
+                let conn = rustls::ClientConnection::new(config, name).expect("client conn");
+                let mut tls = drive_client_handshake(conn, client_side);
+                tls.write_all(
+                    format!("GET {target} HTTP/1.1\r\nHost: o.test\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
+                .expect("write");
+                let mut out = Vec::new();
+                let mut chunk = vec![0u8; 4096];
+                loop {
+                    match tls.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => out.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                out
+            });
+            // MITM server leg with an issued leaf.
+            let (chain, key) = tls.leaf_for("o.test").expect("leaf");
+            let server_config = tls.server_config(chain, key).expect("server config");
+            let server = rustls::ServerConnection::new(Arc::new(server_config)).expect("session");
+            mitm_side
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .ok();
+            let mut server = server;
+            let mut mitm_side = mitm_side;
+            while server.is_handshaking() {
+                server.complete_io(&mut mitm_side).expect("mitm handshake");
+            }
+            // Upstream leg, verified against the fixture roots.
+            let upstream_sock = TcpStream::connect(origin_addr).expect("dial origin");
+            upstream_sock
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .ok();
+            let name = rustls::pki_types::ServerName::try_from("o.test".to_string()).expect("name");
+            let upstream_conn =
+                rustls::ClientConnection::new(Arc::clone(tls.client_config()), name)
+                    .expect("upstream conn");
+            let mut upstream_conn = upstream_conn;
+            let mut upstream_sock = upstream_sock;
+            while upstream_conn.is_handshaking() {
+                upstream_conn
+                    .complete_io(&mut upstream_sock)
+                    .expect("upstream handshake");
+            }
+            let pump = FilterPump::new(
+                Box::new(TlsServerStream {
+                    inner: rustls::StreamOwned::new(server, mitm_side),
+                }),
+                Box::new(TlsClientStream {
+                    inner: rustls::StreamOwned::new(upstream_conn, upstream_sock),
+                }),
+                Vec::new(),
+                Duration::from_secs(5),
+            );
+            proxy.filter_loop(
+                pump,
+                &workspace,
+                peer,
+                workspace_ip,
+                origin_addr,
+                enclave_netpolicy::url::RequestScheme::Https,
+            );
+            let out = client_thread.join().expect("client");
+            let text = String::from_utf8_lossy(&out).into_owned();
+            if want == "/pub/a" {
+                assert!(text.contains("200 OK") && text.contains("hi"), "{text}");
+            } else {
+                assert!(text.contains("403"), "{text}");
+            }
+        }
+        let seen = stub.join().expect("stub");
+        let seen = String::from_utf8_lossy(&seen).into_owned();
+        assert!(seen.contains("GET /pub/a"), "{seen}");
+        assert!(
+            !seen.contains("/secret/a"),
+            "denied request reached origin: {seen}"
+        );
+        // T4 records carry the https URLs.
+        let mut records: Vec<_> = (0..2)
+            .map(|_| {
+                records
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("record")
+            })
+            .collect();
+        records.sort_by(|left, right| left.name.cmp(&right.name).then(left.url.cmp(&right.url)));
+        assert_eq!(records[0].verdict, RecordVerdict::Allow);
+        assert_eq!(records[0].url.as_deref(), Some("https://o.test/pub/a"));
+        assert_eq!(records[1].verdict, RecordVerdict::Deny);
+        assert_eq!(records[1].url.as_deref(), Some("https://o.test/secret/a"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn t4_scopes_covered_hosts_to_their_url_rules() {
+        // Gen-12 shape: a connection-level server rule (domains plus a
+        // covering CIDR) beside a URL-only files rule. The CIDR must
+        // not grant paths the URL rule does not cover: /pub/a relays,
+        // /secret/a 403s, and the origin never sees the denied path.
+        let (proxy, records) = test_proxy();
+        let server = raw_rule(
+            "server",
+            RuleAction::Allow,
+            &["server.test"],
+            &["10.200.0.0/24"],
+        );
+        let mut files = raw_rule("files", RuleAction::Allow, &[], &[]);
+        files.urls = vec!["http://files.test/pub/**".to_string()];
+        files.methods = vec!["GET".to_string()];
+        let workspace = workspace_policy_with(vec![server, files]);
+        let peer: SocketAddr = "10.200.0.9:40000".parse().unwrap();
+        let original: SocketAddr = "10.200.0.2:80".parse().unwrap();
+        let run = |target: &str| {
+            let (client_side, mut test) = tcp_pair();
+            let (upstream_side, stub_end) = tcp_pair();
+            let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let seen_task = std::sync::Arc::clone(&seen);
+            let stub = std::thread::spawn(move || {
+                let mut stub = stub_end;
+                let mut buf = vec![0u8; 4096];
+                // One request per run; the denied run sends none, so a
+                // read timeout there is the expected silence.
+                stub.set_read_timeout(Some(Duration::from_secs(2))).ok();
+                if let Ok(n) = stub.read(&mut buf) {
+                    seen_task.lock().unwrap().extend_from_slice(&buf[..n]);
+                    let _ = stub.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngood\n",
+                    );
+                }
+            });
+            let pump = FilterPump::new(
+                Box::new(client_side),
+                Box::new(upstream_side),
+                Vec::new(),
+                Duration::from_secs(5),
+            );
+            test.write_all(
+                format!("GET {target} HTTP/1.1\r\nHost: files.test\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .expect("write");
+            proxy.filter_loop(
+                pump,
+                &workspace,
+                peer,
+                "10.200.0.9".parse().unwrap(),
+                original,
+                RequestScheme::Http,
+            );
+            let mut back = Vec::new();
+            test.read_to_end(&mut back).ok();
+            stub.join().ok();
+            let seen = seen.lock().unwrap().clone();
+            (
+                String::from_utf8_lossy(&back).into_owned(),
+                String::from_utf8_lossy(&seen).into_owned(),
+            )
+        };
+        let (back, seen) = run("/pub/a");
+        assert!(
+            back.contains("200 OK") && back.contains("good"),
+            "covered path must relay: {back:?}"
+        );
+        assert!(
+            seen.contains("GET /pub/a"),
+            "origin must see the relay: {seen:?}"
+        );
+        let record = records
+            .recv_timeout(Duration::from_secs(5))
+            .expect("record");
+        assert_eq!(record.tier, Tier::T4);
+        assert_eq!(record.verdict, RecordVerdict::Allow);
+        assert_eq!(record.rule_id.as_deref(), Some("files"));
+        assert_eq!(record.url.as_deref(), Some("http://files.test/pub/a"));
+
+        let (back, seen) = run("/secret/a");
+        assert!(
+            back.contains("403") && back.contains("Blocked by Enclave"),
+            "uncovered path must 403: {back:?}"
+        );
+        assert!(
+            !seen.contains("/secret/a"),
+            "denied request reached origin: {seen:?}"
+        );
+        let record = records
+            .recv_timeout(Duration::from_secs(5))
+            .expect("record");
+        assert_eq!(record.tier, Tier::T4);
+        assert_eq!(record.verdict, RecordVerdict::Deny);
+        assert_eq!(record.url.as_deref(), Some("http://files.test/secret/a"));
     }
 
     #[test]

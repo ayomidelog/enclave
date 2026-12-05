@@ -486,6 +486,7 @@ dependencies = [
  "reqwest",
  "ring",
  "rustls",
+ "rustls-pemfile",
  "schemars",
  "semver",
  "serde",
@@ -531,8 +532,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "enclave-ca",
  "enclave-netpolicy",
  "libc",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pemfile",
  "serde",
  "serde_json",
  "sha2",
@@ -575,6 +580,14 @@ dependencies = [
  "enclave-protocol",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "enclave-tlsprobe"
+version = "0.1.0"
+dependencies = [
+ "rustls",
+ "rustls-pemfile",
 ]
 
 [[package]]

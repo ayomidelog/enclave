@@ -236,6 +236,12 @@ pub struct TlsPolicy {
     /// resource-exhaustion vector.
     #[serde(default)]
     pub idle_timeout_secs: Option<u64>,
+    /// Hosts never TLS-intercepted (exact or `*.suffix` patterns):
+    /// pinned or fragile endpoints that must splice opaque even when
+    /// https URL rules would otherwise intercept them. SNI-only
+    /// enforcement still applies; URL rules never match their traffic.
+    #[serde(default)]
+    pub no_intercept: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -275,6 +281,7 @@ impl Default for TlsPolicy {
             reveal_rule: true,
             explicit_proxy: false,
             idle_timeout_secs: None,
+            no_intercept: Vec::new(),
         }
     }
 }

@@ -8,7 +8,7 @@ use enclave::sandbox::destroy_sandbox;
 
 pub(crate) fn prepare_cached_rootfs(state_dir: &Path, suite: &str) {
     let cache = state_dir.join("sandboxes").join("rootfs-cache").join(suite);
-    for directory in ["bin", "etc", "opt", "usr/bin"] {
+    for directory in ["bin", "etc", "opt", "tmp", "usr/bin"] {
         fs::create_dir_all(cache.join(directory)).expect("create rootfs directory");
     }
     fs::copy(busybox_path(), cache.join("bin").join("busybox")).expect("copy busybox");
@@ -45,6 +45,62 @@ fn busybox_path() -> &'static Path {
         "the integration fixture builds a rootfs from busybox, and none of {CANDIDATES:?} exists. \
          Install it (Debian/Ubuntu: 'apt-get install busybox-static') and run the suite again."
     );
+}
+
+/// Build the static TLS probe (musl, so it runs in the fixture
+/// rootfs) and install it into the cached rootfs's `/bin`. Only the
+/// suites that speak TLS call this; the build no-ops fast when fresh.
+/// Panics with install instructions when the musl target is missing.
+pub(crate) fn ensure_tlsprobe(state_dir: &Path, suite: &str) {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let target = std::env::var("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| root.join("target"));
+    let binary = target
+        .join("x86_64-unknown-linux-musl")
+        .join("debug")
+        .join("tlsprobe");
+    // A prebuilt probe wins: the suite runs privileged, where the
+    // invoking toolchain (musl target included) may not exist, so
+    // rebuilding unconditionally would fail a healthy checkout. Build
+    // only when the binary is missing, then assert either way.
+    if binary.is_file() {
+        install_tlsprobe(state_dir, suite, &binary);
+        return;
+    }
+    let status = std::process::Command::new("cargo")
+        .args([
+            "build",
+            "-p",
+            "enclave-tlsprobe",
+            "--target",
+            "x86_64-unknown-linux-musl",
+        ])
+        .current_dir(&root)
+        .status()
+        .expect("run cargo build for tlsprobe");
+    assert!(
+        status.success() && binary.is_file(),
+        "building the static tlsprobe failed. Install the musl target \
+         ('rustup target add x86_64-unknown-linux-musl' plus a musl libc, \
+         Debian/Ubuntu: 'apt-get install musl-tools') and run the suite again."
+    );
+    install_tlsprobe(state_dir, suite, &binary);
+}
+
+fn install_tlsprobe(state_dir: &Path, suite: &str, binary: &Path) {
+    let dest = state_dir
+        .join("sandboxes")
+        .join("rootfs-cache")
+        .join(suite)
+        .join("bin")
+        .join("tlsprobe");
+    fs::copy(binary, &dest).expect("install tlsprobe");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o755)).expect("chmod tlsprobe");
+    }
 }
 
 pub(crate) fn state_dir(name: &str) -> std::path::PathBuf {
