@@ -458,14 +458,34 @@ impl Shared {
             &original,
         );
         // SNI/IP consistency (opt-in): a named allow whose destination
-        // the resolver never observed for this workspace is spoofed.
+        // the resolver never observed for this name is spoofed. The
+        // lookup re-normalizes from the peek (the record keeps the raw
+        // form); an unnormalizable name fails closed as unobserved.
         // Mismatch denies (or logs) per action; soft modes splice with
         // `would_deny` instead of refusing.
+        let observed_name = match &peeked {
+            Peeked::Tls(hello) => hello
+                .sni
+                .as_deref()
+                .and_then(|sni| normalize_name(sni).ok()),
+            Peeked::Http(request) => request
+                .host
+                .as_deref()
+                .and_then(host_name)
+                .and_then(|bare| normalize_name(&bare).ok()),
+            _ => None,
+        };
+        let unobserved = match observed_name {
+            Some(name) => !self
+                .observed
+                .contains(workspace, name.as_str(), original.ip()),
+            None => true,
+        };
         if matches!(outcome.verdict, T3Verdict::Splice)
             && matches!(outcome.record, RecordVerdict::Allow)
             && outcome.name.is_some()
             && policy.compiled.policy.tls.verify_sni_ip
-            && !self.observed.contains(workspace, original.ip())
+            && unobserved
         {
             let action = policy
                 .compiled

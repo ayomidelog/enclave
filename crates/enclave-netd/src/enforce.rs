@@ -98,13 +98,15 @@ pub type PolicyTable = Arc<Mutex<HashMap<IpAddr, Arc<WorkspacePolicy>>>>;
 /// Outstanding insertion verdicts, completed by the op thread.
 pub type PendingInserts = Arc<Mutex<HashMap<u64, mpsc::SyncSender<bool>>>>;
 
-/// Resolver observations per workspace: addresses `netd` admitted into
-/// T1 with their expiry. Feeds the SNI/IP consistency check: an SNI
-/// whose observed addresses exclude the connection's destination is a
-/// spoof candidate.
+/// Resolver observations per workspace and name: addresses `netd`
+/// admitted into T1 with their expiry. Feeds the SNI/IP consistency
+/// check: an SNI whose observed addresses exclude the connection's
+/// destination is a spoof candidate. Keyed per name (normalized), not
+/// per workspace alone: sharing observations across names would let
+/// any granted address satisfy any SNI.
 #[derive(Debug, Default)]
 pub struct ObservedTable {
-    inner: Mutex<HashMap<(IpAddr, IpAddr), u64>>,
+    inner: Mutex<HashMap<(IpAddr, String, IpAddr), u64>>,
 }
 
 /// Bound before an opportunistic prune; the map only grows with admitted
@@ -123,8 +125,9 @@ impl ObservedTable {
             .unwrap_or(0)
     }
 
-    /// Record `addrs` as observed for `workspace` for `ttl_secs`.
-    pub fn note(&self, workspace: IpAddr, addrs: &[IpAddr], ttl_secs: u64) {
+    /// Record `addrs` as observed for `name` at `workspace` for
+    /// `ttl_secs`. The name arrives normalized from the query path.
+    pub fn note(&self, workspace: IpAddr, name: &str, addrs: &[IpAddr], ttl_secs: u64) {
         let deadline = Self::now_secs().saturating_add(ttl_secs);
         let Ok(mut guard) = self.inner.lock() else {
             return;
@@ -134,17 +137,18 @@ impl ObservedTable {
             guard.retain(|_, expires| *expires > now);
         }
         for addr in addrs {
-            guard.insert((workspace, *addr), deadline);
+            guard.insert((workspace, name.to_string(), *addr), deadline);
         }
     }
 
-    /// Whether `addr` was observed for `workspace` and is unexpired.
-    pub fn contains(&self, workspace: IpAddr, addr: IpAddr) -> bool {
+    /// Whether `addr` was observed for `name` at `workspace` and is
+    /// unexpired. The name must be normalized, as noted.
+    pub fn contains(&self, workspace: IpAddr, name: &str, addr: IpAddr) -> bool {
         let Ok(guard) = self.inner.lock() else {
             return false;
         };
         guard
-            .get(&(workspace, addr))
+            .get(&(workspace, name.to_string(), addr))
             .is_some_and(|expires| *expires > Self::now_secs())
     }
 }
@@ -694,7 +698,7 @@ impl Enforcer {
             // Admitted answers are resolver observations for the SNI/IP
             // consistency check, with the same lifetime as the T1 entry.
             self.observed
-                .note(peer.ip(), &addrs, effective + SET_GRACE_SECS);
+                .note(peer.ip(), name.as_str(), &addrs, effective + SET_GRACE_SECS);
         }
         let answer_strings: Vec<String> = addrs.iter().map(ToString::to_string).collect();
         if let Some(key) = cache_key {
@@ -1746,6 +1750,23 @@ mod tests {
     }
 
     #[test]
+    fn observed_table_isolates_names_workspaces_and_expiry() {
+        let table = ObservedTable::new();
+        let workspace: IpAddr = "10.200.0.12".parse().unwrap();
+        let other: IpAddr = "10.200.0.13".parse().unwrap();
+        let addr: IpAddr = "10.200.0.1".parse().unwrap();
+        table.note(workspace, "tls.test", &[addr], 60);
+        assert!(table.contains(workspace, "tls.test", addr));
+        // Another name sharing the workspace must not inherit it.
+        assert!(!table.contains(workspace, "server.test", addr));
+        // Another workspace must not inherit it either.
+        assert!(!table.contains(other, "tls.test", addr));
+        // Zero TTL expires on arrival.
+        table.note(workspace, "gone.test", &[addr], 0);
+        assert!(!table.contains(workspace, "gone.test", addr));
+    }
+
+    #[test]
     fn cname_chain_aware_denies_cloaked_trackers() {
         let cloaked = harness(
             bundle(
@@ -1777,6 +1798,30 @@ mod tests {
         let record = next_record(&cloaked);
         assert_eq!(record.verdict, RecordVerdict::Deny);
         assert_eq!(record.rule_id.as_deref(), Some("no-track"));
+    }
+
+    #[test]
+    fn relayed_https_answers_lose_their_ech_param() {
+        // Priority 1, root target, one ECH parameter.
+        let mut rdata = vec![0x00, 0x01, 0x00];
+        rdata.extend_from_slice(&dns_wire::SVC_PARAM_ECH.to_be_bytes());
+        rdata.extend_from_slice(&[0x00, 0x04, 0xde, 0xad, 0xbe, 0xef]);
+        let https = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Allow,
+                Vec::new(),
+                DnsPolicy::default(),
+            ),
+            1,
+            vec![rr(&[0xc0, 0x0c], dns_wire::RTYPE_HTTPS, 300, &rdata)],
+            true,
+        );
+        let response = ask(&https, 0x1010, b"\x07example\x03com\x00", 65).expect("answered");
+        let records = dns_wire::parse_answers(&response).expect("parses");
+        assert_eq!(records.len(), 1);
+        let hints = records[0].https.clone().expect("hints");
+        assert!(!hints.has_ech, "relayed hints must not offer ECH");
     }
 
     #[test]

@@ -134,6 +134,23 @@ fn raw_allow_rule(id: &str, domains: &[&str], cidrs: &[&str]) -> RawRule {
     }
 }
 
+fn raw_deny_rule(id: &str, domains: &[&str]) -> RawRule {
+    RawRule {
+        id: Some(id.to_string()),
+        action: enclave_netpolicy::rule::Action::Deny,
+        domains: domains.iter().map(ToString::to_string).collect(),
+        urls: Vec::new(),
+        cidrs: Vec::new(),
+        ports: Vec::new(),
+        protocol: None,
+        methods: Vec::new(),
+        enforcement: None,
+        comment: None,
+        expires_at: None,
+        labels: BTreeMap::new(),
+    }
+}
+
 fn deny_all_bundle() -> RawPolicyBundle {
     deny_all_bundle_with_ingress(RawIngressPolicy::default())
 }
@@ -204,6 +221,7 @@ impl FakeUpstream {
         answer: std::net::Ipv4Addr,
         public_answer: std::net::Ipv4Addr,
         extras: Vec<(String, std::net::Ipv4Addr)>,
+        cnames: Vec<(String, String, std::net::Ipv4Addr)>,
     ) -> Self {
         let socket = UdpSocket::bind((FAKE_UPSTREAM, 53)).expect("bind fake upstream");
         socket
@@ -254,6 +272,10 @@ impl FakeUpstream {
                     at += length;
                 }
                 let wanted = format!("{FAKE_NAME}.").into_bytes();
+                let alias = cnames
+                    .iter()
+                    .find(|(name, _, _)| qname == format!("{name}.").into_bytes())
+                    .cloned();
                 let ip = if qname == wanted {
                     answer
                 } else if let Some(extra) = extras
@@ -267,6 +289,29 @@ impl FakeUpstream {
                 let mut response = Vec::from(&buffer[..2]);
                 response.extend_from_slice(&[0x81, 0x80, 0x00, 0x01]);
                 if qtype == 1 {
+                    if let Some((_, target, target_ip)) = alias {
+                        // CNAME plus its target address in one answer.
+                        response.extend_from_slice(&[0x00, 0x02, 0x00, 0x00, 0x00, 0x00]);
+                        response.extend_from_slice(&buffer[12..end]);
+                        response.extend_from_slice(&buffer[12..end - 4]);
+                        response.extend_from_slice(&[0x00, 0x05, 0x00, 0x01]);
+                        let mut encoded = Vec::new();
+                        for label in target.split('.') {
+                            encoded.push(label.len() as u8);
+                            encoded.extend_from_slice(label.as_bytes());
+                        }
+                        encoded.push(0);
+                        response.extend_from_slice(&(60u32.to_be_bytes()));
+                        response.extend_from_slice(&(encoded.len() as u16).to_be_bytes());
+                        response.extend_from_slice(&encoded);
+                        response.extend_from_slice(&encoded);
+                        response.extend_from_slice(&[0x00, 0x01, 0x00, 0x01]);
+                        response.extend_from_slice(&60u32.to_be_bytes());
+                        response.extend_from_slice(&[0x00, 0x04]);
+                        response.extend_from_slice(&target_ip.octets());
+                        let _ = socket.send_to(&response, peer);
+                        continue;
+                    }
                     response.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
                     response.extend_from_slice(&buffer[12..end]);
                     response.extend_from_slice(&buffer[12..end - 4]);
@@ -394,6 +439,53 @@ impl IdleStub {
 impl Drop for IdleStub {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A minimal redirector: every request gets a 302 to `target`, so hop
+/// two resolves and connects fresh (B15). Test-scoped like the echo.
+struct MiniRedirect {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MiniRedirect {
+    fn start(ip: &str, port: u16, target: &str) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let listener = std::net::TcpListener::bind((ip, port)).expect("bind redirector");
+        listener
+            .set_nonblocking(true)
+            .expect("redirect nonblocking");
+        let flag = Arc::clone(&stop);
+        let body = format!(
+            "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let thread = std::thread::spawn(move || {
+            let mut buffer = vec![0u8; 4096];
+            while !flag.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+                let _ = stream.read(&mut buffer);
+                let _ = stream.write_all(body.as_bytes());
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for MiniRedirect {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -596,7 +688,16 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                     "server.test".to_string(),
                     server_ip.parse().expect("server ip"),
                 ),
+                (
+                    "redirect.test".to_string(),
+                    "10.200.0.2".parse().expect("netd ip"),
+                ),
             ],
+            vec![(
+                "cloaked.test".to_string(),
+                "tracker.test".to_string(),
+                "203.0.113.7".parse().expect("tracker ip"),
+            )],
         );
 
         // Apply a default-deny document allowing the one name.
@@ -1178,6 +1279,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                         raw_allow_rule("tls", &["tls.test"], &["10.200.0.0/24"]),
                         raw_allow_rule("server", &["server.test"], &["10.200.0.0/24"]),
                         raw_allow_rule("static", &[], &["10.200.0.1/32"]),
+                        raw_allow_rule("redirect", &["redirect.test"], &["10.200.0.0/24"]),
                     ],
                     lists: Vec::new(),
                     ceiling: None,
@@ -1224,6 +1326,32 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 printf_escapes(payload)
             );
             exec_in(&client, "filed", &["sh", "-c", cmd.as_str()]).1
+        };
+        // Slow drip: stdin stays open past the payload so the peek
+        // waits out its deadline instead of seeing EOF.
+        let pipe_hold = |payload: &[u8], hold_secs: u64, wait_secs: u64, host: &str, port: u16| {
+            let cmd = format!(
+                "(printf '{}'; sleep {hold_secs}) | busybox nc -w {wait_secs} {host} {port}",
+                printf_escapes(payload)
+            );
+            exec_in(&client, "filed", &["sh", "-c", cmd.as_str()]).1
+        };
+        let live_ruleset = || {
+            let (_, filed_pid) = workspace_record(&state, "filed");
+            let output = std::process::Command::new("nsenter")
+                .args([
+                    "-t",
+                    &filed_pid.to_string(),
+                    "-n",
+                    "nft",
+                    "list",
+                    "table",
+                    "inet",
+                    "enclave_ws",
+                ])
+                .output()
+                .expect("nsenter nft");
+            String::from_utf8_lossy(&output.stdout).into_owned()
         };
         let t3_records = || {
             std::fs::read_to_string(state.join("network").join("decisions.log"))
@@ -1364,6 +1492,34 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             back.contains("Blocked by Enclave"),
             "sinkhole page must render: {back:?}"
         );
+        // B15: every redirect hop evaluates fresh. Hop one (allowed)
+        // 302s to a denied name; hop two denies at T3, both through
+        // the injected proxy and direct via the sinkhole. Scoped: the
+        // owned-sinkhole phase below expects .2:80 unserved.
+        {
+            let _redirect = MiniRedirect::start("10.200.0.2", 80, "http://evil.test/");
+            let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "redirect.test"]);
+            assert!(ok, "redirect name must resolve: {out}");
+            for prefix in [
+                "",
+                "env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy ",
+            ] {
+                let (ok, out) = exec_in(
+                    &client,
+                    "filed",
+                    &[
+                        "sh",
+                        "-c",
+                        &format!("{prefix}busybox wget -O- -T 5 http://redirect.test/"),
+                    ],
+                );
+                assert!(!ok, "redirect to denied host must fail: {out}");
+                assert!(
+                    out.contains("403"),
+                    "hop two must die at the block page: {out}"
+                );
+            }
+        }
         // Operator-owned sinkhole: reachable on web ports (fast refuse
         // from the unserved address, not a drop and not a redirect).
         let report: serde_json::Value = client
@@ -1451,6 +1607,45 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             allows_before + 1,
             "idled splice must still record its allow"
         );
+        // B11: QUIC stays dropped even to statically covered hosts.
+        // BusyBox nc has no UDP mode here, so prove the live order
+        // instead: the kernel drop sits above every portless accept,
+        // and drop semantics are the kernel's own.
+        let ruleset = live_ruleset();
+        let drop = ruleset
+            .find("udp dport 443")
+            .expect("live QUIC drop must exist");
+        let window_end = (drop + 120).min(ruleset.len());
+        assert!(
+            ruleset[drop..window_end].contains("drop"),
+            "UDP 443 rule must drop: {ruleset}"
+        );
+        let portless = ruleset
+            .find("ip daddr @static_allow")
+            .expect("live static accept must exist");
+        assert!(
+            drop < portless,
+            "QUIC drop must precede portless accepts: {ruleset}"
+        );
+        // B13: ambiguous headers close instead of splicing.
+        let back = pipe_to(
+            b"GET / HTTP/1.1\r\nHost: tls.test\r\nHost: evil.test\r\n\r\n",
+            "10.200.0.1",
+            80,
+        );
+        assert!(back.is_empty(), "duplicate Host must close: {back:?}");
+        // B12: a slow drip waits out the handshake deadline, then closes.
+        let started = std::time::Instant::now();
+        let back = pipe_hold(b"GET ", 12, 13, "10.200.0.1", 443);
+        assert!(
+            back.is_empty() && !back.contains("timed out"),
+            "slow drip must close silently: {back:?}"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_secs(9),
+            "drip must wait out the deadline: {:?}",
+            started.elapsed()
+        );
         let records = t3_records();
         assert!(
             records
@@ -1469,6 +1664,16 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 && entry["name"] == "tls.test"
                 && entry["verdict"] == "allow"),
             "explicit CONNECT allow must log: {records:?}"
+        );
+        // B7: one shared IP, split by SNI.
+        assert!(
+            records.iter().any(|entry| entry["dst_ip"] == "10.200.0.1"
+                && entry["name"] == "tls.test"
+                && entry["verdict"] == "allow")
+                && records.iter().any(|entry| entry["dst_ip"] == "10.200.0.1"
+                    && entry["name"] == "evil.test"
+                    && entry["verdict"] == "deny"),
+            "shared-IP SNI split must log: {records:?}"
         );
 
         // Splice latency smoke: five sequential hello round-trips must
@@ -1523,6 +1728,86 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             std::thread::sleep(Duration::from_millis(500));
         };
         assert!(ok, "supervisor must repush after netd respawn");
+
+        // B8: with SNI/IP consistency on, an allowed SNI aimed at an
+        // address observed only for another name is spoofed and denied.
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": make_sni_bundle(
+                        DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            ..DnsPolicy::default()
+                        },
+                        TlsPolicy {
+                            verify_sni_ip: true,
+                            ..base_tls()
+                        },
+                    )
+                })),
+            )
+            .expect("set verify policy");
+        assert_eq!(report["generation"], 6);
+        for name in ["tls.test", "server.test"] {
+            let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", name]);
+            assert!(ok, "{name} must resolve: {out}");
+        }
+        let back = pipe_to(
+            &client_hello_bytes(Some("tls.test"), false),
+            server_ip.as_str(),
+            443,
+        );
+        assert!(back.is_empty(), "spoofed SNI must deny: {back:?}");
+        let records = t3_records();
+        assert!(
+            records
+                .iter()
+                .any(|entry| entry["reason"] == "sni_ip_mismatch" && entry["verdict"] == "deny"),
+            "mismatch must log: {records:?}"
+        );
+
+        // B6: CNAME cloaking fails closed. The first-party name is
+        // allowed but its chain ends at a denied tracker, so the whole
+        // resolution denies. The server rule stays so crash recovery
+        // below still resolves.
+        let mut cloak_layers = BTreeMap::new();
+        cloak_layers.insert(
+            Layer::Workspace,
+            RawLayerDocument {
+                default: Some(DefaultAction::Deny),
+                rules: vec![
+                    raw_allow_rule("cloaked", &["cloaked.test"], &[]),
+                    raw_allow_rule("server", &["server.test"], &["10.200.0.0/24"]),
+                    raw_deny_rule("no-track", &["tracker.test"]),
+                ],
+                lists: Vec::new(),
+                ceiling: None,
+                ingress: RawIngressPolicy::default(),
+            },
+        );
+        let report: serde_json::Value = client
+            .put(
+                "/v1/sandboxes/netpol/workspaces/filed/network",
+                Some(&json!({
+                    "policy": RawPolicyBundle {
+                        layers: cloak_layers,
+                        mode: Mode::Enforce,
+                        enforcement: EnforcementLevel::Sni,
+                        dns: DnsPolicy {
+                            upstream: vec![FAKE_UPSTREAM.parse().unwrap()],
+                            ..DnsPolicy::default()
+                        },
+                        response: Default::default(),
+                        quic: Default::default(),
+                        tls: base_tls(),
+                    }
+                })),
+            )
+            .expect("set cloak policy");
+        assert_eq!(report["generation"], 7);
+        let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "cloaked.test"]);
+        assert!(!ok, "cloaked name must not resolve: {out}");
 
         // A daemon crash keeps enforcement: runtimes survive with their
         // kernel state, the orphaned netd exits on EOF, and boot repushes

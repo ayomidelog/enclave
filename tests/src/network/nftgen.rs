@@ -322,6 +322,37 @@ fn t3_redirect_follows_enforcement_level_and_default() {
 }
 
 #[test]
+fn protocol_drops_sort_between_port_naming_and_portless_allows() {
+    // B3/B11: only a rule naming the port wins over DoT/QUIC drops; a
+    // portless allow (even a wide static one) must not preempt them.
+    let mut naming = raw_rule("dot", Action::Allow, &[], &["10.9.0.0/16"]);
+    naming.ports = vec![PortSpecWire::Single(853)];
+    let open = raw_rule("lan", Action::Allow, &[], &["10.200.0.0/24"]);
+    let policy = compiled(bundle(
+        Mode::Enforce,
+        DefaultAction::Deny,
+        vec![open, naming],
+    ));
+    let script = ruleset(&input(&policy));
+    let named = script
+        .find("tcp dport 853")
+        .expect("port-naming allow must render");
+    let drop = script
+        .find("tcp dport 853 counter drop")
+        .expect("DoT drop must render");
+    let portless = script
+        .find("ip daddr @static_allow_v4_0 counter accept")
+        .expect("portless allow must render");
+    assert!(named < drop, "{script}");
+    assert!(drop < portless, "{script}");
+    // QUIC likewise sorts above the portless static cover.
+    let quic = script
+        .find("udp dport 443 counter drop")
+        .expect("QUIC drop must render");
+    assert!(quic < portless, "{script}");
+}
+
+#[test]
 fn sinkhole_default_redirects_explicit_stays_owned() {
     use enclave_netpolicy::policy::{OnDeny, DEFAULT_SINKHOLE_V4};
     // Default sinkhole at SNI level: ungated T3 redirect, no owner set.

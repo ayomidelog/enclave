@@ -72,6 +72,10 @@ struct RuleFootprint {
     static_v4: Vec<String>,
     static_v6: Vec<String>,
     transports: Vec<String>,
+    /// Whether the rule names ports. Only port-naming allows render
+    /// above the protocol drops; a portless allow must not preempt
+    /// DoT/QUIC/DoH handling it never mentioned.
+    names_ports: bool,
 }
 
 /// Render the atomic replacement script for `nft -f`.
@@ -191,6 +195,7 @@ fn footprint(index: usize, rule: &Rule) -> Option<RuleFootprint> {
         return None;
     }
     let transports = transports(rule)?;
+    let names_ports = !rule.ports.is_empty();
     Some(RuleFootprint {
         index,
         action: rule.action,
@@ -198,6 +203,7 @@ fn footprint(index: usize, rule: &Rule) -> Option<RuleFootprint> {
         static_v4,
         static_v6,
         transports,
+        names_ports,
     })
 }
 
@@ -723,13 +729,25 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
     // Redirected proxy traffic is accepted above, next to the static
     // blocks it must precede (see the T3 note there).
     if enforcing {
-        for footprint in footprints {
+        // Denies first (unchanged order), then port-naming allows: only
+        // a rule that names the port wins over the protocol drops.
+        for footprint in footprints
+            .iter()
+            .filter(|footprint| footprint.action == Action::Deny)
+        {
             render_footprint(script, footprint);
         }
-        // Protocol drops sit after the explicit allows so a rule naming
-        // the port still wins, but before the default accepts below: the
-        // default is not explicit allowance, so insertion status must not
-        // change DoT/QUIC/DoH treatment.
+        for footprint in footprints
+            .iter()
+            .filter(|footprint| footprint.action == Action::Allow && footprint.names_ports)
+        {
+            render_footprint(script, footprint);
+        }
+        // Protocol drops sit after port-naming allows but before
+        // portless ones: a portless allow never mentioned DoT/QUIC/DoH,
+        // so it must not preempt their handling. Default accepts sort
+        // below for the same reason (insertion status must not change
+        // DoT/QUIC/DoH treatment).
         script.push_str(&format!(
             "\t\ttcp dport 853 counter drop comment \"{DENY_TAG}\"\n"
         ));
@@ -742,6 +760,12 @@ fn render_filter(script: &mut String, footprints: &[RuleFootprint], input: &GenI
             "\t\tip daddr @doh_v4 tcp dport 443 counter drop comment \"{DENY_TAG}\"\n\
              \t\tip6 daddr @doh_v6 tcp dport 443 counter drop comment \"{DENY_TAG}\"\n"
         ));
+        for footprint in footprints
+            .iter()
+            .filter(|footprint| footprint.action == Action::Allow && !footprint.names_ports)
+        {
+            render_footprint(script, footprint);
+        }
         if policy.effective_default() == DefaultAction::Allow {
             let (shared_v4, shared_v6) = insertion_sets(None);
             script.push_str(&format!(
