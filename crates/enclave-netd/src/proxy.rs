@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::io::AsRawFd;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -89,10 +90,14 @@ pub struct Proxy {
     /// Explicit-mode dials resolve through it from inside the workspace
     /// netns, so the real T2 decides, collapses, and grants.
     resolver: SocketAddr,
-    /// TLS interception state, when the state dir provided a CA.
-    /// `None` means interception is unavailable: flows that want it
-    /// deny rather than splicing past their URL rules.
-    tls: Option<Arc<super::intercept::TlsInterception>>,
+    /// Lazily built TLS interception state. The issuing
+    /// intermediate appears only after the first URL-policy push, so
+    /// eager construction at boot would pin `None` forever; each
+    /// flow retries until it exists. `None` means interception is
+    /// unavailable: flows that want it deny rather than splicing
+    /// past their URL rules.
+    tls: Arc<Mutex<Option<Arc<super::intercept::TlsInterception>>>>,
+    state_dir: PathBuf,
 }
 
 struct ListenerHandle {
@@ -113,7 +118,7 @@ impl Proxy {
         shutdown: Arc<AtomicBool>,
         resolver: SocketAddr,
         snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
-        tls: Option<Arc<super::intercept::TlsInterception>>,
+        state_dir: PathBuf,
     ) -> Self {
         Self {
             policies,
@@ -125,7 +130,8 @@ impl Proxy {
             listeners: Arc::new(Mutex::new(HashMap::new())),
             resolver,
             snapshots,
-            tls,
+            tls: Arc::new(Mutex::new(None)),
+            state_dir,
         }
     }
 
@@ -139,7 +145,8 @@ impl Proxy {
             counts: Arc::clone(&self.counts),
             resolver: self.resolver,
             snapshots: Arc::clone(&self.snapshots),
-            tls: self.tls.clone(),
+            tls: Arc::clone(&self.tls),
+            state_dir: self.state_dir.clone(),
         }
     }
 
@@ -298,7 +305,8 @@ struct Shared {
     counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
     resolver: SocketAddr,
     snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
-    tls: Option<Arc<super::intercept::TlsInterception>>,
+    tls: Arc<Mutex<Option<Arc<super::intercept::TlsInterception>>>>,
+    state_dir: PathBuf,
 }
 
 /// One connection's verdict: splice it, or answer the denial this way.
@@ -339,7 +347,7 @@ fn intercept_decision(
     }
     match tls {
         Some(_) => Intercept::Go(sni),
-        None => Intercept::Deny(Reason::UnknownProtocol),
+        None => Intercept::Deny(Reason::EnforcerUnavailable),
     }
 }
 
@@ -414,6 +422,25 @@ struct T3Outcome {
 }
 
 impl Shared {
+    /// Interception state, building it on first availability. The
+    /// intermediate appears only after the first URL-policy push,
+    /// so every flow retries until it exists; the native-roots load
+    /// happens once and later flows clone the cached handle. Leaf
+    /// issuance reads the issuer files per call, so a re-signed
+    /// intermediate takes effect without rebuilding this.
+    fn interception(&self) -> Option<Arc<super::intercept::TlsInterception>> {
+        let mut tls = self.tls.lock().unwrap_or_else(|error| error.into_inner());
+        if tls.is_none() {
+            match super::intercept::TlsInterception::new(&self.state_dir) {
+                Ok(built) => *tls = Some(Arc::new(built)),
+                Err(error) => {
+                    eprintln!("netd: interception unavailable: {error:#}");
+                }
+            }
+        }
+        tls.clone()
+    }
+
     fn policy_for(&self, peer: &IpAddr) -> Option<Arc<WorkspacePolicy>> {
         self.policies.lock().ok()?.get(peer).cloned()
     }
@@ -646,7 +673,7 @@ impl Shared {
                     }
                     if let Peeked::Tls(hello) = &peeked {
                         match intercept_decision(
-                            self.tls.as_deref(),
+                            self.interception().as_deref(),
                             &policy.compiled.policy,
                             hello,
                         ) {
@@ -1489,12 +1516,13 @@ impl Shared {
         sni: &NormalizedName,
         prefix: Vec<u8>,
     ) {
-        let tls = match self.tls.as_deref() {
+        let owned = self.interception();
+        let tls = match owned.as_deref() {
             Some(tls) => tls,
             None => {
-                // Unreachable: the decision denies without a CA. Loud
-                // anyway, in case a caller ever skips the decision.
-                eprintln!("netd: interception unavailable for {peer}: no CA");
+                // Unreachable: the decision denies without an issuer.
+                // Loud anyway, in case a caller ever skips the decision.
+                eprintln!("netd: interception unavailable for {peer}: no issuer");
                 return;
             }
         };
@@ -3088,6 +3116,7 @@ mod tests {
     use super::*;
 
     use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
 
     use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
     use enclave_netpolicy::decide::EmptyLists;
@@ -3095,6 +3124,16 @@ mod tests {
         AdminFlags, DefaultAction, DnsPolicy, Layer, RawLayerDocument,
     };
     use enclave_netpolicy::rule::{Action as RuleAction, EnforcementLevel, RawRule};
+
+    fn issuer_paths(dir: &Path, hosts: &[&str]) -> (PathBuf, PathBuf) {
+        enclave_ca::ensure_ca(dir).expect("ca");
+        let hosts: Vec<String> = hosts.iter().map(|host| host.to_string()).collect();
+        enclave_ca::refresh_issuer(dir, &hosts).expect("issuer");
+        (
+            enclave_ca::issuer_cert_path(dir),
+            enclave_ca::issuer_key_path(dir),
+        )
+    }
 
     fn raw_rule(id: &str, action: RuleAction, domains: &[&str], cidrs: &[&str]) -> RawRule {
         RawRule {
@@ -3434,7 +3473,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             "127.0.0.1:53".parse().unwrap(),
             Arc::new(enclave_netpolicy::lists::SnapshotStore::new()),
-            None,
+            std::env::temp_dir(),
         );
         (proxy.shared(), records)
     }
@@ -3876,7 +3915,8 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("tmp dir");
         let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
         let ca_pem = std::fs::read_to_string(&ca_paths.0).expect("read ca");
-        let (leaf_pem, key_pem) = enclave_ca::issue_leaf(&ca_paths, "o.test").expect("leaf");
+        let issuer = issuer_paths(&dir, &["o.test"]);
+        let (leaf_pem, key_pem) = enclave_ca::issue_leaf(&issuer, "o.test").expect("leaf");
         let mut server_cfg = (*test_server_config(&leaf_pem, &key_pem)).clone();
         server_cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
         let server_cfg = Arc::new(server_cfg);
@@ -3923,7 +3963,8 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("tmp dir");
         let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
         let ca_pem = std::fs::read_to_string(&ca_paths.0).expect("read ca");
-        let (leaf_pem, key_pem) = enclave_ca::issue_leaf(&ca_paths, "o.test").expect("leaf");
+        let issuer = issuer_paths(&dir, &["o.test"]);
+        let (leaf_pem, key_pem) = enclave_ca::issue_leaf(&issuer, "o.test").expect("leaf");
         let server_config = test_server_config(&leaf_pem, &key_pem);
 
         let (server_side, client_side) = tcp_pair();
@@ -3978,19 +4019,20 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("tmp dir");
         let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
         let ca_pem = std::fs::read_to_string(&ca_paths.0).expect("read ca");
+        let issuer = issuer_paths(&dir, &["o.test"]);
         let mut roots = rustls::RootCertStore::empty();
         let mut cursor = std::io::BufReader::new(ca_pem.as_bytes());
         let certs: Vec<_> = rustls_pemfile::certs(&mut cursor)
             .collect::<Result<_, _>>()
             .expect("roots parse");
         roots.add_parsable_certificates(certs);
-        let tls = TlsInterception::with_roots_for_test(ca_paths, roots).expect("interception");
+        let tls =
+            TlsInterception::with_roots_for_test(issuer.clone(), roots).expect("interception");
 
         // Origin stub: real TLS (its own leaf), scripted HTTP, and a
         // transcript proving what arrived decrypted.
         let (origin_leaf, origin_key) =
-            enclave_ca::issue_leaf(&enclave_ca::ensure_ca(&dir).expect("ca"), "o.test")
-                .expect("origin leaf");
+            enclave_ca::issue_leaf(&issuer, "o.test").expect("origin leaf");
         let origin_config = test_server_config(&origin_leaf, &origin_key);
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind origin");
         let origin_addr = listener.local_addr().expect("origin addr");

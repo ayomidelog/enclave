@@ -87,6 +87,7 @@ fn applied_gate(ip: &str, generation: u64, rules: &[&str]) -> InsertionGate {
         generation,
         rules.iter().map(ToString::to_string).collect(),
         Vec::new(),
+        Vec::new(),
     );
     gate
 }
@@ -126,6 +127,7 @@ fn list_admissions_land_in_per_list_sets() {
         1,
         vec!["web".to_string()],
         vec!["list:ads@3".to_string()],
+        Vec::new(),
     );
     let seen = std::sync::Mutex::new(Vec::new());
     let (admitted, reason) = handle_insert(
@@ -690,5 +692,134 @@ fn ensure_rejects_a_missing_binary_without_spawning() {
         !control.exists(),
         "no supervisor may start when the binary is missing"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bundle_url_hosts_collects_interceptable_bases() {
+    use enclave_netpolicy::policy::{
+        DefaultAction, DnsPolicy, Layer, Mode, QuicPolicy, RawIngressPolicy, RawLayerDocument,
+        ResponsePolicy, TlsPolicy,
+    };
+    use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
+    use std::collections::BTreeMap;
+
+    let rule = |urls: &[&str]| RawRule {
+        id: None,
+        action: Action::Allow,
+        domains: Vec::new(),
+        urls: urls.iter().map(|url| url.to_string()).collect(),
+        cidrs: Vec::new(),
+        ports: Vec::new(),
+        protocol: None,
+        methods: Vec::new(),
+        enforcement: None,
+        comment: None,
+        expires_at: None,
+        labels: BTreeMap::new(),
+    };
+    let mut layers = BTreeMap::new();
+    layers.insert(
+        Layer::Workspace,
+        RawLayerDocument {
+            default: Some(DefaultAction::Deny),
+            rules: vec![
+                rule(&["https://git.example.com/org/**"]),
+                rule(&["http://plain.example.com/**"]),
+                rule(&["*://cdn.example.com/a/**", "not a url at all"]),
+                rule(&["https://*.wild.example.com/**"]),
+            ],
+            lists: Vec::new(),
+            profiles: Vec::new(),
+            ceiling: None,
+            ingress: RawIngressPolicy::default(),
+        },
+    );
+    let bundle = RawPolicyBundle {
+        layers,
+        mode: Mode::Enforce,
+        enforcement: EnforcementLevel::Sni,
+        dns: DnsPolicy::default(),
+        response: ResponsePolicy::default(),
+        quic: QuicPolicy::default(),
+        tls: TlsPolicy::default(),
+    };
+    // https and any-scheme hosts as bases (wildcards constrain to
+    // their base); plain http never takes a leaf; garbage skips.
+    assert_eq!(
+        bundle_url_hosts(&bundle),
+        vec![
+            "cdn.example.com".to_string(),
+            "git.example.com".to_string(),
+            "wild.example.com".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn issuer_union_merges_workspaces_and_snapshots() {
+    let mut gate = InsertionGate::new();
+    gate.set_applied(
+        "10.200.0.2".parse().unwrap(),
+        1,
+        Vec::new(),
+        Vec::new(),
+        vec![
+            "a.example.com".to_string(),
+            "shared.example.com".to_string(),
+        ],
+    );
+    gate.set_applied(
+        "10.200.0.3".parse().unwrap(),
+        1,
+        Vec::new(),
+        Vec::new(),
+        vec!["b.example.com".to_string()],
+    );
+    gate.snapshots.insert(
+        ("ads".to_string(), "3".to_string()),
+        vec![
+            "shared.example.com".to_string(),
+            "c.example.com".to_string(),
+        ],
+    );
+    assert_eq!(
+        gate.issuer_union(),
+        vec![
+            "a.example.com".to_string(),
+            "b.example.com".to_string(),
+            "c.example.com".to_string(),
+            "shared.example.com".to_string(),
+        ]
+    );
+    gate.clear("10.200.0.2".parse().unwrap());
+    assert_eq!(
+        gate.issuer_union(),
+        vec![
+            "b.example.com".to_string(),
+            "c.example.com".to_string(),
+            "shared.example.com".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn snapshot_url_hosts_reads_compiled_files() {
+    use enclave_netpolicy::lists::{parse, snapshot, ListFormat};
+    let dir = temp_dir("snaphosts");
+    let parsed = parse::parse(
+        ListFormat::Url,
+        "https://git.example.com/org/**\nhttp://plain.example.com/**\n",
+        true,
+    )
+    .expect("parses");
+    let bytes = snapshot::save(&parsed.entries).expect("saves");
+    let path = dir.join("list.snap");
+    std::fs::write(&path, &bytes).expect("write");
+    assert_eq!(
+        snapshot_url_hosts(&path),
+        vec!["git.example.com".to_string()]
+    );
+    assert!(snapshot_url_hosts(&dir.join("missing")).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

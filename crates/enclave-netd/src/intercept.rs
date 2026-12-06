@@ -34,7 +34,9 @@ use enclave_netpolicy::url::Scheme;
 /// never removed.
 pub const EXTRA_ROOTS_ENV: &str = "ENCLAVE_EXTRA_ROOTS";
 /// How long an issued leaf stays cached (well inside its 30 days).
-const LEAF_CACHE_TTL: Duration = Duration::from_secs(24 * 3600);
+/// Half the 24-hour leaf validity, so a served leaf always has at
+/// least twelve hours of life left.
+const LEAF_CACHE_TTL: Duration = Duration::from_secs(12 * 3600);
 /// Hard cap on cached leaves. Distinct fresh SNIs could otherwise
 /// grow the map without bound (a client-triggered memory vector);
 /// past the cap the oldest entries evict regardless of TTL.
@@ -66,11 +68,11 @@ impl TlsInterception {
     /// fails interception closed (deny) instead of forking trust.
     pub fn new(state_dir: &Path) -> anyhow::Result<Self> {
         let ca = (
-            enclave_ca::ca_cert_path(state_dir),
-            enclave_ca::ca_key_path(state_dir),
+            enclave_ca::issuer_cert_path(state_dir),
+            enclave_ca::issuer_key_path(state_dir),
         );
         if !ca.0.is_file() || !ca.1.is_file() {
-            anyhow::bail!("interception CA missing at {}", ca.0.display());
+            anyhow::bail!("interception issuer missing at {}", ca.0.display());
         }
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut roots = rustls::RootCertStore::empty();
@@ -161,8 +163,8 @@ impl TlsInterception {
         })
     }
 
-    /// A leaf for `sni`, cached for a day. Issues through the local
-    /// CA on a cold cache.
+    /// A leaf for `sni`, cached for half its validity. Issues
+    /// through the local issuer on a cold cache.
     pub fn leaf_for(
         &self,
         sni: &str,
@@ -243,6 +245,16 @@ mod tests {
     use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
     use enclave_netpolicy::policy::{AdminFlags, DefaultAction, Layer, Mode, RawLayerDocument};
     use enclave_netpolicy::rule::{Action, EnforcementLevel, RawRule};
+
+    fn issuer_paths(dir: &Path, hosts: &[&str]) -> (PathBuf, PathBuf) {
+        enclave_ca::ensure_ca(dir).expect("ca");
+        let hosts: Vec<String> = hosts.iter().map(|host| host.to_string()).collect();
+        enclave_ca::refresh_issuer(dir, &hosts).expect("issuer");
+        (
+            enclave_ca::issuer_cert_path(dir),
+            enclave_ca::issuer_key_path(dir),
+        )
+    }
 
     fn raw_rule(id: &str, action: Action, urls: &[&str]) -> RawRule {
         RawRule {
@@ -365,7 +377,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("enclave-alpn-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("tmp dir");
-        let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
+        let ca_paths = issuer_paths(&dir, &["o.test"]);
         let interception =
             TlsInterception::with_roots_for_test(ca_paths, rustls::RootCertStore::empty())
                 .expect("interception builds");
@@ -390,7 +402,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("enclave-cap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("tmp dir");
-        let ca_paths = enclave_ca::ensure_ca(&dir).expect("ca");
+        let ca_paths = issuer_paths(&dir, &["seed.test"]);
         let interception =
             TlsInterception::with_roots_for_test(ca_paths, rustls::RootCertStore::empty())
                 .expect("interception builds");

@@ -19,3 +19,4 @@ time = { version = "0.3.45", features = ["std"] }
 [dev-dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-pemfile = "2.2"
+x509-parser = "0.16"

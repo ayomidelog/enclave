@@ -107,6 +107,13 @@ pub fn set_event_broker(broker: Arc<crate::daemon::events::EventBroker>) {
 struct InsertionGate {
     /// Policy most recently pushed per workspace IP.
     applied: HashMap<IpAddr, AppliedInfo>,
+    /// Installed snapshot versions and their interceptable URL hosts.
+    snapshots: HashMap<(String, String), Vec<String>>,
+    /// State dir recorded by the first push or install. One daemon
+    /// owns one state dir, so removals (which carry no path) reuse
+    /// it for the issuer refresh instead of threading it through
+    /// every teardown caller.
+    state_dir: Option<PathBuf>,
     buckets: HashMap<IpAddr, Bucket>,
     /// Entries admitted per IP since the policy was (re)applied. Monotonic
     /// within a generation: the kernel expires entries the counter cannot
@@ -117,12 +124,14 @@ struct InsertionGate {
 }
 
 /// What one workspace currently enforces: the generation `netd` must
-/// quote, and the rule and allow-list ids in generator order for set
-/// attribution.
+/// quote, the rule and allow-list ids in generator order for set
+/// attribution, and the interceptable URL hosts feeding the issuing
+/// intermediate's name constraints.
 struct AppliedInfo {
     generation: u64,
     rule_ids: Vec<String>,
     list_ids: Vec<String>,
+    url_hosts: Vec<String>,
 }
 
 /// Where one insertion lands: the shared default sets, a rule's
@@ -142,6 +151,8 @@ impl InsertionGate {
     fn new() -> Self {
         Self {
             applied: HashMap::new(),
+            snapshots: HashMap::new(),
+            state_dir: None,
             buckets: HashMap::new(),
             counts: HashMap::new(),
             capacity_events: HashMap::new(),
@@ -154,6 +165,7 @@ impl InsertionGate {
         generation: u64,
         rule_ids: Vec<String>,
         list_ids: Vec<String>,
+        url_hosts: Vec<String>,
     ) {
         self.applied.insert(
             workspace,
@@ -161,10 +173,30 @@ impl InsertionGate {
                 generation,
                 rule_ids,
                 list_ids,
+                url_hosts,
             },
         );
         self.buckets.remove(&workspace);
         self.counts.remove(&workspace);
+    }
+
+    /// Every host any live policy or snapshot may intercept: static
+    /// bundle hosts plus installed snapshot URL hosts, deduplicated.
+    /// The issuing intermediate constrains exactly to this set.
+    fn issuer_union(&self) -> Vec<String> {
+        let mut union: Vec<String> = self
+            .applied
+            .values()
+            .flat_map(|applied| applied.url_hosts.iter().cloned())
+            .chain(
+                self.snapshots
+                    .values()
+                    .flat_map(|hosts| hosts.iter().cloned()),
+            )
+            .collect();
+        union.sort();
+        union.dedup();
+        union
     }
 
     fn clear(&mut self, workspace: IpAddr) {
@@ -416,6 +448,99 @@ fn gate_lock() -> std::sync::MutexGuard<'static, InsertionGate> {
     gate().lock().unwrap_or_else(|error| error.into_inner())
 }
 
+static CA_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn ca_lock() -> std::sync::MutexGuard<'static, ()> {
+    CA_MUTEX
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+/// Re-sign the issuing intermediate for the current live host set.
+/// Every mutation path (push, snapshot install/remove, policy
+/// removal) calls this after updating the gate, so concurrent
+/// mutations converge: refreshes serialize on the CA mutex and the
+/// last one always sees every completed insert. The CA mutex nests
+/// outside the gate snapshot, and callers never hold the gate across
+/// this call, so no lock order inverts. CA files are daemon-owned;
+/// `netd` only reads them.
+fn refresh_issuer_union() {
+    let _ca = ca_lock();
+    let (state_dir, union) = {
+        let gate = gate_lock();
+        (gate.state_dir.clone(), gate.issuer_union())
+    };
+    // No state dir recorded means no push or install ever landed, so
+    // no intermediate exists to refresh; the first push records it.
+    let Some(state_dir) = state_dir else {
+        return;
+    };
+    if let Err(error) = enclave_ca::refresh_issuer(&state_dir, &union) {
+        tracing::error!(
+            "issuing intermediate refresh failed for {} hosts: {error:#}",
+            union.len()
+        );
+    }
+}
+
+/// Hosts of the interceptable (https or any-scheme) URL rules in a
+/// pushed bundle, as constraint bases. Unparseable entries are
+/// skipped: `netd` rejects the bundle itself when it compiles it.
+fn bundle_url_hosts(bundle: &RawPolicyBundle) -> Vec<String> {
+    use enclave_netpolicy::url::{Scheme, UrlPattern};
+    let mut hosts: Vec<String> = bundle
+        .layers
+        .values()
+        .flat_map(|layer| layer.rules.iter())
+        .flat_map(|rule| rule.urls.iter())
+        .filter_map(|raw| UrlPattern::parse(raw).ok())
+        .filter(|pattern| matches!(pattern.scheme, Scheme::Https | Scheme::Any))
+        .map(|pattern| pattern.host.base().as_str().to_string())
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+/// Interceptable URL hosts in an installed snapshot file, loaded
+/// through the same reader `netd` enforces so the union names
+/// exactly what enforcement can match.
+fn snapshot_url_hosts(path: &Path) -> Vec<String> {
+    use enclave_netpolicy::url::Scheme;
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(
+                "snapshot host scan cannot read {}: {error:#}",
+                path.display()
+            );
+            return Vec::new();
+        }
+    };
+    let entries = match enclave_netpolicy::lists::snapshot::load(&bytes) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!("snapshot host scan cannot load {}: {error}", path.display());
+            return Vec::new();
+        }
+    };
+    let mut hosts: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| match &entry.kind {
+            enclave_netpolicy::lists::EntryKind::Url(pattern)
+                if matches!(pattern.scheme, Scheme::Https | Scheme::Any) =>
+            {
+                Some(pattern.host.base().as_str().to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
 /// Waiters for snapshot install acks, keyed by request id. Applies
 /// block on these so a policy whose lists are not installed never
 /// goes live half-gated; a dead `netd` fails them at reap instead
@@ -653,6 +778,7 @@ pub fn set_policy(
             ),
         ));
     }
+    let url_hosts = bundle_url_hosts(&bundle);
     send_op(&DaemonToNetd::SetPolicy {
         workspace_ip,
         generation,
@@ -664,7 +790,10 @@ pub fn set_policy(
         runtime_starttime_ticks: runtime_starttime_ticks.flatten(),
         doh,
     })?;
-    gate.set_applied(workspace_ip, generation, rule_ids, list_ids);
+    gate.set_applied(workspace_ip, generation, rule_ids, list_ids, url_hosts);
+    gate.state_dir = Some(state_dir.to_path_buf());
+    drop(gate);
+    refresh_issuer_union();
     Ok(())
 }
 
@@ -693,7 +822,16 @@ pub fn install_snapshot(state_dir: &Path, resolved: &super::lists::ResolvedSnaps
         return Err(error);
     }
     match receiver.recv_timeout(SNAPSHOT_INSTALL_TIMEOUT) {
-        Ok(Ok(())) => Ok(()),
+        Ok(Ok(())) => {
+            let hosts = snapshot_url_hosts(&resolved.path);
+            let mut gate = gate_lock();
+            gate.snapshots
+                .insert((resolved.name.clone(), resolved.version.clone()), hosts);
+            gate.state_dir = Some(state_dir.to_path_buf());
+            drop(gate);
+            refresh_issuer_union();
+            Ok(())
+        }
         Ok(Err(error)) => Err(crate::error::coded(
             crate::error::ErrorCode::NetworkPolicyApplyFailed,
             format!(
@@ -910,7 +1048,11 @@ pub fn remove_snapshots(name: &str, versions: &[String]) {
         }) {
             tracing::debug!("snapshot removal for {name}@{version} did not send: {error:#}");
         }
+        gate_lock()
+            .snapshots
+            .remove(&(name.to_string(), version.clone()));
     }
+    refresh_issuer_union();
 }
 
 /// Drop one workspace's policy from `netd` and the insertion gate. The
@@ -922,6 +1064,7 @@ pub fn remove_policy(workspace_ip: IpAddr) {
     if let Err(error) = send_op(&DaemonToNetd::RemovePolicy { workspace_ip }) {
         tracing::debug!("netd policy removal for {workspace_ip} did not send: {error:#}");
     }
+    refresh_issuer_union();
 }
 
 /// Send one op to the current generation. Fails loud when no generation

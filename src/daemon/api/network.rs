@@ -331,14 +331,14 @@ pub(super) fn list_delete_version(
     Ok(json!({ "name": name, "version": version }))
 }
 
-/// `GET /v1/network/ca`: the state dir's interception CA certificate
-/// (PEM) plus its SHA-256 fingerprint over the DER bytes, so callers
-/// can verify out-of-band before trusting. Read-only: the daemon
-/// ensures the CA at boot, so a missing file is an internal failure,
-/// never an implicit creation.
+/// `GET /v1/network/ca`: the state dir's interception trust bundle
+/// (PEM) plus the current root's SHA-256 fingerprint over the DER
+/// bytes, so callers can verify out-of-band before trusting. The
+/// bundle carries the previous root too during a rotation overlap.
+/// Read-only: the daemon ensures the CA at boot, so a missing file
+/// is an internal failure, never an implicit creation.
 pub(super) fn ca_show(state_dir: &std::path::Path) -> Result<Value, ApiError> {
-    let path = enclave_ca::ca_cert_path(state_dir);
-    let pem = std::fs::read_to_string(&path).map_err(|_| {
+    let pem = enclave_ca::trust_bundle(state_dir).map_err(|_| {
         ApiError::new(
             ErrorCode::Internal,
             "no interception CA provisioned for this state dir".to_string(),

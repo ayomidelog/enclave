@@ -91,15 +91,9 @@ pub fn run(
     );
     // Built before the forwarder takes `policies`; served after the pump.
     // Explicit-mode dials resolve through the same listen address the
-    // workspace resolver serves. Interception without a CA degrades to
-    // deny-at-intercept, never to a blind splice.
-    let tls = match super::intercept::TlsInterception::new(state_dir) {
-        Ok(tls) => Some(Arc::new(tls)),
-        Err(error) => {
-            eprintln!("netd: interception unavailable: {error:#}");
-            None
-        }
-    };
+    // workspace resolver serves. Interception builds lazily per flow:
+    // the issuer appears only after the first URL-policy push, and
+    // without it flows deny at intercept, never splice blind.
     let proxy = super::proxy::Proxy::new(
         Arc::clone(&policies),
         records_send,
@@ -108,7 +102,7 @@ pub fn run(
         Arc::clone(&shutdown),
         listen,
         Arc::clone(&snapshots),
-        tls,
+        state_dir.to_path_buf(),
     );
     let cache = enforcer.cache_handle();
     forwarder.set_enforcer(enforcer);
