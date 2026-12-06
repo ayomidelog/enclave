@@ -739,8 +739,11 @@ fn render_dstnat(
                 ));
             }
         } else {
+            // v4 only, like the gated pins above: the proxy listens
+            // v4, so a family-blind redirect would shunt v6 into a
+            // listener that cannot take it. v6 stays T1/T2-only.
             script.push_str(&format!(
-                "\t\ttcp dport {{ {ports} }} meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
+                "\t\ttcp dport {{ {ports} }} meta nfproto ipv4 meta mark != {mark:#x} counter redirect to :{proxy} comment \"enclave-t3\"\n",
             ));
         }
         // The default sinkhole is proxy-served: redirect it ungated so
@@ -785,9 +788,16 @@ fn render_filter(
         ));
     } else {
         // ICMPv6 errors and neighbor discovery keep v6 working; echo and
-        // the rest stay under policy control.
+        // the rest stay under policy control. v6 DNS drops: the v4
+        // dnat cannot catch this family and there is no v6 resolver
+        // address, so direct v6 DNS would bypass T2 — fail closed
+        // instead (AAAA answers arrive over the v4 transport).
         script.push_str(&format!(
             "\t\ticmpv6 type {{ destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, nd-redirect }} counter accept comment \"{ALLOW_TAG}\"\n"
+        ));
+        script.push_str(&format!(
+            "\t\tmeta nfproto ipv6 udp dport 53 counter drop comment \"{DENY_TAG}\"\n\
+             \t\tmeta nfproto ipv6 tcp dport 53 counter drop comment \"{DENY_TAG}\"\n"
         ));
     }
     // Tiny non-first fragments: local stacks never emit them, and overlap

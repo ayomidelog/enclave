@@ -325,23 +325,28 @@ fn t3_redirect_follows_enforcement_level_and_default() {
         .expect("static deny must render");
     assert!(proxy_pos < deny_pos, "{script}");
 
-    // Sni + default-allow: ungated.
+    // Sni + default-allow: ungated, but still v4-only: the proxy
+    // listens v4, so the redirect must not catch v6.
     let mut open = bundle(Mode::Enforce, DefaultAction::Allow, Vec::new());
     open.enforcement = EnforcementLevel::Sni;
     let policy = compiled(open);
     let script = ruleset(&input(&policy));
     assert!(
-        script.contains("tcp dport { 80, 443 } meta mark != 0xeac1 counter redirect to :8443"),
+        script.contains(
+            "tcp dport { 80, 443 } meta nfproto ipv4 meta mark != 0xeac1 counter redirect to :8443"
+        ),
         "{script}"
     );
 
-    // Sni + monitor: ungated (observe everything).
+    // Sni + monitor: ungated (observe everything), v4-only likewise.
     let mut observing = bundle(Mode::Monitor, DefaultAction::Deny, Vec::new());
     observing.enforcement = EnforcementLevel::Sni;
     let policy = compiled(observing);
     let script = ruleset(&input(&policy));
     assert!(
-        script.contains("tcp dport { 80, 443 } meta mark != 0xeac1 counter redirect to :8443"),
+        script.contains(
+            "tcp dport { 80, 443 } meta nfproto ipv4 meta mark != 0xeac1 counter redirect to :8443"
+        ),
         "{script}"
     );
 }
@@ -596,8 +601,39 @@ fn v6_absence_drops_the_family_presence_keeps_essentials() {
         ipv6_egress: true,
         host_local_allowed: false,
     });
-    assert!(!v6.contains("meta nfproto ipv6"), "{v6}");
+    assert!(!v6.contains("meta nfproto ipv6 counter drop"), "{v6}");
     assert!(v6.contains("icmpv6 type { destination-unreachable"), "{v6}");
+    assert!(
+        v6.contains("meta nfproto ipv6 udp dport 53 counter drop"),
+        "{v6}"
+    );
+    assert!(
+        v6.contains("meta nfproto ipv6 tcp dport 53 counter drop"),
+        "{v6}"
+    );
+}
+
+#[test]
+fn t3_redirects_stay_v4_only_in_every_mode() {
+    for (mode, default) in [
+        (Mode::Enforce, DefaultAction::Deny),
+        (Mode::Enforce, DefaultAction::Allow),
+        (Mode::Monitor, DefaultAction::Allow),
+    ] {
+        let policy = compiled(bundle(mode, default, Vec::new()));
+        let script = ruleset(&GenInput {
+            policy: &policy,
+            netd_ip: "10.200.0.2".parse().unwrap(),
+            ipv6_egress: true,
+            host_local_allowed: false,
+        });
+        for line in script.lines().filter(|line| line.contains("redirect to")) {
+            assert!(
+                line.contains("nfproto ipv4") || line.contains("ip daddr"),
+                "v6 must never redirect into the v4-only listener: {line}"
+            );
+        }
+    }
 }
 
 #[test]

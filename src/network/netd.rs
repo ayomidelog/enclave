@@ -1201,12 +1201,13 @@ fn dial_for_workspace(
     if unsafe { libc::setns(netns.as_raw_fd(), 0) } != 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
-    let socket = socket2::Socket::new(
-        socket2::Domain::IPV4,
-        socket2::Type::STREAM,
-        Some(socket2::Protocol::TCP),
-    )
-    .map_err(|error| error.to_string())?;
+    let domain = if dst.is_ipv6() {
+        socket2::Domain::IPV6
+    } else {
+        socket2::Domain::IPV4
+    };
+    let socket = socket2::Socket::new(domain, socket2::Type::STREAM, Some(socket2::Protocol::TCP))
+        .map_err(|error| error.to_string())?;
     let mark: libc::c_uint = super::ipam::NETD_UPSTREAM_MARK;
     if unsafe {
         libc::setsockopt(

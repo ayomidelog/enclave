@@ -1103,9 +1103,44 @@ impl Shared {
         name: &NormalizedName,
         port: u16,
     ) -> Vec<SocketAddr> {
+        let mut addrs = self.stub_query(policy, workspace, name, super::dns_wire::RTYPE_A);
+        if policy.ipv6_egress {
+            addrs.extend(self.stub_query(policy, workspace, name, super::dns_wire::RTYPE_AAAA));
+        }
+        // A sinkhole answer means T2 denied: refuse without dialing
+        // the operator's sinkhole.
+        let sinkholed = !addrs.is_empty()
+            && policy
+                .compiled
+                .policy
+                .dns
+                .sinkhole_address
+                .is_some_and(|sink| addrs.iter().all(|addr| addr.ip() == sink));
+        if sinkholed {
+            return Vec::new();
+        }
+        for addr in &mut addrs {
+            addr.set_port(port);
+        }
+        addrs
+    }
+
+    /// One synthetic query through the enforcer in-process, returning
+    /// dialable addresses for `rtype`. Empty on any failure.
+    fn stub_query(
+        &self,
+        policy: &Arc<WorkspacePolicy>,
+        workspace: IpAddr,
+        name: &NormalizedName,
+        rtype: u16,
+    ) -> Vec<SocketAddr> {
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u16;
-        let query = match super::dns_wire::build_a_query(name.as_str(), id) {
+        let query = match rtype {
+            super::dns_wire::RTYPE_AAAA => super::dns_wire::build_aaaa_query(name.as_str(), id),
+            _ => super::dns_wire::build_a_query(name.as_str(), id),
+        };
+        let query = match query {
             Some(query) => query,
             None => return Vec::new(),
         };
@@ -1121,22 +1156,9 @@ impl Shared {
                 Some(response) => response,
                 None => return Vec::new(),
             };
-        let addrs = super::dns_wire::parse_stub_response(&response, id);
-        // A sinkhole answer means T2 denied: refuse without dialing
-        // the operator's sinkhole.
-        let sinkholed = !addrs.is_empty()
-            && policy
-                .compiled
-                .policy
-                .dns
-                .sinkhole_address
-                .is_some_and(|sink| addrs.iter().all(|addr| IpAddr::V4(*addr) == sink));
-        if sinkholed {
-            return Vec::new();
-        }
-        addrs
+        super::dns_wire::parse_stub_response_addrs(&response, id)
             .into_iter()
-            .map(|addr| SocketAddr::new(IpAddr::V4(addr), port))
+            .map(|addr| SocketAddr::new(addr, 0))
             .collect()
     }
 

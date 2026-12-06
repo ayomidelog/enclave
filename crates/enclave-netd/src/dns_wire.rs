@@ -44,11 +44,21 @@ pub fn parse_query(packet: &[u8]) -> Option<Query> {
     Some(Query { id, name, qtype })
 }
 
-/// Build a minimal A-query for `name` with recursion desired. Used by
-/// the explicit proxy's in-netns stub resolver: the query traverses the
-/// real T2, so policy decides, collapses, and grants before the proxy
-/// dials. `None` when the name does not encode (empty label, over-long).
+/// Build a minimal query for `name` with recursion desired. Used by
+/// the explicit proxy's stub resolver: the query runs through the
+/// real T2 in-process, so policy decides, collapses, and grants
+/// before the proxy dials. `None` when the name does not encode
+/// (empty label, over-long).
 pub fn build_a_query(name: &str, id: u16) -> Option<Vec<u8>> {
+    build_query(name, id, RTYPE_A)
+}
+
+/// The AAAA form, for dual-stack explicit dials.
+pub fn build_aaaa_query(name: &str, id: u16) -> Option<Vec<u8>> {
+    build_query(name, id, RTYPE_AAAA)
+}
+
+fn build_query(name: &str, id: u16, qtype: u16) -> Option<Vec<u8>> {
     let bare = name.strip_suffix('.').unwrap_or(name);
     if bare.is_empty() || bare.len() > 253 {
         return None;
@@ -68,29 +78,31 @@ pub fn build_a_query(name: &str, id: u16) -> Option<Vec<u8>> {
         packet.extend_from_slice(label.as_bytes());
     }
     packet.push(0);
-    packet.extend_from_slice(&1u16.to_be_bytes());
+    packet.extend_from_slice(&qtype.to_be_bytes());
     packet.extend_from_slice(&1u16.to_be_bytes());
     Some(packet)
 }
 
 /// Validate a stub response (our id, QR set, RCODE zero) and collect
-/// its A addresses. Every address was vetted by T2 before the reply,
-/// so no ownership check against the question is needed here.
-pub fn parse_stub_response(packet: &[u8], id: u16) -> Vec<Ipv4Addr> {
-    if packet.len() < 12 {
+/// its A and AAAA addresses. Every address was vetted by T2 before
+/// the reply, so no ownership check against the question is needed
+/// here.
+pub fn parse_stub_response_addrs(packet: &[u8], id: u16) -> Vec<IpAddr> {
+    if !valid_stub(packet, id) {
         return Vec::new();
+    }
+    sniff_addresses(packet)
+}
+
+fn valid_stub(packet: &[u8], id: u16) -> bool {
+    if packet.len() < 12 {
+        return false;
     }
     if u16::from_be_bytes([packet[0], packet[1]]) != id {
-        return Vec::new();
+        return false;
     }
     let flags = u16::from_be_bytes([packet[2], packet[3]]);
-    if flags & 0x8000 == 0 || flags & 0x000f != 0 {
-        return Vec::new();
-    }
-    sniff_a_records(packet)
-        .into_iter()
-        .map(|record| record.address)
-        .collect()
+    flags & 0x8000 != 0 && flags & 0x000f == 0
 }
 
 /// Collect the A records in the answer section of a response packet.
@@ -691,25 +703,34 @@ mod tests {
         assert!(build_a_query("", 1).is_none());
         assert!(build_a_query("a..b", 1).is_none());
 
-        // A response with an answer validates and yields its address.
+        // A response with answers validates and yields its addresses.
         let mut response = vec![
-            0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
         ];
         response.extend_from_slice(b"\x07example\x03com\x00\x00\x01\x00\x01");
         response
             .extend_from_slice(b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x0a\x00\x00\x07");
+        response.extend_from_slice(
+            b"\xc0\x0c\x00\x1c\x00\x01\x00\x00\x00\x3c\x00\x10\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x07",
+        );
         assert_eq!(
-            parse_stub_response(&response, 0x1234),
-            vec!["10.0.0.7".parse::<Ipv4Addr>().unwrap()]
+            parse_stub_response_addrs(&response, 0x1234),
+            vec![
+                "10.0.0.7".parse::<IpAddr>().unwrap(),
+                "2001:db8::7".parse::<IpAddr>().unwrap(),
+            ]
         );
         // Wrong id, not-a-response, and error rcodes yield nothing.
-        assert!(parse_stub_response(&response, 0x1235).is_empty());
+        assert!(parse_stub_response_addrs(&response, 0x1235).is_empty());
         let mut not_response = response.clone();
         not_response[2] &= 0x7f;
-        assert!(parse_stub_response(&not_response, 0x1234).is_empty());
+        assert!(parse_stub_response_addrs(&not_response, 0x1234).is_empty());
         let mut nx = response.clone();
         nx[3] = (nx[3] & 0xf0) | 3;
-        assert!(parse_stub_response(&nx, 0x1234).is_empty());
+        assert!(parse_stub_response_addrs(&nx, 0x1234).is_empty());
+
+        let aaaa = build_aaaa_query("example.com", 0x1234).expect("aaaa query");
+        assert_eq!(parse_query(&aaaa).expect("parses").qtype, 28);
     }
 
     #[test]

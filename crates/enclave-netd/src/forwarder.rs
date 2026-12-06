@@ -283,7 +283,11 @@ fn reuse_socket(kind: socket2::Type, addr: SocketAddr) -> anyhow::Result<socket2
 }
 
 pub(crate) fn forward_udp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    // Dual-stack first so v6 upstreams from resolv.conf work; v4-only
+    // kernels fall back instead of failing every query.
+    let socket = UdpSocket::bind("[::]:0")
+        .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
+        .ok()?;
     socket.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
     // Connected: ICMP refusal surfaces immediately instead of lingering to
     // the timeout, and only the upstream's packets are delivered.
