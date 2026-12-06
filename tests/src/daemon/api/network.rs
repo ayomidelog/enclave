@@ -652,6 +652,64 @@ fn ca_show_without_a_ca_fails_closed() {
 }
 
 #[test]
+fn project_layers_round_trip_per_project() {
+    use std::collections::BTreeMap;
+    let dir = std::env::temp_dir().join(format!("enclave-proj-layer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let query: BTreeMap<String, String> = [("project".to_string(), "agents".to_string())]
+        .into_iter()
+        .collect();
+    let shown = project_layer_show(&dir, &query).expect("shows");
+    assert_eq!(shown, json!(null));
+    let layer = json!({
+        "ceiling": {"domains": ["**.example.com"]},
+    });
+    let stored = project_layer_set(&dir, &json!({ "layer": layer }), &query).expect("stores");
+    assert_eq!(stored["generation"], json!(1));
+    let shown = project_layer_show(&dir, &query).expect("shows");
+    assert_eq!(shown["generation"], json!(1));
+    let cleared = project_layer_clear(&dir, &query).expect("clears");
+    assert_eq!(cleared["cleared"], json!(true));
+    let shown = project_layer_show(&dir, &query).expect("shows");
+    assert_eq!(shown, json!(null));
+    project_layer_set(&dir, &json!({}), &query).expect_err("missing layer refuses");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn report_aggregates_windows_as_json_and_csv() {
+    use std::collections::BTreeMap;
+    let workspace = format!("learn-report-{}", std::process::id());
+    learn_fixture(&workspace);
+    let dir = std::env::temp_dir();
+    let query: BTreeMap<String, String> = [("workspace".to_string(), workspace.clone())]
+        .into_iter()
+        .collect();
+    let reported = report(&dir, &query).expect("reports");
+    assert_eq!(reported["total"], json!(3));
+    assert_eq!(reported["workspace"], json!(workspace));
+    assert!(reported["window"]["records"].as_u64().unwrap_or(0) >= 3);
+    // A future window is empty; bad bounds refuse.
+    let future: BTreeMap<String, String> = [
+        ("workspace".to_string(), workspace.clone()),
+        ("since".to_string(), "2999-01-01T00:00:00Z".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    let empty = report(&dir, &future).expect("reports");
+    assert_eq!(empty["total"], json!(0));
+    let bad: BTreeMap<String, String> = [("since".to_string(), "not-a-time".to_string())]
+        .into_iter()
+        .collect();
+    report(&dir, &bad).expect_err("bad since refuses");
+    let csv = report_csv(&dir, &query).expect("csv");
+    let text = String::from_utf8(csv).expect("utf8");
+    assert!(text.starts_with("# window"), "{text}");
+    assert!(text.contains("kind,name,count,allowed,denied,bytes_out,bytes_in"));
+    assert!(text.contains("name,learn-a.example,2,"));
+}
+
+#[test]
 fn ca_status_reports_validity_issuer_and_attachments() {
     use std::collections::BTreeMap;
     let dir = std::env::temp_dir().join(format!("enclave-ca-status-{}", std::process::id()));

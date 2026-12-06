@@ -43,12 +43,31 @@ impl ProjectRole {
         match self {
             Self::Admin => true,
             Self::Operator => {
+                if let Some(granted) = operator_network_action(action) {
+                    return granted;
+                }
                 !is_host_global_action(action)
                     && (!action.starts_with("project.")
                         || matches!(action, "project.list" | "project.get" | "project.usage"))
             }
             Self::Viewer => VIEWER_ACTIONS.contains(&action),
         }
+    }
+}
+
+/// Operator network grants: workspace policy, lists, and modes are
+/// theirs; project/system layers and the CA need an admin. `None`
+/// for non-network actions (the caller's default applies).
+fn operator_network_action(action: &str) -> Option<bool> {
+    match action {
+        "network.read"
+        | "network.validate"
+        | "network.explain"
+        | "network.write.workspace"
+        | "network.lists.write"
+        | "network.mode.set" => Some(true),
+        "network.write.project" | "network.write.system" | "network.ca.manage" => Some(false),
+        _ => None,
     }
 }
 

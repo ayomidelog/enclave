@@ -139,10 +139,26 @@ fn process(
         .unwrap_or(crate::project::DEFAULT_PROJECT)
         .to_string();
     let _project = crate::project::ProjectScope::enter(Some(&project));
-    let route = match routes::Route::parse(request.method, &request.path) {
+    let mut route = match routes::Route::parse(request.method, &request.path) {
         Ok(route) => route,
         Err(error) => return Processed::Buffered(failure(operation_id, error)),
     };
+    // `?follow=true` upgrades the decision-log reads to their framed
+    // streams; the stream routes carry the same read actions, so auth
+    // below judges identically.
+    if request
+        .query
+        .get("follow")
+        .is_some_and(|value| value == "true")
+    {
+        route = match route {
+            routes::Route::WorkspaceNetworkLog(sandbox, workspace) => {
+                routes::Route::WorkspaceNetworkLogStream(sandbox, workspace)
+            }
+            routes::Route::NetworkLog => routes::Route::NetworkLogStream,
+            other => other,
+        };
+    }
 
     let client = request.header(CLIENT_HEADER);
     let auth = AuthContext {
@@ -299,6 +315,35 @@ fn process(
         };
     }
 
+    if matches!(route, routes::Route::NetworkReport)
+        && request
+            .query
+            .get("format")
+            .is_some_and(|format| format == "csv")
+    {
+        return match network::report_csv(&config.state_dir, &request.query) {
+            Ok(body) => {
+                use std::io::Write;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                match stream
+                    .write_all(header.as_bytes())
+                    .and_then(|_| stream.write_all(&body))
+                    .and_then(|_| stream.flush())
+                {
+                    Ok(()) => Processed::Streamed,
+                    Err(error) => Processed::Buffered(failure(
+                        operation_id,
+                        ApiError::new(ErrorCode::Internal, error.to_string()),
+                    )),
+                }
+            }
+            Err(error) => Processed::Buffered(failure(operation_id, error)),
+        };
+    }
+
     if matches!(route, routes::Route::Metrics) {
         return match metrics::scrape(config, services) {
             Ok(body) => Processed::Buffered(HttpResponse {
@@ -348,6 +393,22 @@ fn process(
                 snapshot,
             ))
         }
+        routes::Route::WorkspaceNetworkLogStream(sandbox, workspace) => Some(framed::network_log(
+            stream,
+            request,
+            config,
+            &operation_id,
+            Some(sandbox),
+            Some(workspace),
+        )),
+        routes::Route::NetworkLogStream => Some(framed::network_log(
+            stream,
+            request,
+            config,
+            &operation_id,
+            request.query.get("sandbox").map(String::as_str),
+            request.query.get("workspace").map(String::as_str),
+        )),
         _ => None,
     };
     if let Some(outcome) = streamed {
@@ -617,31 +678,44 @@ fn process(
     }
 }
 
-/// Audit details for a request: the operation's own, plus the remote peer
-/// attribution the TLS bridge stamped, when this arrived over TLS.
+/// Audit details for a request: the operation's own, the operator's
+/// `reason`/`approved_by` when the body carries them, plus the remote
+/// peer attribution the TLS bridge stamped, when over TLS.
 fn audit_details(request: &HttpRequest, remote: bool) -> Option<Value> {
     let details = operation::take_audit_details();
-    if !remote {
-        // The attribution headers are stamped by the TLS bridge; a local
-        // caller that sets them is spoofing and must be ignored.
-        return details;
-    }
-    let addr = request.header("Enclave-Remote-Addr");
-    let subject = request.header("Enclave-Remote-Subject");
-    if addr.is_none() && subject.is_none() {
+    let body: Option<Value> = serde_json::from_slice(&request.body).ok();
+    let reason = body
+        .as_ref()
+        .and_then(|body| body.get("reason"))
+        .and_then(Value::as_str);
+    let approved_by = body
+        .as_ref()
+        .and_then(|body| body.get("approved_by"))
+        .cloned();
+    if !remote && reason.is_none() && approved_by.is_none() {
         return details;
     }
     let mut object = details
         .and_then(|details| details.as_object().cloned())
         .unwrap_or_default();
-    if let Some(addr) = addr {
-        object.insert("remote_addr".to_string(), Value::String(addr.to_string()));
+    if let Some(reason) = reason {
+        object.insert("reason".to_string(), Value::String(reason.to_string()));
     }
-    if let Some(subject) = subject {
-        object.insert(
-            "remote_subject".to_string(),
-            Value::String(subject.to_string()),
-        );
+    if let Some(approved_by) = approved_by {
+        object.insert("approved_by".to_string(), approved_by);
+    }
+    if remote {
+        // The attribution headers are stamped by the TLS bridge; a local
+        // caller that sets them is spoofing and must be ignored.
+        if let Some(addr) = request.header("Enclave-Remote-Addr") {
+            object.insert("remote_addr".to_string(), Value::String(addr.to_string()));
+        }
+        if let Some(subject) = request.header("Enclave-Remote-Subject") {
+            object.insert(
+                "remote_subject".to_string(),
+                Value::String(subject.to_string()),
+            );
+        }
     }
     Some(Value::Object(object))
 }

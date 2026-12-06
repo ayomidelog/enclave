@@ -349,6 +349,7 @@ fn manifest_for(
             idle_stop_after_secs: spec.workspace.lifecycle.idle_stop_after_secs,
             destroy_after_secs: spec.workspace.lifecycle.destroy_after_secs,
             network_policy: spec.workspace.network.clone().unwrap_or_default(),
+            netpolicy_layer: None,
         },
     }
 }

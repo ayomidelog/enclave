@@ -492,6 +492,8 @@ pub(super) fn system_layer_set(
     body: &Value,
 ) -> Result<Value, ApiError> {
     let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    crate::network::layers::require_system_approval(state_dir, body)
+        .map_err(|error| invalid(format!("{error:#}")))?;
     let layer_value = body
         .get("layer")
         .ok_or_else(|| invalid("missing 'layer'".to_string()))?;
@@ -511,7 +513,12 @@ pub(super) fn system_layer_set(
 
 /// `DELETE /v1/network/layers/system`: clear governance and re-apply
 /// every documented workspace back to its own document.
-pub(super) fn system_layer_clear(state_dir: &std::path::Path) -> Result<Value, ApiError> {
+pub(super) fn system_layer_clear(
+    state_dir: &std::path::Path,
+    body: &Value,
+) -> Result<Value, ApiError> {
+    crate::network::layers::require_system_approval(state_dir, body)
+        .map_err(|error| ApiError::new(ErrorCode::InvalidArgument, format!("{error:#}")))?;
     let cleared = crate::network::layers::clear_system(state_dir).map_err(|error| {
         ApiError::new(
             ErrorCode::Internal,
@@ -519,6 +526,79 @@ pub(super) fn system_layer_clear(state_dir: &std::path::Path) -> Result<Value, A
         )
     })?;
     crate::workspace::reapply_all_documented(state_dir);
+    Ok(json!({ "cleared": cleared.is_some() }))
+}
+
+/// `GET /v1/network/layers/project?project=`: the stored project
+/// layer, or null when none governs. Defaults to the default
+/// project.
+pub(super) fn project_layer_show(
+    state_dir: &std::path::Path,
+    query: &BTreeMap<String, String>,
+) -> Result<Value, ApiError> {
+    let project = query
+        .get("project")
+        .map(String::as_str)
+        .unwrap_or(crate::project::DEFAULT_PROJECT);
+    match crate::network::layers::read_project(state_dir, project).map_err(|error| {
+        ApiError::new(
+            ErrorCode::Internal,
+            format!("cannot read project layer: {error:#}"),
+        )
+    })? {
+        Some(doc) => Ok(serde_json::to_value(doc).map_err(|error| {
+            ApiError::new(
+                ErrorCode::Internal,
+                format!("cannot render project layer: {error}"),
+            )
+        })?),
+        None => Ok(Value::Null),
+    }
+}
+
+/// `PUT /v1/network/layers/project?project=`: store `{"layer": ...}`
+/// as the project layer and re-apply the project's documented
+/// workspaces. Malformed layers are `INVALID_ARGUMENT`.
+pub(super) fn project_layer_set(
+    state_dir: &std::path::Path,
+    body: &Value,
+    query: &BTreeMap<String, String>,
+) -> Result<Value, ApiError> {
+    let project = query
+        .get("project")
+        .map(String::as_str)
+        .unwrap_or(crate::project::DEFAULT_PROJECT);
+    let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
+    let layer_value = body
+        .get("layer")
+        .ok_or_else(|| invalid("missing 'layer'".to_string()))?;
+    let layer: enclave_netpolicy::policy::RawLayerDocument =
+        serde_json::from_value(layer_value.clone())
+            .map_err(|error| invalid(format!("malformed layer document: {error}")))?;
+    let doc = crate::network::layers::store_project(state_dir, project, layer)
+        .map_err(|error| invalid(format!("{error:#}")))?;
+    crate::workspace::reapply_project_documented(state_dir, project);
+    serde_json::to_value(&doc)
+        .map_err(|error| ApiError::new(ErrorCode::Internal, format!("cannot render: {error}")))
+}
+
+/// `DELETE /v1/network/layers/project?project=`: clear the project
+/// layer and re-apply its documented workspaces.
+pub(super) fn project_layer_clear(
+    state_dir: &std::path::Path,
+    query: &BTreeMap<String, String>,
+) -> Result<Value, ApiError> {
+    let project = query
+        .get("project")
+        .map(String::as_str)
+        .unwrap_or(crate::project::DEFAULT_PROJECT);
+    let cleared = crate::network::layers::clear_project(state_dir, project).map_err(|error| {
+        ApiError::new(
+            ErrorCode::Internal,
+            format!("cannot clear project layer: {error:#}"),
+        )
+    })?;
+    crate::workspace::reapply_project_documented(state_dir, project);
     Ok(json!({ "cleared": cleared.is_some() }))
 }
 
@@ -847,8 +927,13 @@ pub(super) fn validate(state_dir: &std::path::Path, body: &Value) -> Result<Valu
         }
         Ok(bundle) => bundle,
     };
+    // Global candidates validate against the caller's project; no
+    // workspace means no template to pin.
     Ok(crate::network::policy_doc::validate_bundle(
-        &bundle, state_dir,
+        &bundle,
+        state_dir,
+        &crate::project::current(),
+        None,
     ))
 }
 
@@ -1103,6 +1188,146 @@ pub(super) fn summary(
         .unwrap_or(20)
         .clamp(1, 200);
     Ok(decision_log::summarize(&entries, top))
+}
+
+/// `GET /v1/network/report`: compliance aggregates over a window as
+/// JSON (`since` duration like `7d`, RFC3339, or epoch; `format`
+/// json; `sandbox`/`workspace`/`top` narrow). CSV rides the raw path
+/// below (`report_csv`).
+pub(super) fn report(
+    state_dir: &std::path::Path,
+    query: &BTreeMap<String, String>,
+) -> Result<Value, ApiError> {
+    let (since, entries) = report_window(state_dir, query)?;
+    let top = query
+        .get("top")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(50)
+        .clamp(1, 500);
+    let mut summary = decision_log::summarize(&entries, top);
+    summary["window"] = json!({
+        "since": since,
+        "until": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "records": entries.len(),
+    });
+    if let Some(workspace) = query.get("workspace") {
+        summary["workspace"] = json!(workspace);
+    }
+    if let Some(sandbox) = query.get("sandbox") {
+        summary["sandbox"] = json!(sandbox);
+    }
+    Ok(summary)
+}
+
+/// The CSV twin: `kind,name,count,allowed,denied,bytes_out,bytes_in`
+/// rows for names then rules, with a `# window` comment first.
+pub(super) fn report_csv(
+    state_dir: &std::path::Path,
+    query: &BTreeMap<String, String>,
+) -> Result<Vec<u8>, ApiError> {
+    let (since, entries) = report_window(state_dir, query)?;
+    let top = query
+        .get("top")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(usize::MAX)
+        .clamp(1, 10_000);
+    let summary = decision_log::summarize(&entries, top);
+    let mut out = format!(
+        "# window since={since} records={}\nkind,name,count,allowed,denied,bytes_out,bytes_in\n",
+        entries.len(),
+    );
+    for name in summary["top_names"].as_array().cloned().unwrap_or_default() {
+        out.push_str(&format!(
+            "name,{},{},{},{},{},{}\n",
+            csv_cell(name["name"].as_str().unwrap_or("")),
+            name["count"].as_u64().unwrap_or(0),
+            name["allowed"].as_u64().unwrap_or(0),
+            name["denied"].as_u64().unwrap_or(0),
+            name["bytes_out"].as_u64().unwrap_or(0),
+            name["bytes_in"].as_u64().unwrap_or(0),
+        ));
+    }
+    for rule in summary["rules"].as_array().cloned().unwrap_or_default() {
+        out.push_str(&format!(
+            "rule,{},{},,,,\n",
+            csv_cell(rule["rule_id"].as_str().unwrap_or("")),
+            rule["hits"].as_u64().unwrap_or(0),
+        ));
+    }
+    Ok(out.into_bytes())
+}
+
+fn csv_cell(value: &str) -> String {
+    if value.contains([',', '"', '\n']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+/// Read the report window: records at or after `since` (absent means
+/// the whole retained window), newest first as stored.
+fn report_window(
+    state_dir: &std::path::Path,
+    query: &BTreeMap<String, String>,
+) -> Result<(String, Vec<enclave_netd::record::DecisionRecord>), ApiError> {
+    let since = match query.get("since") {
+        None => String::new(),
+        Some(raw) => parse_window_since(raw)?.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    };
+    let entries = decision_log::read_recent(
+        state_dir,
+        query.get("sandbox").map(String::as_str),
+        query.get("workspace").map(String::as_str),
+        None,
+        0,
+        usize::MAX,
+    );
+    if since.is_empty() {
+        return Ok((since, entries));
+    }
+    let cutoff = chrono::DateTime::parse_from_rfc3339(&since).map_err(|_| {
+        ApiError::new(
+            ErrorCode::Internal,
+            "report window failed to parse".to_string(),
+        )
+    })?;
+    let kept = entries
+        .into_iter()
+        .filter(|entry| {
+            chrono::DateTime::parse_from_rfc3339(&entry.ts)
+                .map(|ts| ts >= cutoff)
+                .unwrap_or(false)
+        })
+        .collect();
+    Ok((since, kept))
+}
+
+/// Parse a window bound: `7d`/`12h`/`30m`/`90s` durations back from
+/// now, an RFC3339 timestamp, or epoch seconds.
+fn parse_window_since(raw: &str) -> Result<chrono::DateTime<chrono::Utc>, ApiError> {
+    let invalid = || {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("bad 'since' value '{raw}'"),
+        )
+    };
+    if let Ok(epoch) = raw.parse::<i64>() {
+        return chrono::DateTime::from_timestamp(epoch, 0).ok_or_else(invalid);
+    }
+    if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return Ok(ts.to_utc());
+    }
+    let (digits, unit) = raw.split_at(raw.len().saturating_sub(1));
+    let amount: i64 = digits.parse().map_err(|_| invalid())?;
+    let seconds = match unit {
+        "s" => amount,
+        "m" => amount.checked_mul(60).ok_or_else(invalid)?,
+        "h" => amount.checked_mul(3600).ok_or_else(invalid)?,
+        "d" => amount.checked_mul(86_400).ok_or_else(invalid)?,
+        _ => return Err(invalid()),
+    };
+    Ok(chrono::Utc::now() - chrono::Duration::seconds(seconds.max(0)))
 }
 
 /// The policy document travels as `body.policy`; a bare bundle (no wrapper)

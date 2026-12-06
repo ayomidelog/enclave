@@ -63,6 +63,7 @@ pub(super) fn dispatch_network_lists_rollback(
 
 pub(super) fn dispatch_network_block(params: &Value, config: &DaemonConfig) -> Result<Value> {
     crate::operation::check_cancelled()?;
+    crate::network::layers::require_system_approval(&config.state_dir, params)?;
     let target = require_param_str(params, &["target", "domain"])?;
     let reason = params.get("reason").and_then(Value::as_str).unwrap_or("");
     let rule = block_rule(target)?;

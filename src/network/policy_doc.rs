@@ -15,24 +15,30 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use enclave_netpolicy::compiler::{compile, CompileError, CompiledPolicy, RawPolicyBundle};
-use enclave_netpolicy::policy::{AdminFlags, Layer, Mode};
+use enclave_netpolicy::policy::{AdminFlags, Layer, Mode, RawLayerDocument};
 use serde::{Deserialize, Serialize};
 
 /// Run a parsed bundle through the governed pipeline and report the
-/// verdict: system merge, profile expansion, list pinning, compile,
-/// list validation. Shared by global validate and the per-workspace
-/// variant; both answer reports, never request errors. Nothing is
-/// written, so validate cannot approve what apply would reject.
-pub fn validate_bundle(bundle: &RawPolicyBundle, state_dir: &Path) -> serde_json::Value {
+/// verdict: governance merge, profile expansion, list pinning,
+/// compile, list validation. Shared by global validate and the
+/// per-workspace variant; both answer reports, never request errors.
+/// Nothing is written, so validate cannot approve what apply would
+/// reject.
+pub fn validate_bundle(
+    bundle: &RawPolicyBundle,
+    state_dir: &Path,
+    project: &str,
+    template: Option<&RawLayerDocument>,
+) -> serde_json::Value {
     let digest = doc_digest(&serde_json::to_value(bundle).unwrap_or(serde_json::Value::Null));
     let mut bundle = bundle.clone();
-    // Governance first, like apply: the stored system layer joins
-    // before anything else, so ceiling breaches report here.
-    if let Err(error) = super::layers::merge_system(state_dir, &mut bundle) {
+    // Governance first, like apply: system, project, and template
+    // join before anything else, so ceiling breaches report here.
+    if let Err(error) = super::layers::merge_governance(state_dir, &mut bundle, project, template) {
         return invalid_report(
             digest,
             "system_layer",
-            format!("stored system layer unresolvable: {error:#}"),
+            format!("stored governance unresolvable: {error:#}"),
         );
     }
     if let Err(error) = super::profiles::expand_profiles(state_dir, &mut bundle) {
@@ -259,7 +265,7 @@ pub fn save_profile(
     if !super::lists::valid_name(name) {
         anyhow::bail!("invalid profile name '{name}'");
     }
-    validate_for_apply(&bundle, admin, Some(state_dir))?;
+    validate_candidate(state_dir, workspace_path, &bundle, admin)?;
     crate::fsutil::with_file_lock(&lock_path(workspace_path), || {
         std::fs::create_dir_all(profiles_dir(workspace_path))?;
         let profile = PolicyProfile {
@@ -385,6 +391,36 @@ pub fn write_applied(workspace_path: &Path, applied: &AppliedPolicy) -> Result<(
         .with_context(|| format!("failed to write {}", path.display()))
 }
 
+/// Validate a candidate against the workspace's governance without
+/// storing: layer restriction plus the merged compile, so ceiling
+/// breaches fail at set/save time instead of surprising at apply.
+/// List pins stay apply-time (channels move between store and apply).
+pub fn validate_candidate(
+    state_dir: &Path,
+    workspace_path: &Path,
+    bundle: &RawPolicyBundle,
+    admin: AdminFlags,
+) -> Result<()> {
+    validate_for_apply(bundle, admin, Some(state_dir))?;
+    let governance = super::layers::governance_for_workspace(state_dir, workspace_path)?;
+    let mut governed = bundle.clone();
+    super::layers::merge_governance(
+        state_dir,
+        &mut governed,
+        &governance.project,
+        governance.template.as_ref(),
+    )?;
+    let mut expanded = governed;
+    super::profiles::expand_profiles(state_dir, &mut expanded).map_err(|error| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyInvalid,
+            error.to_string(),
+        )
+    })?;
+    compile_for_apply(expanded, admin)?;
+    Ok(())
+}
+
 /// Validate a bundle for application: it must compile, stay within
 /// the workspace layer, and use nothing the workspace layer cannot
 /// express. Every rejection names the missing piece so the operator
@@ -505,7 +541,7 @@ pub fn store_doc(
     preset: Option<PresetRef>,
     admin: AdminFlags,
 ) -> Result<PolicyDocument> {
-    validate_for_apply(&bundle, admin, Some(state_dir))?;
+    validate_candidate(state_dir, workspace_path, &bundle, admin)?;
     crate::fsutil::with_file_lock(&lock_path(workspace_path), || {
         let generation = read_doc(workspace_path)?
             .map(|doc| doc.generation.saturating_add(1))

@@ -2,6 +2,7 @@
 
 mod file;
 mod logs;
+mod network_log;
 mod snapshot;
 mod stats;
 
@@ -55,6 +56,17 @@ pub(super) fn stats(
         sandbox,
         workspace,
     )
+}
+
+pub(super) fn network_log(
+    stream: &mut UnixStream,
+    request: &HttpRequest,
+    config: &DaemonConfig,
+    operation_id: &str,
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+) -> Result<(), ApiError> {
+    network_log::run(stream, request, config, operation_id, sandbox, workspace)
 }
 
 pub(super) fn snapshot_archive(

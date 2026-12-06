@@ -138,3 +138,30 @@ fn summarize_counts_names_and_rules() {
     assert_eq!(summary["rules"].as_array().expect("rules").len(), 1);
     assert_eq!(summary["rules"][0]["rule_id"], "block-a");
 }
+
+#[test]
+fn summarize_with_reports_bytes_and_unused_policy() {
+    let path = temp_path("summarize-ctx");
+    let mut store = DecisionStore::open(path, 16, u64::MAX);
+    let mut hit = record("a.example");
+    hit.rule_id = Some("used".to_string());
+    hit.bytes_out = Some(100);
+    hit.bytes_in = Some(50);
+    hit.list = Some("allowlist@1".to_string());
+    store.push(hit).expect("push");
+    let entries = store.read(None, None, None, 0, 10);
+    let summary = summarize_with(
+        &entries,
+        20,
+        &[
+            ("used".to_string(), "workspace".to_string()),
+            ("stale".to_string(), "workspace".to_string()),
+        ],
+        &["allowlist@1".to_string(), "idle@2".to_string()],
+    );
+    assert_eq!(summary["top_names"][0]["bytes_out"], 100);
+    assert_eq!(summary["top_names"][0]["bytes_in"], 50);
+    assert_eq!(summary["unused_rules"].as_array().expect("unused").len(), 1);
+    assert_eq!(summary["unused_rules"][0]["rule_id"], "stale");
+    assert_eq!(summary["never_hit_lists"], serde_json::json!(["idle@2"]));
+}

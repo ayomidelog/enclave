@@ -115,6 +115,9 @@ pub(super) enum Route {
     WorkspaceNetworkExplain(String, String),
     WorkspaceNetworkProfileSave(String, String, String),
     WorkspaceNetworkProfileUse(String, String, String),
+    WorkspaceNetworkLogStream(String, String),
+    NetworkLogStream,
+    NetworkReport,
     NetworkValidate,
     NetworkExplain,
     NetworkLog,
@@ -145,6 +148,9 @@ pub(super) enum Route {
     NetworkSystemLayerShow,
     NetworkSystemLayerSet,
     NetworkSystemLayerClear,
+    NetworkProjectLayerShow,
+    NetworkProjectLayerSet,
+    NetworkProjectLayerClear,
     NetworkLearnShow,
     NetworkLearnGenerate,
     NetworkProfileCatalog,
@@ -489,6 +495,13 @@ impl Route {
                 Self::WorkspaceNetworkLog(decode(sandbox), decode(workspace)),
             ),
             (
+                Method::Get,
+                ["sandboxes", sandbox, "workspaces", workspace, "network", "log", "stream"],
+            ) => Ok(Self::WorkspaceNetworkLogStream(
+                decode(sandbox),
+                decode(workspace),
+            )),
+            (
                 Method::Post,
                 ["sandboxes", sandbox, "workspaces", workspace, "network", "monitor"],
             ) => Ok(Self::WorkspaceNetworkMonitor(
@@ -634,6 +647,11 @@ impl Route {
             (Method::Get, ["network", "layers", "system"]) => Ok(Self::NetworkSystemLayerShow),
             (Method::Put, ["network", "layers", "system"]) => Ok(Self::NetworkSystemLayerSet),
             (Method::Delete, ["network", "layers", "system"]) => Ok(Self::NetworkSystemLayerClear),
+            (Method::Get, ["network", "layers", "project"]) => Ok(Self::NetworkProjectLayerShow),
+            (Method::Put, ["network", "layers", "project"]) => Ok(Self::NetworkProjectLayerSet),
+            (Method::Delete, ["network", "layers", "project"]) => {
+                Ok(Self::NetworkProjectLayerClear)
+            }
             (Method::Get, ["network", "learn"]) => Ok(Self::NetworkLearnShow),
             (Method::Get, ["network", "learn", "generate"]) => Ok(Self::NetworkLearnGenerate),
             (Method::Get, ["network", "profiles"]) => Ok(Self::NetworkProfileCatalog),
@@ -648,6 +666,8 @@ impl Route {
             }
             (Method::Post, ["network", "explain"]) => Ok(Self::NetworkExplain),
             (Method::Get, ["network", "log"]) => Ok(Self::NetworkLog),
+            (Method::Get, ["network", "log", "stream"]) => Ok(Self::NetworkLogStream),
+            (Method::Get, ["network", "report"]) => Ok(Self::NetworkReport),
             (Method::Get, ["network", "summary"]) => Ok(Self::NetworkSummary),
             (Method::Post, ["up"]) => Ok(Self::Up),
             (Method::Post, ["down"]) => Ok(Self::Down),
@@ -748,45 +768,50 @@ impl Route {
             Self::FileStream(_, _) => "workspace.cp",
             Self::LogStream(_, _) => "workspace.logs",
             Self::StatsStream(_, _) => "workspace.status",
-            Self::WorkspaceNetworkGet(_, _) => "workspace.status",
-            Self::WorkspaceNetworkSet(_, _) => "workspace.update",
-            Self::WorkspaceNetworkMonitor(_, _) => "workspace.update",
-            Self::WorkspaceNetworkRulesAdd(_, _)
-            | Self::WorkspaceNetworkRuleRemove(_, _, _)
-            | Self::WorkspaceNetworkMode(_, _) => "workspace.update",
-            Self::WorkspaceNetworkSummary(_, _)
+            Self::WorkspaceNetworkGet(_, _)
+            | Self::WorkspaceNetworkSummary(_, _)
             | Self::WorkspaceNetworkLog(_, _)
+            | Self::WorkspaceNetworkLogStream(_, _)
             | Self::WorkspaceNetworkValidate(_, _)
-            | Self::WorkspaceNetworkExplain(_, _) => "workspace.status",
-            Self::WorkspaceNetworkProfileSave(_, _, _)
-            | Self::WorkspaceNetworkProfileUse(_, _, _) => "workspace.update",
+            | Self::WorkspaceNetworkExplain(_, _) => "network.read",
+            Self::WorkspaceNetworkSet(_, _)
+            | Self::WorkspaceNetworkMonitor(_, _)
+            | Self::WorkspaceNetworkRulesAdd(_, _)
+            | Self::WorkspaceNetworkRuleRemove(_, _, _)
+            | Self::WorkspaceNetworkProfileSave(_, _, _)
+            | Self::WorkspaceNetworkProfileUse(_, _, _) => "network.write.workspace",
+            Self::WorkspaceNetworkMode(_, _) => "network.mode.set",
             Self::NetworkValidate => "network.validate",
             Self::NetworkExplain => "network.explain",
-            Self::NetworkLog => "network.read",
+            Self::NetworkLog | Self::NetworkLogStream | Self::NetworkReport => "network.read",
             Self::NetworkSummary => "network.read",
             Self::NetworkLearnShow | Self::NetworkLearnGenerate => "network.read",
             Self::NetworkProfileCatalog | Self::NetworkProfileShow(_) => "network.read",
-            Self::NetworkProfileWrite(_) | Self::NetworkProfileDelete(_) => "network.update",
-            Self::NetworkListCreate => "network.update",
-            Self::NetworkListRefresh => "network.update",
+            Self::NetworkProfileWrite(_) | Self::NetworkProfileDelete(_) => "network.lists.write",
+            Self::NetworkListCreate => "network.lists.write",
+            Self::NetworkListRefresh => "network.lists.write",
             Self::NetworkListCatalog | Self::NetworkListShow(_) => "network.read",
             Self::NetworkCaShow => "network.read",
             Self::NetworkCaStatus => "network.read",
             Self::NetworkCaInit
             | Self::NetworkCaRotate
             | Self::NetworkCaAttach
-            | Self::NetworkCaDetach => "network.update",
+            | Self::NetworkCaDetach => "network.ca.manage",
             Self::NetworkStats => "network.read",
             Self::NetworkSystemLayerShow => "network.read",
-            Self::NetworkSystemLayerSet | Self::NetworkSystemLayerClear => "network.update",
+            Self::NetworkSystemLayerSet | Self::NetworkSystemLayerClear => "network.write.system",
+            Self::NetworkProjectLayerShow => "network.read",
+            Self::NetworkProjectLayerSet | Self::NetworkProjectLayerClear => {
+                "network.write.project"
+            }
             Self::NetworkListVersion(_)
             | Self::NetworkListEntries(_)
             | Self::NetworkListChannel(_)
             | Self::NetworkListDelete(_)
             | Self::NetworkListDeleteVersion(_, _)
             | Self::NetworkListRollback(_)
-            | Self::NetworkFeedSet
-            | Self::NetworkBlock => "network.update",
+            | Self::NetworkFeedSet => "network.lists.write",
+            Self::NetworkBlock => "network.write.system",
             Self::NetworkListDiff(_)
             | Self::NetworkFeedCatalog
             | Self::NetworkPresetCatalog
@@ -869,10 +894,15 @@ impl Route {
             | Self::WorkspaceNetworkSet(_, _)
             | Self::WorkspaceNetworkSummary(_, _)
             | Self::WorkspaceNetworkLog(_, _)
+            | Self::WorkspaceNetworkLogStream(_, _)
             | Self::WorkspaceNetworkMonitor(_, _)
             | Self::WorkspaceNetworkRulesAdd(_, _)
             | Self::WorkspaceNetworkRuleRemove(_, _, _)
             | Self::WorkspaceNetworkMode(_, _)
+            | Self::WorkspaceNetworkValidate(_, _)
+            | Self::WorkspaceNetworkExplain(_, _)
+            | Self::WorkspaceNetworkProfileSave(_, _, _)
+            | Self::WorkspaceNetworkProfileUse(_, _, _)
             | Self::WorkspaceRuntime(_, _) => Target::Workspace,
             Self::Operations
             | Self::Operation(_)
@@ -915,10 +945,15 @@ impl Route {
             | Self::WorkspaceNetworkSet(sandbox, _)
             | Self::WorkspaceNetworkSummary(sandbox, _)
             | Self::WorkspaceNetworkLog(sandbox, _)
+            | Self::WorkspaceNetworkLogStream(sandbox, _)
             | Self::WorkspaceNetworkMonitor(sandbox, _)
             | Self::WorkspaceNetworkRulesAdd(sandbox, _)
             | Self::WorkspaceNetworkRuleRemove(sandbox, _, _)
             | Self::WorkspaceNetworkMode(sandbox, _)
+            | Self::WorkspaceNetworkValidate(sandbox, _)
+            | Self::WorkspaceNetworkExplain(sandbox, _)
+            | Self::WorkspaceNetworkProfileSave(sandbox, _, _)
+            | Self::WorkspaceNetworkProfileUse(sandbox, _, _)
             | Self::WorkspaceRuntime(sandbox, _) => Some(sandbox),
             _ => None,
         }
@@ -949,10 +984,15 @@ impl Route {
             | Self::WorkspaceNetworkSet(_, workspace)
             | Self::WorkspaceNetworkSummary(_, workspace)
             | Self::WorkspaceNetworkLog(_, workspace)
+            | Self::WorkspaceNetworkLogStream(_, workspace)
             | Self::WorkspaceNetworkMonitor(_, workspace)
             | Self::WorkspaceNetworkRulesAdd(_, workspace)
             | Self::WorkspaceNetworkRuleRemove(_, workspace, _)
             | Self::WorkspaceNetworkMode(_, workspace)
+            | Self::WorkspaceNetworkValidate(_, workspace)
+            | Self::WorkspaceNetworkExplain(_, workspace)
+            | Self::WorkspaceNetworkProfileSave(_, workspace, _)
+            | Self::WorkspaceNetworkProfileUse(_, workspace, _)
             | Self::WorkspaceRuntime(_, workspace) => Some(workspace),
             _ => None,
         }
@@ -1034,6 +1074,15 @@ impl Route {
                 | Self::WorkspaceNetworkRulesAdd(_, _)
                 | Self::WorkspaceNetworkRuleRemove(_, _, _)
                 | Self::WorkspaceNetworkMode(_, _)
+                | Self::WorkspaceNetworkProfileSave(_, _, _)
+                | Self::WorkspaceNetworkProfileUse(_, _, _)
+                | Self::NetworkFeedSet
+                | Self::NetworkListRollback(_)
+                | Self::NetworkBlock
+                | Self::NetworkCaInit
+                | Self::NetworkCaRotate
+                | Self::NetworkCaAttach
+                | Self::NetworkCaDetach
                 | Self::NetworkListCreate
                 | Self::NetworkListRefresh
                 | Self::NetworkListVersion(_)
@@ -1219,6 +1268,9 @@ impl Route {
             Self::NetworkValidate => "network.validate",
             Self::NetworkExplain => "network.explain",
             Self::NetworkLog => "network.log",
+            Self::NetworkLogStream => "network.log.stream",
+            Self::WorkspaceNetworkLogStream(_, _) => "workspace.network.log.stream",
+            Self::NetworkReport => "network.report",
             Self::NetworkSummary => "network.summary",
             Self::NetworkListCreate => "network.lists.create",
             Self::NetworkListRefresh => "network.lists.refresh",
@@ -1246,6 +1298,9 @@ impl Route {
             Self::NetworkSystemLayerShow => "network.layers.system.show",
             Self::NetworkSystemLayerSet => "network.layers.system.set",
             Self::NetworkSystemLayerClear => "network.layers.system.clear",
+            Self::NetworkProjectLayerShow => "network.layers.project.show",
+            Self::NetworkProjectLayerSet => "network.layers.project.set",
+            Self::NetworkProjectLayerClear => "network.layers.project.clear",
             Self::NetworkLearnShow => "network.learn.show",
             Self::NetworkLearnGenerate => "network.learn.generate",
             Self::NetworkProfileCatalog => "network.profiles.catalog",

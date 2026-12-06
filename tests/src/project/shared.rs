@@ -127,6 +127,22 @@ fn roles_separate_reads_from_mutations_and_project_administration() {
 }
 
 #[test]
+fn network_grants_split_by_scope() {
+    assert!(ProjectRole::Viewer.allows("network.read"));
+    assert!(ProjectRole::Viewer.allows("network.validate"));
+    assert!(!ProjectRole::Viewer.allows("network.write.workspace"));
+    assert!(ProjectRole::Operator.allows("network.read"));
+    assert!(ProjectRole::Operator.allows("network.write.workspace"));
+    assert!(ProjectRole::Operator.allows("network.lists.write"));
+    assert!(ProjectRole::Operator.allows("network.mode.set"));
+    assert!(!ProjectRole::Operator.allows("network.write.project"));
+    assert!(!ProjectRole::Operator.allows("network.write.system"));
+    assert!(!ProjectRole::Operator.allows("network.ca.manage"));
+    assert!(ProjectRole::Admin.allows("network.write.system"));
+    assert!(ProjectRole::Admin.allows("network.ca.manage"));
+}
+
+#[test]
 fn the_catalog_reloads_membership_and_quotas_from_disk() {
     let state = state_dir("reload");
     {

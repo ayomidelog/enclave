@@ -125,8 +125,9 @@ pub use network_policy::{
 };
 pub(crate) use network_policy::{
     apply_netpolicy_to_target, network_monitor_enabled, reapply_all_documented,
-    reapply_all_documented_count, reapply_profile_consumers, reapply_workspace_network_policy,
-    set_network_monitor, set_workspace_network_policy_committed, ApplyTarget,
+    reapply_all_documented_count, reapply_profile_consumers, reapply_project_documented,
+    reapply_workspace_network_policy, set_network_monitor, set_workspace_network_policy_committed,
+    template_network_drift, ApplyTarget,
 };
 pub use snapshot::{
     diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,

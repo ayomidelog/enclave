@@ -110,6 +110,7 @@ fn stored_manifest(name: &str, version: &str, definition: TemplateSpec) -> Templ
             idle_stop_after_secs: None,
             destroy_after_secs: None,
             network_policy: crate::network::policy::WorkspaceNetworkPolicy::default(),
+            netpolicy_layer: None,
         },
         definition: Some(definition),
         provenance: None,

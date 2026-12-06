@@ -23,6 +23,7 @@ fn template_dir(state: &std::path::Path) -> PathBuf {
             idle_stop_after_secs: None,
             destroy_after_secs: None,
             network_policy: crate::network::policy::WorkspaceNetworkPolicy::default(),
+            netpolicy_layer: None,
         },
         definition: None,
         provenance: None,

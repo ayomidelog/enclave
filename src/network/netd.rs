@@ -1581,8 +1581,15 @@ fn try_push_resolved(
     doc: &super::policy_doc::PolicyDocument,
 ) -> Result<(), String> {
     let mut resolved = doc.bundle.clone();
-    super::layers::merge_system(state_dir, &mut resolved)
-        .map_err(|error| format!("system layer unresolvable: {error:#}"))?;
+    let governance = super::layers::governance_for_ip(state_dir, workspace_ip)
+        .map_err(|error| format!("governance unresolvable: {error:#}"))?;
+    super::layers::merge_governance(
+        state_dir,
+        &mut resolved,
+        &governance.project,
+        governance.template.as_ref(),
+    )
+    .map_err(|error| format!("governance unresolvable: {error:#}"))?;
     super::profiles::expand_profiles(state_dir, &mut resolved)
         .map_err(|error| format!("profiles unresolvable: {error:#}"))?;
     super::lists::rewrite_refs_to_exact(state_dir, &mut resolved)

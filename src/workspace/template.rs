@@ -89,6 +89,11 @@ pub struct TemplateWorkspace {
     pub destroy_after_secs: Option<u64>,
     #[serde(default)]
     pub network_policy: crate::network::policy::WorkspaceNetworkPolicy,
+    /// New-model template network layer, merged under the workspace
+    /// document at apply (pinned template version only; moves in the
+    /// template report as drift, never silently).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub netpolicy_layer: Option<enclave_netpolicy::policy::RawLayerDocument>,
 }
 
 pub fn template_root(state_dir: &Path) -> PathBuf {
@@ -233,6 +238,7 @@ pub fn build(
                 idle_stop_after_secs: workspace.idle_stop_after_secs,
                 destroy_after_secs: workspace.destroy_after_secs,
                 network_policy,
+                netpolicy_layer: None,
             },
         };
         manifest.scope = scope.as_str().to_string();

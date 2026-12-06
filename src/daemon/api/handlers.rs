@@ -129,6 +129,9 @@ pub(super) fn execute(
         Route::FileStream(_, _) | Route::LogStream(_, _) | Route::StatsStream(_, _) => Err(
             error::unsupported("framed streams must be handled by the upgrade path"),
         ),
+        Route::WorkspaceNetworkLogStream(_, _) | Route::NetworkLogStream => Err(
+            error::unsupported("framed streams must be handled by the upgrade path"),
+        ),
         Route::SnapshotArchiveStream(_, _, _) => Err(error::unsupported(
             "the snapshot archive stream must be handled by the upgrade path",
         )),
@@ -742,7 +745,18 @@ pub(super) fn execute(
         Route::NetworkSystemLayerSet => {
             super::network::system_layer_set(&env.config.state_dir, body)
         }
-        Route::NetworkSystemLayerClear => super::network::system_layer_clear(&env.config.state_dir),
+        Route::NetworkSystemLayerClear => {
+            super::network::system_layer_clear(&env.config.state_dir, body)
+        }
+        Route::NetworkProjectLayerShow => {
+            super::network::project_layer_show(&env.config.state_dir, &request.query)
+        }
+        Route::NetworkProjectLayerSet => {
+            super::network::project_layer_set(&env.config.state_dir, body, &request.query)
+        }
+        Route::NetworkProjectLayerClear => {
+            super::network::project_layer_clear(&env.config.state_dir, &request.query)
+        }
         Route::NetworkExplain => super::network::explain(body),
         Route::NetworkLog => super::network::log(&env.config.state_dir, &request.query),
         Route::NetworkLearnShow => {
@@ -762,6 +776,7 @@ pub(super) fn execute(
             super::network::profile_delete(&env.config.state_dir, name)
         }
         Route::NetworkSummary => super::network::summary(&env.config.state_dir, &request.query),
+        Route::NetworkReport => super::network::report(&env.config.state_dir, &request.query),
         Route::WorkspaceNetworkMonitor(sandbox, workspace) => {
             // Passed through untouched: a missing `on` must fail, never
             // silently default (especially not to off).

@@ -38,6 +38,7 @@ pub fn network_summary(
         Some(pid) if metadata.status.is_running() => WorkspaceNetworkPolicy::read_counters(pid)?,
         _ => crate::network::nft::Counters::default(),
     };
+    let decisions = decision_summary(state_dir, &metadata);
     Ok(serde_json::json!({
         "backend": backend,
         "preset": policy.preset,
@@ -53,7 +54,44 @@ pub fn network_summary(
             "denied_bytes": counters.denied_bytes,
             "ingress_denied": crate::network::publish::ingress_denied_total(),
         },
+        "decisions": decisions,
     }))
+}
+
+/// Decision aggregates over the workspace's window, with the stored
+/// document's rules and allow-lists for unused/never-hit reporting.
+/// Legacy-only workspaces aggregate without policy context.
+fn decision_summary(state_dir: &Path, metadata: &super::WorkspaceMetadata) -> serde_json::Value {
+    let entries = crate::network::decision_log::read_recent(
+        state_dir,
+        None,
+        Some(&metadata.name),
+        None,
+        0,
+        usize::MAX,
+    );
+    let doc = policy_doc::read_doc(Path::new(&metadata.workspace_path))
+        .ok()
+        .flatten();
+    let Some(doc) = doc else {
+        return crate::network::decision_log::summarize(&entries, 20);
+    };
+    let mut rules = Vec::new();
+    let mut lists = Vec::new();
+    for (layer, document) in &doc.bundle.layers {
+        let layer = format!("{layer:?}").to_ascii_lowercase();
+        for rule in &document.rules {
+            if let Some(id) = rule.id.as_deref() {
+                rules.push((id.to_string(), layer.clone()));
+            }
+        }
+        for list in &document.lists {
+            if list.action == enclave_netpolicy::rule::Action::Allow {
+                lists.push(list.reference.clone());
+            }
+        }
+    }
+    crate::network::decision_log::summarize_with(&entries, 20, &rules, &lists)
 }
 
 pub fn network_log(
@@ -226,7 +264,16 @@ pub fn validate_netpolicy_candidate(
             ));
         }
     }
-    let mut report = policy_doc::validate_bundle(&bundle, state_dir);
+    let governance = crate::network::layers::governance_for_workspace(
+        state_dir,
+        Path::new(&metadata.workspace_path),
+    )?;
+    let mut report = policy_doc::validate_bundle(
+        &bundle,
+        state_dir,
+        &governance.project,
+        governance.template.as_ref(),
+    );
     report["workspace"] = serde_json::Value::String(metadata.name.clone());
     Ok(report)
 }
@@ -263,7 +310,13 @@ pub fn explain_netpolicy_request(
         )
     })?;
     let mut resolved = doc.bundle.clone();
-    crate::network::layers::merge_system(state_dir, &mut resolved)?;
+    let governance = crate::network::layers::governance_for_workspace(state_dir, workspace_path)?;
+    crate::network::layers::merge_governance(
+        state_dir,
+        &mut resolved,
+        &governance.project,
+        governance.template.as_ref(),
+    )?;
     crate::network::profiles::expand_profiles(state_dir, &mut resolved)?;
     crate::network::lists::rewrite_refs_to_exact(state_dir, &mut resolved)?;
     let compiled = policy_doc::compile_for_apply(resolved, AdminFlags::default())?;
@@ -388,6 +441,34 @@ pub fn use_netpolicy_profile(
     )?;
     report["profile"] = serde_json::Value::String(name.to_string());
     Ok(report)
+}
+
+/// Template drift for the network get response: the pinned template
+/// version vs the newest stored, plus whether the pinned version's
+/// content moved under its digest. Null when the workspace came from
+/// no template. Drift never merges: applies pin the recorded version.
+pub(crate) fn template_network_drift(
+    state_dir: &Path,
+    metadata: &super::WorkspaceMetadata,
+) -> serde_json::Value {
+    let Some(reference) = metadata.template.as_ref() else {
+        return serde_json::Value::Null;
+    };
+    let latest = super::resolve_template_version(state_dir, &reference.name, "*", None)
+        .map(|(_, version)| version)
+        .unwrap_or_default();
+    let digest_moved = super::get_template(state_dir, &reference.name, &reference.version, None)
+        .map(|manifest| {
+            !reference.digest.is_empty() && super::manifest_digest(&manifest) != reference.digest
+        })
+        .unwrap_or(false);
+    serde_json::json!({
+        "template": reference.name,
+        "pinned": reference.version,
+        "latest": latest,
+        "drifted": !latest.is_empty() && latest != reference.version,
+        "digest_moved": digest_moved,
+    })
 }
 
 /// Drop the new-model document and revert the workspace to the legacy
@@ -657,6 +738,35 @@ pub(crate) fn reapply_all_documented(state_dir: &Path) {
     reapply_all_documented_count(state_dir);
 }
 
+/// Re-apply documented workspaces of one project (project-layer
+/// writes ride this); other projects keep running untouched.
+pub(crate) fn reapply_project_documented(state_dir: &Path, project: &str) {
+    let found = crate::registry::with_registry(state_dir, |registry| {
+        let mut found = Vec::new();
+        for entry in registry.sandboxes.values() {
+            if crate::project::sandbox_project(&entry.metadata) != project {
+                continue;
+            }
+            for meta in entry.workspaces.values() {
+                let Ok(Some(doc)) = policy_doc::read_doc(Path::new(&meta.workspace_path)) else {
+                    continue;
+                };
+                found.push((meta.clone(), doc));
+            }
+        }
+        Ok(found)
+    });
+    for (meta, doc) in found.unwrap_or_default() {
+        if let Err(error) = apply_netpolicy_doc(state_dir, &meta, &doc) {
+            tracing::warn!(
+                "project layer re-apply to {}/{} failed: {error:#}",
+                meta.sandbox_id,
+                meta.name,
+            );
+        }
+    }
+}
+
 /// Re-apply every documented workspace (system-layer changes ride
 /// this), returning how many hold a document. Re-apply is attempted
 /// for each; per-workspace failures warn and the rest converge.
@@ -805,9 +915,17 @@ fn apply_inner(
     // resolve: validation, snapshots, nft, and netd all see exact
     // list pins, while the document keeps the operator's intent.
     let mut resolved = doc.bundle.clone();
-    // Governance merges first: the stored system layer joins before
-    // expansion and compilation so every consumer sees one bundle.
-    crate::network::layers::merge_system(state_dir, &mut resolved)?;
+    // Governance merges first: system, project, and pinned template
+    // layers join before expansion and compilation so every consumer
+    // sees one bundle.
+    let governance =
+        crate::network::layers::governance_for_workspace(state_dir, &target.workspace_path)?;
+    crate::network::layers::merge_governance(
+        state_dir,
+        &mut resolved,
+        &governance.project,
+        governance.template.as_ref(),
+    )?;
     crate::network::profiles::expand_profiles(state_dir, &mut resolved)?;
     crate::network::lists::rewrite_refs_to_exact(state_dir, &mut resolved)?;
     let compiled = policy_doc::compile_for_apply(resolved.clone(), AdminFlags::default()).map_err(

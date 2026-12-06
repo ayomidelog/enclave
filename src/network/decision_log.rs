@@ -42,9 +42,23 @@ pub fn matches_name(name: Option<&str>, pattern: &str) -> bool {
 /// Aggregate one window of records: verdict totals, top names, rule hits.
 /// Rule hits are empty until enforcement attributes rules.
 pub fn summarize(records: &[DecisionRecord], top: usize) -> serde_json::Value {
-    let mut by_name: std::collections::BTreeMap<String, (u64, u64)> =
+    summarize_with(records, top, &[], &[])
+}
+
+/// Aggregate records with policy context: per-name counts with bytes,
+/// per-rule hits, plus the policy's rules and allow-lists that never
+/// hit in the window (removal candidates). `rules` carries
+/// (rule id, layer); `lists` carries allow-list references.
+pub fn summarize_with(
+    records: &[DecisionRecord],
+    top: usize,
+    rules: &[(String, String)],
+    lists: &[String],
+) -> serde_json::Value {
+    let mut by_name: std::collections::BTreeMap<String, (u64, u64, u64, u64)> =
         std::collections::BTreeMap::new();
     let mut by_rule: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    let mut hit_lists: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     let (mut allowed, mut denied, mut would_deny) = (0u64, 0u64, 0u64);
     for entry in records {
         match entry.verdict {
@@ -53,24 +67,31 @@ pub fn summarize(records: &[DecisionRecord], top: usize) -> serde_json::Value {
             RecordVerdict::WouldDeny => would_deny += 1,
         }
         if let Some(name) = entry.name.as_deref() {
-            let slot = by_name.entry(name.to_string()).or_insert((0, 0));
+            let slot = by_name.entry(name.to_string()).or_insert((0, 0, 0, 0));
             slot.0 += 1;
             if entry.verdict == RecordVerdict::Deny {
                 slot.1 += 1;
             }
+            slot.2 += entry.bytes_out.unwrap_or(0);
+            slot.3 += entry.bytes_in.unwrap_or(0);
         }
         if let Some(rule) = entry.rule_id.as_deref() {
             *by_rule.entry(rule.to_string()).or_insert(0) += 1;
         }
+        if let Some(list) = entry.list.as_deref() {
+            hit_lists.insert(list);
+        }
     }
     let mut top_names: Vec<serde_json::Value> = by_name
         .iter()
-        .map(|(name, (count, denied))| {
+        .map(|(name, (count, denied, bytes_out, bytes_in))| {
             serde_json::json!({
                 "name": name,
                 "count": count,
                 "allowed": count - denied,
                 "denied": denied,
+                "bytes_out": bytes_out,
+                "bytes_in": bytes_in,
             })
         })
         .collect();
@@ -81,23 +102,34 @@ pub fn summarize(records: &[DecisionRecord], top: usize) -> serde_json::Value {
             .then_with(|| left["name"].as_str().cmp(&right["name"].as_str()))
     });
     top_names.truncate(top.max(1));
-    let mut rules: Vec<serde_json::Value> = by_rule
+    let mut rule_hits: Vec<serde_json::Value> = by_rule
         .iter()
         .map(|(rule, hits)| serde_json::json!({ "rule_id": rule, "hits": hits }))
         .collect();
-    rules.sort_by(|left, right| {
+    rule_hits.sort_by(|left, right| {
         right["hits"]
             .as_u64()
             .cmp(&left["hits"].as_u64())
             .then_with(|| left["rule_id"].as_str().cmp(&right["rule_id"].as_str()))
     });
+    let unused_rules: Vec<serde_json::Value> = rules
+        .iter()
+        .filter(|(id, _)| !by_rule.contains_key(id.as_str()))
+        .map(|(id, layer)| serde_json::json!({ "rule_id": id, "layer": layer }))
+        .collect();
+    let never_hit_lists: Vec<&String> = lists
+        .iter()
+        .filter(|reference| !hit_lists.contains(reference.as_str()))
+        .collect();
     serde_json::json!({
         "total": records.len(),
         "allowed": allowed,
         "denied": denied,
         "would_deny": would_deny,
         "top_names": top_names,
-        "rules": rules,
+        "rules": rule_hits,
+        "unused_rules": unused_rules,
+        "never_hit_lists": never_hit_lists,
     })
 }
 

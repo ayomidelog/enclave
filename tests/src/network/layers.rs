@@ -171,3 +171,126 @@ fn system_deny_beats_workspace_allow() {
     assert_eq!(decision.terminal.rule_id, "sys-deny");
     assert_eq!(decision.terminal.layer, Some(Layer::System));
 }
+
+#[test]
+fn project_store_round_trips_per_project() {
+    let dir = state_dir("project");
+    assert!(read_project(&dir, "agents").expect("read empty").is_none());
+    let stored = store_project(
+        &dir,
+        "agents",
+        layer_doc(vec![raw_rule("p", Action::Deny, &["evil.test"])]),
+    )
+    .expect("stores");
+    assert_eq!(stored.generation, 1);
+    let other = store_project(&dir, "other", layer_doc(Vec::new())).expect("stores other");
+    assert_eq!(other.generation, 1);
+    let read = read_project(&dir, "agents")
+        .expect("reads")
+        .expect("present");
+    assert_eq!(read.layer.rules.len(), 1);
+    assert!(clear_project(&dir, "agents").expect("clears").is_some());
+    assert!(read_project(&dir, "agents").expect("reads").is_none());
+    assert!(read_project(&dir, "other").expect("reads").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn merge_governance_orders_system_project_template() {
+    use enclave_netpolicy::compiler::RawPolicyBundle;
+    use enclave_netpolicy::policy::Mode;
+    let dir = state_dir("merge-gov");
+    store_system(
+        &dir,
+        layer_doc(vec![raw_rule("s", Action::Deny, &["sys.test"])]),
+    )
+    .expect("stores system");
+    store_project(
+        &dir,
+        "agents",
+        layer_doc(vec![raw_rule("p", Action::Deny, &["proj.test"])]),
+    )
+    .expect("stores project");
+    let mut bundle = RawPolicyBundle {
+        layers: [(Layer::Workspace, layer_doc(Vec::new()))]
+            .into_iter()
+            .collect(),
+        mode: Mode::Enforce,
+        enforcement: EnforcementLevel::Sni,
+        dns: DnsPolicy::default(),
+        response: ResponsePolicy::default(),
+        quic: QuicPolicy::default(),
+        tls: TlsPolicy::default(),
+    };
+    let template = layer_doc(vec![raw_rule("t", Action::Deny, &["tmpl.test"])]);
+    merge_governance(&dir, &mut bundle, "agents", Some(&template)).expect("merges");
+    assert!(bundle.layers.contains_key(&Layer::System));
+    assert!(bundle.layers.contains_key(&Layer::Project));
+    assert!(bundle.layers.contains_key(&Layer::Template));
+    // Another project's layer does not leak in.
+    let mut bundle = RawPolicyBundle {
+        layers: [(Layer::Workspace, layer_doc(Vec::new()))]
+            .into_iter()
+            .collect(),
+        mode: Mode::Enforce,
+        enforcement: EnforcementLevel::Sni,
+        dns: DnsPolicy::default(),
+        response: ResponsePolicy::default(),
+        quic: QuicPolicy::default(),
+        tls: TlsPolicy::default(),
+    };
+    merge_governance(&dir, &mut bundle, "other", None).expect("merges");
+    assert!(bundle.layers.contains_key(&Layer::System));
+    assert!(!bundle.layers.contains_key(&Layer::Project));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Guard restoring a cleared actor even when assertions panic.
+struct ActorGuard;
+impl ActorGuard {
+    fn set(uid: u32) -> Self {
+        crate::operation::set_actor(Some(uid));
+        ActorGuard
+    }
+}
+impl Drop for ActorGuard {
+    fn drop(&mut self) {
+        crate::operation::set_actor(None);
+    }
+}
+
+#[test]
+fn system_approval_is_two_person_once_multi_user() {
+    let dir = state_dir("approval");
+    std::fs::create_dir_all(&dir).expect("state dir");
+    // No members: single-user box, approval skipped.
+    require_system_approval(&dir, &serde_json::json!({})).expect("single-user skips");
+    std::fs::write(
+        dir.join("projects.json"),
+        serde_json::json!({
+            "version": 1,
+            "projects": {
+                "default": {
+                    "name": "default",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "members": {"1": "admin", "2": "operator"},
+                },
+            },
+        })
+        .to_string(),
+    )
+    .expect("writes catalog");
+    require_system_approval(&dir, &serde_json::json!({})).expect_err("approval required");
+    // Non-admin approvers and self-approval refuse.
+    let _actor = ActorGuard::set(2);
+    require_system_approval(&dir, &serde_json::json!({"approved_by": 2}))
+        .expect_err("non-admin refuses");
+    drop(_actor);
+    let _actor = ActorGuard::set(1);
+    require_system_approval(&dir, &serde_json::json!({"approved_by": 1}))
+        .expect_err("self-approval refuses");
+    drop(_actor);
+    let _actor = ActorGuard::set(2);
+    require_system_approval(&dir, &serde_json::json!({"approved_by": 1})).expect("admin approves");
+    let _ = std::fs::remove_dir_all(&dir);
+}
