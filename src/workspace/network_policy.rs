@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
-use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
+use enclave_netpolicy::compiler::RawPolicyBundle;
 use enclave_netpolicy::decide::{decide, EmptyLists, RequestCtx, Tier, Verdict};
 use enclave_netpolicy::name::normalize_name;
 use enclave_netpolicy::policy::{AdminFlags, DefaultAction, Mode};
@@ -616,12 +616,14 @@ fn apply_inner(
     crate::network::layers::merge_system(state_dir, &mut resolved)?;
     crate::network::profiles::expand_profiles(state_dir, &mut resolved)?;
     crate::network::lists::rewrite_refs_to_exact(state_dir, &mut resolved)?;
-    let compiled = compile(resolved.clone(), AdminFlags::default()).map_err(|error| {
-        crate::error::coded(
-            crate::error::ErrorCode::NetworkPolicyInvalid,
-            format!("stored policy no longer compiles: {error}"),
-        )
-    })?;
+    let compiled = policy_doc::compile_for_apply(resolved.clone(), AdminFlags::default()).map_err(
+        |error| {
+            crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyInvalid,
+                format!("stored policy no longer compiles: {error:#}"),
+            )
+        },
+    )?;
     // List references resolve before anything mutates: an unresolvable
     // list or category fails the apply, never half-gates it.
     policy_doc::validate_list_refs(state_dir, &compiled.policy)?;
@@ -719,10 +721,10 @@ fn apply_with_backend(
         let fresh = (|| -> Result<enclave_netpolicy::compiler::CompiledPolicy> {
             crate::network::profiles::expand_profiles(state_dir, &mut bundle)?;
             crate::network::lists::rewrite_refs_to_exact(state_dir, &mut bundle)?;
-            compile(bundle.clone(), AdminFlags::default()).map_err(|error| {
+            policy_doc::compile_for_apply(bundle.clone(), AdminFlags::default()).map_err(|error| {
                 crate::error::coded(
                     crate::error::ErrorCode::NetworkPolicyInvalid,
-                    format!("stored policy no longer compiles: {error}"),
+                    format!("stored policy no longer compiles: {error:#}"),
                 )
             })
         })();

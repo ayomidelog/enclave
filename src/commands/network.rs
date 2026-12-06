@@ -1376,7 +1376,30 @@ fn run_learn_generate(socket: &Path, args: NetworkLearnGenerateArgs) -> Result<(
     if let Some(limit) = args.limit {
         params["limit"] = json!(limit);
     }
+    if let Some(granularity) = &args.granularity {
+        params["granularity"] = json!(granularity);
+    }
+    if let Some(merge) = args.merge {
+        params["merge"] = json!(merge);
+    }
+    if let Some(exclude) = &args.exclude_list {
+        params["exclude"] = json!(exclude);
+    }
     let response = send_managed(socket, "network.learn.generate", params)?;
+    if let Some(output) = &args.output {
+        let rules = response
+            .get("rules")
+            .and_then(|value| value.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let fragment = crate::network::learn::render_fragment(&rules);
+        std::fs::write(output, fragment)
+            .with_context(|| format!("failed to write {}", output.display()))?;
+        if !is_json() {
+            println!("wrote {} ({} rules)", output.display(), rules.len());
+        }
+        return Ok(());
+    }
     if args.text {
         print!(
             "{}",
@@ -1421,22 +1444,49 @@ fn run_learn_generate(socket: &Path, args: NetworkLearnGenerateArgs) -> Result<(
                     .join(",")
             })
             .unwrap_or_default();
+        let matcher = ["domains", "urls"]
+            .iter()
+            .filter_map(|key| {
+                rule.get(key)
+                    .and_then(|value| value.as_array())
+                    .and_then(|values| values.first())
+                    .and_then(|value| value.as_str())
+            })
+            .next()
+            .unwrap_or("?");
         println!(
             "  {}: allow {}{}",
             rule.get("id")
                 .and_then(|value| value.as_str())
                 .unwrap_or("?"),
-            rule.get("domains")
-                .and_then(|value| value.as_array())
-                .and_then(|domains| domains.first())
-                .and_then(|domain| domain.as_str())
-                .unwrap_or("?"),
+            matcher,
             if ports.is_empty() {
                 String::new()
             } else {
                 format!(" ports {ports}")
             },
         );
+    }
+    let excluded = response
+        .get("excluded")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if !excluded.is_empty() {
+        println!("excluded:");
+        for entry in &excluded {
+            println!(
+                "  {}: {}",
+                entry
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("?"),
+                entry
+                    .get("reason")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("?"),
+            );
+        }
     }
     Ok(())
 }

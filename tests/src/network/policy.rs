@@ -116,13 +116,14 @@ fn ceilings_reject_forbidden_breadth() {
     let ceiling = NetworkCeiling {
         denied_presets: vec!["internet".to_string(), "host-bridge".to_string()],
         deny_default_allow: true,
+        ..Default::default()
     };
     assert!(!ceiling.is_open());
     let internet = WorkspaceNetworkPolicy::from_preset("internet").expect("internet");
     let refused = ceiling.check(&internet).expect_err("internet is denied");
     assert!(matches!(
         crate::error::code_of(&refused),
-        crate::error::ErrorCode::PolicyDenied
+        crate::error::ErrorCode::NetworkCeilingExceeded
     ));
     let open: WorkspaceNetworkPolicy =
         serde_json::from_value(serde_json::json!({"default": "allow"})).expect("open policy");
@@ -132,6 +133,71 @@ fn ceilings_reject_forbidden_breadth() {
     NetworkCeiling::default()
         .check(&internet)
         .expect("open ceiling allows everything");
+}
+
+#[test]
+fn allow_ceiling_caps_allow_targets_by_pattern_and_cidr() {
+    let ceiling = NetworkCeiling {
+        allow_domains: vec!["**.npmjs.org".to_string(), "github.com".to_string()],
+        allow_cidrs: vec!["10.20.0.0/16".to_string()],
+        ..Default::default()
+    };
+    ceiling.validate().expect("valid entries");
+    assert!(!ceiling.is_open());
+    let within: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+        "default": "deny",
+        "egress": [
+            {"action": "allow", "to": ["registry.npmjs.org", "github.com", "10.20.4.9"]},
+            {"action": "deny", "to": ["evil.example.com", "9.9.9.9"]},
+        ],
+    }))
+    .expect("policy");
+    ceiling.check(&within).expect("covered targets pass");
+    for target in [
+        "evil.example.com",
+        "npmjs.org.evil.com",
+        "*.other.org",
+        "10.21.0.1",
+        "10.20.0.0/15",
+    ] {
+        let policy: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+            "default": "deny",
+            "egress": [{"action": "allow", "to": [target]}],
+        }))
+        .expect("policy");
+        let refused = ceiling
+            .check(&policy)
+            .expect_err(&format!("{target} breaches"));
+        assert!(matches!(
+            crate::error::code_of(&refused),
+            crate::error::ErrorCode::NetworkCeilingExceeded
+        ));
+    }
+    // Wildcard targets need wildcard ceilings that cover the whole set.
+    let wild: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+        "default": "deny",
+        "egress": [{"action": "allow", "to": ["*.npmjs.org"]}],
+    }))
+    .expect("policy");
+    ceiling.check(&wild).expect("**. covers *.");
+    let strict = NetworkCeiling {
+        allow_domains: vec!["*.npmjs.org".to_string()],
+        ..Default::default()
+    };
+    strict.check(&wild).expect("identical patterns cover");
+    let apex: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+        "default": "deny",
+        "egress": [{"action": "allow", "to": ["npmjs.org"]}],
+    }))
+    .expect("policy");
+    assert!(strict.check(&apex).is_err());
+    // Garbage entries refuse at validate time, not at check time.
+    let bad = NetworkCeiling {
+        allow_domains: vec!["not a name".to_string()],
+        allow_cidrs: vec!["999.0.0.0/8".to_string()],
+        ..Default::default()
+    };
+    assert!(bad.validate().is_err());
 }
 
 #[test]

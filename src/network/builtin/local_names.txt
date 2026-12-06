@@ -1,0 +1,9 @@
+# Local-use names (built-in `local-names`, wildcard format).
+# Deny these so a public name that resolves into private space via
+# a local suffix cannot pass as legitimate local traffic. `localhost`
+# is exact; the rest cover their suffixes' subdomains.
+localhost
+*.local
+*.internal
+*.home.arpa
+*.localdomain

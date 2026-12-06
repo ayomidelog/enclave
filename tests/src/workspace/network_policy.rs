@@ -1,4 +1,5 @@
 use super::*;
+use enclave_netpolicy::compiler::compile;
 use enclave_netpolicy::policy::{
     DefaultAction, DnsPolicy, Layer, RawIngressPolicy, RawLayerDocument,
 };

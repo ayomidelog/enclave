@@ -1,0 +1,27 @@
+# Package registry domains (built-in `package-registries`).
+# The registry names behind the preset of the same name, for
+# operators who want them as an allow-list reference instead of the
+# preset's per-ecosystem rules. A drift test pins this file to the
+# preset's domains: change both together, never one alone.
+registry.npmjs.org
+registry.yarnpkg.com
+pypi.org
+files.pythonhosted.org
+crates.io
+index.crates.io
+static.crates.io
+repo.maven.apache.org
+repo1.maven.org
+proxy.golang.org
+rubygems.org
+registry.nuget.org
+packagist.org
+objects.githubusercontent.com
+codeload.github.com
+raw.githubusercontent.com
+gist.githubusercontent.com
+avatars.githubusercontent.com
+deb.debian.org
+security.debian.org
+archive.ubuntu.com
+security.ubuntu.com

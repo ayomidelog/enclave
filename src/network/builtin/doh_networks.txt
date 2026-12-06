@@ -1,4 +1,4 @@
-# Static IPs behind the well-known DoH endpoints (N3-E built-in
+# Static IPs behind the well-known DoH endpoints (built-in
 # `doh-networks`). Installed into the T1 doh sets at every apply, so
 # hardcoded-IP DoH dials drop without a DNS lookup. Names live in
 # doh_endpoints.txt, which feeds the same sets dynamically.

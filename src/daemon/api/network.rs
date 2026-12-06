@@ -1,10 +1,11 @@
-//! Stateless network policy endpoints: validate and explain an inline document.
+//! Network policy endpoints over inline documents: validate and explain.
 //!
-//! Both endpoints take the full policy bundle in the request body and never
-//! touch daemon state. They compile with
-//! default admin flags and no lists, answering "what would this document
-//! do" — the same question the offline CLI answers, through the same
-//! [`enclave_netpolicy`] engine, so online and offline can never disagree.
+//! Both take the full policy bundle in the request body. Validate runs
+//! the apply pipeline (system merge, profiles, list pins) against the
+//! daemon store without writing, so it cannot approve what apply would
+//! reject; explain compiles the bare document with default admin flags,
+//! answering "what would this document do" through the same
+//! [`enclave_netpolicy`] engine the offline CLI uses.
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -633,43 +634,76 @@ fn emit_refresh_outcome(name: &str, outcome: &crate::network::feeds::RefreshOutc
     }
 }
 
-/// `POST /v1/network/validate`: expand profiles, then compile; always
-/// succeeds at the HTTP layer. A present-but-broken policy is a report
-/// (`valid: false`), not a request error — only a missing or non-object
-/// `policy` field is `INVALID_ARGUMENT`.
+/// `POST /v1/network/validate`: run the apply pipeline through
+/// compilation and report the verdict; always succeeds at the HTTP
+/// layer. A present-but-broken policy is a report (`valid: false`),
+/// not a request error — only a missing or non-object `policy`
+/// field is `INVALID_ARGUMENT`.
+///
+/// The pipeline mirrors apply exactly (system merge, profile
+/// expansion, list pinning, compile, list validation), so validate
+/// cannot approve what apply would reject. Nothing is written.
 pub(super) fn validate(state_dir: &std::path::Path, body: &Value) -> Result<Value, ApiError> {
     let doc = policy_doc(body)?;
-    match serde_json::from_value::<RawPolicyBundle>(doc.clone()) {
-        Err(error) => Ok(invalid_report(
-            doc_digest(doc),
-            "policy_parse",
-            format!("policy document does not parse: {error}"),
-        )),
-        Ok(mut bundle) => {
-            // Profiles expand against the store (list resolution stays
-            // apply-time); unknown profiles report like bad rules.
-            if let Err(error) = crate::network::profiles::expand_profiles(state_dir, &mut bundle) {
-                return Ok(invalid_report(
-                    doc_digest(doc),
-                    "policy_invalid",
-                    error.to_string(),
-                ));
-            }
-            match compile(bundle, AdminFlags::default()) {
-                Ok(compiled) => Ok(json!({
-                    "valid": true,
-                    "policy_digest": compiled.report.digest,
-                    "diagnostics": compiled.report.diagnostics,
-                    "report": compiled.report,
-                })),
-                Err(error) => Ok(invalid_report(
-                    doc_digest(doc),
-                    "policy_invalid",
-                    error.to_string(),
-                )),
-            }
+    let mut bundle = match serde_json::from_value::<RawPolicyBundle>(doc.clone()) {
+        Err(error) => {
+            return Ok(invalid_report(
+                doc_digest(doc),
+                "policy_parse",
+                format!("policy document does not parse: {error}"),
+            ));
         }
+        Ok(bundle) => bundle,
+    };
+    // Governance first, like apply: the stored system layer joins
+    // before anything else, so ceiling breaches report here.
+    if let Err(error) = crate::network::layers::merge_system(state_dir, &mut bundle) {
+        return Ok(invalid_report(
+            doc_digest(doc),
+            "system_layer",
+            format!("stored system layer unresolvable: {error:#}"),
+        ));
     }
+    if let Err(error) = crate::network::profiles::expand_profiles(state_dir, &mut bundle) {
+        return Ok(invalid_report(
+            doc_digest(doc),
+            "policy_invalid",
+            error.to_string(),
+        ));
+    }
+    if let Err(error) = crate::network::lists::rewrite_refs_to_exact(state_dir, &mut bundle) {
+        return Ok(invalid_report(
+            doc_digest(doc),
+            "policy_invalid",
+            error.to_string(),
+        ));
+    }
+    let compiled =
+        match crate::network::policy_doc::compile_for_apply(bundle, AdminFlags::default()) {
+            Ok(compiled) => compiled,
+            Err(error) => {
+                let mut report =
+                    invalid_report(doc_digest(doc), "policy_invalid", format!("{error:#}"));
+                if let Some(details) = crate::error::details_of(&error) {
+                    report["details"] = details;
+                }
+                return Ok(report);
+            }
+        };
+    if let Err(error) = crate::network::policy_doc::validate_list_refs(state_dir, &compiled.policy)
+    {
+        return Ok(invalid_report(
+            doc_digest(doc),
+            "policy_invalid",
+            format!("{error:#}"),
+        ));
+    }
+    Ok(json!({
+        "valid": true,
+        "policy_digest": compiled.report.digest,
+        "diagnostics": compiled.report.diagnostics,
+        "report": compiled.report,
+    }))
 }
 
 /// `POST /v1/network/explain`: evaluate a hypothetical request against an
@@ -794,7 +828,8 @@ pub(super) fn learn_show(
 
 /// `GET /v1/network/learn/generate`: candidate names, list text, and
 /// allow rules from one workspace's observations (`verdict` any by
-/// default; `min_hits`/`top`/`limit` optional).
+/// default; `min_hits`/`top`/`limit`/`granularity`/`merge`/`exclude`
+/// optional).
 pub(super) fn learn_generate(
     state_dir: &std::path::Path,
     query: &BTreeMap<String, String>,
@@ -812,18 +847,55 @@ pub(super) fn learn_generate(
             format!("unknown verdict '{verdict}'"),
         )
     })?;
+    let granularity = query
+        .get("granularity")
+        .map(String::as_str)
+        .unwrap_or("host");
+    let granularity = crate::network::learn::Granularity::parse(granularity).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("unknown granularity '{granularity}'"),
+        )
+    })?;
     let min_hits = query_usize(query, "min_hits", 1)? as u64;
     let top = query_usize(query, "top", 100)?;
     let limit = query_usize(query, "limit", 10_000)?;
-    Ok(crate::network::learn::generate_workspace(
+    let merge = query
+        .get("merge")
+        .map(|raw| {
+            raw.parse::<usize>().map_err(|_| {
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("merge must be an integer (found '{raw}')"),
+                )
+            })
+        })
+        .transpose()?;
+    let exclude: Vec<String> = query
+        .get("exclude")
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    crate::network::learn::generate_workspace(
         state_dir,
-        query.get("sandbox").map(String::as_str),
-        workspace,
-        verdict,
-        min_hits,
-        limit,
-        top,
-    ))
+        &crate::network::learn::GenerateRequest {
+            sandbox: query.get("sandbox").map(String::as_str),
+            workspace,
+            verdict,
+            min_hits,
+            limit,
+            top,
+            granularity,
+            merge,
+            exclude: &exclude,
+        },
+    )
+    .map_err(|error| ApiError::new(ErrorCode::InvalidArgument, error))
 }
 
 pub(super) fn log(

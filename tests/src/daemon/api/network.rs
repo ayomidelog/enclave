@@ -90,6 +90,71 @@ fn failure_digests_are_stable() {
 }
 
 #[test]
+fn validate_merges_the_stored_system_layer_like_apply() {
+    use enclave_netpolicy::policy::RawLayerDocument;
+    let dir = std::env::temp_dir().join(format!("enclave-validate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // Without governance the wide rule validates; with a stored
+    // ceiling it reports the breach with details, as apply would.
+    let wide = json!({
+        "layers": {
+            "workspace": {
+                "default": "deny",
+                "rules": [{"id": "wide", "action": "allow", "domains": ["**.other.org"]}],
+            },
+        },
+        "mode": "enforce",
+        "enforcement": "sni",
+    });
+    let response = validate(&dir, &json!({ "policy": wide })).expect("bare bundle validates");
+    assert_eq!(response["valid"], json!(true));
+    let layer: RawLayerDocument = serde_json::from_value(json!({
+        "ceiling": {"domains": ["**.example.com"]},
+    }))
+    .expect("ceiling layer parses");
+    crate::network::layers::store_system(&dir, layer).expect("stores system layer");
+    let response = validate(&dir, &json!({ "policy": wide })).expect("breach reports");
+    assert_eq!(response["valid"], json!(false));
+    assert_eq!(
+        response["details"]["exceeds_ceiling"],
+        json!({"layer": "workspace", "rule": "wide", "ceiling": "system"})
+    );
+    let narrow = json!({
+        "layers": {
+            "workspace": {
+                "default": "deny",
+                "rules": [{"id": "narrow", "action": "allow", "domains": ["a.example.com"]}],
+            },
+        },
+        "mode": "enforce",
+        "enforcement": "sni",
+    });
+    let response = validate(&dir, &json!({ "policy": narrow })).expect("fitting validates");
+    assert_eq!(response["valid"], json!(true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn validate_rejects_unresolvable_list_pins_like_apply() {
+    let dir = std::env::temp_dir().join(format!("enclave-validate-lists-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let policy = json!({
+        "layers": {
+            "workspace": {
+                "default": "deny",
+                "rules": [],
+                "lists": [{"reference": "no-such-list@stable", "action": "deny"}],
+            },
+        },
+        "mode": "enforce",
+        "enforcement": "sni",
+    });
+    let response = validate(&dir, &json!({ "policy": policy })).expect("pin failure reports");
+    assert_eq!(response["valid"], json!(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn explain_allows_a_listed_domain() {
     let response = explain(&json!({
         "policy": policy_value(),
@@ -472,6 +537,31 @@ fn learn_generate_filters_and_suggests() {
         &log_query(&[("workspace", &workspace), ("verdict", "bogus")]),
     )
     .expect_err("bad verdict");
+    let grouped = learn_generate(
+        &dir,
+        &log_query(&[
+            ("workspace", &workspace),
+            ("granularity", "registrable-domain"),
+            ("merge", "2"),
+        ]),
+    )
+    .expect("generate");
+    assert_eq!(grouped["granularity"], json!("registrable-domain"));
+    learn_generate(
+        &dir,
+        &log_query(&[("workspace", &workspace), ("granularity", "bogus")]),
+    )
+    .expect_err("bad granularity");
+    learn_generate(
+        &dir,
+        &log_query(&[("workspace", &workspace), ("merge", "bogus")]),
+    )
+    .expect_err("bad merge");
+    learn_generate(
+        &dir,
+        &log_query(&[("workspace", &workspace), ("exclude", "no-such-list")]),
+    )
+    .expect_err("unknown exclusion list fails closed");
 }
 
 #[test]

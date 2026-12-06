@@ -842,6 +842,15 @@ fn is_loopback(ip: IpAddr) -> bool {
     }
 }
 
+/// Whether an address sits in a hardcoded-protection range: cloud
+/// metadata endpoints, link-local (covering 169.254.169.254), or
+/// loopback. Learn generation excludes names that resolved here.
+pub fn is_protected_range(ip: IpAddr) -> bool {
+    is_metadata(normalize_ip(ip))
+        || is_link_local(normalize_ip(ip))
+        || is_loopback(normalize_ip(ip))
+}
+
 fn is_link_local(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.octets()[0] == 169 && v4.octets()[1] == 254,

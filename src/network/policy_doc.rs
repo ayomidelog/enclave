@@ -14,9 +14,36 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use enclave_netpolicy::compiler::{compile, RawPolicyBundle};
+use enclave_netpolicy::compiler::{compile, CompileError, CompiledPolicy, RawPolicyBundle};
 use enclave_netpolicy::policy::{AdminFlags, Layer, Mode};
 use serde::{Deserialize, Serialize};
+
+/// Compile on the apply path: every compile failure is
+/// `NETWORK_POLICY_INVALID`, and a ceiling breach carries the
+/// `exceeds_ceiling` details (layer, rule, ceiling) the API reports.
+pub fn compile_for_apply(bundle: RawPolicyBundle, admin: AdminFlags) -> Result<CompiledPolicy> {
+    compile(bundle, admin).map_err(|error| match &error {
+        CompileError::CeilingExceeded {
+            layer,
+            rule,
+            ceiling,
+        } => crate::error::coded_detailed(
+            crate::error::ErrorCode::NetworkPolicyInvalid,
+            error.to_string(),
+            serde_json::json!({
+                "exceeds_ceiling": {
+                    "layer": layer,
+                    "rule": rule,
+                    "ceiling": ceiling,
+                },
+            }),
+        ),
+        CompileError::Policy(_) => crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyInvalid,
+            error.to_string(),
+        ),
+    })
+}
 
 /// The workspace policy document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -273,12 +300,7 @@ pub fn validate_for_apply(
             )
         })?;
     }
-    compile(expanded, admin).map_err(|error| {
-        crate::error::coded(
-            crate::error::ErrorCode::NetworkPolicyInvalid,
-            error.to_string(),
-        )
-    })?;
+    compile_for_apply(expanded, admin)?;
     Ok(())
 }
 

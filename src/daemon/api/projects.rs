@@ -141,6 +141,9 @@ pub(super) fn set_ceiling(name: &str, body: &Value, env: &Env<'_>) -> Result<Val
             )
         })?;
     }
+    ceiling
+        .validate()
+        .map_err(|error| ApiError::new(ErrorCode::InvalidArgument, format!("{error:#}")))?;
     let definition = env
         .services
         .projects

@@ -1,0 +1,8 @@
+# Cloud instance-metadata addresses (built-in `cloud-metadata-networks`).
+# Mirrors the engine's hardcoded metadata set exactly: AWS and GCP
+# link-local endpoints plus the Alibaba CGNAT endpoint and its IPv6
+# counterpart. Deny alongside cloud-metadata to cover direct-IP
+# dials that never resolve a name.
+169.254.169.254/32
+100.100.100.200/32
+fd00:ec2::254/128

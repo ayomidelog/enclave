@@ -88,6 +88,51 @@ fn builtins_seed_once_and_repair_their_channel() {
 }
 
 #[test]
+fn new_builtins_seed_with_expected_contents() {
+    let dir = state_dir("builtin-new");
+    for name in [
+        BUILTIN_CLOUD_METADATA_NAMES,
+        BUILTIN_CLOUD_METADATA_NETWORKS,
+        BUILTIN_LOCAL_NAMES,
+        BUILTIN_PACKAGE_REGISTRIES,
+    ] {
+        assert!(is_builtin(name), "{name} is builtin");
+        let resolved = ensure_builtin(&dir, name).expect("seeds");
+        assert_eq!(resolved.version, "1");
+        assert!(resolved.entry_count > 0, "{name} is non-empty");
+    }
+    let meta = ensure_builtin(&dir, BUILTIN_CLOUD_METADATA_NAMES).expect("seeds");
+    assert_eq!(meta.entry_count, 3);
+    let nets = ensure_builtin(&dir, BUILTIN_CLOUD_METADATA_NETWORKS).expect("seeds");
+    assert_eq!(nets.entry_count, 3);
+    let local = ensure_builtin(&dir, BUILTIN_LOCAL_NAMES).expect("seeds");
+    assert_eq!(local.entry_count, 5);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn registries_builtin_mirrors_the_preset_domains() {
+    use std::collections::BTreeSet;
+    // The builtin list and the preset carry the same registry names;
+    // change both together, never one alone.
+    let text = builtin_text(BUILTIN_PACKAGE_REGISTRIES).expect("embedded");
+    let listed: BTreeSet<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let preset = enclave_netpolicy::preset::preset("package-registries").expect("preset");
+    let bundle = (preset.bundle)();
+    let mut from_preset = BTreeSet::new();
+    for layer in bundle.layers.values() {
+        for rule in &layer.rules {
+            from_preset.extend(rule.domains.iter().map(String::as_str));
+        }
+    }
+    assert_eq!(listed, from_preset);
+}
+
+#[test]
 fn merge_adds_appends_and_removes_drop_exact_lines() {
     let source = "# keep me\na.test\n\nb.test\n";
     let merged = merge_entries(

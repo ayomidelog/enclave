@@ -1,4 +1,4 @@
-# Well-known DNS-over-HTTPS endpoints (N3-E built-in `doh-endpoints`).
+# Well-known DNS-over-HTTPS endpoints (built-in `doh-endpoints`).
 # Answers for these names feed the T1 doh sets, so DoH stays blocked
 # even when a policy allows the name: protocol drops keep precedence
 # over portless allows. Static IPs live in doh_networks.txt; the two

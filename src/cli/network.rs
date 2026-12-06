@@ -468,6 +468,22 @@ pub struct NetworkLearnGenerateArgs {
     /// How many recent records to aggregate.
     #[arg(long)]
     pub limit: Option<u64>,
+    /// Derivation width: one rule per host, one `**.domain` per
+    /// registrable domain, or path-prefix URL rules from
+    /// intercepted requests.
+    #[arg(long, value_parser = ["host", "registrable-domain", "url-prefix"])]
+    pub granularity: Option<String>,
+    /// Collapse sibling subdomains into `*.parent` once this many
+    /// siblings qualify (host granularity only).
+    #[arg(long)]
+    pub merge: Option<u64>,
+    /// Lists whose matches never generate (`name` or `name@ref`,
+    /// comma-separated); matches are reported, not ruled.
+    #[arg(long)]
+    pub exclude_list: Option<String>,
+    /// Write a reviewable TOML policy fragment instead of printing.
+    #[arg(long, value_name = "PATH")]
+    pub output: Option<std::path::PathBuf>,
     /// Print only the plain list text (pipeable into lists create).
     #[arg(long)]
     pub text: bool,
