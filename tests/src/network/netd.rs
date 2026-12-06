@@ -84,11 +84,14 @@ fn applied_gate(ip: &str, generation: u64, rules: &[&str]) -> InsertionGate {
     let mut gate = InsertionGate::new();
     gate.set_applied(
         ip.parse().unwrap(),
-        generation,
-        rules.iter().map(ToString::to_string).collect(),
-        Vec::new(),
-        Vec::new(),
-        None,
+        AppliedInfo {
+            generation,
+            rule_ids: rules.iter().map(ToString::to_string).collect(),
+            list_ids: Vec::new(),
+            url_hosts: Vec::new(),
+            project: "default".to_string(),
+            netns: None,
+        },
     );
     gate
 }
@@ -125,11 +128,14 @@ fn list_admissions_land_in_per_list_sets() {
     let mut gate = InsertionGate::new();
     gate.set_applied(
         "10.200.9.20".parse().unwrap(),
-        1,
-        vec!["web".to_string()],
-        vec!["list:ads@3".to_string()],
-        Vec::new(),
-        None,
+        AppliedInfo {
+            generation: 1,
+            rule_ids: vec!["web".to_string()],
+            list_ids: vec!["list:ads@3".to_string()],
+            url_hosts: Vec::new(),
+            project: "default".to_string(),
+            netns: None,
+        },
     );
     let seen = std::sync::Mutex::new(Vec::new());
     let (admitted, reason) = handle_insert(
@@ -759,26 +765,32 @@ fn bundle_url_hosts_collects_interceptable_bases() {
 }
 
 #[test]
-fn issuer_union_merges_workspaces_and_snapshots() {
+fn issuer_unions_split_projects_and_share_snapshots() {
     let mut gate = InsertionGate::new();
     gate.set_applied(
         "10.200.0.2".parse().unwrap(),
-        1,
-        Vec::new(),
-        Vec::new(),
-        vec![
-            "a.example.com".to_string(),
-            "shared.example.com".to_string(),
-        ],
-        None,
+        AppliedInfo {
+            generation: 1,
+            rule_ids: Vec::new(),
+            list_ids: Vec::new(),
+            url_hosts: vec![
+                "a.example.com".to_string(),
+                "shared.example.com".to_string(),
+            ],
+            project: "agents".to_string(),
+            netns: None,
+        },
     );
     gate.set_applied(
         "10.200.0.3".parse().unwrap(),
-        1,
-        Vec::new(),
-        Vec::new(),
-        vec!["b.example.com".to_string()],
-        None,
+        AppliedInfo {
+            generation: 1,
+            rule_ids: Vec::new(),
+            list_ids: Vec::new(),
+            url_hosts: vec!["b.example.com".to_string()],
+            project: "default".to_string(),
+            netns: None,
+        },
     );
     gate.snapshots.insert(
         ("ads".to_string(), "3".to_string()),
@@ -787,18 +799,28 @@ fn issuer_union_merges_workspaces_and_snapshots() {
             "c.example.com".to_string(),
         ],
     );
+    let unions = gate.issuer_unions();
     assert_eq!(
-        gate.issuer_union(),
+        unions.get("agents").cloned().unwrap_or_default(),
         vec![
             "a.example.com".to_string(),
+            "c.example.com".to_string(),
+            "shared.example.com".to_string(),
+        ]
+    );
+    assert_eq!(
+        unions.get("default").cloned().unwrap_or_default(),
+        vec![
             "b.example.com".to_string(),
             "c.example.com".to_string(),
             "shared.example.com".to_string(),
         ]
     );
     gate.clear("10.200.0.2".parse().unwrap());
+    let unions = gate.issuer_unions();
+    assert!(!unions.contains_key("agents"));
     assert_eq!(
-        gate.issuer_union(),
+        unions.get("default").cloned().unwrap_or_default(),
         vec![
             "b.example.com".to_string(),
             "c.example.com".to_string(),

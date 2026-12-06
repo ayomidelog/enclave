@@ -93,7 +93,7 @@ pub struct Proxy {
     /// flow retries until it exists. `None` means interception is
     /// unavailable: flows that want it deny rather than splicing
     /// past their URL rules.
-    tls: Arc<Mutex<Option<Arc<super::intercept::TlsInterception>>>>,
+    tls: Arc<Mutex<HashMap<PathBuf, Arc<super::intercept::TlsInterception>>>>,
     state_dir: PathBuf,
     /// Privileged helper client: upstream dials and in-netns binds
     /// run in the daemon, which passes the finished sockets back.
@@ -213,7 +213,7 @@ impl Proxy {
             counts: Arc::new(Mutex::new(HashMap::new())),
             listeners: Arc::new(Mutex::new(HashMap::new())),
             snapshots,
-            tls: Arc::new(Mutex::new(None)),
+            tls: Arc::new(Mutex::new(HashMap::new())),
             state_dir,
             fd,
             enforcer,
@@ -421,7 +421,7 @@ struct Shared {
     shutdown: Arc<AtomicBool>,
     counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
     snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
-    tls: Arc<Mutex<Option<Arc<super::intercept::TlsInterception>>>>,
+    tls: Arc<Mutex<HashMap<PathBuf, Arc<super::intercept::TlsInterception>>>>,
     state_dir: PathBuf,
     fd: super::fdpass::FdClient,
     enforcer: Arc<super::enforce::Enforcer>,
@@ -552,20 +552,32 @@ impl Shared {
     /// Interception state, building it on first availability. The
     /// intermediate appears only after the first URL-policy push,
     /// so every flow retries until it exists; the native-roots load
-    /// happens once and later flows clone the cached handle. Leaf
-    /// issuance reads the issuer files per call, so a re-signed
-    /// intermediate takes effect without rebuilding this.
-    fn interception(&self) -> Option<Arc<super::intercept::TlsInterception>> {
+    /// happens once per CA dir and later flows clone the cached
+    /// handle. Leaf issuance reads the issuer files per call, so a
+    /// re-signed intermediate takes effect without rebuilding this.
+    fn interception(
+        &self,
+        policy: &WorkspacePolicy,
+    ) -> Option<Arc<super::intercept::TlsInterception>> {
+        let dir = policy
+            .ca_dir
+            .clone()
+            .unwrap_or_else(|| self.state_dir.clone());
         let mut tls = self.tls.lock().unwrap_or_else(|error| error.into_inner());
-        if tls.is_none() {
-            match super::intercept::TlsInterception::new(&self.state_dir) {
-                Ok(built) => *tls = Some(Arc::new(built)),
-                Err(error) => {
-                    eprintln!("netd: interception unavailable: {error:#}");
-                }
+        if let Some(built) = tls.get(&dir) {
+            return Some(Arc::clone(built));
+        }
+        match super::intercept::TlsInterception::new(&dir) {
+            Ok(built) => {
+                let built = Arc::new(built);
+                tls.insert(dir, Arc::clone(&built));
+                Some(built)
+            }
+            Err(error) => {
+                eprintln!("netd: interception unavailable: {error:#}");
+                None
             }
         }
-        tls.clone()
     }
 
     fn policy_for(&self, peer: &IpAddr) -> Option<Arc<WorkspacePolicy>> {
@@ -833,7 +845,7 @@ impl Shared {
                             .clone()
                             .unwrap_or_else(|| original.ip().to_string());
                         match intercept_decision(
-                            self.interception().as_deref(),
+                            self.interception(policy.as_ref()).as_deref(),
                             &policy.compiled.policy,
                             hello,
                         ) {
@@ -1718,7 +1730,7 @@ impl Shared {
         sni: &NormalizedName,
         prefix: Vec<u8>,
     ) {
-        let owned = self.interception();
+        let owned = self.interception(policy);
         let tls = match owned.as_deref() {
             Some(tls) => tls,
             None => {
@@ -3732,6 +3744,7 @@ mod tests {
             ipv6_egress: false,
             host_local_allowed: true,
             doh: None,
+            ca_dir: None,
         })
     }
 

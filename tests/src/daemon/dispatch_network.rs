@@ -124,6 +124,110 @@ fn feeds_set_validates_and_stores() {
 }
 
 #[test]
+fn ca_init_rotate_attach_detach_round_trip() {
+    let dir = state_dir("ca");
+    let config = test_config(&dir);
+    let workspace_path = dir.join("ws");
+    std::fs::create_dir_all(&workspace_path).expect("workspace dir");
+    register_workspace(&dir, &workspace_path);
+    // Rotate before init refuses coded.
+    let early = dispatch_network_ca_rotate(&serde_json::json!({}), &config)
+        .expect_err("rotate before init refuses");
+    assert!(matches!(
+        crate::error::code_of(&early),
+        crate::error::ErrorCode::NetworkCaUnavailable
+    ));
+    let init = dispatch_network_ca_init(&serde_json::json!({}), &config).expect("inits");
+    assert_eq!(init["created"], serde_json::json!(true));
+    let again = dispatch_network_ca_init(&serde_json::json!({}), &config).expect("idempotent");
+    assert_eq!(again["created"], serde_json::json!(false));
+    let attach = dispatch_network_ca_attach(
+        &serde_json::json!({"sandbox": "sb", "workspace": "ws"}),
+        &config,
+    )
+    .expect("attaches");
+    assert_eq!(attach["project"], serde_json::json!("default"));
+    let rotated = dispatch_network_ca_rotate(&serde_json::json!({}), &config).expect("rotates");
+    assert_eq!(rotated["rotated"], serde_json::json!(true));
+    let detach = dispatch_network_ca_detach(
+        &serde_json::json!({"sandbox": "sb", "workspace": "ws"}),
+        &config,
+    )
+    .expect("detaches");
+    assert_eq!(detach["detached"], serde_json::json!(true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn register_workspace(state_dir: &std::path::Path, workspace_path: &std::path::Path) {
+    let sandbox = crate::sandbox::SandboxMetadata {
+        id: "sb-ca".to_string(),
+        name: "sb".to_string(),
+        suite: "trixie".to_string(),
+        mirror: "http://mirror".to_string(),
+        bootstrap_method: Default::default(),
+        image: None,
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        sandbox_path: state_dir.join("sb").to_string_lossy().to_string(),
+        rootfs_path: state_dir.join("rootfs").to_string_lossy().to_string(),
+        rootfs_lower_path: None,
+        mounted_rootfs_path: String::new(),
+        workspaces_path: String::new(),
+        home_base_path: String::new(),
+        limits: Default::default(),
+        status: Default::default(),
+    };
+    let workspace = crate::workspace::WorkspaceMetadata {
+        id: "ws-ca".to_string(),
+        sandbox_id: sandbox.id.clone(),
+        name: "ws".to_string(),
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        last_request_at: None,
+        last_process_activity_at: None,
+        last_auto_snapshot_at: None,
+        last_stopped_at: None,
+        workspace_path: workspace_path.to_string_lossy().to_string(),
+        filesystem_path: state_dir.join("fs").to_string_lossy().to_string(),
+        filesystem_mount_target: "/home".to_string(),
+        home_mount_source_path: None,
+        sandbox_rootfs_path: sandbox.rootfs_path.clone(),
+        overlay_home_base_path: String::new(),
+        overlay_home_upper_path: String::new(),
+        overlay_home_work_path: String::new(),
+        overlay_home_merged_path: String::new(),
+        auth_providers: Vec::new(),
+        owner: None,
+        env_tokens: Vec::new(),
+        published_ports: Vec::new(),
+        status: crate::workspace::WorkspaceStatus::Stopped,
+        runtime_pid: None,
+        runtime_starttime_ticks: None,
+        namespace_refs: Default::default(),
+        keep_running: false,
+        idle_stop_after_secs: None,
+        destroy_after_secs: None,
+        clear_tmp_on_restart: false,
+        limits: crate::workspace::WorkspaceLimits::default(),
+        assigned_ip: Some("10.200.9.71".to_string()),
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
+    };
+    crate::registry::with_registry_mut(state_dir, |registry| {
+        registry.sandboxes.insert(
+            sandbox.id.clone(),
+            crate::registry::RegistrySandbox {
+                metadata: sandbox.clone(),
+                workspaces: [(workspace.id.clone(), workspace.clone())]
+                    .into_iter()
+                    .collect(),
+            },
+        );
+        Ok(())
+    })
+    .expect("write fixture registry");
+}
+
+#[test]
 fn rollback_moves_the_channel_and_reapplies() {
     let dir = state_dir("rollback");
     let config = test_config(&dir);

@@ -701,7 +701,42 @@ pub(super) fn execute(
                 "reason": body.get("reason").cloned().unwrap_or(Value::Null),
             }),
         ),
-        Route::NetworkCaShow => super::network::ca_show(&env.config.state_dir),
+        Route::NetworkCaShow => super::network::ca_show(&env.config.state_dir, &request.query),
+        Route::NetworkCaStatus => super::network::ca_status(&env.config.state_dir, &request.query),
+        Route::NetworkCaInit => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "network.ca.init",
+            json!({ "project": body.get("project").cloned().unwrap_or(Value::Null) }),
+        ),
+        Route::NetworkCaRotate => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "network.ca.rotate",
+            json!({ "project": body.get("project").cloned().unwrap_or(Value::Null) }),
+        ),
+        Route::NetworkCaAttach => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "network.ca.attach",
+            json!({
+                "sandbox": body.get("sandbox").cloned().unwrap_or(Value::Null),
+                "workspace": body.get("workspace").cloned().unwrap_or(Value::Null),
+            }),
+        ),
+        Route::NetworkCaDetach => env.call(
+            Target::Daemon,
+            None,
+            None,
+            "network.ca.detach",
+            json!({
+                "sandbox": body.get("sandbox").cloned().unwrap_or(Value::Null),
+                "workspace": body.get("workspace").cloned().unwrap_or(Value::Null),
+            }),
+        ),
         Route::NetworkStats => super::network::stats(),
         Route::NetworkSystemLayerShow => super::network::system_layer_show(&env.config.state_dir),
         Route::NetworkSystemLayerSet => {

@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod ca;
 mod cleanup;
 pub mod decision_log;
 pub mod dns;

@@ -12,7 +12,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::IpAddr;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use enclave_netpolicy::compiler::RawPolicyBundle;
@@ -69,6 +69,11 @@ pub enum DaemonToNetd {
         /// dynamic feed (the static networks still install at apply).
         #[serde(default)]
         doh: Option<String>,
+        /// Project CA dir holding this workspace's issuing
+        /// intermediate. `None` means the daemon state dir (the
+        /// default project); older senders omit it.
+        #[serde(default)]
+        ca_dir: Option<PathBuf>,
     },
     /// Drop one workspace's policy; its queries forward unfiltered again.
     RemovePolicy {
@@ -418,6 +423,7 @@ mod tests {
             runtime_pid: Some(4242),
             runtime_starttime_ticks: Some(99),
             doh: Some("doh-endpoints@1".to_string()),
+            ca_dir: None,
         };
         let rendered = serde_json::to_string(&set).expect("serialize");
         assert!(rendered.contains("\"op\":\"set_policy\""));

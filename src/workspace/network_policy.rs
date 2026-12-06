@@ -1002,6 +1002,17 @@ fn apply_with_backend(
             )?,
             AppliedBackend::Legacy => crate::network::dns::provision_resolv_conf(&rootfs)?,
         }
+        // Attached workspaces (re)gain their project CA bundle on
+        // every apply: rotation changes the bundle, and start lands
+        // here with the fresh rootfs. A failed injection fails the
+        // apply only when the policy actually intercepts (URL rules);
+        // otherwise the workspace never consults the bundle, and a
+        // warn beats blocking enforcement on trust plumbing.
+        match crate::network::ca::inject_if_attached(state_dir, &target.workspace_path, &rootfs) {
+            Ok(()) => {}
+            Err(error) if pushed.policy.url_projection().is_some() => return Err(error),
+            Err(error) => tracing::warn!("CA bundle injection failed: {error:#}"),
+        }
     }
     let applied = AppliedPolicy {
         generation: doc.generation,

@@ -137,6 +137,9 @@ struct AppliedInfo {
     rule_ids: Vec<String>,
     list_ids: Vec<String>,
     url_hosts: Vec<String>,
+    /// Owning project: interception issuers refresh per project, so
+    /// each project's intermediate constrains to its own hosts.
+    project: String,
     /// Pinned workspace netns for privileged dials and binds. The fd
     /// pins the namespace against pid reuse; `None` (DNS-only push,
     /// dead runtime) refuses dials until a push pins one.
@@ -168,46 +171,37 @@ impl InsertionGate {
         }
     }
 
-    fn set_applied(
-        &mut self,
-        workspace: IpAddr,
-        generation: u64,
-        rule_ids: Vec<String>,
-        list_ids: Vec<String>,
-        url_hosts: Vec<String>,
-        netns: Option<Arc<std::fs::File>>,
-    ) {
-        self.applied.insert(
-            workspace,
-            AppliedInfo {
-                generation,
-                rule_ids,
-                list_ids,
-                url_hosts,
-                netns,
-            },
-        );
+    fn set_applied(&mut self, workspace: IpAddr, info: AppliedInfo) {
+        self.applied.insert(workspace, info);
         self.buckets.remove(&workspace);
         self.counts.remove(&workspace);
     }
 
-    /// Every host any live policy or snapshot may intercept: static
-    /// bundle hosts plus installed snapshot URL hosts, deduplicated.
-    /// The issuing intermediate constrains exactly to this set.
-    fn issuer_union(&self) -> Vec<String> {
-        let mut union: Vec<String> = self
-            .applied
+    /// Per-project hosts any live policy may intercept, each with the
+    /// installed snapshot URL hosts added. Snapshots install globally
+    /// (one version serves every project), so every project's union
+    /// carries them: a safe superset, matching the old global union's
+    /// tightness. Each project's intermediate constrains to its set.
+    fn issuer_unions(&self) -> std::collections::BTreeMap<String, Vec<String>> {
+        let mut unions: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for applied in self.applied.values() {
+            unions
+                .entry(applied.project.clone())
+                .or_default()
+                .extend(applied.url_hosts.iter().cloned());
+        }
+        let snapshot_hosts: Vec<String> = self
+            .snapshots
             .values()
-            .flat_map(|applied| applied.url_hosts.iter().cloned())
-            .chain(
-                self.snapshots
-                    .values()
-                    .flat_map(|hosts| hosts.iter().cloned()),
-            )
+            .flat_map(|hosts| hosts.iter().cloned())
             .collect();
-        union.sort();
-        union.dedup();
-        union
+        for union in unions.values_mut() {
+            union.extend(snapshot_hosts.iter().cloned());
+            union.sort();
+            union.dedup();
+        }
+        unions
     }
 
     fn clear(&mut self, workspace: IpAddr) {
@@ -373,6 +367,28 @@ fn handle_insert(
     (true, None)
 }
 
+/// Resolve a workspace IP to its owning project through the registry.
+/// Unknown addresses (stale pushes for dead workspaces) read as the
+/// default project: the push still lands, under the default CA.
+fn resolve_project(state_dir: &Path, workspace_ip: IpAddr) -> String {
+    let wanted = workspace_ip.to_string();
+    crate::registry::with_registry(state_dir, |registry| {
+        let mut hit = None;
+        for sandbox in registry.sandboxes.values() {
+            for workspace in sandbox.workspaces.values() {
+                if workspace.assigned_ip.as_deref() == Some(wanted.as_str()) {
+                    hit = Some(crate::project::sandbox_project(&sandbox.metadata));
+                    break;
+                }
+            }
+        }
+        Ok(hit)
+    })
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string())
+}
+
 /// Resolve a querier IP to its running workspace, mirroring the legacy
 /// proxy's source-IP attribution: the registry names the address holder.
 fn resolve_insertion_target(state_dir: &Path, workspace_ip: IpAddr) -> Option<InsertTarget> {
@@ -484,20 +500,32 @@ fn ca_lock() -> std::sync::MutexGuard<'static, ()> {
 /// `netd` only reads them.
 fn refresh_issuer_union() {
     let _ca = ca_lock();
-    let (state_dir, union) = {
+    let (state_dir, unions) = {
         let gate = gate_lock();
-        (gate.state_dir.clone(), gate.issuer_union())
+        (gate.state_dir.clone(), gate.issuer_unions())
     };
     // No state dir recorded means no push or install ever landed, so
     // no intermediate exists to refresh; the first push records it.
     let Some(state_dir) = state_dir else {
         return;
     };
-    if let Err(error) = enclave_ca::refresh_issuer(&state_dir, &union) {
-        tracing::error!(
-            "issuing intermediate refresh failed for {} hosts: {error:#}",
-            union.len()
-        );
+    for (project, union) in &unions {
+        let ca_dir = crate::project::project_root(&state_dir, project);
+        // Created on first need: a project whose policies never
+        // intercept grows no CA files at all. An emptied union with
+        // an existing CA still refreshes, so the stale issuer (and
+        // its constraints) is removed rather than lingering.
+        if union.is_empty() && !enclave_ca::ca_cert_path(&ca_dir).is_file() {
+            continue;
+        }
+        if let Err(error) =
+            enclave_ca::ensure_ca(&ca_dir).and_then(|_| enclave_ca::refresh_issuer(&ca_dir, union))
+        {
+            tracing::error!(
+                "issuing intermediate refresh failed for project '{project}' ({} hosts): {error:#}",
+                union.len()
+            );
+        }
     }
 }
 
@@ -804,6 +832,8 @@ pub fn set_policy(
     let netns = runtime_pid.and_then(|pid| {
         enclave_netd::enforce::pin_netns(pid, runtime_starttime_ticks.flatten()).map(Arc::new)
     });
+    let project = resolve_project(state_dir, workspace_ip);
+    let ca_dir = crate::project::project_root(state_dir, &project);
     send_op(&DaemonToNetd::SetPolicy {
         workspace_ip,
         workspace_name,
@@ -815,14 +845,18 @@ pub fn set_policy(
         runtime_pid,
         runtime_starttime_ticks: runtime_starttime_ticks.flatten(),
         doh,
+        ca_dir: Some(ca_dir),
     })?;
     gate.set_applied(
         workspace_ip,
-        generation,
-        rule_ids,
-        list_ids,
-        url_hosts,
-        netns,
+        AppliedInfo {
+            generation,
+            rule_ids,
+            list_ids,
+            url_hosts,
+            project,
+            netns,
+        },
     );
     gate.state_dir = Some(state_dir.to_path_buf());
     drop(gate);
@@ -889,6 +923,16 @@ pub fn install_snapshot(state_dir: &Path, resolved: &super::lists::ResolvedSnaps
 /// this rather than querying: a scrape must not start the supervisor.
 pub(crate) fn is_ready() -> bool {
     lock().ready
+}
+
+/// The project's current interceptable hosts for CA rotation
+/// re-signing. Empty when nothing is pushed.
+pub(crate) fn project_url_hosts(project: &str) -> Vec<String> {
+    gate_lock()
+        .issuer_unions()
+        .get(project)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Held insertion counts per workspace IP, split by family, for the

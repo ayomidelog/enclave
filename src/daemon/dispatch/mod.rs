@@ -37,7 +37,9 @@ use daemon_handlers::{
     dispatch_network_summary, dispatch_shutdown,
 };
 use network_handlers::{
-    dispatch_network_block, dispatch_network_feeds_set, dispatch_network_lists_rollback,
+    dispatch_network_block, dispatch_network_ca_attach, dispatch_network_ca_detach,
+    dispatch_network_ca_init, dispatch_network_ca_rotate, dispatch_network_feeds_set,
+    dispatch_network_lists_rollback,
 };
 use params::{
     parse_cleanup_mode, parse_optional_bool_field, parse_optional_disk_bytes,
@@ -302,6 +304,10 @@ pub(crate) fn dispatch(
         Action::NetworkFeedsSet => dispatch_network_feeds_set(&request.params, config),
         Action::NetworkListsRollback => dispatch_network_lists_rollback(&request.params, config),
         Action::NetworkBlock => dispatch_network_block(&request.params, config),
+        Action::NetworkCaInit => dispatch_network_ca_init(&request.params, config),
+        Action::NetworkCaRotate => dispatch_network_ca_rotate(&request.params, config),
+        Action::NetworkCaAttach => dispatch_network_ca_attach(&request.params, config),
+        Action::NetworkCaDetach => dispatch_network_ca_detach(&request.params, config),
         Action::TemplateImport => dispatch_template_import(&request.params, config),
         Action::TemplateFetch => dispatch_template_fetch(&request.params, config),
         Action::RegistryRepair => dispatch_registry_repair(&request.params, config),

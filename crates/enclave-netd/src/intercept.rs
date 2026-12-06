@@ -54,8 +54,8 @@ struct CachedLeaf {
 }
 
 /// Interception state: the CA location, a leaf cache, and the
-/// verified upstream client config. Shared across workspaces: leaves
-/// and roots are per-SNI, never per-workspace.
+/// verified upstream client config. Shared across the workspaces of
+/// one project CA: leaves and roots are per-SNI, never per-workspace.
 pub struct TlsInterception {
     ca: (PathBuf, PathBuf),
     leaves: Mutex<HashMap<String, CachedLeaf>>,
@@ -67,10 +67,10 @@ impl TlsInterception {
     /// Load the CA paths and build the verified upstream config.
     /// Reads only: the daemon owns CA creation, so a missing CA here
     /// fails interception closed (deny) instead of forking trust.
-    pub fn new(state_dir: &Path) -> anyhow::Result<Self> {
+    pub fn new(ca_dir: &Path) -> anyhow::Result<Self> {
         let ca = (
-            enclave_ca::issuer_cert_path(state_dir),
-            enclave_ca::issuer_key_path(state_dir),
+            enclave_ca::issuer_cert_path(ca_dir),
+            enclave_ca::issuer_key_path(ca_dir),
         );
         if !ca.0.is_file() || !ca.1.is_file() {
             anyhow::bail!("interception issuer missing at {}", ca.0.display());

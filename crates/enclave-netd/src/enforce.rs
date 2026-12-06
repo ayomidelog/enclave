@@ -62,6 +62,9 @@ pub struct WorkspacePolicy {
     /// Exact built-in DoH reference whose matching answers feed the T1
     /// doh sets. `None` disables the dynamic feed.
     pub doh: Option<String>,
+    /// Project CA dir holding this workspace's issuing intermediate.
+    /// `None` means the daemon state dir (the default project).
+    pub ca_dir: Option<std::path::PathBuf>,
 }
 
 /// Open and pin `/proc/<pid>/ns/net`, refusing when `expected` names a
@@ -1516,6 +1519,7 @@ mod tests {
             ipv6_egress: false,
             host_local_allowed: false,
             doh,
+            ca_dir: None,
         })
     }
 
@@ -1529,6 +1533,7 @@ mod tests {
             ipv6_egress: true,
             host_local_allowed: base.host_local_allowed,
             doh: base.doh.clone(),
+            ca_dir: base.ca_dir.clone(),
         })
     }
 

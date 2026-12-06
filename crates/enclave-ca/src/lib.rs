@@ -97,6 +97,9 @@ fn create_ca(state_dir: &Path, cert_path: &Path, key_path: &Path) -> Result<(Pat
     std::fs::create_dir_all(state_dir.join("network"))
         .with_context(|| format!("failed to create {}", state_dir.join("network").display()))?;
     let mut params = rcgen::CertificateParams::new(vec!["Enclave Local CA".to_string()])?;
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "Enclave Local CA");
     params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     params.key_usages = vec![
         rcgen::KeyUsagePurpose::KeyCertSign,
@@ -231,6 +234,9 @@ pub fn rotate_ca(state_dir: &Path, hosts: &[String]) -> Result<()> {
         0o644,
     )?;
     let mut params = rcgen::CertificateParams::new(vec!["Enclave Local CA".to_string()])?;
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "Enclave Local CA");
     params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     params.key_usages = vec![
         rcgen::KeyUsagePurpose::KeyCertSign,

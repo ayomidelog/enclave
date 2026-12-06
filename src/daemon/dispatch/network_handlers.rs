@@ -142,6 +142,111 @@ fn block_rule(target: &str) -> Result<enclave_netpolicy::rule::RawRule> {
 #[path = "../../../tests/src/daemon/dispatch_network.rs"]
 mod tests;
 
+pub(super) fn dispatch_network_ca_init(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let project = params
+        .get("project")
+        .and_then(Value::as_str)
+        .unwrap_or(crate::project::DEFAULT_PROJECT);
+    crate::project::validate_shared_project_name(project)
+        .map_err(|error| anyhow::anyhow!("invalid 'project': {error:#}"))?;
+    let ca_dir = crate::project::project_root(&config.state_dir, project);
+    let created = !enclave_ca::ca_cert_path(&ca_dir).is_file();
+    enclave_ca::ensure_ca(&ca_dir).map_err(|error| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkCaUnavailable,
+            format!("CA for project '{project}' unusable: {error:#}"),
+        )
+    })?;
+    crate::operation::set_audit_details(serde_json::json!({
+        "project": project,
+        "created": created,
+    }));
+    Ok(serde_json::json!({ "project": project, "created": created }))
+}
+
+pub(super) fn dispatch_network_ca_rotate(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let project = params
+        .get("project")
+        .and_then(Value::as_str)
+        .unwrap_or(crate::project::DEFAULT_PROJECT);
+    let ca_dir = crate::project::project_root(&config.state_dir, project);
+    if !enclave_ca::ca_cert_path(&ca_dir).is_file() {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkCaUnavailable,
+            format!("no CA provisioned for project '{project}'; init first"),
+        ));
+    }
+    let hosts = crate::network::netd::project_url_hosts(project);
+    enclave_ca::rotate_ca(&ca_dir, &hosts).map_err(|error| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkCaUnavailable,
+            format!("rotation for project '{project}' failed: {error:#}"),
+        )
+    })?;
+    let reinjected = crate::network::ca::reinject_project(&config.state_dir, project);
+    if let Some(broker) = crate::network::event_broker() {
+        broker.publish(
+            enclave_protocol::EventType::NetworkCaRotated,
+            None,
+            None,
+            None,
+            serde_json::json!({ "project": project, "workspaces": reinjected }),
+        );
+    }
+    crate::operation::set_audit_details(serde_json::json!({
+        "project": project,
+        "workspaces": reinjected,
+    }));
+    Ok(serde_json::json!({ "project": project, "rotated": true, "workspaces": reinjected }))
+}
+
+pub(super) fn dispatch_network_ca_attach(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let rootfs = live_rootfs(&config.state_dir, sandbox, workspace);
+    let (_, attachment) =
+        crate::network::ca::attach(&config.state_dir, sandbox, workspace, rootfs.as_deref())?;
+    crate::operation::set_audit_details(serde_json::json!({
+        "workspace": workspace,
+        "project": attachment.project,
+    }));
+    Ok(serde_json::json!({
+        "workspace": workspace,
+        "project": attachment.project,
+        "attached_at": attachment.attached_at,
+    }))
+}
+
+pub(super) fn dispatch_network_ca_detach(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let rootfs = live_rootfs(&config.state_dir, sandbox, workspace);
+    let detached =
+        crate::network::ca::detach(&config.state_dir, sandbox, workspace, rootfs.as_deref())?;
+    crate::operation::set_audit_details(serde_json::json!({ "workspace": workspace }));
+    Ok(serde_json::json!({ "workspace": workspace, "detached": detached.is_some() }))
+}
+
+/// The live rootfs for injection/removal, or `None` when the
+/// workspace is stopped or its runtime is gone.
+fn live_rootfs(
+    state_dir: &std::path::Path,
+    sandbox: &str,
+    workspace: &str,
+) -> Option<std::path::PathBuf> {
+    let metadata = workspace::workspace_metadata(state_dir, sandbox, workspace).ok()?;
+    if !metadata.status.is_running() {
+        return None;
+    }
+    let pid = metadata.runtime_pid?;
+    let root = std::path::PathBuf::from(format!("/proc/{pid}/root"));
+    root.is_dir().then_some(root)
+}
+
 /// A rule id from a block target: lowercase alphanumerics and dashes.
 fn slug(target: &str) -> String {
     let mut slug = String::new();
