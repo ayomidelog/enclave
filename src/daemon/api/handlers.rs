@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 
-use enclave_protocol::capabilities::{DaemonInfo, HostInfo, ProtocolRange};
+use enclave_protocol::capabilities::{DaemonInfo, HostInfo};
 use enclave_protocol::http::HttpRequest;
 use enclave_protocol::{ApiError, Capabilities, ErrorCode};
 use serde_json::{json, Map, Value};
@@ -941,7 +941,7 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.selinux = env.config.workspace_selinux_label.is_some();
     let info = DaemonInfo {
         daemon_version: env!("CARGO_PKG_VERSION").to_string(),
-        protocol: ProtocolRange { min: 1, max: 1 },
+        protocol: enclave_protocol::version::supported_range(),
         capabilities,
         host: HostInfo {
             kernel: kernel_release(),

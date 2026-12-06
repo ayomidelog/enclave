@@ -36,7 +36,7 @@ use anyhow::{Context, Result};
 use enclave_protocol::http::{HttpRequest, HttpResponse, Method};
 use enclave_protocol::version::{
     CLIENT_HEADER, DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_HEADER_BYTES, PROJECT_HEADER,
-    PROTOCOL_HEADER, PROTOCOL_VERSION,
+    PROTOCOL_HEADER,
 };
 use enclave_protocol::{ApiError, Envelope, ErrorCode};
 use serde_json::Value;
@@ -116,16 +116,16 @@ fn process(
     operation::set_current(Some(operation_id.clone()));
     let _clear = ClearOperationOnDrop;
 
-    if let Some(version) = request.header(PROTOCOL_HEADER) {
-        if version.trim() != PROTOCOL_VERSION.to_string() {
-            return Processed::Buffered(failure(
-                operation_id,
-                ApiError::new(
-                    ErrorCode::UnsupportedSchemaVersion,
-                    format!("unsupported protocol version {version}; this daemon serves v1"),
-                ),
-            ));
-        }
+    if let Err(range) = enclave_protocol::version::check_header(request.header(PROTOCOL_HEADER)) {
+        let version = request.header(PROTOCOL_HEADER).unwrap_or("?");
+        return Processed::Buffered(failure(
+            operation_id,
+            ApiError::new(
+                ErrorCode::UnsupportedSchemaVersion,
+                format!("unsupported protocol version {version}; this daemon serves v1"),
+            )
+            .with_details(serde_json::json!({ "min": range.min, "max": range.max })),
+        ));
     }
 
     let body = match parse_body(request) {
