@@ -92,6 +92,8 @@ fn set_ceiling(socket: &Path, args: SharedProjectCeilingArgs) -> Result<()> {
             Some(&json!({
                 "denied_presets": args.deny_preset,
                 "deny_default_allow": args.deny_default_allow,
+                "allow_domains": args.allow_domains,
+                "allow_cidrs": args.allow_cidrs,
             })),
         )
         .context("set network ceiling")?;

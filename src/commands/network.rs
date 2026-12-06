@@ -15,21 +15,26 @@ use serde_json::{json, Value};
 
 use super::{emit_json, is_json, send_managed};
 use crate::cli::{
-    NetworkAllowArgs, NetworkCaCommand, NetworkCommands, NetworkDenyArgs, NetworkDriftArgs,
-    NetworkExplainArgs, NetworkLayersCommand, NetworkLearnCommand, NetworkLearnGenerateArgs,
+    NetworkAllowArgs, NetworkBlockArgs, NetworkCaAttachArgs, NetworkCaCommand, NetworkCaInitArgs,
+    NetworkCaShowArgs, NetworkCeilingCommand, NetworkCeilingSetArgs, NetworkCeilingShowArgs,
+    NetworkCommands, NetworkDenyArgs, NetworkDriftArgs, NetworkExplainArgs, NetworkFeedAddArgs,
+    NetworkFeedCommand, NetworkLayersCommand, NetworkLearnCommand, NetworkLearnGenerateArgs,
     NetworkLearnShowArgs, NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs,
-    NetworkListsDeleteArgs, NetworkListsEntriesArgs, NetworkListsRefreshArgs, NetworkListsShowArgs,
-    NetworkListsUpdateArgs, NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs,
-    NetworkPresetCommand, NetworkPresetShowArgs, NetworkProfilesCommand, NetworkProfilesDeleteArgs,
-    NetworkProfilesSetArgs, NetworkProfilesShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs,
-    NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs, NetworkSystemLayerCommand,
+    NetworkListsDeleteArgs, NetworkListsDiffArgs, NetworkListsEntriesArgs, NetworkListsRefreshArgs,
+    NetworkListsRollbackArgs, NetworkListsShowArgs, NetworkListsUpdateArgs, NetworkLogArgs,
+    NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand, NetworkPresetShowArgs,
+    NetworkProfileCommand, NetworkProfileSaveArgs, NetworkProfileUseArgs, NetworkProfilesCommand,
+    NetworkProfilesDeleteArgs, NetworkProfilesSetArgs, NetworkProfilesShowArgs,
+    NetworkProjectLayerCommand, NetworkProjectLayerSetArgs, NetworkProjectLayerShowArgs,
+    NetworkReportArgs, NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs, NetworkShowArgs,
+    NetworkSummaryArgs, NetworkSystemLayerClearArgs, NetworkSystemLayerCommand,
     NetworkSystemLayerSetArgs, NetworkValidateArgs,
 };
 
 pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Result<()> {
     match command {
         NetworkCommands::Validate(args) => run_validate(args),
-        NetworkCommands::Explain(args) => run_explain(args),
+        NetworkCommands::Explain(args) => run_explain(socket, args),
         NetworkCommands::Monitor(args) => run_monitor(socket, args),
         NetworkCommands::Log(args) => run_log(socket, args),
         NetworkCommands::Summary(args) => run_summary(socket, args),
@@ -56,6 +61,8 @@ pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Re
             NetworkListsCommand::Channel(args) => run_lists_channel(socket, args),
             NetworkListsCommand::Refresh(args) => run_lists_refresh(socket, args),
             NetworkListsCommand::Delete(args) => run_lists_delete(socket, args),
+            NetworkListsCommand::Diff(args) => run_lists_diff(socket, args),
+            NetworkListsCommand::Rollback(args) => run_lists_rollback(socket, args),
         },
         NetworkCommands::Learn { command } => match command {
             NetworkLearnCommand::Show(args) => run_learn_show(socket, args),
@@ -68,16 +75,382 @@ pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Re
             NetworkProfilesCommand::Delete(args) => run_profiles_delete(socket, args),
         },
         NetworkCommands::Ca { command } => match command {
-            NetworkCaCommand::Show => run_ca_show(socket),
+            NetworkCaCommand::Show(args) => run_ca_show(socket, args),
+            NetworkCaCommand::Init(args) => run_ca_init(socket, args),
+            NetworkCaCommand::Rotate(args) => run_ca_rotate(socket, args),
+            NetworkCaCommand::Status(args) => run_ca_status(socket, args),
+            NetworkCaCommand::Attach(args) => run_ca_attach(socket, args),
+            NetworkCaCommand::Detach(args) => run_ca_detach(socket, args),
         },
         NetworkCommands::Layers { command } => match command {
             NetworkLayersCommand::System { command } => match command {
                 NetworkSystemLayerCommand::Show => run_system_layer_show(socket),
                 NetworkSystemLayerCommand::Set(args) => run_system_layer_set(socket, args),
-                NetworkSystemLayerCommand::Clear => run_system_layer_clear(socket),
+                NetworkSystemLayerCommand::Clear(args) => run_system_layer_clear(socket, args),
+            },
+            NetworkLayersCommand::Project { command } => match command {
+                NetworkProjectLayerCommand::Show(args) => run_project_layer_show(socket, args),
+                NetworkProjectLayerCommand::Set(args) => run_project_layer_set(socket, args),
+                NetworkProjectLayerCommand::Clear(args) => run_project_layer_clear(socket, args),
             },
         },
+        NetworkCommands::Block(args) => run_block(socket, args),
+        NetworkCommands::Ceiling { command } => match command {
+            NetworkCeilingCommand::Show(args) => run_ceiling_show(socket, args),
+            NetworkCeilingCommand::Set(args) => run_ceiling_set(socket, args),
+            NetworkCeilingCommand::Clear(args) => run_ceiling_clear(socket, args),
+        },
+        NetworkCommands::Feed { command } => match command {
+            NetworkFeedCommand::List => run_feed_list(socket),
+            NetworkFeedCommand::Add(args) => run_feed_add(socket, args),
+        },
+        NetworkCommands::Profile { command } => match command {
+            NetworkProfileCommand::Save(args) => run_profile_save(socket, args),
+            NetworkProfileCommand::Use(args) => run_profile_use(socket, args),
+        },
+        NetworkCommands::Report(args) => run_report(socket, args),
     }
+}
+
+fn run_project_layer_show(socket: &Path, args: NetworkProjectLayerShowArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.layers.project.show",
+        json!({ "project": args.project }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    if response.is_null() {
+        println!("no project layer governs {}", args.project);
+        return Ok(());
+    }
+    println!(
+        "project layer {} (generation {}):",
+        args.project,
+        response
+            .get("generation")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+    );
+    println!(
+        "{}",
+        serde_json::to_string_pretty(response.get("layer").unwrap_or(&response))?
+    );
+    Ok(())
+}
+
+fn run_project_layer_set(socket: &Path, args: NetworkProjectLayerSetArgs) -> Result<()> {
+    let content = std::fs::read_to_string(&args.file)
+        .with_context(|| format!("failed to read {}", args.file.display()))?;
+    let layer: serde_json::Value = serde_json::from_str(&content)
+        .with_context(|| format!("failed to parse {} as JSON", args.file.display()))?;
+    let response = send_managed(
+        socket,
+        "network.layers.project.set",
+        json!({ "project": args.project, "layer": layer }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!(
+        "project layer stored for {} (generation {})",
+        args.project,
+        response
+            .get("generation")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+    );
+    Ok(())
+}
+
+fn run_project_layer_clear(socket: &Path, args: NetworkProjectLayerShowArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.layers.project.clear",
+        json!({ "project": args.project }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    if response
+        .get("cleared")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        println!("project layer cleared for {}", args.project);
+    } else {
+        println!("no project layer governed {}", args.project);
+    }
+    Ok(())
+}
+
+fn run_block(socket: &Path, args: NetworkBlockArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.block",
+        json!({
+            "target": args.target,
+            "reason": args.reason,
+            "approved_by": args.approved_by,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!(
+        "blocked {} everywhere ({} workspaces re-applied)",
+        args.target,
+        response
+            .get("workspaces")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+    );
+    Ok(())
+}
+
+fn run_ceiling_show(socket: &Path, args: NetworkCeilingShowArgs) -> Result<()> {
+    let ceiling = ceiling_get(socket, &args.project)?;
+    if is_json() {
+        return emit_json(ceiling);
+    }
+    println!("{}", serde_json::to_string_pretty(&ceiling)?);
+    Ok(())
+}
+
+fn run_ceiling_set(socket: &Path, args: NetworkCeilingSetArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "project.ceiling.set",
+        json!({
+            "project": args.project,
+            "denied_presets": args.deny_preset,
+            "deny_default_allow": args.deny_default_allow,
+            "allow_domains": args.allow_domains,
+            "allow_cidrs": args.allow_cidrs,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!("updated network ceiling for project {}", args.project);
+    Ok(())
+}
+
+fn run_ceiling_clear(socket: &Path, args: NetworkCeilingShowArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "project.ceiling.set",
+        json!({
+            "project": args.project,
+            "denied_presets": [],
+            "deny_default_allow": false,
+            "allow_domains": [],
+            "allow_cidrs": [],
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!("cleared network ceiling for project {}", args.project);
+    Ok(())
+}
+
+fn ceiling_get(socket: &Path, project: &str) -> Result<serde_json::Value> {
+    send_managed(socket, "project.ceiling.get", json!({ "project": project }))
+}
+
+fn run_feed_list(socket: &Path) -> Result<()> {
+    let response = send_managed(socket, "network.feeds.catalog", json!({}))?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let feeds = response
+        .get("feeds")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if feeds.is_empty() {
+        println!("no feed-backed lists");
+        return Ok(());
+    }
+    for feed in &feeds {
+        println!(
+            "{}: {} ({})",
+            feed.get("list").and_then(|v| v.as_str()).unwrap_or("?"),
+            feed.get("feed")
+                .and_then(|v| v.get("url"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("?"),
+            feed.get("feed")
+                .and_then(|v| v.get("channel"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("?"),
+        );
+    }
+    Ok(())
+}
+
+fn run_feed_add(socket: &Path, args: NetworkFeedAddArgs) -> Result<()> {
+    let content = std::fs::read_to_string(&args.file)
+        .with_context(|| format!("failed to read {}", args.file.display()))?;
+    let feed: serde_json::Value = serde_json::from_str(&content)
+        .with_context(|| format!("failed to parse {} as JSON", args.file.display()))?;
+    let response = send_managed(
+        socket,
+        "network.feeds.set",
+        json!({ "list": args.list, "feed": feed }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!("feed attached to list {}", args.list);
+    Ok(())
+}
+
+fn run_profile_save(socket: &Path, args: NetworkProfileSaveArgs) -> Result<()> {
+    let policy = match args.file.as_ref() {
+        Some(file) => {
+            let content = std::fs::read_to_string(file)
+                .with_context(|| format!("failed to read {}", file.display()))?;
+            match file.extension().and_then(|extension| extension.to_str()) {
+                Some("toml") => {
+                    let parsed: toml::Value = toml::from_str(&content)
+                        .with_context(|| format!("failed to parse {} as TOML", file.display()))?;
+                    serde_json::to_value(parsed)?
+                }
+                _ => serde_json::from_str(&content)
+                    .with_context(|| format!("failed to parse {} as JSON", file.display()))?,
+            }
+        }
+        None => {
+            let show = send_managed(
+                socket,
+                "workspace.network.get",
+                json!({ "sandbox": args.sandbox, "workspace": args.workspace }),
+            )?;
+            show.get("policy").cloned().ok_or_else(|| {
+                policy_error(format!(
+                    "{}/{} has no new-model policy to save",
+                    args.sandbox, args.workspace
+                ))
+            })?
+        }
+    };
+    let response = send_managed(
+        socket,
+        "workspace.network.profile.save",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+            "profile": args.name,
+            "policy": policy,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!(
+        "saved profile {} for {}/{}",
+        args.name, args.sandbox, args.workspace
+    );
+    Ok(())
+}
+
+fn run_profile_use(socket: &Path, args: NetworkProfileUseArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "workspace.network.profile.use",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+            "profile": args.name,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!(
+        "switched {}/{} to profile {} (generation {})",
+        args.sandbox,
+        args.workspace,
+        args.name,
+        response
+            .get("generation")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+    );
+    Ok(())
+}
+
+fn run_report(socket: &Path, args: NetworkReportArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.report",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+            "since": args.since,
+            "format": "json",
+            "top": args.top,
+        }),
+    )?;
+    if is_json() || args.format == "json" {
+        return emit_json(response);
+    }
+    print!("{}", render_report_csv(&response));
+    Ok(())
+}
+
+/// Render a JSON report as CSV locally (the HTTP API serves CSV
+/// natively; the managed client only speaks JSON envelopes).
+fn render_report_csv(response: &serde_json::Value) -> String {
+    let cell = |value: &serde_json::Value| -> String {
+        let text = value.as_str().unwrap_or("").to_string();
+        if text.contains([',', '"', '\n']) {
+            format!("\"{}\"", text.replace('"', "\"\""))
+        } else {
+            text
+        }
+    };
+    let mut out = format!(
+        "# window since={} records={}\nkind,name,count,allowed,denied,bytes_out,bytes_in\n",
+        response
+            .get("window")
+            .and_then(|window| window.get("since"))
+            .and_then(|since| since.as_str())
+            .unwrap_or(""),
+        response.get("total").and_then(|v| v.as_u64()).unwrap_or(0),
+    );
+    for name in response
+        .get("top_names")
+        .and_then(|names| names.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
+        out.push_str(&format!(
+            "name,{},{},{},{},{},{}\n",
+            cell(&name["name"]),
+            name["count"].as_u64().unwrap_or(0),
+            name["allowed"].as_u64().unwrap_or(0),
+            name["denied"].as_u64().unwrap_or(0),
+            name["bytes_out"].as_u64().unwrap_or(0),
+            name["bytes_in"].as_u64().unwrap_or(0),
+        ));
+    }
+    for rule in response
+        .get("rules")
+        .and_then(|rules| rules.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
+        out.push_str(&format!(
+            "rule,{},{},,,,\n",
+            cell(&rule["rule_id"]),
+            rule["hits"].as_u64().unwrap_or(0),
+        ));
+    }
+    out
 }
 
 fn run_system_layer_show(socket: &Path) -> Result<()> {
@@ -111,7 +484,7 @@ fn run_system_layer_set(socket: &Path, args: NetworkSystemLayerSetArgs) -> Resul
     let response = send_managed(
         socket,
         "network.layers.system.set",
-        json!({ "layer": layer }),
+        json!({ "layer": layer, "reason": args.reason, "approved_by": args.approved_by }),
     )?;
     if is_json() {
         return emit_json(response);
@@ -126,8 +499,12 @@ fn run_system_layer_set(socket: &Path, args: NetworkSystemLayerSetArgs) -> Resul
     Ok(())
 }
 
-fn run_system_layer_clear(socket: &Path) -> Result<()> {
-    let response = send_managed(socket, "network.layers.system.clear", json!({}))?;
+fn run_system_layer_clear(socket: &Path, args: NetworkSystemLayerClearArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.layers.system.clear",
+        json!({ "reason": args.reason, "approved_by": args.approved_by }),
+    )?;
     if is_json() {
         return emit_json(response);
     }
@@ -143,8 +520,12 @@ fn run_system_layer_clear(socket: &Path) -> Result<()> {
     Ok(())
 }
 
-fn run_ca_show(socket: &Path) -> Result<()> {
-    let response = send_managed(socket, "network.ca.show", json!({}))?;
+fn run_ca_show(socket: &Path, args: NetworkCaShowArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.ca.show",
+        json!({ "project": args.project }),
+    )?;
     if is_json() {
         return emit_json(response);
     }
@@ -161,6 +542,219 @@ fn run_ca_show(socket: &Path) -> Result<()> {
         println!();
     }
     println!("sha256: {sha256}");
+    Ok(())
+}
+
+fn run_ca_init(socket: &Path, args: NetworkCaInitArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.ca.init",
+        json!({ "project": args.project }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    if response
+        .get("created")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        println!("provisioned interception CA for project {}", args.project);
+    } else {
+        println!(
+            "interception CA already exists for project {}",
+            args.project
+        );
+    }
+    Ok(())
+}
+
+fn run_ca_rotate(socket: &Path, args: NetworkCaInitArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.ca.rotate",
+        json!({ "project": args.project }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!(
+        "rotated interception CA for project {} ({} workspaces re-injected)",
+        args.project,
+        response
+            .get("workspaces")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+    );
+    Ok(())
+}
+
+fn run_ca_status(socket: &Path, args: NetworkCaShowArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.ca.status",
+        json!({ "project": args.project }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    if !response
+        .get("provisioned")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        println!(
+            "no interception CA provisioned for project {}",
+            args.project
+        );
+        return Ok(());
+    }
+    println!(
+        "CA for project {} ({}; {} days left; issuer {})",
+        args.project,
+        response
+            .get("subject")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?"),
+        response
+            .get("days_left")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0),
+        if response
+            .get("issuer_present")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            "present"
+        } else {
+            "absent"
+        },
+    );
+    let attached = response
+        .get("attached")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if attached.is_empty() {
+        println!("attached: none");
+    } else {
+        println!("attached:");
+        for entry in &attached {
+            println!(
+                "  {}/{}",
+                entry.get("sandbox").and_then(|v| v.as_str()).unwrap_or("?"),
+                entry
+                    .get("workspace")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("?"),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn run_ca_attach(socket: &Path, args: NetworkCaAttachArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.ca.attach",
+        json!({ "sandbox": args.sandbox, "workspace": args.workspace }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!(
+        "attached {}/{} to project CA {}",
+        args.sandbox,
+        args.workspace,
+        response
+            .get("project")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?"),
+    );
+    Ok(())
+}
+
+fn run_ca_detach(socket: &Path, args: NetworkCaAttachArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.ca.detach",
+        json!({ "sandbox": args.sandbox, "workspace": args.workspace }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    if response
+        .get("detached")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        println!(
+            "detached {}/{} from its project CA",
+            args.sandbox, args.workspace
+        );
+    } else {
+        println!("{}/{} was not attached", args.sandbox, args.workspace);
+    }
+    Ok(())
+}
+
+fn run_lists_diff(socket: &Path, args: NetworkListsDiffArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.lists.diff",
+        json!({ "name": args.name, "from": args.from, "to": args.to }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    for entry in response
+        .get("added")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
+        println!("+ {}", entry.as_str().unwrap_or("?"));
+    }
+    for entry in response
+        .get("removed")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
+        println!("- {}", entry.as_str().unwrap_or("?"));
+    }
+    if response
+        .get("added_truncated")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        || response
+            .get("removed_truncated")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    {
+        println!("(truncated at 1000 entries per side)");
+    }
+    Ok(())
+}
+
+fn run_lists_rollback(socket: &Path, args: NetworkListsRollbackArgs) -> Result<()> {
+    let response = send_managed(
+        socket,
+        "network.lists.rollback",
+        json!({ "name": args.name, "version": args.version, "channel": args.channel }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!(
+        "rolled back list {} ({}) to version {}",
+        args.name,
+        response
+            .get("channel")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?"),
+        args.version,
+    );
     Ok(())
 }
 
@@ -200,36 +794,51 @@ fn run_monitor(socket: &Path, args: NetworkMonitorArgs) -> Result<()> {
 }
 
 fn run_log(socket: &Path, args: NetworkLogArgs) -> Result<()> {
-    let response = send_managed(
-        socket,
-        "network.log",
-        json!({
-            "sandbox": args.sandbox,
-            "workspace": args.workspace,
-            "verdict": args.verdict,
-            "name": args.name,
-            "since_seq": args.since_seq,
-            "limit": args.limit,
-        }),
-    )?;
-    if is_json() {
-        return emit_json(response);
+    let mut since_seq = args.since_seq;
+    loop {
+        let response = send_managed(
+            socket,
+            "network.log",
+            json!({
+                "sandbox": args.sandbox,
+                "workspace": args.workspace,
+                "verdict": args.verdict,
+                "name": args.name,
+                "since": args.since,
+                "since_seq": since_seq,
+                "limit": args.limit,
+            }),
+        )?;
+        if is_json() && !args.follow {
+            return emit_json(response);
+        }
+        let mut entries = response
+            .get("entries")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        entries.sort_by_key(|entry| entry.get("seq").and_then(serde_json::Value::as_u64));
+        if is_json() {
+            for entry in &entries {
+                println!("{}", serde_json::to_string(entry)?);
+            }
+        } else if entries.is_empty() && since_seq.is_none() && args.since.is_none() {
+            println!("no decision log entries");
+        } else {
+            for entry in &entries {
+                println!("{}", render_log_entry(entry));
+            }
+        }
+        if !args.follow {
+            return Ok(());
+        }
+        since_seq = entries
+            .iter()
+            .filter_map(|entry| entry.get("seq").and_then(serde_json::Value::as_u64))
+            .max()
+            .or(since_seq);
+        std::thread::sleep(std::time::Duration::from_millis(500));
     }
-    let entries = response
-        .get("entries")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    if entries.is_empty() {
-        println!("no decision log entries");
-        return Ok(());
-    }
-    let mut ordered = entries;
-    ordered.sort_by_key(|entry| entry.get("seq").and_then(serde_json::Value::as_u64));
-    for entry in &ordered {
-        println!("{}", render_log_entry(entry));
-    }
-    Ok(())
 }
 
 fn render_log_entry(entry: &serde_json::Value) -> String {
@@ -326,6 +935,46 @@ fn run_summary(socket: &Path, args: NetworkSummaryArgs) -> Result<()> {
                     .and_then(serde_json::Value::as_u64)
                     .unwrap_or(0),
             );
+        }
+    }
+    if let Some(rules) = response.get("rules").and_then(serde_json::Value::as_array) {
+        if !rules.is_empty() {
+            println!("rules:");
+            for rule in rules {
+                println!(
+                    "  {} x{}",
+                    rule.get("rule_id").and_then(|v| v.as_str()).unwrap_or("?"),
+                    rule.get("hits")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0),
+                );
+            }
+        }
+    }
+    if let Some(unused) = response
+        .get("unused_rules")
+        .and_then(serde_json::Value::as_array)
+    {
+        if !unused.is_empty() {
+            println!("unused rules (zero hits; candidates for removal):");
+            for rule in unused {
+                println!(
+                    "  {} [{}]",
+                    rule.get("rule_id").and_then(|v| v.as_str()).unwrap_or("?"),
+                    rule.get("layer").and_then(|v| v.as_str()).unwrap_or("?"),
+                );
+            }
+        }
+    }
+    if let Some(lists) = response
+        .get("never_hit_lists")
+        .and_then(serde_json::Value::as_array)
+    {
+        if !lists.is_empty() {
+            println!("never-hit allow lists:");
+            for list in lists {
+                println!("  {}", list.as_str().unwrap_or("?"));
+            }
         }
     }
     Ok(())
@@ -598,17 +1247,20 @@ fn report_set(sandbox: &str, workspace: &str, response: &serde_json::Value) -> R
 }
 
 fn run_allow(socket: &Path, args: NetworkAllowArgs) -> Result<()> {
-    let rule = build_rule(
-        "allow",
-        args.id,
-        args.domains,
-        args.url,
-        args.port,
-        args.protocol,
-        args.method,
-        args.comment,
-        args.for_,
-    )?;
+    let rule = build_rule(RuleParts {
+        action: "allow",
+        id: args.id,
+        domains: args.domains,
+        urls: args.url,
+        cidrs: args.cidr,
+        ports: args.port,
+        protocol: args.protocol,
+        methods: args.method,
+        comment: args.comment,
+        for_: args.for_,
+        labels: args.label,
+        enforcement: args.enforcement,
+    })?;
     let response = send_managed(
         socket,
         "workspace.network.rules.add",
@@ -622,17 +1274,20 @@ fn run_allow(socket: &Path, args: NetworkAllowArgs) -> Result<()> {
 }
 
 fn run_deny(socket: &Path, args: NetworkDenyArgs) -> Result<()> {
-    let rule = build_rule(
-        "deny",
-        args.id,
-        args.domains,
-        args.url,
-        args.port,
-        args.protocol,
-        args.method,
-        args.comment,
-        None,
-    )?;
+    let rule = build_rule(RuleParts {
+        action: "deny",
+        id: args.id,
+        domains: args.domains,
+        urls: args.url,
+        cidrs: args.cidr,
+        ports: args.port,
+        protocol: args.protocol,
+        methods: args.method,
+        comment: args.comment,
+        for_: args.for_,
+        labels: args.label,
+        enforcement: args.enforcement,
+    })?;
     let response = send_managed(
         socket,
         "workspace.network.rules.add",
@@ -645,40 +1300,63 @@ fn run_deny(socket: &Path, args: NetworkDenyArgs) -> Result<()> {
     report_rule_change(&args.sandbox, &args.workspace, "denied", &response)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_rule(
-    action: &str,
+struct RuleParts {
+    action: &'static str,
     id: Option<String>,
     domains: Vec<String>,
     urls: Vec<String>,
+    cidrs: Vec<String>,
     ports: Vec<u16>,
     protocol: Option<String>,
     methods: Vec<String>,
     comment: Option<String>,
     for_: Option<String>,
-) -> Result<serde_json::Value> {
-    if domains.is_empty() && urls.is_empty() {
+    labels: Vec<String>,
+    enforcement: Option<String>,
+}
+
+fn build_rule(parts: RuleParts) -> Result<serde_json::Value> {
+    if parts.domains.is_empty() && parts.urls.is_empty() && parts.cidrs.is_empty() {
         return Err(policy_error(
-            "allow/deny needs at least one domain or --url".to_string(),
+            "allow/deny needs at least one domain, --url, or --cidr".to_string(),
         ));
     }
-    let expires_at = for_
+    let expires_at = parts
+        .for_
         .map(|duration| {
             let seconds = parse_duration(&duration)?;
             let at = chrono::Utc::now() + chrono::Duration::seconds(seconds);
             Ok::<_, anyhow::Error>(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
         })
         .transpose()?;
+    let mut labels = serde_json::Map::new();
+    for label in &parts.labels {
+        let (key, value) = label
+            .split_once('=')
+            .ok_or_else(|| policy_error(format!("bad --label '{label}'; use key=value")))?;
+        if key.is_empty() {
+            return Err(policy_error(format!(
+                "bad --label '{label}'; use key=value"
+            )));
+        }
+        labels.insert(
+            key.to_string(),
+            serde_json::Value::String(value.to_string()),
+        );
+    }
     Ok(json!({
-        "id": id,
-        "action": action,
-        "domains": domains,
-        "urls": urls,
-        "ports": ports,
-        "protocol": protocol,
-        "methods": methods,
-        "comment": comment,
+        "id": parts.id,
+        "action": parts.action,
+        "domains": parts.domains,
+        "urls": parts.urls,
+        "cidrs": parts.cidrs,
+        "ports": parts.ports,
+        "protocol": parts.protocol,
+        "methods": parts.methods,
+        "comment": parts.comment,
         "expires_at": expires_at,
+        "labels": labels,
+        "enforcement": parts.enforcement,
     }))
 }
 
@@ -813,6 +1491,38 @@ fn run_drift(socket: &Path, args: NetworkDriftArgs) -> Result<()> {
         ),
         None => println!("{}/{}: no preset drift", args.sandbox, args.workspace),
     }
+    match response.get("template_drift") {
+        Some(drift) if !drift.is_null() => {
+            let drifted = drift
+                .get("drifted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let moved = drift
+                .get("digest_moved")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if drifted || moved {
+                println!(
+                    "{}/{}: template {} drifted (pinned {}, latest {}{})",
+                    args.sandbox,
+                    args.workspace,
+                    drift
+                        .get("template")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("?"),
+                    drift.get("pinned").and_then(|v| v.as_str()).unwrap_or("?"),
+                    drift.get("latest").and_then(|v| v.as_str()).unwrap_or("?"),
+                    if moved { "; pinned content moved" } else { "" },
+                );
+            } else {
+                println!(
+                    "{}/{}: template pinned (no drift)",
+                    args.sandbox, args.workspace
+                );
+            }
+        }
+        _ => println!("{}/{}: no template pinned", args.sandbox, args.workspace),
+    }
     Ok(())
 }
 
@@ -916,11 +1626,52 @@ fn run_validate(args: NetworkValidateArgs) -> Result<()> {
     }
 }
 
-fn run_explain(args: NetworkExplainArgs) -> Result<()> {
-    let (bundle, _provenance) = parse_policy_file(&args.file)?;
+fn run_explain(socket: &Path, args: NetworkExplainArgs) -> Result<()> {
+    if let Some(file) = args.file.as_ref() {
+        return run_explain_file(file, &args);
+    }
+    let [sandbox, workspace, target] = args.parts.as_slice() else {
+        return Err(policy_error(
+            "explain needs sandbox, workspace, and target (or --file with a target)".to_string(),
+        ));
+    };
+    let response = send_managed(
+        socket,
+        "workspace.network.explain",
+        json!({
+            "sandbox": sandbox,
+            "workspace": workspace,
+            "target": target,
+            "method": args.method,
+            "port": args.port,
+            "ip": args.ip,
+            "tier": args.tier,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let decision: Decision = serde_json::from_value(
+        response
+            .get("decision")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    )
+    .with_context(|| "daemon returned an undecodable decision")?;
+    print!("{}", render_decision_text(&decision));
+    Ok(())
+}
+
+fn run_explain_file(file: &Path, args: &NetworkExplainArgs) -> Result<()> {
+    let [target] = args.parts.as_slice() else {
+        return Err(policy_error(
+            "explain --file takes exactly one target".to_string(),
+        ));
+    };
+    let (bundle, _provenance) = parse_policy_file(file)?;
     let compiled = compile_bundle(bundle).map_err(|error| policy_error(error.to_string()))?;
     let ctx = request_ctx(
-        &args.target,
+        target,
         args.method.as_deref(),
         args.port,
         args.ip,

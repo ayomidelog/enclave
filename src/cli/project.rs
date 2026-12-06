@@ -34,6 +34,12 @@ pub struct SharedProjectCeilingArgs {
     pub deny_preset: Vec<String>,
     #[arg(long)]
     pub deny_default_allow: bool,
+    /// Allow-ceiling domains (repeatable).
+    #[arg(long)]
+    pub allow_domains: Vec<String>,
+    /// Allow-ceiling CIDRs (repeatable).
+    #[arg(long)]
+    pub allow_cidrs: Vec<String>,
 }
 
 #[derive(Args, Debug)]

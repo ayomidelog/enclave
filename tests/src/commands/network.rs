@@ -107,36 +107,39 @@ fn explain_end_to_end_offline() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn rule_parts(action: &'static str) -> RuleParts {
+    RuleParts {
+        action,
+        id: None,
+        domains: Vec::new(),
+        urls: Vec::new(),
+        cidrs: Vec::new(),
+        ports: Vec::new(),
+        protocol: None,
+        methods: Vec::new(),
+        comment: None,
+        for_: None,
+        labels: Vec::new(),
+        enforcement: None,
+    }
+}
+
 #[test]
 fn rule_builder_needs_matchers_and_shapes_the_wire_rule() {
-    let error = build_rule(
-        "allow",
-        None,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        None,
-        Vec::new(),
-        None,
-        None,
-    )
-    .expect_err("matchers required");
+    let error = build_rule(rule_parts("allow")).expect_err("matchers required");
     assert!(
-        format!("{error:#}").contains("at least one domain or --url"),
+        format!("{error:#}").contains("at least one domain, --url, or --cidr"),
         "{error:#}"
     );
 
-    let rule = build_rule(
-        "allow",
-        Some("npm".to_string()),
-        vec!["registry.npmjs.org".to_string()],
-        Vec::new(),
-        vec![443],
-        Some("tcp".to_string()),
-        Vec::new(),
-        Some("packages".to_string()),
-        None,
-    )
+    let rule = build_rule(RuleParts {
+        id: Some("npm".to_string()),
+        domains: vec!["registry.npmjs.org".to_string()],
+        ports: vec![443],
+        protocol: Some("tcp".to_string()),
+        comment: Some("packages".to_string()),
+        ..rule_parts("allow")
+    })
     .expect("rule");
     assert_eq!(rule["id"], "npm");
     assert_eq!(rule["action"], "allow");
@@ -146,27 +149,36 @@ fn rule_builder_needs_matchers_and_shapes_the_wire_rule() {
     assert_eq!(rule["comment"], "packages");
     assert!(rule["expires_at"].is_null());
 
-    let rule = build_rule(
-        "allow",
-        None,
-        Vec::new(),
-        vec!["https://github.com/ayomidelog/**".to_string()],
-        Vec::new(),
-        None,
-        vec!["GET".to_string()],
-        None,
-        Some("15m".to_string()),
-    )
+    let rule = build_rule(RuleParts {
+        urls: vec!["https://github.com/ayomidelog/**".to_string()],
+        methods: vec!["GET".to_string()],
+        for_: Some("15m".to_string()),
+        cidrs: vec!["10.20.0.0/16".to_string()],
+        labels: vec!["team=core".to_string()],
+        enforcement: Some("sni".to_string()),
+        ..rule_parts("allow")
+    })
     .expect("url rule");
     assert_eq!(
         rule["urls"],
         serde_json::json!(["https://github.com/ayomidelog/**"])
     );
     assert_eq!(rule["methods"], serde_json::json!(["GET"]));
+    assert_eq!(rule["cidrs"], serde_json::json!(["10.20.0.0/16"]));
+    assert_eq!(rule["labels"], serde_json::json!({"team": "core"}));
+    assert_eq!(rule["enforcement"], serde_json::json!("sni"));
     let expires = rule["expires_at"].as_str().expect("expiry stamped");
     let parsed = chrono::DateTime::parse_from_rfc3339(expires).expect("rfc3339");
     let skew = parsed.timestamp() - chrono::Utc::now().timestamp();
     assert!((840..=960).contains(&skew), "expiry is ~15m out: {expires}");
+
+    let error = build_rule(RuleParts {
+        domains: vec!["example.com".to_string()],
+        labels: vec!["no-equals".to_string()],
+        ..rule_parts("allow")
+    })
+    .expect_err("bad label refuses");
+    assert!(format!("{error:#}").contains("key=value"), "{error:#}");
 }
 
 #[test]

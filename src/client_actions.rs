@@ -232,6 +232,94 @@ fn route_workspace_action(action: &str, params: &Value) -> Result<(HttpCall, Ada
             segment(&required(params, "rule_id")?)
         )),
         "workspace.network.mode" => post(&format!("{}/network/mode", base()?), params.clone()),
+        "workspace.network.validate" => {
+            post(&format!("{}/network/validate", base()?), params.clone())
+        }
+        "workspace.network.explain" => {
+            post(&format!("{}/network/explain", base()?), params.clone())
+        }
+        "workspace.network.profile.save" => put(
+            &format!(
+                "{}/network/profile/{}",
+                base()?,
+                segment(&required(params, "profile")?)
+            ),
+            params.clone(),
+        ),
+        "workspace.network.profile.use" => post(
+            &format!(
+                "{}/network/profile/{}/use",
+                base()?,
+                segment(&required(params, "profile")?)
+            ),
+            params.clone(),
+        ),
+        "network.validate" => post("/v1/network/validate", params.clone()),
+        "network.explain" => post("/v1/network/explain", params.clone()),
+        "network.stats" => get("/v1/network/stats", None),
+        "network.report" => get(
+            "/v1/network/report",
+            query(params, &["sandbox", "workspace", "since", "format", "top"]),
+        ),
+        "network.block" => post("/v1/network/block", params.clone()),
+        "network.ca.show" => get("/v1/network/ca", query(params, &["project"])),
+        "network.ca.init" => post("/v1/network/ca", params.clone()),
+        "network.ca.rotate" => post("/v1/network/ca/rotate", params.clone()),
+        "network.ca.status" => get("/v1/network/ca/status", query(params, &["project"])),
+        "network.ca.attach" => post("/v1/network/ca/attach", params.clone()),
+        "network.ca.detach" => post("/v1/network/ca/detach", params.clone()),
+        "network.layers.system.show" => get("/v1/network/layers/system", None),
+        "network.layers.system.set" => put("/v1/network/layers/system", params.clone()),
+        "network.layers.system.clear" => delete("/v1/network/layers/system"),
+        "network.layers.project.show" => {
+            get("/v1/network/layers/project", query(params, &["project"]))
+        }
+        "network.layers.project.set" => HttpCall {
+            method: enclave_protocol::http::Method::Put,
+            path: join_query("/v1/network/layers/project", query(params, &["project"])),
+            body: Some(params.clone()),
+        },
+        "network.layers.project.clear" => {
+            delete_with("/v1/network/layers/project", query(params, &["project"]))
+        }
+        "network.feeds.catalog" => get("/v1/network/feeds", None),
+        "network.feeds.set" => post("/v1/network/feeds", params.clone()),
+        "network.presets.catalog" => get("/v1/network/presets", None),
+        "network.presets.show" => get(
+            &format!(
+                "/v1/network/presets/{}",
+                segment(&required(params, "name")?)
+            ),
+            None,
+        ),
+        "network.lists.diff" => get(
+            &format!(
+                "/v1/network/lists/{}/diff",
+                segment(&required(params, "name")?)
+            ),
+            query(params, &["from", "to"]),
+        ),
+        "network.lists.rollback" => post(
+            &format!(
+                "/v1/network/lists/{}/rollback",
+                segment(&required(params, "name")?)
+            ),
+            params.clone(),
+        ),
+        "project.ceiling.get" => get(
+            &format!(
+                "/v1/projects/{}/ceiling",
+                segment(&required(params, "project")?)
+            ),
+            None,
+        ),
+        "project.ceiling.set" => put(
+            &format!(
+                "/v1/projects/{}/ceiling",
+                segment(&required(params, "project")?)
+            ),
+            params.clone(),
+        ),
         "network.log" => get(
             "/v1/network/log",
             query(
@@ -241,6 +329,7 @@ fn route_workspace_action(action: &str, params: &Value) -> Result<(HttpCall, Ada
                     "workspace",
                     "verdict",
                     "name",
+                    "since",
                     "since_seq",
                     "limit",
                 ],
@@ -265,6 +354,9 @@ fn route_workspace_action(action: &str, params: &Value) -> Result<(HttpCall, Ada
                     "min_hits",
                     "top",
                     "limit",
+                    "granularity",
+                    "merge",
+                    "exclude",
                 ],
             ),
         ),

@@ -24,15 +24,37 @@ fn sets_resolve_per_matching_pattern() {
 }
 
 #[test]
-fn log_entries_filter_by_workspace_and_verdict() {
-    record(None, None, "setup.invalid", 1, Verdict::Deny, Vec::new());
-    let denied = log_entries(None, Some(Verdict::Deny), 0, 10);
-    assert!(denied.iter().any(|entry| entry.name == "setup.invalid"));
-    assert!(denied.iter().all(|entry| entry.verdict == Verdict::Deny));
-    let missing = log_entries(Some("no-such-workspace"), None, 0, 10);
-    assert!(missing.is_empty());
-    let high = u64::MAX - 1;
-    assert!(log_entries(None, None, high, 10).is_empty());
+fn verdicts_ingest_into_the_decision_store() {
+    use std::net::IpAddr;
+    let dir = std::env::temp_dir().join(format!("enclave-proxy-log-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    lock().state_dir = Some(dir.clone());
+    let source: IpAddr = "10.200.9.99".parse().unwrap();
+    record(VerdictRecord {
+        sandbox: None,
+        workspace: None,
+        name: "setup.invalid",
+        qtype: 1,
+        verdict: Verdict::Deny,
+        addresses: Vec::new(),
+        source,
+        via_tcp: false,
+    });
+    // The store is a process-global singleton: filter to our name.
+    let entries = crate::network::decision_log::read_recent(&dir, None, None, None, 0, 10_000);
+    let mine: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.name.as_deref() == Some("setup.invalid"))
+        .collect();
+    assert_eq!(mine.len(), 1, "proxy verdict ingested");
+    assert!(
+        mine.iter()
+            .all(|entry| entry.verdict == enclave_netd::record::RecordVerdict::Deny),
+        "verdicts map"
+    );
+    lock().state_dir = None;
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -41,38 +63,46 @@ fn deny_events_publish_first_then_batch_per_name() {
     let broker = EventBroker::new();
     set_event_broker(std::sync::Arc::clone(&broker));
     let before = broker.len();
-    record(
-        Some("sb-batch"),
-        Some("ws-batch"),
-        "flood.test",
-        1,
-        Verdict::Deny,
-        Vec::new(),
-    );
-    record(
-        Some("sb-batch"),
-        Some("ws-batch"),
-        "flood.test",
-        1,
-        Verdict::Deny,
-        Vec::new(),
-    );
-    record(
-        Some("sb-batch"),
-        Some("ws-batch"),
-        "flood.test",
-        1,
-        Verdict::Deny,
-        Vec::new(),
-    );
+    record(VerdictRecord {
+        sandbox: Some("sb-batch"),
+        workspace: Some("ws-batch"),
+        name: "flood.test",
+        qtype: 1,
+        verdict: Verdict::Deny,
+        addresses: Vec::new(),
+        source: "10.200.9.98".parse().unwrap(),
+        via_tcp: false,
+    });
+    record(VerdictRecord {
+        sandbox: Some("sb-batch"),
+        workspace: Some("ws-batch"),
+        name: "flood.test",
+        qtype: 1,
+        verdict: Verdict::Deny,
+        addresses: Vec::new(),
+        source: "10.200.9.98".parse().unwrap(),
+        via_tcp: false,
+    });
+    record(VerdictRecord {
+        sandbox: Some("sb-batch"),
+        workspace: Some("ws-batch"),
+        name: "flood.test",
+        qtype: 1,
+        verdict: Verdict::Deny,
+        addresses: Vec::new(),
+        source: "10.200.9.98".parse().unwrap(),
+        via_tcp: false,
+    });
     assert_eq!(broker.len(), before + 1, "repeats in one window batch");
-    record(
-        Some("sb-batch"),
-        Some("ws-batch"),
-        "other.test",
-        1,
-        Verdict::Deny,
-        Vec::new(),
-    );
+    record(VerdictRecord {
+        sandbox: Some("sb-batch"),
+        workspace: Some("ws-batch"),
+        name: "other.test",
+        qtype: 1,
+        verdict: Verdict::Deny,
+        addresses: Vec::new(),
+        source: "10.200.9.98".parse().unwrap(),
+        via_tcp: false,
+    });
     assert_eq!(broker.len(), before + 2, "other names publish");
 }

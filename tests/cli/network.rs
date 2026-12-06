@@ -44,7 +44,14 @@ fn network_explain_takes_target_and_request_options() {
     let NetworkCommands::Explain(args) = command else {
         panic!("expected network explain command");
     };
-    assert_eq!(args.target, "https://github.com/ayomidelog/enclave");
+    assert_eq!(
+        args.file.as_deref(),
+        Some(std::path::Path::new("policy.toml"))
+    );
+    assert_eq!(
+        args.parts,
+        vec!["https://github.com/ayomidelog/enclave".to_string()]
+    );
     assert_eq!(args.method.as_deref(), Some("GET"));
     assert_eq!(args.port, Some(443));
     assert_eq!(
@@ -52,6 +59,33 @@ fn network_explain_takes_target_and_request_options() {
         Some("140.82.114.4".parse().expect("test IP parses"))
     );
     assert_eq!(args.tier.as_deref(), Some("t4"));
+}
+
+#[test]
+fn network_explain_takes_workspace_triples_without_a_file() {
+    let cli = Cli::parse_from([
+        "enclave",
+        "network",
+        "explain",
+        "demo",
+        "app",
+        "example.com",
+    ]);
+    let Commands::Network { command } = cli.command else {
+        panic!("expected network command");
+    };
+    let NetworkCommands::Explain(args) = command else {
+        panic!("expected network explain command");
+    };
+    assert!(args.file.is_none());
+    assert_eq!(
+        args.parts,
+        vec![
+            "demo".to_string(),
+            "app".to_string(),
+            "example.com".to_string()
+        ]
+    );
 }
 
 #[test]
@@ -506,7 +540,31 @@ fn network_ca(argv: &[&str]) -> NetworkCaCommand {
 fn network_ca_show_parses() {
     assert!(matches!(
         network_ca(&["enclave", "network", "ca", "show"]),
-        NetworkCaCommand::Show
+        NetworkCaCommand::Show(_)
+    ));
+}
+
+#[test]
+fn network_ca_lifecycle_and_workspace_commands_parse() {
+    assert!(matches!(
+        network_ca(&["enclave", "network", "ca", "init"]),
+        NetworkCaCommand::Init(_)
+    ));
+    assert!(matches!(
+        network_ca(&["enclave", "network", "ca", "rotate"]),
+        NetworkCaCommand::Rotate(_)
+    ));
+    assert!(matches!(
+        network_ca(&["enclave", "network", "ca", "status"]),
+        NetworkCaCommand::Status(_)
+    ));
+    assert!(matches!(
+        network_ca(&["enclave", "network", "ca", "attach", "demo", "app"]),
+        NetworkCaCommand::Attach(_)
+    ));
+    assert!(matches!(
+        network_ca(&["enclave", "network", "ca", "detach", "demo", "app"]),
+        NetworkCaCommand::Detach(_)
     ));
 }
 
@@ -515,7 +573,9 @@ fn network_layers_system(argv: &[&str]) -> NetworkSystemLayerCommand {
     let NetworkCommands::Layers { command } = command else {
         panic!("expected network layers command");
     };
-    let NetworkLayersCommand::System { command } = command;
+    let NetworkLayersCommand::System { command } = command else {
+        panic!("expected system layers command");
+    };
     command
 }
 
@@ -539,7 +599,7 @@ fn network_layers_system_show_set_clear_parse() {
     assert_eq!(args.file, std::path::PathBuf::from("system.json"));
     assert!(matches!(
         network_layers_system(&["enclave", "network", "layers", "system", "clear"]),
-        NetworkSystemLayerCommand::Clear
+        NetworkSystemLayerCommand::Clear(_)
     ));
 }
 
@@ -550,4 +610,149 @@ fn network_stats_parses() {
         panic!("expected network command");
     };
     assert!(matches!(command, NetworkCommands::Stats));
+}
+
+#[test]
+fn network_block_requires_explicit_scope() {
+    let command = network_command(&[
+        "enclave",
+        "network",
+        "block",
+        "--all-workspaces",
+        "evil.test",
+        "--reason",
+        "incident-1",
+    ]);
+    let NetworkCommands::Block(args) = command else {
+        panic!("expected network block command");
+    };
+    assert_eq!(args.target, "evil.test");
+    assert!(args.all_workspaces);
+    assert_eq!(args.reason.as_deref(), Some("incident-1"));
+    let parsed = Cli::try_parse_from(["enclave", "network", "block", "evil.test"]);
+    assert!(parsed.is_err(), "scope acknowledgment is required");
+}
+
+#[test]
+fn network_ceiling_feed_profile_report_parse() {
+    use enclave::cli::{NetworkCeilingCommand, NetworkFeedCommand, NetworkProfileCommand};
+    let command = network_command(&["enclave", "network", "ceiling", "show"]);
+    assert!(matches!(
+        command,
+        NetworkCommands::Ceiling {
+            command: NetworkCeilingCommand::Show(_)
+        }
+    ));
+    let command = network_command(&[
+        "enclave",
+        "network",
+        "ceiling",
+        "set",
+        "--deny-preset",
+        "internet",
+        "--deny-default-allow",
+        "--allow-domains",
+        "**.example.com",
+        "--allow-cidrs",
+        "10.0.0.0/8",
+    ]);
+    let NetworkCommands::Ceiling { command } = command else {
+        panic!("expected network ceiling command");
+    };
+    let NetworkCeilingCommand::Set(args) = command else {
+        panic!("expected ceiling set");
+    };
+    assert_eq!(args.deny_preset, vec!["internet".to_string()]);
+    assert!(args.deny_default_allow);
+    assert_eq!(args.allow_domains, vec!["**.example.com".to_string()]);
+    assert_eq!(args.allow_cidrs, vec!["10.0.0.0/8".to_string()]);
+    let command = network_command(&["enclave", "network", "feed", "list"]);
+    assert!(matches!(
+        command,
+        NetworkCommands::Feed {
+            command: NetworkFeedCommand::List
+        }
+    ));
+    let command = network_command(&["enclave", "network", "feed", "add", "ads", "feed.json"]);
+    assert!(matches!(
+        command,
+        NetworkCommands::Feed {
+            command: NetworkFeedCommand::Add(_)
+        }
+    ));
+    let command = network_command(&[
+        "enclave", "network", "profile", "save", "demo", "app", "install",
+    ]);
+    assert!(matches!(
+        command,
+        NetworkCommands::Profile {
+            command: NetworkProfileCommand::Save(_)
+        }
+    ));
+    let command = network_command(&[
+        "enclave", "network", "profile", "use", "demo", "app", "install",
+    ]);
+    assert!(matches!(
+        command,
+        NetworkCommands::Profile {
+            command: NetworkProfileCommand::Use(_)
+        }
+    ));
+    let command = network_command(&[
+        "enclave", "network", "report", "--since", "7d", "--format", "csv",
+    ]);
+    let NetworkCommands::Report(args) = command else {
+        panic!("expected network report command");
+    };
+    assert_eq!(args.since.as_deref(), Some("7d"));
+    assert_eq!(args.format, "csv");
+}
+
+#[test]
+fn network_lists_diff_rollback_and_project_layers_parse() {
+    let command = network_command(&[
+        "enclave", "network", "lists", "diff", "ads", "--from", "1", "--to", "2",
+    ]);
+    assert!(matches!(command, NetworkCommands::Lists { .. }));
+    let command = network_command(&["enclave", "network", "lists", "rollback", "ads", "1"]);
+    assert!(matches!(command, NetworkCommands::Lists { .. }));
+    let command = network_command(&["enclave", "network", "layers", "project", "show"]);
+    assert!(matches!(command, NetworkCommands::Layers { .. }));
+}
+
+#[test]
+fn network_allow_takes_cidrs_labels_and_enforcement() {
+    let command = network_command(&[
+        "enclave",
+        "network",
+        "allow",
+        "demo",
+        "app",
+        "example.com",
+        "--cidr",
+        "10.0.0.0/8",
+        "--label",
+        "team=core",
+        "--enforcement",
+        "sni",
+        "--protocol",
+        "any",
+    ]);
+    let NetworkCommands::Allow(args) = command else {
+        panic!("expected network allow command");
+    };
+    assert_eq!(args.cidr, vec!["10.0.0.0/8".to_string()]);
+    assert_eq!(args.label, vec!["team=core".to_string()]);
+    assert_eq!(args.enforcement.as_deref(), Some("sni"));
+    assert_eq!(args.protocol.as_deref(), Some("any"));
+}
+
+#[test]
+fn network_log_takes_follow_and_since() {
+    let command = network_command(&["enclave", "network", "log", "--follow", "--since", "1h"]);
+    let NetworkCommands::Log(args) = command else {
+        panic!("expected network log command");
+    };
+    assert!(args.follow);
+    assert_eq!(args.since.as_deref(), Some("1h"));
 }

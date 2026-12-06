@@ -61,6 +61,129 @@ pub enum NetworkCommands {
         #[command(subcommand)]
         command: NetworkLayersCommand,
     },
+    /// Emergency-deny a domain or CIDR across every workspace.
+    Block(NetworkBlockArgs),
+    /// Show, replace, or clear a project's network ceiling.
+    Ceiling {
+        #[command(subcommand)]
+        command: NetworkCeilingCommand,
+    },
+    /// List feed-backed lists or attach a feed to one.
+    Feed {
+        #[command(subcommand)]
+        command: NetworkFeedCommand,
+    },
+    /// Save and switch a workspace's named policy sets.
+    Profile {
+        #[command(subcommand)]
+        command: NetworkProfileCommand,
+    },
+    /// Compliance aggregates over a window, as JSON or CSV.
+    Report(NetworkReportArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkCeilingCommand {
+    /// Show a project's network ceiling.
+    Show(NetworkCeilingShowArgs),
+    /// Replace a project's network ceiling.
+    Set(NetworkCeilingSetArgs),
+    /// Clear a project's network ceiling (fully open).
+    Clear(NetworkCeilingShowArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkCeilingShowArgs {
+    #[arg(long, default_value = "default")]
+    pub project: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkCeilingSetArgs {
+    #[arg(long, default_value = "default")]
+    pub project: String,
+    /// Presets the ceiling forbids (repeatable).
+    #[arg(long)]
+    pub deny_preset: Vec<String>,
+    /// Forbid default-allow policies.
+    #[arg(long)]
+    pub deny_default_allow: bool,
+    /// Allow-ceiling domains (repeatable).
+    #[arg(long)]
+    pub allow_domains: Vec<String>,
+    /// Allow-ceiling CIDRs (repeatable).
+    #[arg(long)]
+    pub allow_cidrs: Vec<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkFeedCommand {
+    /// List feed-backed lists with definitions and refresh state.
+    List,
+    /// Attach or replace a list's feed from a JSON file.
+    Add(NetworkFeedAddArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkFeedAddArgs {
+    pub list: String,
+    /// Feed definition JSON file.
+    pub file: std::path::PathBuf,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkProfileCommand {
+    /// Save the workspace's current document as a named set.
+    Save(NetworkProfileSaveArgs),
+    /// Atomically switch the workspace to a named set.
+    Use(NetworkProfileUseArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkProfileSaveArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    pub name: String,
+    /// Policy bundle file (TOML or JSON); defaults to the live document.
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<std::path::PathBuf>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkProfileUseArgs {
+    pub sandbox: String,
+    pub workspace: String,
+    pub name: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkBlockArgs {
+    /// Domain, IP, or CIDR to deny everywhere.
+    pub target: String,
+    /// Explicit blast-radius acknowledgment (block is always global).
+    #[arg(long, required = true)]
+    pub all_workspaces: bool,
+    /// Incident reference recorded in the audit trail.
+    #[arg(long)]
+    pub reason: Option<String>,
+    /// Approving default-project admin uid (multi-user boxes).
+    #[arg(long)]
+    pub approved_by: Option<u64>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkReportArgs {
+    /// Only entries attributed to this workspace.
+    pub workspace: Option<String>,
+    #[arg(long)]
+    pub sandbox: Option<String>,
+    /// Window start (7d, RFC3339, or epoch).
+    #[arg(long)]
+    pub since: Option<String>,
+    #[arg(long, value_parser = ["json", "csv"], default_value = "json")]
+    pub format: String,
+    #[arg(long)]
+    pub top: Option<u64>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -70,6 +193,35 @@ pub enum NetworkLayersCommand {
         #[command(subcommand)]
         command: NetworkSystemLayerCommand,
     },
+    /// Show, replace, or clear a project's layer.
+    Project {
+        #[command(subcommand)]
+        command: NetworkProjectLayerCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkProjectLayerCommand {
+    /// Show the stored project layer.
+    Show(NetworkProjectLayerShowArgs),
+    /// Replace the project layer from a JSON file.
+    Set(NetworkProjectLayerSetArgs),
+    /// Clear the project layer (workspaces fall back below it).
+    Clear(NetworkProjectLayerShowArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkProjectLayerShowArgs {
+    #[arg(long, default_value = "default")]
+    pub project: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkProjectLayerSetArgs {
+    #[arg(long, default_value = "default")]
+    pub project: String,
+    /// Layer document JSON file.
+    pub file: std::path::PathBuf,
 }
 
 #[derive(Subcommand, Debug)]
@@ -79,19 +231,63 @@ pub enum NetworkSystemLayerCommand {
     /// Replace the system layer from a JSON file.
     Set(NetworkSystemLayerSetArgs),
     /// Clear the system layer (workspaces fall back to their own documents).
-    Clear,
+    Clear(NetworkSystemLayerClearArgs),
 }
 
 #[derive(Args, Debug)]
 pub struct NetworkSystemLayerSetArgs {
     #[arg(long, value_name = "PATH")]
     pub file: std::path::PathBuf,
+    /// Change reason recorded in the audit trail.
+    #[arg(long)]
+    pub reason: Option<String>,
+    /// Approving default-project admin uid (multi-user boxes).
+    #[arg(long)]
+    pub approved_by: Option<u64>,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkSystemLayerClearArgs {
+    /// Change reason recorded in the audit trail.
+    #[arg(long)]
+    pub reason: Option<String>,
+    /// Approving default-project admin uid (multi-user boxes).
+    #[arg(long)]
+    pub approved_by: Option<u64>,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum NetworkCaCommand {
     /// Print the CA certificate (PEM) and its SHA-256 fingerprint.
-    Show,
+    Show(NetworkCaShowArgs),
+    /// Provision the project CA (idempotent).
+    Init(NetworkCaInitArgs),
+    /// Rotate the project CA and re-inject attached workspaces.
+    Rotate(NetworkCaInitArgs),
+    /// Show CA validity, issuer, attachments, and trust coverage.
+    Status(NetworkCaShowArgs),
+    /// Attach a workspace to its project CA (injects trust).
+    Attach(NetworkCaAttachArgs),
+    /// Detach a workspace (drops the record, removes the bundle).
+    Detach(NetworkCaAttachArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkCaShowArgs {
+    #[arg(long, default_value = "default")]
+    pub project: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkCaInitArgs {
+    #[arg(long, default_value = "default")]
+    pub project: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkCaAttachArgs {
+    pub sandbox: String,
+    pub workspace: String,
 }
 
 #[derive(Subcommand, Debug)]
@@ -126,6 +322,28 @@ pub enum NetworkListsCommand {
     Refresh(NetworkListsRefreshArgs),
     /// Delete a list, or one version of it.
     Delete(NetworkListsDeleteArgs),
+    /// Diff two versions or channels of a list.
+    Diff(NetworkListsDiffArgs),
+    /// Move a channel back to an older version.
+    Rollback(NetworkListsRollbackArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkListsDiffArgs {
+    pub name: String,
+    #[arg(long, default_value = "stable")]
+    pub from: String,
+    #[arg(long, default_value = "stable")]
+    pub to: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkListsRollbackArgs {
+    pub name: String,
+    pub version: String,
+    /// Channel to move (defaults to the feed channel).
+    #[arg(long)]
+    pub channel: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -136,10 +354,11 @@ pub struct NetworkValidateArgs {
 
 #[derive(Args, Debug)]
 pub struct NetworkExplainArgs {
+    /// Evaluate a policy file instead of a live workspace.
     #[arg(long, value_name = "PATH")]
-    pub file: std::path::PathBuf,
-    /// A domain name or a full URL to evaluate.
-    pub target: String,
+    pub file: Option<std::path::PathBuf>,
+    /// With --file: the target. Without: sandbox, workspace, target.
+    pub parts: Vec<String>,
     #[arg(long)]
     pub method: Option<String>,
     #[arg(long)]
@@ -170,10 +389,16 @@ pub struct NetworkLogArgs {
     /// Exact name or `*.suffix` pattern.
     #[arg(long)]
     pub name: Option<String>,
+    /// Only entries at or after this bound (7d, RFC3339, or epoch).
+    #[arg(long)]
+    pub since: Option<String>,
     #[arg(long)]
     pub since_seq: Option<u64>,
     #[arg(long)]
     pub limit: Option<u64>,
+    /// Keep polling for new entries (Ctrl-C stops).
+    #[arg(long)]
+    pub follow: bool,
 }
 
 #[derive(Args, Debug)]
@@ -215,7 +440,7 @@ pub struct NetworkSetArgs {
 pub struct NetworkAllowArgs {
     pub sandbox: String,
     pub workspace: String,
-    /// Domains to allow (at least one of domains or --url is required).
+    /// Domains to allow (at least one of domains, --url, or --cidr is required).
     pub domains: Vec<String>,
     /// URL patterns to allow (repeatable).
     #[arg(long)]
@@ -224,7 +449,7 @@ pub struct NetworkAllowArgs {
     #[arg(long)]
     pub port: Vec<u16>,
     /// Transport protocol.
-    #[arg(long, value_parser = ["tcp", "udp", "icmp"])]
+    #[arg(long, value_parser = ["tcp", "udp", "icmp", "any"])]
     pub protocol: Option<String>,
     /// HTTP methods (repeatable; only with --url).
     #[arg(long)]
@@ -238,13 +463,22 @@ pub struct NetworkAllowArgs {
     /// Temporary allowance, e.g. 15m.
     #[arg(long = "for")]
     pub for_: Option<String>,
+    /// CIDRs to allow (repeatable).
+    #[arg(long)]
+    pub cidr: Vec<String>,
+    /// Labels as key=value (repeatable).
+    #[arg(long)]
+    pub label: Vec<String>,
+    /// Minimum enforcement tier for the rule.
+    #[arg(long, value_parser = ["ip", "sni", "url"])]
+    pub enforcement: Option<String>,
 }
 
 #[derive(Args, Debug)]
 pub struct NetworkDenyArgs {
     pub sandbox: String,
     pub workspace: String,
-    /// Domains to deny (at least one of domains or --url is required).
+    /// Domains to deny (at least one of domains, --url, or --cidr is required).
     pub domains: Vec<String>,
     /// URL patterns to deny (repeatable).
     #[arg(long)]
@@ -253,7 +487,7 @@ pub struct NetworkDenyArgs {
     #[arg(long)]
     pub port: Vec<u16>,
     /// Transport protocol.
-    #[arg(long, value_parser = ["tcp", "udp", "icmp"])]
+    #[arg(long, value_parser = ["tcp", "udp", "icmp", "any"])]
     pub protocol: Option<String>,
     /// HTTP methods (repeatable; only with --url).
     #[arg(long)]
@@ -264,6 +498,18 @@ pub struct NetworkDenyArgs {
     /// Rule id (generated when omitted).
     #[arg(long)]
     pub id: Option<String>,
+    /// Temporary denial, e.g. 15m.
+    #[arg(long = "for")]
+    pub for_: Option<String>,
+    /// CIDRs to deny (repeatable).
+    #[arg(long)]
+    pub cidr: Vec<String>,
+    /// Labels as key=value (repeatable).
+    #[arg(long)]
+    pub label: Vec<String>,
+    /// Minimum enforcement tier for the rule.
+    #[arg(long, value_parser = ["ip", "sni", "url"])]
+    pub enforcement: Option<String>,
 }
 
 #[derive(Args, Debug)]

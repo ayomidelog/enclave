@@ -8,7 +8,7 @@
 //! lifetime. Anything else gets REFUSED, logged, and published as a
 //! `network.denied` event.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
@@ -23,7 +23,6 @@ use enclave_netd::dns_wire as dns_codec;
 
 const VIEW_TTL: Duration = Duration::from_secs(30);
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(5);
-const LOG_CAP: usize = 4096;
 const MAX_TTL_SECS: u64 = 300;
 const MIN_TTL_SECS: u64 = 30;
 const MAX_PACKET: usize = 4096;
@@ -33,19 +32,6 @@ const MAX_PACKET: usize = 4096;
 pub enum Verdict {
     Allow,
     Deny,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LogEntry {
-    pub seq: u64,
-    pub at: String,
-    pub sandbox: Option<String>,
-    pub workspace: Option<String>,
-    pub name: String,
-    pub qtype: u16,
-    pub verdict: Verdict,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub addresses: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -76,8 +62,6 @@ struct ProxyState {
     state_dir: Option<PathBuf>,
     broker: Option<Arc<crate::daemon::events::EventBroker>>,
     views: HashMap<IpAddr, View>,
-    log: VecDeque<LogEntry>,
-    next_seq: u64,
     deny_windows: HashMap<(String, String, String), DenyWindow>,
 }
 
@@ -88,8 +72,6 @@ impl ProxyState {
             state_dir: None,
             broker: None,
             views: HashMap::new(),
-            log: VecDeque::new(),
-            next_seq: 1,
             deny_windows: HashMap::new(),
         }
     }
@@ -163,25 +145,6 @@ pub fn invalidate_workspace(workspace_id: &str) {
         .retain(|_, view| view.workspace_id != workspace_id);
 }
 
-/// Read log entries newest-first, filtered by workspace name and verdict.
-pub fn log_entries(
-    workspace: Option<&str>,
-    verdict: Option<Verdict>,
-    since_seq: u64,
-    limit: usize,
-) -> Vec<LogEntry> {
-    lock()
-        .log
-        .iter()
-        .rev()
-        .filter(|entry| entry.seq > since_seq)
-        .filter(|entry| workspace.is_none_or(|name| entry.workspace.as_deref() == Some(name)))
-        .filter(|entry| verdict.is_none_or(|verdict| entry.verdict == verdict))
-        .take(limit.max(1))
-        .cloned()
-        .collect()
-}
-
 fn gateway() -> Ipv4Addr {
     ipam::GATEWAY_IP
         .parse()
@@ -250,39 +213,45 @@ fn handle_query(packet: &[u8], source: IpAddr, via_tcp: bool) -> Option<Vec<u8>>
     let view = match view_for(source) {
         Some(view) => view,
         None => {
-            record(
-                None,
-                None,
-                &query.name,
-                query.qtype,
-                Verdict::Deny,
-                Vec::new(),
-            );
+            record(VerdictRecord {
+                sandbox: None,
+                workspace: None,
+                name: &query.name,
+                qtype: query.qtype,
+                verdict: Verdict::Deny,
+                addresses: Vec::new(),
+                source,
+                via_tcp,
+            });
             return dns_codec::refused_response(packet);
         }
     };
     if matches_pattern(&view.deny_patterns, &query.name) {
-        record(
-            Some(&view.sandbox),
-            Some(&view.workspace),
-            &query.name,
-            query.qtype,
-            Verdict::Deny,
-            Vec::new(),
-        );
+        record(VerdictRecord {
+            sandbox: Some(&view.sandbox),
+            workspace: Some(&view.workspace),
+            name: &query.name,
+            qtype: query.qtype,
+            verdict: Verdict::Deny,
+            addresses: Vec::new(),
+            source,
+            via_tcp,
+        });
         return dns_codec::refused_response(packet);
     }
     let allowed = matches_sets(&view.sets, &query.name)
         || (view.policy.default == PolicyDefault::Allow && view.sets.is_empty());
     if !allowed {
-        record(
-            Some(&view.sandbox),
-            Some(&view.workspace),
-            &query.name,
-            query.qtype,
-            Verdict::Deny,
-            Vec::new(),
-        );
+        record(VerdictRecord {
+            sandbox: Some(&view.sandbox),
+            workspace: Some(&view.workspace),
+            name: &query.name,
+            qtype: query.qtype,
+            verdict: Verdict::Deny,
+            addresses: Vec::new(),
+            source,
+            via_tcp,
+        });
         return dns_codec::refused_response(packet);
     }
     let upstreams = upstreams_for(&view.policy);
@@ -308,24 +277,28 @@ fn handle_query(packet: &[u8], source: IpAddr, via_tcp: bool) -> Option<Vec<u8>>
             }
         }
         if view.policy.dns.log_queries {
-            record(
-                Some(&view.sandbox),
-                Some(&view.workspace),
-                &query.name,
-                query.qtype,
-                Verdict::Allow,
-                ips,
-            );
+            record(VerdictRecord {
+                sandbox: Some(&view.sandbox),
+                workspace: Some(&view.workspace),
+                name: &query.name,
+                qtype: query.qtype,
+                verdict: Verdict::Allow,
+                addresses: ips,
+                source,
+                via_tcp,
+            });
         }
     } else if view.policy.dns.log_queries {
-        record(
-            Some(&view.sandbox),
-            Some(&view.workspace),
-            &query.name,
-            query.qtype,
-            Verdict::Allow,
-            Vec::new(),
-        );
+        record(VerdictRecord {
+            sandbox: Some(&view.sandbox),
+            workspace: Some(&view.workspace),
+            name: &query.name,
+            qtype: query.qtype,
+            verdict: Verdict::Allow,
+            addresses: Vec::new(),
+            source,
+            via_tcp,
+        });
     }
     Some(response)
 }
@@ -481,36 +454,54 @@ fn sets_for<'a>(sets: &'a [(String, String)], name: &str) -> Vec<&'a str> {
         .collect()
 }
 
-fn record(
-    sandbox: Option<&str>,
-    workspace: Option<&str>,
-    name: &str,
+/// One proxy verdict to log: attribution, the question, the outcome,
+/// and the answering addresses.
+struct VerdictRecord<'a> {
+    sandbox: Option<&'a str>,
+    workspace: Option<&'a str>,
+    name: &'a str,
     qtype: u16,
     verdict: Verdict,
     addresses: Vec<String>,
-) {
-    let mut guard = lock();
-    let seq = guard.next_seq;
-    guard.next_seq += 1;
-    guard.log.push_back(LogEntry {
-        seq,
-        at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        sandbox: sandbox.map(str::to_string),
-        workspace: workspace.map(str::to_string),
-        name: name.to_string(),
-        qtype,
-        verdict,
-        addresses: addresses.clone(),
-    });
-    while guard.log.len() > LOG_CAP {
-        guard.log.pop_front();
+    source: IpAddr,
+    via_tcp: bool,
+}
+
+fn record(observed: VerdictRecord<'_>) {
+    // Decisions land in the shared decision store (attributed by
+    // client address on ingest), so the workspace log, the global
+    // log, and follow streams all read one history.
+    let state_dir = lock().state_dir.clone();
+    if let Some(state_dir) = state_dir {
+        let transport = if observed.via_tcp {
+            enclave_netpolicy::rule::Protocol::Tcp
+        } else {
+            enclave_netpolicy::rule::Protocol::Udp
+        };
+        let mut entry = enclave_netd::record::DecisionRecord::monitor_dns(
+            observed.name.to_string(),
+            observed.qtype,
+            observed.source,
+            transport,
+            std::net::SocketAddr::from(([0, 0, 0, 0], 53)),
+        );
+        entry.dst_ip = None;
+        entry.dst_port = None;
+        entry.verdict = match observed.verdict {
+            Verdict::Allow => enclave_netd::record::RecordVerdict::Allow,
+            Verdict::Deny => enclave_netd::record::RecordVerdict::Deny,
+        };
+        entry.mode = enclave_netpolicy::policy::Mode::Enforce;
+        entry.answers = observed.addresses;
+        let _ = super::decision_log::ingest(&state_dir, entry);
     }
-    if verdict == Verdict::Deny {
+    let mut guard = lock();
+    if observed.verdict == Verdict::Deny {
         if let Some(broker) = guard.broker.clone() {
             let key = (
-                sandbox.unwrap_or_default().to_string(),
-                workspace.unwrap_or_default().to_string(),
-                name.to_string(),
+                observed.sandbox.unwrap_or_default().to_string(),
+                observed.workspace.unwrap_or_default().to_string(),
+                observed.name.to_string(),
             );
             let now = Instant::now();
             let fresh = guard
@@ -537,12 +528,12 @@ fn record(
                 );
                 broker.publish(
                     enclave_protocol::EventType::NetworkDenied,
-                    sandbox.map(str::to_string),
-                    workspace.map(str::to_string),
+                    observed.sandbox.map(str::to_string),
+                    observed.workspace.map(str::to_string),
                     None,
                     serde_json::json!({
-                        "name": name,
-                        "qtype": qtype,
+                        "observed.name": observed.name,
+                        "observed.qtype": observed.qtype,
                         "suppressed": suppressed,
                     }),
                 );

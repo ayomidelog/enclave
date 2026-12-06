@@ -46,14 +46,19 @@ pub use dev::DevArgs;
 pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use migrate::{MigrateCheckArgs, MigrateCommands};
 pub use network::{
-    NetworkAllowArgs, NetworkCaCommand, NetworkCommands, NetworkDenyArgs, NetworkDriftArgs,
-    NetworkExplainArgs, NetworkLayersCommand, NetworkLearnCommand, NetworkLearnGenerateArgs,
+    NetworkAllowArgs, NetworkBlockArgs, NetworkCaAttachArgs, NetworkCaCommand, NetworkCaInitArgs,
+    NetworkCaShowArgs, NetworkCeilingCommand, NetworkCeilingSetArgs, NetworkCeilingShowArgs,
+    NetworkCommands, NetworkDenyArgs, NetworkDriftArgs, NetworkExplainArgs, NetworkFeedAddArgs,
+    NetworkFeedCommand, NetworkLayersCommand, NetworkLearnCommand, NetworkLearnGenerateArgs,
     NetworkLearnShowArgs, NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs,
-    NetworkListsDeleteArgs, NetworkListsEntriesArgs, NetworkListsRefreshArgs, NetworkListsShowArgs,
-    NetworkListsUpdateArgs, NetworkLogArgs, NetworkModeArgs, NetworkMonitorArgs,
-    NetworkPresetCommand, NetworkPresetShowArgs, NetworkProfilesCommand, NetworkProfilesDeleteArgs,
-    NetworkProfilesSetArgs, NetworkProfilesShowArgs, NetworkRuleCommand, NetworkRuleRemoveArgs,
-    NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs, NetworkSystemLayerCommand,
+    NetworkListsDeleteArgs, NetworkListsDiffArgs, NetworkListsEntriesArgs, NetworkListsRefreshArgs,
+    NetworkListsRollbackArgs, NetworkListsShowArgs, NetworkListsUpdateArgs, NetworkLogArgs,
+    NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand, NetworkPresetShowArgs,
+    NetworkProfileCommand, NetworkProfileSaveArgs, NetworkProfileUseArgs, NetworkProfilesCommand,
+    NetworkProfilesDeleteArgs, NetworkProfilesSetArgs, NetworkProfilesShowArgs,
+    NetworkProjectLayerCommand, NetworkProjectLayerSetArgs, NetworkProjectLayerShowArgs,
+    NetworkReportArgs, NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs, NetworkShowArgs,
+    NetworkSummaryArgs, NetworkSystemLayerClearArgs, NetworkSystemLayerCommand,
     NetworkSystemLayerSetArgs, NetworkValidateArgs,
 };
 pub use observability::{

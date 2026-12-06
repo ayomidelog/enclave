@@ -140,27 +140,31 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_log(
     let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
     let verdict = match params.get("verdict").and_then(Value::as_str) {
         None => None,
-        Some("allow") => Some(crate::network::dns_proxy::Verdict::Allow),
-        Some("deny") => Some(crate::network::dns_proxy::Verdict::Deny),
+        Some("allow") => Some(enclave_netd::record::RecordVerdict::Allow),
+        Some("deny") => Some(enclave_netd::record::RecordVerdict::Deny),
+        Some("would_deny") => Some(enclave_netd::record::RecordVerdict::WouldDeny),
         Some(other) => {
-            anyhow::bail!("verdict must be allow or deny, found '{other}'");
+            anyhow::bail!("verdict must be allow, deny, or would_deny, found '{other}'");
         }
     };
+    let since_seq = params.get("since_seq").and_then(Value::as_u64).unwrap_or(0);
     let since = params
-        .get("since_seq")
-        .or_else(|| params.get("since"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+        .get("since")
+        .and_then(Value::as_str)
+        .filter(|since| since.parse::<u64>().is_err());
     let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
     let name = params.get("name").and_then(Value::as_str);
     workspace::network_log(
         &config.state_dir,
         sandbox,
         workspace,
-        verdict,
-        name,
-        since,
-        limit,
+        &workspace::LogFilter {
+            verdict,
+            name,
+            since,
+            since_seq,
+            limit,
+        },
     )
 }
 

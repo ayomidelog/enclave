@@ -1156,10 +1156,21 @@ pub(super) fn log(
             .unwrap_or(100),
     );
     let name = query.get("name").map(String::as_str);
+    let since = query
+        .get("since")
+        .map(|raw| parse_window_since(raw))
+        .transpose()?;
     let entries: Vec<Value> = entries
         .into_iter()
         .filter(|entry| {
             name.is_none_or(|pattern| decision_log::matches_name(entry.name.as_deref(), pattern))
+        })
+        .filter(|entry| {
+            since.is_none_or(|cutoff| {
+                chrono::DateTime::parse_from_rfc3339(&entry.ts)
+                    .map(|ts| ts.to_utc() >= cutoff)
+                    .unwrap_or(false)
+            })
         })
         .map(|entry| serde_json::to_value(entry).unwrap_or(Value::Null))
         .collect();
@@ -1306,28 +1317,8 @@ fn report_window(
 /// Parse a window bound: `7d`/`12h`/`30m`/`90s` durations back from
 /// now, an RFC3339 timestamp, or epoch seconds.
 fn parse_window_since(raw: &str) -> Result<chrono::DateTime<chrono::Utc>, ApiError> {
-    let invalid = || {
-        ApiError::new(
-            ErrorCode::InvalidArgument,
-            format!("bad 'since' value '{raw}'"),
-        )
-    };
-    if let Ok(epoch) = raw.parse::<i64>() {
-        return chrono::DateTime::from_timestamp(epoch, 0).ok_or_else(invalid);
-    }
-    if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return Ok(ts.to_utc());
-    }
-    let (digits, unit) = raw.split_at(raw.len().saturating_sub(1));
-    let amount: i64 = digits.parse().map_err(|_| invalid())?;
-    let seconds = match unit {
-        "s" => amount,
-        "m" => amount.checked_mul(60).ok_or_else(invalid)?,
-        "h" => amount.checked_mul(3600).ok_or_else(invalid)?,
-        "d" => amount.checked_mul(86_400).ok_or_else(invalid)?,
-        _ => return Err(invalid()),
-    };
-    Ok(chrono::Utc::now() - chrono::Duration::seconds(seconds.max(0)))
+    decision_log::parse_window_since(raw)
+        .map_err(|message| ApiError::new(ErrorCode::InvalidArgument, message))
 }
 
 /// The policy document travels as `body.policy`; a bare bundle (no wrapper)

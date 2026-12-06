@@ -45,6 +45,30 @@ pub fn summarize(records: &[DecisionRecord], top: usize) -> serde_json::Value {
     summarize_with(records, top, &[], &[])
 }
 
+/// Parse a window bound shared by log and report reads: `7d`/`12h`/
+/// `30m`/`90s` durations back from now, an RFC3339 timestamp, or
+/// epoch seconds.
+pub fn parse_window_since(raw: &str) -> Result<chrono::DateTime<chrono::Utc>, String> {
+    let invalid = || format!("bad 'since' value '{raw}'");
+    if let Ok(epoch) = raw.parse::<i64>() {
+        return chrono::DateTime::from_timestamp(epoch, 0).ok_or_else(invalid);
+    }
+    if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return Ok(ts.to_utc());
+    }
+    let (digits, unit) = raw.split_at(raw.len().saturating_sub(1));
+    let amount: i64 = digits.parse().map_err(|_| invalid())?;
+    let seconds = match unit {
+        "s" => Some(amount),
+        "m" => amount.checked_mul(60),
+        "h" => amount.checked_mul(3600),
+        "d" => amount.checked_mul(86_400),
+        _ => None,
+    }
+    .ok_or_else(invalid)?;
+    Ok(chrono::Utc::now() - chrono::Duration::seconds(seconds.max(0)))
+}
+
 /// Aggregate records with policy context: per-name counts with bytes,
 /// per-rule hits, plus the policy's rules and allow-lists that never
 /// hit in the window (removal candidates). `rules` carries

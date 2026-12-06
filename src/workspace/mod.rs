@@ -121,7 +121,7 @@ pub use network_policy::{
     add_netpolicy_rule, clear_netpolicy_doc, explain_netpolicy_request, network_log,
     network_summary, remove_netpolicy_rule, save_netpolicy_profile, set_netpolicy_doc,
     set_netpolicy_mode, set_workspace_network_policy, use_netpolicy_profile,
-    validate_netpolicy_candidate, ExplainRequest,
+    validate_netpolicy_candidate, ExplainRequest, LogFilter,
 };
 pub(crate) use network_policy::{
     apply_netpolicy_to_target, network_monitor_enabled, reapply_all_documented,
