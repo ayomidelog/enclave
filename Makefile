@@ -22,7 +22,7 @@ check:
 	cargo check --workspace --all-targets
 
 schemas:
-	cargo run --quiet -p enclave-protocol --bin generate-schemas -- schemas/v1
+	cargo run --quiet -p enclave --bin generate-schemas -- schemas/v1
 	cargo run --quiet -p enclave --bin generate-enclavefile-schema -- schemas/v1/enclavefile.schema.json
 	cargo run --quiet -p enclave-netpolicy --bin generate-netpolicy-schema -- schemas/v1
 

@@ -198,6 +198,38 @@ fn paths() -> Value {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/jobs",
             "listJobs",
         ),
+        ("/v1/policy", "getPolicy"),
+        ("/v1/processes", "listAllProcesses"),
+        ("/v1/workspaces", "listAllWorkspaces"),
+        ("/v1/sandbox-templates", "listSandboxTemplates"),
+        ("/v1/network/ca", "getNetworkCa"),
+        ("/v1/network/ca/status", "getNetworkCaStatus"),
+        ("/v1/network/feeds", "listNetworkFeeds"),
+        ("/v1/network/layers/project", "getProjectLayer"),
+        ("/v1/network/layers/system", "getSystemLayer"),
+        ("/v1/network/learn", "getNetworkLearn"),
+        ("/v1/network/learn/generate", "generateNetworkLearn"),
+        ("/v1/network/lists", "listNetworkLists"),
+        ("/v1/network/lists/{name}", "getNetworkList"),
+        ("/v1/network/lists/{name}/diff", "diffNetworkList"),
+        ("/v1/network/log", "getNetworkLog"),
+        ("/v1/network/presets", "listNetworkPresets"),
+        ("/v1/network/presets/{name}", "getNetworkPreset"),
+        ("/v1/network/profiles", "listNetworkProfiles"),
+        ("/v1/network/profiles/{name}", "getNetworkProfile"),
+        ("/v1/network/report", "getNetworkReport"),
+        ("/v1/network/stats", "getNetworkStats"),
+        ("/v1/network/summary", "getNetworkSummary"),
+        ("/v1/operations/{id}/wait", "waitOperation"),
+        ("/v1/projects/{name}/ceiling", "getProjectCeiling"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/log",
+            "getWorkspaceNetworkLog",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/summary",
+            "getWorkspaceNetworkSummary",
+        ),
     ];
     for (path, operation_id) in gets {
         let parameters = path_parameters(path);
@@ -226,6 +258,20 @@ fn paths() -> Value {
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}",
             "ensureWorkspace",
+        ),
+        ("/v1/policy/default", "setPolicyDefault"),
+        ("/v1/network/layers/project", "setProjectLayer"),
+        ("/v1/network/layers/system", "setSystemLayer"),
+        ("/v1/network/profiles/{name}", "setNetworkProfile"),
+        ("/v1/plugins/{name}/config", "setPluginConfig"),
+        ("/v1/projects/{name}/ceiling", "setProjectCeiling"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network",
+            "setWorkspaceNetwork",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/profile/{name}",
+            "saveWorkspaceNetworkProfile",
         ),
     ];
     for (path, operation_id) in puts {
@@ -260,6 +306,19 @@ fn paths() -> Value {
         ("/v1/leases/{id}", "releaseLease"),
         ("/v1/templates/{name}/{version}", "removeTemplate"),
         ("/v1/plugins/keys/{name}", "removePluginKey"),
+        ("/v1/sandbox-templates/{name}", "removeSandboxTemplate"),
+        ("/v1/network/layers/project", "clearProjectLayer"),
+        ("/v1/network/layers/system", "clearSystemLayer"),
+        ("/v1/network/lists/{name}", "deleteNetworkList"),
+        (
+            "/v1/network/lists/{name}/versions/{version}",
+            "deleteNetworkListVersion",
+        ),
+        ("/v1/network/profiles/{name}", "deleteNetworkProfile"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/rules/{id}",
+            "removeWorkspaceNetworkRule",
+        ),
     ];
     for (path, operation_id) in deletes {
         let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
@@ -368,6 +427,97 @@ fn paths() -> Value {
             "instantiateTemplate",
         ),
         ("/v1/operations/{id}/cancel", "cancelOperation"),
+        ("/v1/sandboxes", "createSandbox"),
+        ("/v1/sandboxes/{sandbox}/workspaces", "createWorkspace"),
+        ("/v1/policy/allow", "allowPolicy"),
+        ("/v1/policy/deny", "denyPolicy"),
+        ("/v1/policy/clear", "clearPolicy"),
+        ("/v1/registry/repair", "repairRegistry"),
+        ("/v1/workspaces/wipe", "wipeWorkspaces"),
+        ("/v1/workspaces/start-many", "startManyWorkspaces"),
+        ("/v1/sandbox-templates", "buildSandboxTemplate"),
+        ("/v1/templates/import", "importTemplate"),
+        ("/v1/templates/fetch", "fetchTemplate"),
+        ("/v1/templates/{name}/{version}/export", "exportTemplate"),
+        ("/v1/sandboxes/{sandbox}/remove", "removeSandbox"),
+        ("/v1/sandboxes/{sandbox}/exec-setup", "execSandboxSetup"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/remove",
+            "removeWorkspace",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/command/begin",
+            "beginWorkspaceCommand",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/command/end",
+            "endWorkspaceCommand",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/exec/cancel",
+            "cancelWorkspaceExec",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/gc",
+            "gcSnapshots",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/{name}/export",
+            "exportSnapshot",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/import",
+            "importSnapshot",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/import-stream",
+            "importSnapshotStream",
+        ),
+        ("/v1/sandboxes/wipe", "wipeSandboxes"),
+        ("/v1/network/block", "blockNetworkTarget"),
+        ("/v1/network/ca", "initNetworkCa"),
+        ("/v1/network/ca/attach", "attachNetworkCa"),
+        ("/v1/network/ca/detach", "detachNetworkCa"),
+        ("/v1/network/ca/rotate", "rotateNetworkCa"),
+        ("/v1/network/explain", "explainNetwork"),
+        ("/v1/network/feeds", "setNetworkFeed"),
+        ("/v1/network/lists", "createNetworkList"),
+        ("/v1/network/lists/refresh", "refreshNetworkLists"),
+        ("/v1/network/lists/{name}/channels", "setNetworkListChannel"),
+        (
+            "/v1/network/lists/{name}/entries",
+            "updateNetworkListEntries",
+        ),
+        ("/v1/network/lists/{name}/rollback", "rollbackNetworkList"),
+        (
+            "/v1/network/lists/{name}/versions",
+            "createNetworkListVersion",
+        ),
+        ("/v1/network/validate", "validateNetworkPolicy"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/explain",
+            "explainWorkspaceNetwork",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/mode",
+            "setWorkspaceNetworkMode",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/monitor",
+            "setWorkspaceNetworkMonitor",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/profile/{name}/use",
+            "useWorkspaceNetworkProfile",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/rules",
+            "addWorkspaceNetworkRule",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/validate",
+            "validateWorkspaceNetwork",
+        ),
     ];
     for (path, operation_id) in posts {
         let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
@@ -467,6 +617,15 @@ fn paths() -> Value {
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/stats/stream",
             "streamWorkspaceStats",
+        ),
+        ("/v1/network/log/stream", "streamNetworkLog"),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/log/stream",
+            "streamWorkspaceNetworkLog",
+        ),
+        (
+            "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/{name}/archive",
+            "streamSnapshotArchive",
         ),
     ] {
         paths.insert(
