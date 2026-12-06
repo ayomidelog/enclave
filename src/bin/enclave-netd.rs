@@ -1,4 +1,4 @@
-//! `enclave-netd`: monitor-only DNS forwarder (N0 skeleton).
+//! `enclave-netd`: workspace DNS enforcement and egress proxy.
 //!
 //! Thin argument parsing over [`enclave_netd::run`]. Lives in the root
 //! package so releases, installs, and integration tests resolve it next to

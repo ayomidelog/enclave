@@ -1,4 +1,4 @@
-//! Policy compiler (N0.2): validation, tier classification, compile report.
+//! Policy compiler : validation, tier classification, compile report.
 //!
 //! [`compile`] takes raw layer documents plus policy settings and produces
 //! a validated [`Policy`], a per-rule tier classification with honest blind
@@ -570,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn appendix_a_compiles_with_expected_modes() {
+    fn url_rules_compile_with_expected_modes() {
         let admin = AdminFlags {
             allow_suffix_wildcards: false,
         };

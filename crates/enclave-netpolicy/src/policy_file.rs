@@ -1,4 +1,4 @@
-//! Policy files: the flat authoring shape (PRD 8.1).
+//! Policy files: the flat authoring shape.
 //!
 //! Standalone policy files (TOML) and Enclavefile `[workspace.<name>.network]`
 //! sections share one flat shape — `mode`, `default`, `[[rule]]`,
@@ -190,9 +190,9 @@ impl RawPolicyFile {
 mod tests {
     use super::*;
 
-    /// PRD 8.1's example, verbatim except the list (feeds are N3, but the
-    /// file shape parses them today and apply-time validation refuses).
-    const PRD_EXAMPLE: &str = r#"
+    /// The canonical example, verbatim except the list (the file shape
+    /// parses feeds today and apply-time validation refuses them).
+    const POLICY_EXAMPLE: &str = r#"
 mode = "enforce"
 default = "deny"
 enforcement = "sni"
@@ -230,8 +230,8 @@ allow_from = ["127.0.0.1/32"]
 "#;
 
     #[test]
-    fn prd_example_converts_to_a_workspace_bundle() {
-        let file: RawPolicyFile = toml::from_str(PRD_EXAMPLE).expect("parse");
+    fn canonical_example_converts_to_a_workspace_bundle() {
+        let file: RawPolicyFile = toml::from_str(POLICY_EXAMPLE).expect("parse");
         let (bundle, provenance) = file.into_bundle().expect("convert");
         assert!(provenance.is_none());
         assert_eq!(bundle.mode, Mode::Enforce);

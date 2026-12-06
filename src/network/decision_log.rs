@@ -40,7 +40,7 @@ pub fn matches_name(name: Option<&str>, pattern: &str) -> bool {
 }
 
 /// Aggregate one window of records: verdict totals, top names, rule hits.
-/// Rule hits are empty until enforcement attributes rules (N1).
+/// Rule hits are empty until enforcement attributes rules.
 pub fn summarize(records: &[DecisionRecord], top: usize) -> serde_json::Value {
     let mut by_name: std::collections::BTreeMap<String, (u64, u64)> =
         std::collections::BTreeMap::new();
@@ -254,7 +254,7 @@ fn attribute(state: &mut StoreState, client: IpAddr) -> Option<(String, String)>
     // its assigned IP, so attribution scans for the matching address. The
     // 30s cache above keeps this off the per-query hot path. Project stays
     // unset: project membership lives in the catalog, not the registry, and
-    // catalog attribution arrives with N5 governance.
+    // catalog attribution is not wired yet.
     let found = crate::registry::with_registry(&state.state_dir, |registry| {
         let mut hit = None;
         for sandbox in registry.sandboxes.values() {

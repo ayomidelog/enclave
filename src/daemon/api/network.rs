@@ -1,7 +1,7 @@
 //! Stateless network policy endpoints: validate and explain an inline document.
 //!
-//! N0 has no stored policies, so both endpoints take the full policy bundle
-//! in the request body and never touch daemon state. They compile with
+//! Both endpoints take the full policy bundle in the request body and never
+//! touch daemon state. They compile with
 //! default admin flags and no lists, answering "what would this document
 //! do" — the same question the offline CLI answers, through the same
 //! [`enclave_netpolicy`] engine, so online and offline can never disagree.
@@ -816,7 +816,7 @@ pub(super) fn log(
 /// `GET /v1/network/summary`: aggregates over the in-memory window.
 ///
 /// Query: `workspace`, `top` (default 20). Rule hit counts are empty until
-/// enforcement attributes rules (N1); monitor records carry none.
+/// enforcement attributes rules; monitor records carry none.
 pub(super) fn summary(
     state_dir: &std::path::Path,
     query: &BTreeMap<String, String>,

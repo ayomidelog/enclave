@@ -1,4 +1,4 @@
-//! Governance layers above the workspace document (N5).
+//! Governance layers above the workspace document .
 //!
 //! The engine already walks every layer with deny-anywhere-first, so
 //! governance is storage plus merge: a system layer document lives

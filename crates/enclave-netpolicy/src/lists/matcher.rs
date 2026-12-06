@@ -1,10 +1,10 @@
-//! Compiled list matcher (PRD 13.4).
+//! Compiled list matcher.
 //!
 //! Snapshots answer membership in microseconds from immutable,
 //! shareable structures: a bloom pre-filter, an exact fingerprint set,
 //! a sorted suffix table for wildcard bases, per-entry category masks,
 //! and indexed CIDR/URL tables. The suffix table is the sorted
-//! equivalent of the PRD's reverse-label trie: queries walk the name's
+//! equivalent of a reverse-label trie: queries walk the name's
 //! suffixes and binary-search each, which is the same prefix/suffix
 //! test without per-node overhead, and the measured memory stays well
 //! under the 300 MB target for 5 M names.

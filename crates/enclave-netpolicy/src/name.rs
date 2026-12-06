@@ -1,4 +1,4 @@
-//! Domain-name normalization (PRD 8.3).
+//! Domain-name normalization.
 //!
 //! Lowercase, strip one trailing dot, IDNA 2008 (UTS #46, non-transitional)
 //! to punycode, then strict label checks. Underscores are allowed anywhere
@@ -130,7 +130,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn appendix_c_normalizations() {
+    fn unicode_name_normalizations() {
         assert_eq!(
             normalize_name("Example.COM.").unwrap().as_str(),
             "example.com"

@@ -1,6 +1,6 @@
 //! A quiet project's ensure latency under a noisy neighbor.
 //!
-//! The Phase 8 acceptance criterion: with another project hammering the
+//! The acceptance criterion: with another project hammering the
 //! control pool, a quiet project's no-change workspace ensure p95 stays
 //! within twice its unloaded p95. Only the ratio is asserted, so the test
 //! holds on debug and release builds alike.

@@ -1,4 +1,4 @@
-//! Feed manager (PRD 13.3): fetch list sources on a schedule with
+//! Feed manager: fetch list sources on a schedule with
 //! trust and guards, keeping last-good on every failure.
 //!
 //! Each refresh: conditional GET (ETag/Last-Modified), size cap,

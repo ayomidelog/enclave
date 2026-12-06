@@ -9,7 +9,7 @@
 //!
 //! Absence of the document means the old model owns the workspace: nothing
 //! here runs, and behavior is byte-identical to before the document
-//! existed (PRD 25.1).
+//! existed.
 
 use std::path::{Path, PathBuf};
 
@@ -106,7 +106,7 @@ pub struct AppliedPolicy {
     pub rule_ids: Vec<String>,
     /// Allow-list ids (`list:<reference>`) in generator order; the
     /// gate maps list admissions to per-list sets through this.
-    /// Defaults empty for pre-N3 applied files.
+    /// Defaults empty for older applied files.
     #[serde(default)]
     pub list_ids: Vec<String>,
     pub mode: Mode,
@@ -209,10 +209,10 @@ pub fn write_applied(workspace_path: &Path, applied: &AppliedPolicy) -> Result<(
 }
 
 /// Validate a bundle for application: it must compile, stay within
-/// the workspace layer, and use nothing a later phase owns. Every
-/// rejection names its phase so the operator knows what will unlock it.
-/// Temporary rules arrived with N3-H, so `expires_at` passes through
-/// to the engine now. `expand` names the state dir whose profiles
+/// the workspace layer, and use nothing the workspace layer cannot
+/// express. Every rejection names the missing piece so the operator
+/// knows what will unlock it. `expires_at` passes through to the
+/// engine. `expand` names the state dir whose profiles
 /// expand before compiling; `None` keeps offline validation strict
 /// (profiles in offline bundles fail with the expansion error).
 pub fn validate_for_apply(

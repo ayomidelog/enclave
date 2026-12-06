@@ -1,4 +1,4 @@
-//! Policy documents and layers (PRD 8.1, 8.5).
+//! Policy documents and layers.
 //!
 //! Each layer (system, project, template, workspace) carries an optional
 //! default, rules, list references, and — for system and project only — an
@@ -910,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn appendix_c_suffix_cases() {
+    fn public_suffix_wildcards_reject() {
         let layer = layer_with_rules(vec![raw_rule(&["*.co.uk"])]);
         assert!(
             LayerPolicy::parse(layer, Layer::Workspace, EnforcementLevel::Sni, admin()).is_err()

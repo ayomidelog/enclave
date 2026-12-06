@@ -1,10 +1,10 @@
-//! URL ("link") patterns and request URLs (PRD 8.4).
+//! URL ("link") patterns and request URLs.
 //!
 //! Patterns look like `https://github.com/ayomidelog/**` with `*` (one
 //! segment), `**` (zero or more segments), and optional `?key=value`
 //! conditions. Matching is dual-form: allows use the normalized request,
 //! denies match on either the normalized or the raw form, so encoding
-//! tricks can never bypass a deny (B14).
+//! tricks can never bypass a deny.
 
 use std::fmt;
 use std::net::IpAddr;
@@ -222,7 +222,7 @@ fn match_segments_at(pattern: &[String], path: &[String], pi: usize, si: usize) 
 }
 
 /// Single-segment match. A candidate carrying an encoded slash never matches
-/// unless the pattern names `%2F` explicitly (PRD 8.4 ambiguity rule).
+/// unless the pattern names `%2F` explicitly.
 fn match_segment(pattern: &str, candidate: &str) -> bool {
     if pattern == "*" {
         return !has_encoded_slash(candidate);
@@ -567,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn appendix_a_and_c_cases() {
+    fn org_and_asset_urls_match() {
         let org = UrlPattern::parse("https://github.com/ayomidelog/**").unwrap();
         assert!(org.matches_normalized(&request("https://github.com/ayomidelog/enclave")));
         assert!(!org.matches_normalized(&request("https://github.com/other/repo")));
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn normalization_matches_appendix_c() {
+    fn url_normalization_cases() {
         let pattern = UrlPattern::parse("https://EXAMPLE.com//a/../b").unwrap();
         assert!(pattern.matches_normalized(&request("https://example.com/b")));
         let root = UrlPattern::parse("https://example.com/**").unwrap();

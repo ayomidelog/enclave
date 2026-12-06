@@ -1,4 +1,4 @@
-//! Versioned policy presets (PRD 8.7, N1.6).
+//! Versioned policy presets.
 //!
 //! A preset is a named, versioned [`RawPolicyBundle`] fragment for the
 //! workspace layer. Workspaces record the preset name and version they

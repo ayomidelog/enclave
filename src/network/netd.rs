@@ -37,7 +37,7 @@ const ENSURE_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_RETRY: Duration = Duration::from_millis(50);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(8);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
-/// Most T1 set entries one workspace may hold (PRD 10.2). Past this,
+/// Most T1 set entries one workspace may hold. Past this,
 /// insertions refuse and resolutions fail closed with SERVFAIL.
 const SET_CAP_PER_WORKSPACE: u64 = 65_536;
 /// Insertion request rate per workspace: sustained rate and burst.
@@ -97,7 +97,7 @@ pub fn set_event_broker(broker: Arc<crate::daemon::events::EventBroker>) {
     lock().broker = Some(broker);
 }
 
-/// The daemon side of the narrow set-insertion channel (PRD 10.2, N1.3).
+/// The daemon side of the narrow set-insertion channel.
 ///
 /// `netd` holds no `CAP_NET_ADMIN`: every T1 set insertion round-trips
 /// here, where the daemon validates the workspace, the policy generation,

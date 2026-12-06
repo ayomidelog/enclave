@@ -1,4 +1,4 @@
-//! N6 latency harness: in-process decision budgets without spawn
+//! Latency harness: in-process decision budgets without spawn
 //! overhead. Each case warms up, times a batch, and asserts the p99
 //! stays under a millisecond-scale budget (orders past measured
 //! time, so only genuine regressions trip it). Run with

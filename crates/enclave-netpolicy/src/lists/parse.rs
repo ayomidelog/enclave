@@ -1,4 +1,4 @@
-//! List file formats (PRD 13.2).
+//! List file formats.
 //!
 //! Strict line parsers for every feed format Enclave ingests, reporting
 //! per-file statistics: accepted, duplicates, rejected (with reasons),
@@ -6,7 +6,7 @@
 //! abort a load unless `strict` is set; unparseable JSON always fails,
 //! so a truncated feed keeps the last good snapshot instead of widening.
 //!
-//! Matching semantics follow PRD 13.8: plain and hosts entries are
+//! Matching semantics: plain and hosts entries are
 //! exact; wildcard entries use the policy grammar; domain-anchored
 //! adblock entries and RPZ entries cover subdomains; everything
 //! normalizes through the same name parser as policy patterns.

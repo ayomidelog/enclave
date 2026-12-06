@@ -187,9 +187,9 @@ fn list_refs_resolve_against_the_store_with_categories() {
 }
 
 #[test]
-fn validation_rejects_future_phases_and_bad_bundles() {
+fn validation_rejects_system_layers_and_bad_bundles() {
     let admin = AdminFlags::default();
-    // System layers belong to N5.
+    // System layers are out of the workspace layer's scope.
     let mut system = bundle(vec![raw_rule("a")]);
     system.layers.insert(
         Layer::System,
@@ -221,8 +221,7 @@ fn validation_rejects_future_phases_and_bad_bundles() {
             categories: Vec::new(),
         }];
     assert!(validate_for_apply(&listed, admin, None).is_err());
-    // Temporary rules arrived with N3-H: expiry passes validation
-    // and the engine enforces the lapse.
+    // Expiry passes validation and the engine enforces the lapse.
     let mut expiring = raw_rule("a");
     expiring.expires_at = Some("2030-01-01T00:00:00Z".to_string());
     assert!(validate_for_apply(&bundle(vec![expiring]), admin, None).is_ok());

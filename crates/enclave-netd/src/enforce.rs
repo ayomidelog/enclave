@@ -1,4 +1,4 @@
-//! Policy-enforcing DNS evaluation (PRD 9, N1.1).
+//! Policy-enforcing DNS evaluation.
 //!
 //! Workspaces with a pushed policy resolve through [`Enforcer::handle`]:
 //! the queried name is decided at T2, denied names answer per `on_deny`,
@@ -1386,7 +1386,7 @@ fn effective_ttl(records: &[dns_wire::AnswerRecord], answer: &[u8], min: u32, ma
 /// Whether `addr` in an answer for `name` is covered by an allow rule
 /// that explicitly lists its CIDR: the rebinding exception. URL rules
 /// cannot except (their conditions are unevaluated at T2), and list
-/// contents join this scan with N3.
+/// contents are not consulted here, only static rules.
 fn rebinding_excepted(
     policy: &enclave_netpolicy::policy::Policy,
     name: &NormalizedName,

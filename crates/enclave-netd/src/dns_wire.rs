@@ -442,7 +442,7 @@ fn parse_svcb_params(packet: &[u8], rdata: usize, length: usize) -> Option<Https
     Some(hints)
 }
 
-/// Whether an answer address is special enough to distrust (PRD 9.4).
+/// Whether an answer address is special enough to distrust.
 ///
 /// A public name resolving to one of these is either DNS rebinding or a
 /// misconfiguration: loopback, unspecified, multicast, RFC1918, CGNAT,
@@ -491,8 +491,8 @@ pub fn clamp_answer_ttls(packet: &[u8], min_secs: u32, max_secs: u32) -> Option<
 /// Rename every ECH parameter in the answer section to a private-use key.
 ///
 /// Clients must ignore unknown parameter keys, so the record stays valid
-/// while ECH becomes unusable — the PRD's "strip ECH hints to discourage
-/// ECH", implemented without moving a single byte. Returns the rewritten
+/// while ECH becomes unusable — ECH hints are stripped to discourage
+/// ECH, implemented without moving a single byte. Returns the rewritten
 /// packet and whether anything was stripped; `None` means malformed.
 pub fn strip_ech(packet: &[u8]) -> Option<(Vec<u8>, bool)> {
     let records = parse_answers(packet)?;

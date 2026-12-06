@@ -1,4 +1,4 @@
-//! Domain pattern grammar (PRD 8.3).
+//! Domain pattern grammar.
 //!
 //! Three forms: `example.com` (exact), `*.example.com` (subdomains at any
 //! depth, not the apex), `**.example.com` (apex and all subdomains).

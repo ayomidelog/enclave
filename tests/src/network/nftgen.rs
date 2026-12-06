@@ -273,9 +273,9 @@ fn expired_rules_leave_no_footprint_and_compact_indices() {
 
 #[test]
 fn doh_sets_and_drops_render_empty_until_feeds_populate() {
-    // B4 at N1: the mechanism (interval sets plus 443 drops naming
-    // them) ships; list contents arrive with N3 feeds. N3-E adds the
-    // timeout flag so resolved endpoints expire with the answer TTL
+    // The mechanism (interval sets plus 443 drops naming them) ships;
+    // list contents arrive with feeds. The timeout flag lets resolved
+    // endpoints expire with the answer TTL
     // while static networks install without one.
     let policy = compiled(bundle(Mode::Enforce, DefaultAction::Deny, Vec::new()));
     let script = ruleset(&input(&policy));
@@ -413,7 +413,7 @@ fn allow_lists_get_indexed_dynamic_sets_and_redirects() {
 
 #[test]
 fn protocol_drops_sort_between_port_naming_and_portless_allows() {
-    // B3/B11: only a rule naming the port wins over DoT/QUIC drops; a
+    // Only a rule naming the port wins over DoT/QUIC drops; a
     // portless allow (even a wide static one) must not preempt them.
     let mut naming = raw_rule("dot", Action::Allow, &[], &["10.9.0.0/16"]);
     naming.ports = vec![PortSpecWire::Single(853)];
@@ -511,7 +511,7 @@ fn t3_ports_merge_tls_extras_deduped() {
 
 #[test]
 fn dynamic_sets_carry_size_backstops() {
-    // B23/B24: one runaway rule cannot grow its sets without bound; the
+    // One runaway rule cannot grow its sets without bound; the
     // daemon's per-workspace cap sits beneath this per-set backstop.
     let policy = compiled(bundle(
         Mode::Enforce,

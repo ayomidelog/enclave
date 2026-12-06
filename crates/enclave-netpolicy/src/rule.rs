@@ -1,4 +1,4 @@
-//! Rule schema (PRD 8.2).
+//! Rule schema.
 //!
 //! A rule names at least one of `domains`, `urls`, `cidrs` (OR'd); the
 //! port/protocol/method qualifiers apply to every matcher (AND). This
@@ -320,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn appendix_a_rules_parse() {
+    fn registry_rules_parse() {
         let mut registries = raw(Action::Allow);
         registries.domains = vec!["registry.npmjs.org".into(), "*.npmjs.org".into()];
         registries.ports = vec![PortSpecWire::Single(443)];

@@ -1,4 +1,4 @@
-//! Public-suffix boundary (PRD 8.3).
+//! Public-suffix boundary.
 //!
 //! A wildcard whose base is at or above a public suffix (`*.com`) would hand
 //! one rule the whole suffix, so the compiler rejects it unless an admin
@@ -7,7 +7,7 @@
 
 use super::name::NormalizedName;
 
-/// Multi-tenant hosts the PRD names as private suffixes, guaranteed even if
+/// Multi-tenant hosts treated as private suffixes, guaranteed even if
 /// the embedded public-suffix data ever stops carrying them.
 const PRIVATE_SUFFIX_FLOOR: &[&str] = &["github.io", "pages.dev"];
 

@@ -1,4 +1,4 @@
-//! Conntrack revocation for policy narrowing (PRD 10.3, N1.5).
+//! Conntrack revocation for policy narrowing.
 //!
 //! When a policy change removes access, established flows to the revoked
 //! addresses must die: the packet filter's `established` rule would

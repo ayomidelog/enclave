@@ -217,7 +217,7 @@ pub struct NetworkAllowArgs {
     pub workspace: String,
     /// Domains to allow (at least one of domains or --url is required).
     pub domains: Vec<String>,
-    /// URL patterns to allow (repeatable; enforced from N4, evaluated by explain today).
+    /// URL patterns to allow (repeatable).
     #[arg(long)]
     pub url: Vec<String>,
     /// Destination ports (repeatable).
@@ -235,7 +235,7 @@ pub struct NetworkAllowArgs {
     /// Rule id (generated when omitted).
     #[arg(long)]
     pub id: Option<String>,
-    /// Temporary allowance, e.g. 15m (arrives with N3; rejected until then).
+    /// Temporary allowance, e.g. 15m.
     #[arg(long = "for")]
     pub for_: Option<String>,
 }
@@ -246,7 +246,7 @@ pub struct NetworkDenyArgs {
     pub workspace: String,
     /// Domains to deny (at least one of domains or --url is required).
     pub domains: Vec<String>,
-    /// URL patterns to deny (repeatable; enforced from N4, evaluated by explain today).
+    /// URL patterns to deny (repeatable).
     #[arg(long)]
     pub url: Vec<String>,
     /// Destination ports (repeatable).

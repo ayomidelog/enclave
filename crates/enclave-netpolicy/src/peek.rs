@@ -1,4 +1,4 @@
-//! First-bytes protocol peek for the transparent proxy (PRD 11).
+//! First-bytes protocol peek for the transparent proxy.
 //!
 //! Detection is by content, never by port: a TLS ClientHello on port 80
 //! is TLS, and anything that is neither TLS nor HTTP is unknown. The
@@ -14,9 +14,9 @@
 use std::fmt;
 
 /// Hard cap on one TLS record's declared length: 16 KiB of payload plus
-/// the 5-byte header (PRD 11.3, B12).
+/// the 5-byte header.
 pub const MAX_TLS_RECORD: usize = 16 * 1024 + 5;
-/// Hard cap on the HTTP header block the proxy will buffer (PRD 11.5).
+/// Hard cap on the HTTP header block the proxy will buffer.
 pub const MAX_HTTP_HEADERS: usize = 64 * 1024;
 
 /// What the buffered prefix turned out to be.
@@ -179,7 +179,7 @@ fn parse_head(buffer: &[u8]) -> Result<HttpHead, PeekInvalid> {
         if line.is_empty() {
             continue;
         }
-        // obs-fold (B13): a continuation line is ambiguity, not folding.
+        // obs-fold: a continuation line is ambiguity, not folding.
         if line.starts_with([' ', '\t']) {
             return Err(PeekInvalid::BadHttp);
         }
@@ -347,7 +347,7 @@ fn peek_tls(data: &[u8]) -> PeekResult {
 /// Parse one handshake message, which must be a complete ClientHello.
 /// Record-layer fragmentation inside the message is rejected: the proxy
 /// hands over exactly one record, and a ClientHello split across records
-/// (B12) is answered by reassembling at the buffering layer, not here.
+/// is answered by reassembling at the buffering layer, not here.
 fn parse_client_hello(body: &[u8]) -> Result<ClientHello, ()> {
     let mut cursor = Cursor::new(body);
     if cursor.byte()? != 1 {
@@ -614,7 +614,7 @@ fn parse_http_head(head: &[u8]) -> Result<HttpRequestLine, ()> {
         if line.is_empty() {
             continue;
         }
-        // obs-fold (B13): a continuation line is ambiguity, not folding.
+        // obs-fold: a continuation line is ambiguity, not folding.
         if line.starts_with([' ', '\t']) {
             return Err(());
         }

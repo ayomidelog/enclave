@@ -1,8 +1,8 @@
-//! The decision log record (PRD 20.1), shared by `netd` and the daemon.
+//! The decision log record, shared by `netd` and the daemon.
 //!
 //! `netd` fills what it observes (timestamp, tier, verdict, name, upstream
 //! latency, ...); the daemon stamps attribution on ingest (`seq`, project,
-//! sandbox, workspace, `policy_generation`). Fields beyond the PRD example —
+//! sandbox, workspace, `policy_generation`). Extra fields beyond that —
 //! `qtype`, `answers`, `client_ip`, `upstream_ms` — earn their keep: the
 //! daemon attributes records by source IP, and learn mode needs the resolved
 //! addresses.
@@ -129,7 +129,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn monitor_records_serialize_to_the_prd_shape() {
+    fn monitor_records_serialize_with_attribution() {
         let mut record = DecisionRecord::monitor_dns(
             "example.com".to_string(),
             1,

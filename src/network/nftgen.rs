@@ -1,4 +1,4 @@
-//! nft ruleset generator for new-model network policy (PRD 10, N1.2/N1.4).
+//! nft ruleset generator for new-model network policy.
 //!
 //! [`ruleset`] renders one workspace's compiled policy as an atomic
 //! `nft -f` script: per-workspace table, DNS-fed dynamic sets, per-rule
@@ -7,7 +7,7 @@
 //! transaction — a bad ruleset is rejected whole and the old one keeps
 //! enforcing — and failures carry `NETWORK_POLICY_APPLY_FAILED`.
 //!
-//! Two deliberate deviations from the PRD's sketches, each verified live:
+//! Two deliberate deviations from the original design sketches, each verified live:
 //!
 //! - Sets are per rule (`allowed_v4_{i}`), not shared. A shared set cannot
 //!   carry per-rule port qualifiers: two domain allows on different ports
@@ -333,12 +333,12 @@ pub fn list_insertion_sets(index: usize) -> (String, String) {
     (format!("list_v4_{index}"), format!("list_v6_{index}"))
 }
 
-/// Translate a CIDRs-only policy for hosts without nft (PRD 25.1), where
+/// Translate a CIDRs-only policy for hosts without nft, where
 /// the old iptables backend enforces it. Anything richer — domains, urls,
 /// port ranges, icmp — fails loud with `NETWORK_POLICY_UNSUPPORTED`
 /// instead of silently weakening. Honest degradations, each documented:
 /// DNS stays plain (CIDR rules need no resolver, and legacy backends
-/// cannot redirect port 53); v6 CIDRs are skipped (N1 workspaces are
+/// cannot redirect port 53); v6 CIDRs are skipped (workspaces are
 /// v4-only, so no v6 packet exists to match); TCP denials drop where nft
 /// would reset.
 pub fn legacy_fallback(
@@ -356,7 +356,7 @@ pub fn legacy_fallback(
         protocol: None,
     }];
     // Monitor and learn observe without enforcing: hardcoded only, and
-    // the orchestrator pairs this with the N0 monitor resolver. The
+    // the orchestrator pairs this with the monitor resolver. The
     // default below opens to allow to match the nft accept chain.
     let enforcing = policy.mode == Mode::Enforce;
     if !enforcing {
@@ -576,7 +576,7 @@ fn render_sets(
         "\tset static_deny_v6 {{\n\t\ttype ipv6_addr;\n\t\tflags interval;\n\t\telements = {{ {} }};\n\t}}\n",
         deny_v6.join(", "),
     ));
-    // DoH endpoints, fed by the N3-E built-ins: static networks
+    // DoH endpoints, fed by the built-ins: static networks
     // install at apply without a timeout (permanent), while resolved
     // endpoint addresses insert with the answer TTL. Both share the
     // interval flag for CIDR elements and the timeout flag for expiry.

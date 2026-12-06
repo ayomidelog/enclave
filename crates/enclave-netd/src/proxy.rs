@@ -6,7 +6,7 @@
 //! destination (`SO_ORIGINAL_DST`), peek the first bytes (TLS ClientHello
 //! or HTTP request line), decide by SNI/Host against the workspace
 //! policy, and either splice upstream or answer the denial. Splicing
-//! preserves end-to-end TLS; only N4 interception terminates it.
+//! preserves end-to-end TLS; only interception terminates it.
 //!
 //! Direct dials to the same listener are explicit mode (opt-in via
 //! `tls.explicit_proxy`): CONNECT tunnels and absolute/origin-form
@@ -57,9 +57,9 @@ use super::record::{DecisionRecord, RecordVerdict};
 pub const UPSTREAM_MARK: u32 = 0xEAC1;
 /// In-netns T3 listen port. Mirrors `enclave::network::ipam::NETD_PROXY_PORT`.
 pub const PROXY_PORT: u16 = 8443;
-/// PRD 11.5: concurrent proxied connections per workspace.
+/// concurrent proxied connections per workspace.
 const MAX_PROXIED_PER_WORKSPACE: usize = 1024;
-/// PRD 11.5: total budget to complete the peek, drips included.
+/// total budget to complete the peek, drips included.
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 /// Timeout for the upstream TCP connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1200,7 +1200,7 @@ impl Shared {
                 Ok(Some((head, head_bytes))) => {
                     if head.method.eq_ignore_ascii_case("connect") {
                         // CONNECT names no URL and transparent mode has
-                        // nothing to tunnel to: close like N2's unknown
+                        // nothing to tunnel to: close like unknown
                         // bytes, never splice.
                         self.emit(self.record(
                             policy,
@@ -3639,8 +3639,8 @@ mod tests {
 
     #[test]
     fn pump_relay_stays_fast() {
-        // N6 perf: a steady-state framed exchange (parse head, relay
-        // to stub, stream the response) stays far under 5ms at p99,
+        // A steady-state framed exchange (parse head, relay to stub,
+        // stream the response) stays far under 5ms at p99,
         // loopback and stub thread included. Guards framing-path
         // regressions without flaking on scheduling noise.
         const EXCHANGES: usize = 500;
@@ -4152,8 +4152,8 @@ mod tests {
 
     #[test]
     fn t4_scopes_covered_hosts_to_their_url_rules() {
-        // Gen-12 shape: a connection-level server rule (domains plus a
-        // covering CIDR) beside a URL-only files rule. The CIDR must
+        // A connection-level server rule (domains plus a covering
+        // CIDR) beside a URL-only files rule. The CIDR must
         // not grant paths the URL rule does not cover: /pub/a relays,
         // /secret/a 403s, and the origin never sees the denied path.
         let (proxy, records) = test_proxy();

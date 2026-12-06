@@ -1,4 +1,4 @@
-//! Monitor DNS: opt-in visibility with no behavior change (N0 acceptance).
+//! Monitor DNS: opt-in visibility with no behavior change.
 //!
 //! A workspace with monitor mode on resolves through `enclave-netd`, every
 //! queried name lands in the decision log, and answers are byte-identical

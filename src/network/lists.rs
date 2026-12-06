@@ -35,7 +35,7 @@ pub struct VersionRecord {
     pub skipped: usize,
     pub unsupported_lines: usize,
     pub created_at: String,
-    /// Source format. `None` on pre-N3-F manifests (sniffed then).
+    /// Source format. `None` on older manifests (sniffed then).
     #[serde(default)]
     pub format: Option<ListFormat>,
 }
@@ -58,7 +58,7 @@ pub struct ListManifest {
     pub feed_state: Option<FeedState>,
 }
 
-/// How one list refreshes from a feed (PRD 13.3).
+/// How one list refreshes from a feed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeedConfig {
     /// Feed URL: https, or plain http for loopback hosts only.
@@ -456,7 +456,7 @@ pub fn merge_entries(source: &str, add: &[String], remove: &[String]) -> String 
     text
 }
 
-/// Whether the source parses as JSON (for pre-N3-F manifests whose
+/// Whether the source parses as JSON (for older manifests whose
 /// versions recorded no format). The JSON grammar only accepts an
 /// array or an object with `entries`, so the first non-space byte
 /// decides.

@@ -74,7 +74,7 @@ pub fn network_log(
     Ok(serde_json::to_value(entries)?)
 }
 
-/// Marker selecting the N0 monitor resolver. Presence opts the workspace
+/// Marker selecting the monitor resolver. Presence opts the workspace
 /// into `netd` monitor DNS; the legacy proxy takes precedence when its
 /// policy engages, and then the marker sleeps until the proxy is gone.
 pub(crate) fn monitor_marker_path(workspace_path: &Path) -> PathBuf {

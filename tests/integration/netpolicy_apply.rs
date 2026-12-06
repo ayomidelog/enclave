@@ -1,4 +1,4 @@
-//! New-model apply end to end (N1 acceptance backbone).
+//! New-model apply end to end .
 //!
 //! Fully hermetic: no internet needed. A fake upstream answers one name
 //! for the policy resolver, and sibling workspaces are L2-isolated by
@@ -446,7 +446,7 @@ impl Drop for IdleStub {
 }
 
 /// A minimal redirector: every request gets a 302 to `target`, so hop
-/// two resolves and connects fresh (B15). Test-scoped like the echo.
+/// two resolves and connects fresh . Test-scoped like the echo.
 struct MiniRedirect {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -1049,7 +1049,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             !rendered.contains("8.8.8.8"),
             "collapsed answers must not insert: {rendered}"
         );
-        // B18: without v6 egress, AAAA answers suppress to empty NOERROR
+        // Without v6 egress, AAAA answers suppress to empty NOERROR
         // instead of leaking (or inserting) v6 addresses.
         let (_, v6_out) = exec_in(
             &client,
@@ -1625,7 +1625,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             assert!(ok, "{name} must resolve: {out}");
             assert_eq!(extract_address(&out), want);
         }
-        // N5-A: system governance overrides workspace allows. A system
+        // system governance overrides workspace allows. A system
         // deny for an allowed name refuses with system attribution;
         // clearing restores the workspace verdict. Layer writes bump
         // no workspace generation.
@@ -1688,7 +1688,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "tls.test"]);
         assert!(ok, "re-seed must resolve: {out}");
         assert_eq!(extract_address(&out), "10.200.0.1");
-        // N5-C: live forwarder counters read from the running netd.
+        // live forwarder counters read from the running netd.
         let stats: serde_json::Value = client.get("/v1/network/stats").expect("show stats");
         assert_eq!(stats["running"], true);
         assert!(
@@ -2055,7 +2055,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         // Splice latency smoke: five sequential hello round-trips must
         // average well under a half second each. This guards the
         // seconds-scale dial-timeout class, not the millisecond target
-        // (the N6 perf harness measures that without spawn overhead).
+        // (the perf harness measures that without spawn overhead).
         let started = std::time::Instant::now();
         for _ in 0..5 {
             let back = pipe_to(
@@ -2186,7 +2186,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let (ok, out) = exec_in(&client, "filed", &["busybox", "nslookup", "cloaked.test"]);
         assert!(!ok, "cloaked name must not resolve: {out}");
 
-        // N3-C: lists enforce end to end. A deny list blocks its name
+        // lists enforce end to end. A deny list blocks its name
         // at T2; an allow list admits (and grants) its name. The
         // server rule stays so crash recovery below still resolves.
         let block: serde_json::Value = client
@@ -2278,7 +2278,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                 && entry["reason"] == "list"),
             "list allow must log: {t2:?}"
         );
-        // N5-B: ceilings bound governance. Static allows must fit the
+        // ceilings bound governance. Static allows must fit the
         // ceiling at compile time, while list grants (unverifiable
         // statically) re-check at runtime: good.test leaves the
         // ceiling and denies even though its list allows.
@@ -2335,7 +2335,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         assert!(ok, "clearing must restore resolution: {out}");
         assert_eq!(extract_address(&out), "8.8.8.8");
 
-        // N3-D: feed-backed lists refresh through trust and guards. The
+        // feed-backed lists refresh through trust and guards. The
         // origin publishes signed versions; poison and shrink keep
         // last-good with errors instead of widening.
         let origin = FeedOrigin::start(FEED_V1, FEED_SIG_V1);
@@ -2444,7 +2444,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "tracker.test"]);
         assert!(!ok, "last-good must still block after poison and shrink");
 
-        // N3-E: built-in DoH lists feed the T1 doh sets. Static
+        // built-in DoH lists feed the T1 doh sets. Static
         // networks install at apply; resolved endpoint addresses
         // (direct or CNAME-cloaked) feed dynamically; and the :443
         // drops hold even though the policy allows the names.
@@ -2519,7 +2519,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             "DoH :443 must drop even when the name is allowed"
         );
 
-        // N3-G: learn aggregates the decision log per workspace, and
+        // learn aggregates the decision log per workspace, and
         // generates candidates from it. Filed ran enforce (allows and
         // denies); app ran monitor (would-deny).
         let learned: serde_json::Value = client
@@ -2559,7 +2559,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             "generated text must carry the name: {generated}"
         );
 
-        // N3-H: profiles expand store-side into enforcement. An
+        // profiles expand store-side into enforcement. An
         // unknown profile fails the write closed; the deny inside the
         // written profile blocks through the expansion.
         let profile: serde_json::Value = client
@@ -2623,7 +2623,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let (ok, _) = exec_in(&client, "filed", &["busybox", "nslookup", "tracker.test"]);
         assert!(!ok, "profile deny must block through expansion");
 
-        // N4-A: T4 filters plaintext requests by URL and method. The
+        // T4 filters plaintext requests by URL and method. The
         // origin serves both paths, so only the filter explains the
         // 403; dials go direct to the origin IP (no DNS), with the
         // name carried in Host, so rebinding never enters the picture.
@@ -2724,12 +2724,12 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             "T4 deny must log: {t4_records:?}"
         );
 
-        // N4-C: selective TLS interception. The origin presents a leaf
+        // selective TLS interception. The origin presents a leaf
         // for files.test; the proxy terminates with its own issued
         // leaf, verifies upstream, and filters the decrypted requests.
         // The origin transcript proves /secret never arrived.
         let origin = TlsOrigin::start(&state);
-        // N4-E: provision trust through the API, not the state dir.
+        // provision trust through the API, not the state dir.
         let ca: serde_json::Value = client.get("/v1/network/ca").expect("show ca");
         let ca_pem = ca["certificate_pem"].as_str().expect("ca pem").to_string();
         let fingerprint = ca["sha256"].as_str().expect("ca fingerprint");
@@ -2888,7 +2888,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
             t4_tls.iter().any(|entry| entry["verdict"] == "deny"),
             "T4 https deny must log: {t4_tls:?}"
         );
-        // N4-D: verified upstream origination. A foreign CA's leaf for
+        // verified upstream origination. A foreign CA's leaf for
         // the same name fails verification: the flow closes without a
         // relay and records UpstreamCertInvalid. The foreign origin
         // takes .3:443 (443 stays inside the host filter's web ports;
@@ -2951,7 +2951,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
                     && entry["dst_port"] == 443),
             "foreign upstream must log: {bad_upstream:?}"
         );
-        // N4-G: a client trusting the wrong CA rejects the issued leaf
+        // a client trusting the wrong CA rejects the issued leaf
         // and the flow dies unrelayed with a T3 deny record.
         let foreign_pem = std::fs::read_to_string(&foreign_ca.0).expect("read foreign ca");
         let (ok, _) = exec_in(
@@ -3097,7 +3097,7 @@ fn policy_apply_enforces_allows_denies_and_narrows_flows() {
         let report = set_policy(&client, &deny_all_bundle());
         assert_eq!(report["generation"], 14);
 
-        // N3-H: expired rules match nothing. The temporary allow for
+        // expired rules match nothing. The temporary allow for
         // the public name lapsed before the test ran, while the live
         // control rule still admits; the effective view flags it.
         let mut expiring = allow_bundle(FAKE_NAME, FAKE_UPSTREAM.parse().unwrap(), "10.200.0.0/24");

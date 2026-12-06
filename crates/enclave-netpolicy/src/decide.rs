@@ -1,6 +1,6 @@
-//! Layered decision engine (PRD 8.6, Appendix B).
+//! Layered decision engine.
 //!
-//! Appendix B, literally: hardcoded protections, then deny rules in any
+//! Evaluation order: hardcoded protections, then deny rules in any
 //! layer, then ceilings, then allow rules, then the highest-authority
 //! default. Conditions a tier cannot see are `Unknown`: unknown never
 //! matches a deny and never un-matches an allow, so later tiers with more
@@ -1040,7 +1040,7 @@ mod tests {
 
     #[test]
     fn t2_answer_collapse_prefers_a_known_cidr_leg_over_url_unknowns() {
-        // Gen-12 shape: the server rule's CIDR covers the answer, so the
+        // The server rule's CIDR covers the answer, so the
         // collapse re-decision attributes the known CIDR leg (server)
         // over the URL rule's still-unknown legs. Either way the pin
         // lands in a live set and the redirect steers to T4.
@@ -1066,7 +1066,7 @@ mod tests {
 
     #[test]
     fn t4_projection_denies_paths_no_url_rule_covers() {
-        // Gen-12 shape through the T4 projection: the server rule's
+        // Through the T4 projection: the server rule's
         // CIDR grants against the full policy, but the projection (URL
         // rules only) denies /secret/a by default and allows /pub/a via
         // the files rule. This is what the proxy decides covered hosts
@@ -1251,7 +1251,7 @@ mod tests {
     }
 
     #[test]
-    fn appendix_b_deny_wins_and_default_applies() {
+    fn deny_wins_and_default_applies() {
         let policy = workspace_policy(
             vec![
                 raw_rule("allow-all", Action::Allow, &["**.example.com"]),

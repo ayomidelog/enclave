@@ -48,7 +48,7 @@ impl TokenScope {
 
 /// Whether `user_id` is a name a token directory may be built from.
 ///
-/// The rule is the URL-safe set the PRD asks for — alphanumerics and `+`, `-`,
+/// The rule is the URL-safe set — alphanumerics and `+`, `-`,
 /// `_`, `.` — which is also what makes the name safe as a path component: it
 /// contains no separator and no character a shell would act on. `.` and `..`
 /// pass the character rule and are rejected by name, because a directory built
