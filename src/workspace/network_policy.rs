@@ -206,6 +206,190 @@ pub fn set_netpolicy_doc(
     Ok(report)
 }
 
+/// Validate a candidate bundle for the workspace without storing:
+/// workspace-layer restriction plus the full governed pipeline, as a
+/// report (`valid`, digest, diagnostics). The workspace must exist;
+/// nothing is written.
+pub fn validate_netpolicy_candidate(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    bundle: RawPolicyBundle,
+) -> Result<serde_json::Value> {
+    crate::operation::check_cancelled()?;
+    let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    for layer in bundle.layers.keys() {
+        if !matches!(layer, enclave_netpolicy::policy::Layer::Workspace) {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyInvalid,
+                format!("layer '{layer:?}' is governed by layer APIs, not the workspace document"),
+            ));
+        }
+    }
+    let mut report = policy_doc::validate_bundle(&bundle, state_dir);
+    report["workspace"] = serde_json::Value::String(metadata.name.clone());
+    Ok(report)
+}
+
+/// One hypothetical request to explain: target plus optional method,
+/// port, IP, and tier, mirroring the global explain parameters.
+pub struct ExplainRequest<'a> {
+    pub target: &'a str,
+    pub method: Option<&'a str>,
+    pub port: Option<u16>,
+    pub ip: Option<IpAddr>,
+    pub tier: Option<&'a str>,
+}
+
+/// Explain a hypothetical request against the workspace's live policy:
+/// stored document plus governance, compiled, with pinned list
+/// snapshots loaded as real matchers. Needs a stored document; a
+/// legacy-only workspace has nothing the engine can evaluate.
+pub fn explain_netpolicy_request(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    request: &ExplainRequest<'_>,
+) -> Result<serde_json::Value> {
+    crate::operation::check_cancelled()?;
+    let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let workspace_path = Path::new(&metadata.workspace_path);
+    let doc = policy_doc::read_doc(workspace_path)?.ok_or_else(|| {
+        crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyInvalid,
+            format!(
+                "workspace '{workspace_selector}' has no new-model network policy to explain against"
+            ),
+        )
+    })?;
+    let mut resolved = doc.bundle.clone();
+    crate::network::layers::merge_system(state_dir, &mut resolved)?;
+    crate::network::profiles::expand_profiles(state_dir, &mut resolved)?;
+    crate::network::lists::rewrite_refs_to_exact(state_dir, &mut resolved)?;
+    let compiled = policy_doc::compile_for_apply(resolved, AdminFlags::default())?;
+    let store = load_pinned_snapshots(state_dir, &compiled.policy)?;
+    let ctx = enclave_netpolicy::decide::request_ctx(
+        request.target,
+        request.method,
+        request.port,
+        request.ip,
+        request.tier,
+    )
+    .map_err(|error| {
+        crate::error::coded(crate::error::ErrorCode::InvalidRequest, error.to_string())
+    })?;
+    let decision = decide(&compiled.policy, &ctx, &store);
+    Ok(serde_json::json!({
+        "decision": decision,
+        "policy_digest": compiled.report.digest,
+        "generation": doc.generation,
+    }))
+}
+
+/// Load every pinned list snapshot a compiled policy references into
+/// a matcher store. Unresolvable pins fail like apply: explain runs
+/// the same policy the kernel enforces, never a list-less shadow.
+fn load_pinned_snapshots(
+    state_dir: &Path,
+    policy: &enclave_netpolicy::policy::Policy,
+) -> Result<enclave_netpolicy::lists::SnapshotStore> {
+    use anyhow::Context;
+    let store = enclave_netpolicy::lists::SnapshotStore::new();
+    let mut refs = std::collections::BTreeSet::new();
+    for layer in policy.layers.values() {
+        for list in &layer.lists {
+            refs.insert(list.reference.clone());
+        }
+    }
+    for reference in refs {
+        let (name, version) =
+            crate::network::lists::split_reference(&reference).ok_or_else(|| {
+                crate::error::coded(
+                    crate::error::ErrorCode::NetworkPolicyInvalid,
+                    format!("malformed list reference '{reference}'"),
+                )
+            })?;
+        let resolved =
+            crate::network::lists::resolve(state_dir, &name, &version).map_err(|error| {
+                crate::error::coded(
+                    crate::error::ErrorCode::NetworkPolicyInvalid,
+                    format!("stored policy no longer resolves: {error:#}"),
+                )
+            })?;
+        let bytes = std::fs::read(&resolved.path)
+            .with_context(|| format!("failed to read {}", resolved.path.display()))?;
+        let entries = enclave_netpolicy::lists::snapshot::load(&bytes).map_err(|error| {
+            crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyInvalid,
+                format!("stored list '{reference}' unreadable: {error}"),
+            )
+        })?;
+        let snapshot = enclave_netpolicy::lists::Snapshot::build(&entries).map_err(|error| {
+            crate::error::coded(
+                crate::error::ErrorCode::NetworkPolicyInvalid,
+                format!("stored list '{reference}' unusable: {error}"),
+            )
+        })?;
+        store.install(&name, &version, snapshot);
+    }
+    Ok(store)
+}
+
+/// Save a named policy set for later atomic switching. The bundle
+/// validates on save, so `use` only ever swaps in good documents.
+pub fn save_netpolicy_profile(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    name: &str,
+    bundle: RawPolicyBundle,
+) -> Result<serde_json::Value> {
+    crate::operation::check_cancelled()?;
+    let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let workspace_path = Path::new(&metadata.workspace_path);
+    let profile = policy_doc::save_profile(
+        state_dir,
+        workspace_path,
+        name,
+        bundle,
+        AdminFlags::default(),
+    )?;
+    crate::operation::set_audit_details(serde_json::json!({ "profile": name }));
+    Ok(serde_json::json!({
+        "profile": profile.name,
+        "saved_at": profile.saved_at,
+    }))
+}
+
+/// Atomically swap the workspace to a saved policy set: the stored
+/// document becomes the profile's bundle (generation bumped) and
+/// enforcement follows, exactly as if it had been set directly.
+pub fn use_netpolicy_profile(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    name: &str,
+) -> Result<serde_json::Value> {
+    crate::operation::check_cancelled()?;
+    let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let workspace_path = Path::new(&metadata.workspace_path);
+    let profile = policy_doc::read_profile(workspace_path, name)?.ok_or_else(|| {
+        crate::error::coded(
+            crate::error::ErrorCode::NotFound,
+            format!("workspace '{workspace_selector}' has no network profile '{name}'"),
+        )
+    })?;
+    let mut report = set_netpolicy_doc(
+        state_dir,
+        sandbox_selector,
+        workspace_selector,
+        profile.bundle,
+        None,
+    )?;
+    report["profile"] = serde_json::Value::String(name.to_string());
+    Ok(report)
+}
+
 /// Drop the new-model document and revert the workspace to the legacy
 /// model: enforcement lifts (the old policy, if any, reinstalls), the
 /// `netd` entry leaves, and resolv.conf returns to legacy selection.
@@ -470,6 +654,13 @@ pub(crate) fn reapply_profile_consumers(state_dir: &Path, profile: &str) {
 /// kernel ruleset re-renders everywhere; failures log per workspace
 /// and never fail the layer write as a whole.
 pub(crate) fn reapply_all_documented(state_dir: &Path) {
+    reapply_all_documented_count(state_dir);
+}
+
+/// Re-apply every documented workspace (system-layer changes ride
+/// this), returning how many hold a document. Re-apply is attempted
+/// for each; per-workspace failures warn and the rest converge.
+pub(crate) fn reapply_all_documented_count(state_dir: &Path) -> usize {
     let found = crate::registry::with_registry(state_dir, |registry| {
         let mut found = Vec::new();
         for entry in registry.sandboxes.values() {
@@ -482,7 +673,9 @@ pub(crate) fn reapply_all_documented(state_dir: &Path) {
         }
         Ok(found)
     });
-    for (meta, doc) in found.unwrap_or_default() {
+    let found = found.unwrap_or_default();
+    let count = found.len();
+    for (meta, doc) in found {
         if let Err(error) = apply_netpolicy_doc(state_dir, &meta, &doc) {
             tracing::warn!(
                 "system layer re-apply to {}/{} failed: {error:#}",
@@ -491,6 +684,7 @@ pub(crate) fn reapply_all_documented(state_dir: &Path) {
             );
         }
     }
+    count
 }
 
 pub(crate) fn apply_netpolicy_to_target(

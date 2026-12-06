@@ -16,6 +16,7 @@ use super::DaemonConfig;
 mod action;
 mod daemon_handlers;
 mod lease_scope;
+mod network_handlers;
 pub(super) mod params;
 mod plugin_handlers;
 mod policy_handlers;
@@ -34,6 +35,9 @@ use daemon_handlers::{
     dispatch_audit_list, dispatch_audit_verify, dispatch_daemon_doctor,
     dispatch_daemon_doctor_repair, dispatch_daemon_health, dispatch_init, dispatch_network_log,
     dispatch_network_summary, dispatch_shutdown,
+};
+use network_handlers::{
+    dispatch_network_block, dispatch_network_feeds_set, dispatch_network_lists_rollback,
 };
 use params::{
     parse_cleanup_mode, parse_optional_bool_field, parse_optional_disk_bytes,
@@ -80,12 +84,14 @@ use workspace_handlers::{
     dispatch_workspace_clone, dispatch_workspace_command_begin, dispatch_workspace_command_end,
     dispatch_workspace_cp, dispatch_workspace_create, dispatch_workspace_exec,
     dispatch_workspace_exec_cancel, dispatch_workspace_jobs_list, dispatch_workspace_list,
-    dispatch_workspace_logs, dispatch_workspace_network_get, dispatch_workspace_network_log,
-    dispatch_workspace_network_mode, dispatch_workspace_network_monitor,
-    dispatch_workspace_network_rule_remove, dispatch_workspace_network_rules_add,
-    dispatch_workspace_network_set, dispatch_workspace_network_summary, dispatch_workspace_resize,
-    dispatch_workspace_start_many, dispatch_workspace_target, dispatch_workspace_update,
-    dispatch_workspace_wipe,
+    dispatch_workspace_logs, dispatch_workspace_network_explain, dispatch_workspace_network_get,
+    dispatch_workspace_network_log, dispatch_workspace_network_mode,
+    dispatch_workspace_network_monitor, dispatch_workspace_network_profile_save,
+    dispatch_workspace_network_profile_use, dispatch_workspace_network_rule_remove,
+    dispatch_workspace_network_rules_add, dispatch_workspace_network_set,
+    dispatch_workspace_network_summary, dispatch_workspace_network_validate,
+    dispatch_workspace_resize, dispatch_workspace_start_many, dispatch_workspace_target,
+    dispatch_workspace_update, dispatch_workspace_wipe,
 };
 
 /// Route one request to the handler for its action.
@@ -221,6 +227,18 @@ pub(crate) fn dispatch(
             dispatch_workspace_network_rule_remove(&request.params, config)
         }
         Action::WorkspaceNetworkMode => dispatch_workspace_network_mode(&request.params, config),
+        Action::WorkspaceNetworkValidate => {
+            dispatch_workspace_network_validate(&request.params, config)
+        }
+        Action::WorkspaceNetworkExplain => {
+            dispatch_workspace_network_explain(&request.params, config)
+        }
+        Action::WorkspaceNetworkProfileSave => {
+            dispatch_workspace_network_profile_save(&request.params, config)
+        }
+        Action::WorkspaceNetworkProfileUse => {
+            dispatch_workspace_network_profile_use(&request.params, config)
+        }
         Action::WorkspaceResize => {
             dispatch_workspace_resize(&request.params, config, port_publisher)
         }
@@ -281,6 +299,9 @@ pub(crate) fn dispatch(
         Action::TemplateInstantiate => dispatch_template_instantiate(&request.params, config),
         Action::TemplateRemove => dispatch_template_remove(&request.params, config),
         Action::TemplateExport => dispatch_template_export(&request.params, config),
+        Action::NetworkFeedsSet => dispatch_network_feeds_set(&request.params, config),
+        Action::NetworkListsRollback => dispatch_network_lists_rollback(&request.params, config),
+        Action::NetworkBlock => dispatch_network_block(&request.params, config),
         Action::TemplateImport => dispatch_template_import(&request.params, config),
         Action::TemplateFetch => dispatch_template_fetch(&request.params, config),
         Action::RegistryRepair => dispatch_registry_repair(&request.params, config),

@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
-use enclave_netpolicy::compiler::{compile, CompileError, Diagnostic, RawPolicyBundle, Severity};
+use enclave_netpolicy::compiler::{compile, CompileError, RawPolicyBundle};
 use enclave_netpolicy::decide::{decide, request_ctx, EmptyLists};
 use enclave_netpolicy::policy::AdminFlags;
 use enclave_protocol::{ApiError, ErrorCode};
@@ -634,6 +634,122 @@ fn emit_refresh_outcome(name: &str, outcome: &crate::network::feeds::RefreshOutc
     }
 }
 
+/// `GET /v1/network/feeds`: every feed-backed list with its feed
+/// definition and refresh state. Lists without feeds are absent.
+pub(super) fn feed_catalog(state_dir: &std::path::Path) -> Result<Value, ApiError> {
+    let dir = crate::network::lists::lists_dir(state_dir);
+    let mut feeds = Vec::new();
+    let entries = std::fs::read_dir(&dir).map_err(|error| {
+        ApiError::new(
+            ErrorCode::Internal,
+            format!("cannot read list store: {error}"),
+        )
+    })?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !crate::network::lists::valid_name(&name) {
+            continue;
+        }
+        let Ok(Some(manifest)) = crate::network::lists::read_manifest(state_dir, &name) else {
+            continue;
+        };
+        let Some(feed) = manifest.feed.as_ref() else {
+            continue;
+        };
+        feeds.push(json!({
+            "list": name,
+            "feed": feed,
+            "state": manifest.feed_state,
+        }));
+    }
+    feeds.sort_by(|left: &Value, right: &Value| left["list"].as_str().cmp(&right["list"].as_str()));
+    Ok(json!({ "feeds": feeds }))
+}
+
+/// `GET /v1/network/presets`: shipped presets with versions, for
+/// listing and drift comparison.
+pub(super) fn preset_catalog() -> Value {
+    json!({
+        "presets": enclave_netpolicy::preset::PRESETS
+            .iter()
+            .map(|preset| json!({
+                "name": preset.name,
+                "version": preset.version,
+                "description": preset.description,
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// `GET /v1/network/presets/{name}`: one preset with its bundle.
+pub(super) fn preset_show(name: &str) -> Result<Value, ApiError> {
+    let preset = enclave_netpolicy::preset::preset(name).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("unknown preset '{name}'"),
+        )
+    })?;
+    Ok(json!({
+        "name": preset.name,
+        "version": preset.version,
+        "description": preset.description,
+        "policy": (preset.bundle)(),
+    }))
+}
+
+/// `GET /v1/network/lists/{name}/diff`: entry difference between two
+/// versions (`from`, `to`; channels or versions). Sides cap at 1000
+/// entries each with truncation flags: diffs key review, not export.
+pub(super) fn list_diff(
+    state_dir: &std::path::Path,
+    name: &str,
+    query: &BTreeMap<String, String>,
+) -> Result<Value, ApiError> {
+    use std::collections::BTreeSet;
+    const DIFF_CAP: usize = 1000;
+    let from = query.get("from").map(String::as_str).unwrap_or("stable");
+    let to = query.get("to").map(String::as_str).unwrap_or("stable");
+    let load = |reference: &str| -> Result<BTreeSet<String>, ApiError> {
+        let resolved = crate::network::lists::resolve(state_dir, name, reference)
+            .map_err(|error| ApiError::new(ErrorCode::NetworkListNotFound, format!("{error:#}")))?;
+        let bytes = std::fs::read(&resolved.path).map_err(|error| {
+            ApiError::new(
+                ErrorCode::Internal,
+                format!("cannot read {}: {error}", resolved.path.display()),
+            )
+        })?;
+        let entries = enclave_netpolicy::lists::snapshot::load(&bytes).map_err(|error| {
+            ApiError::new(
+                ErrorCode::Internal,
+                format!("snapshot {reference} unreadable: {error}"),
+            )
+        })?;
+        Ok(entries
+            .iter()
+            .map(|entry| entry.source_text.clone())
+            .collect())
+    };
+    let old = load(from)?;
+    let new = load(to)?;
+    let mut added: Vec<&String> = new.difference(&old).collect();
+    let mut removed: Vec<&String> = old.difference(&new).collect();
+    added.sort();
+    removed.sort();
+    let added_truncated = added.len() > DIFF_CAP;
+    let removed_truncated = removed.len() > DIFF_CAP;
+    added.truncate(DIFF_CAP);
+    removed.truncate(DIFF_CAP);
+    Ok(json!({
+        "list": name,
+        "from": from,
+        "to": to,
+        "added": added,
+        "added_truncated": added_truncated,
+        "removed": removed,
+        "removed_truncated": removed_truncated,
+    }))
+}
+
 /// `POST /v1/network/validate`: run the apply pipeline through
 /// compilation and report the verdict; always succeeds at the HTTP
 /// layer. A present-but-broken policy is a report (`valid: false`),
@@ -645,65 +761,19 @@ fn emit_refresh_outcome(name: &str, outcome: &crate::network::feeds::RefreshOutc
 /// cannot approve what apply would reject. Nothing is written.
 pub(super) fn validate(state_dir: &std::path::Path, body: &Value) -> Result<Value, ApiError> {
     let doc = policy_doc(body)?;
-    let mut bundle = match serde_json::from_value::<RawPolicyBundle>(doc.clone()) {
+    let bundle = match serde_json::from_value::<RawPolicyBundle>(doc.clone()) {
         Err(error) => {
-            return Ok(invalid_report(
-                doc_digest(doc),
+            return Ok(crate::network::policy_doc::invalid_report(
+                crate::network::policy_doc::doc_digest(doc),
                 "policy_parse",
                 format!("policy document does not parse: {error}"),
             ));
         }
         Ok(bundle) => bundle,
     };
-    // Governance first, like apply: the stored system layer joins
-    // before anything else, so ceiling breaches report here.
-    if let Err(error) = crate::network::layers::merge_system(state_dir, &mut bundle) {
-        return Ok(invalid_report(
-            doc_digest(doc),
-            "system_layer",
-            format!("stored system layer unresolvable: {error:#}"),
-        ));
-    }
-    if let Err(error) = crate::network::profiles::expand_profiles(state_dir, &mut bundle) {
-        return Ok(invalid_report(
-            doc_digest(doc),
-            "policy_invalid",
-            error.to_string(),
-        ));
-    }
-    if let Err(error) = crate::network::lists::rewrite_refs_to_exact(state_dir, &mut bundle) {
-        return Ok(invalid_report(
-            doc_digest(doc),
-            "policy_invalid",
-            error.to_string(),
-        ));
-    }
-    let compiled =
-        match crate::network::policy_doc::compile_for_apply(bundle, AdminFlags::default()) {
-            Ok(compiled) => compiled,
-            Err(error) => {
-                let mut report =
-                    invalid_report(doc_digest(doc), "policy_invalid", format!("{error:#}"));
-                if let Some(details) = crate::error::details_of(&error) {
-                    report["details"] = details;
-                }
-                return Ok(report);
-            }
-        };
-    if let Err(error) = crate::network::policy_doc::validate_list_refs(state_dir, &compiled.policy)
-    {
-        return Ok(invalid_report(
-            doc_digest(doc),
-            "policy_invalid",
-            format!("{error:#}"),
-        ));
-    }
-    Ok(json!({
-        "valid": true,
-        "policy_digest": compiled.report.digest,
-        "diagnostics": compiled.report.diagnostics,
-        "report": compiled.report,
-    }))
+    Ok(crate::network::policy_doc::validate_bundle(
+        &bundle, state_dir,
+    ))
 }
 
 /// `POST /v1/network/explain`: evaluate a hypothetical request against an
@@ -971,30 +1041,6 @@ fn policy_doc(body: &Value) -> Result<&Value, ApiError> {
             "request must carry a 'policy' object (or be the policy document itself)",
         ))
     }
-}
-
-fn invalid_report(digest: String, code: &str, message: String) -> Value {
-    json!({
-        "valid": false,
-        "policy_digest": digest,
-        "diagnostics": [Diagnostic {
-            severity: Severity::Error,
-            code: code.to_string(),
-            message,
-            rule: None,
-        }],
-        "report": null,
-    })
-}
-
-/// Digest of the supplied document. On the success path the compiler's own
-/// digest (over the parsed bundle, as the CLI reports) is authoritative;
-/// this covers documents that never parsed that far.
-fn doc_digest(doc: &Value) -> String {
-    let json = serde_json::to_string(doc).unwrap_or_default();
-    let mut hasher = Sha256::new();
-    hasher.update(json.as_bytes());
-    format!("{:x}", hasher.finalize())
 }
 
 #[cfg(test)]

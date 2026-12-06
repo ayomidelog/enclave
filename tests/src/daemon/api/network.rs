@@ -645,3 +645,91 @@ fn ca_show_without_a_ca_fails_closed() {
     assert_eq!(error.code, enclave_protocol::ErrorCode::Internal);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn presets_catalog_and_show_serve_shipped_bundles() {
+    let catalog = preset_catalog();
+    let presets = catalog["presets"].as_array().expect("presets");
+    assert!(presets.len() >= 8);
+    assert!(presets
+        .iter()
+        .any(|preset| preset["name"] == json!("internet-blocklists")));
+    let shown = preset_show("package-registries").expect("shows");
+    assert_eq!(shown["version"], json!(1));
+    assert!(shown["policy"]["layers"]["workspace"]["rules"]
+        .as_array()
+        .map(|rules| !rules.is_empty())
+        .unwrap_or(false));
+    preset_show("nope").expect_err("unknown preset 404s");
+}
+
+#[test]
+fn feed_catalog_lists_only_feed_backed_lists() {
+    let dir = std::env::temp_dir().join(format!("enclave-feeds-cat-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    list_create(
+        &dir,
+        &json!({
+            "name": "fed",
+            "format": "plain",
+            "text": "a.test\n",
+            "feed": {
+                "url": "https://lists.example.org/ads.txt",
+                "channel": "stable",
+                "refresh_secs": 3600,
+                "format": "plain",
+            },
+        }),
+    )
+    .expect("feed-backed");
+    list_create(
+        &dir,
+        &json!({"name": "manual", "format": "plain", "text": "b.test\n"}),
+    )
+    .expect("manual");
+    let catalog = feed_catalog(&dir).expect("catalog");
+    let feeds = catalog["feeds"].as_array().expect("feeds");
+    assert_eq!(feeds.len(), 1);
+    assert_eq!(feeds[0]["list"], json!("fed"));
+    assert_eq!(
+        feeds[0]["feed"]["url"],
+        json!("https://lists.example.org/ads.txt")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn list_diff_reports_added_and_removed_entries() {
+    use std::collections::BTreeMap;
+    let dir = std::env::temp_dir().join(format!("enclave-list-diff-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    list_create(
+        &dir,
+        &json!({"name": "team", "format": "plain", "text": "a.test\nb.test\n"}),
+    )
+    .expect("v1");
+    list_create(
+        &dir,
+        &json!({"name": "team", "format": "plain", "text": "b.test\nc.test\n"}),
+    )
+    .expect("v2");
+    let query: BTreeMap<String, String> = [
+        ("from".to_string(), "1".to_string()),
+        ("to".to_string(), "2".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    let diff = list_diff(&dir, "team", &query).expect("diffs");
+    assert_eq!(diff["added"], json!(["c.test"]));
+    assert_eq!(diff["removed"], json!(["a.test"]));
+    assert_eq!(diff["added_truncated"], json!(false));
+    let bad_query: BTreeMap<String, String> = [
+        ("from".to_string(), "1".to_string()),
+        ("to".to_string(), "9".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    let error = list_diff(&dir, "team", &bad_query).expect_err("unknown version fails");
+    assert_eq!(error.code, ErrorCode::NetworkListNotFound);
+    let _ = std::fs::remove_dir_all(&dir);
+}

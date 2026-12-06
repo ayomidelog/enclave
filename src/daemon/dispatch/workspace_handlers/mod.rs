@@ -68,6 +68,8 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_get(
             Some(doc) => serde_json::to_value(doc)?,
             None => Value::Null,
         };
+        value["profiles"] =
+            serde_json::to_value(crate::network::policy_doc::list_profiles(workspace_path))?;
         if params
             .get("effective")
             .and_then(Value::as_bool)
@@ -254,4 +256,90 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_mode(
         None => anyhow::bail!("missing 'mode'"),
     };
     workspace::set_netpolicy_mode(&config.state_dir, sandbox, workspace, mode)
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_validate(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let bundle: enclave_netpolicy::compiler::RawPolicyBundle = serde_json::from_value(
+        params
+            .get("policy")
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("missing 'policy'"))?,
+    )
+    .map_err(|error| anyhow::anyhow!("invalid 'policy': {error}"))?;
+    workspace::validate_netpolicy_candidate(&config.state_dir, sandbox, workspace, bundle)
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_explain(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let target = require_param_str(params, &["target"])?;
+    let method = params.get("method").and_then(Value::as_str);
+    let port = params
+        .get("port")
+        .map(|port| {
+            port.as_u64()
+                .and_then(|port| u16::try_from(port).ok())
+                .ok_or_else(|| anyhow::anyhow!("explain 'port' must be an integer 0-65535"))
+        })
+        .transpose()?;
+    let ip = params
+        .get("ip")
+        .map(|ip| {
+            ip.as_str()
+                .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
+                .ok_or_else(|| anyhow::anyhow!("explain 'ip' must be an IP literal"))
+        })
+        .transpose()?;
+    let tier = params.get("tier").and_then(Value::as_str);
+    workspace::explain_netpolicy_request(
+        &config.state_dir,
+        sandbox,
+        workspace,
+        &workspace::ExplainRequest {
+            target,
+            method,
+            port,
+            ip,
+            tier,
+        },
+    )
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_profile_save(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let name = require_param_str(params, &["profile", "name"])?;
+    let bundle: enclave_netpolicy::compiler::RawPolicyBundle = serde_json::from_value(
+        params
+            .get("policy")
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("missing 'policy'"))?,
+    )
+    .map_err(|error| anyhow::anyhow!("invalid 'policy': {error}"))?;
+    workspace::save_netpolicy_profile(&config.state_dir, sandbox, workspace, name, bundle)
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_network_profile_use(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    crate::operation::check_cancelled()?;
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
+    let name = require_param_str(params, &["profile", "name"])?;
+    workspace::use_netpolicy_profile(&config.state_dir, sandbox, workspace, name)
 }

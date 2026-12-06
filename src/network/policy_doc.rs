@@ -18,6 +18,75 @@ use enclave_netpolicy::compiler::{compile, CompileError, CompiledPolicy, RawPoli
 use enclave_netpolicy::policy::{AdminFlags, Layer, Mode};
 use serde::{Deserialize, Serialize};
 
+/// Run a parsed bundle through the governed pipeline and report the
+/// verdict: system merge, profile expansion, list pinning, compile,
+/// list validation. Shared by global validate and the per-workspace
+/// variant; both answer reports, never request errors. Nothing is
+/// written, so validate cannot approve what apply would reject.
+pub fn validate_bundle(bundle: &RawPolicyBundle, state_dir: &Path) -> serde_json::Value {
+    let digest = doc_digest(&serde_json::to_value(bundle).unwrap_or(serde_json::Value::Null));
+    let mut bundle = bundle.clone();
+    // Governance first, like apply: the stored system layer joins
+    // before anything else, so ceiling breaches report here.
+    if let Err(error) = super::layers::merge_system(state_dir, &mut bundle) {
+        return invalid_report(
+            digest,
+            "system_layer",
+            format!("stored system layer unresolvable: {error:#}"),
+        );
+    }
+    if let Err(error) = super::profiles::expand_profiles(state_dir, &mut bundle) {
+        return invalid_report(digest, "policy_invalid", error.to_string());
+    }
+    if let Err(error) = super::lists::rewrite_refs_to_exact(state_dir, &mut bundle) {
+        return invalid_report(digest, "policy_invalid", error.to_string());
+    }
+    let compiled = match compile_for_apply(bundle, AdminFlags::default()) {
+        Ok(compiled) => compiled,
+        Err(error) => {
+            let mut report = invalid_report(digest, "policy_invalid", format!("{error:#}"));
+            if let Some(details) = crate::error::details_of(&error) {
+                report["details"] = details;
+            }
+            return report;
+        }
+    };
+    if let Err(error) = validate_list_refs(state_dir, &compiled.policy) {
+        return invalid_report(digest, "policy_invalid", format!("{error:#}"));
+    }
+    serde_json::json!({
+        "valid": true,
+        "policy_digest": compiled.report.digest,
+        "diagnostics": compiled.report.diagnostics,
+        "report": compiled.report,
+    })
+}
+
+/// A failing validation report: one error diagnostic, no compiled report.
+pub fn invalid_report(digest: String, code: &str, message: String) -> serde_json::Value {
+    serde_json::json!({
+        "valid": false,
+        "policy_digest": digest,
+        "diagnostics": [enclave_netpolicy::compiler::Diagnostic {
+            severity: enclave_netpolicy::compiler::Severity::Error,
+            code: code.to_string(),
+            message,
+            rule: None,
+        }],
+        "report": null,
+    })
+}
+
+/// Digest of a supplied document. On the success path the compiler's
+/// own digest is authoritative; this covers reports about inputs.
+pub fn doc_digest(doc: &serde_json::Value) -> String {
+    use sha2::{Digest, Sha256};
+    let json = serde_json::to_string(doc).unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(json.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
 /// Compile on the apply path: every compile failure is
 /// `NETWORK_POLICY_INVALID`, and a ceiling breach carries the
 /// `exceeds_ceiling` details (layer, rule, ceiling) the API reports.
@@ -158,6 +227,87 @@ pub fn applied_path(workspace_path: &Path) -> PathBuf {
 
 fn lock_path(workspace_path: &Path) -> PathBuf {
     workspace_path.join("netpolicy.lock")
+}
+
+/// One named policy set inside a workspace definition (hermetic
+/// phase switching): a validated workspace-layer bundle the workspace
+/// swaps to atomically with `profile use`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolicyProfile {
+    pub name: String,
+    pub bundle: RawPolicyBundle,
+    pub saved_at: String,
+}
+
+fn profiles_dir(workspace_path: &Path) -> PathBuf {
+    workspace_path.join("netpolicy-profiles")
+}
+
+fn profile_path(workspace_path: &Path, name: &str) -> PathBuf {
+    profiles_dir(workspace_path).join(format!("{name}.json"))
+}
+
+/// Save (or replace) a named policy set. The bundle validates like a
+/// stored document, so `use` can never fail on a saved profile.
+pub fn save_profile(
+    state_dir: &Path,
+    workspace_path: &Path,
+    name: &str,
+    bundle: RawPolicyBundle,
+    admin: AdminFlags,
+) -> Result<PolicyProfile> {
+    if !super::lists::valid_name(name) {
+        anyhow::bail!("invalid profile name '{name}'");
+    }
+    validate_for_apply(&bundle, admin, Some(state_dir))?;
+    crate::fsutil::with_file_lock(&lock_path(workspace_path), || {
+        std::fs::create_dir_all(profiles_dir(workspace_path))?;
+        let profile = PolicyProfile {
+            name: name.to_string(),
+            bundle,
+            saved_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        };
+        let path = profile_path(workspace_path, name);
+        crate::fsutil::write_file_atomic(&path, &serde_json::to_vec_pretty(&profile)?, 0o600)
+            .with_context(|| format!("failed to write {}", path.display()))?;
+        Ok(profile)
+    })
+}
+
+/// Read one named policy set, or `None` when the workspace has none
+/// by that name.
+pub fn read_profile(workspace_path: &Path, name: &str) -> Result<Option<PolicyProfile>> {
+    if !super::lists::valid_name(name) {
+        anyhow::bail!("invalid profile name '{name}'");
+    }
+    match std::fs::read(profile_path(workspace_path, name)) {
+        Ok(raw) => {
+            Ok(Some(serde_json::from_slice(&raw).with_context(|| {
+                format!("failed to parse profile '{name}'")
+            })?))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("failed to read profile '{name}'")),
+    }
+}
+
+/// Every saved policy set name, sorted.
+pub fn list_profiles(workspace_path: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(profiles_dir(workspace_path)) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".json") else {
+            continue;
+        };
+        if super::lists::valid_name(stem) {
+            names.push(stem.to_string());
+        }
+    }
+    names.sort();
+    names
 }
 
 /// Read the workspace document, or `None` when the old model owns it.

@@ -64,6 +64,10 @@ pub(super) enum Action {
     WorkspaceNetworkRulesAdd,
     WorkspaceNetworkRuleRemove,
     WorkspaceNetworkMode,
+    WorkspaceNetworkValidate,
+    WorkspaceNetworkExplain,
+    WorkspaceNetworkProfileSave,
+    WorkspaceNetworkProfileUse,
     WorkspaceResize,
     WorkspaceExec,
     /// Stop the command a workspace is currently running.
@@ -93,6 +97,9 @@ pub(super) enum Action {
     TemplateExport,
     TemplateImport,
     TemplateFetch,
+    NetworkFeedsSet,
+    NetworkListsRollback,
+    NetworkBlock,
     WorkspaceSnapshotExport,
     WorkspaceSnapshotImport,
     RegistryRepair,
@@ -145,6 +152,8 @@ impl Action {
                 | Self::WorkspaceNetworkRulesAdd
                 | Self::WorkspaceNetworkRuleRemove
                 | Self::WorkspaceNetworkMode
+                | Self::WorkspaceNetworkProfileSave
+                | Self::WorkspaceNetworkProfileUse
                 | Self::WorkspaceResize
                 | Self::WorkspaceRestore
                 | Self::WorkspaceSnapshot
@@ -235,6 +244,10 @@ impl Action {
             "workspace.network.rules.add" => Self::WorkspaceNetworkRulesAdd,
             "workspace.network.rules.remove" => Self::WorkspaceNetworkRuleRemove,
             "workspace.network.mode" => Self::WorkspaceNetworkMode,
+            "workspace.network.validate" => Self::WorkspaceNetworkValidate,
+            "workspace.network.explain" => Self::WorkspaceNetworkExplain,
+            "workspace.network.profile.save" => Self::WorkspaceNetworkProfileSave,
+            "workspace.network.profile.use" => Self::WorkspaceNetworkProfileUse,
             "workspace.resize" => Self::WorkspaceResize,
             "workspace.exec" => Self::WorkspaceExec,
             "workspace.exec.cancel" => Self::WorkspaceExecCancel,
@@ -262,6 +275,9 @@ impl Action {
             "template.export" => Self::TemplateExport,
             "template.import" => Self::TemplateImport,
             "template.fetch" => Self::TemplateFetch,
+            "network.feeds.set" => Self::NetworkFeedsSet,
+            "network.lists.rollback" => Self::NetworkListsRollback,
+            "network.block" => Self::NetworkBlock,
             "workspace.snapshot.diff" => Self::WorkspaceSnapshotDiff,
             "workspace.snapshot.export" => Self::WorkspaceSnapshotExport,
             "workspace.snapshot.import" => Self::WorkspaceSnapshotImport,
