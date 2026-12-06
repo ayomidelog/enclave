@@ -501,3 +501,131 @@
     "mode": "block"
   }
 }
+=== internet-blocklists v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "allow",
+      "rules": [
+        {
+          "id": "no-rfc1918",
+          "action": "deny",
+          "domains": [],
+          "urls": [],
+          "cidrs": [
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16"
+          ],
+          "ports": [],
+          "protocol": null,
+          "methods": [],
+          "enforcement": null,
+          "comment": "private IPv4 ranges are unreachable",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "no-special-v4",
+          "action": "deny",
+          "domains": [],
+          "urls": [],
+          "cidrs": [
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "100.64.0.0/10",
+            "224.0.0.0/4"
+          ],
+          "ports": [],
+          "protocol": null,
+          "methods": [],
+          "enforcement": null,
+          "comment": "loopback, link-local, CGNAT, and multicast IPv4",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "no-special-v6",
+          "action": "deny",
+          "domains": [],
+          "urls": [],
+          "cidrs": [
+            "::1/128",
+            "fc00::/7",
+            "fe80::/10",
+            "ff00::/8"
+          ],
+          "ports": [],
+          "protocol": null,
+          "methods": [],
+          "enforcement": null,
+          "comment": "loopback, ULA, link-local, and multicast IPv6",
+          "expires_at": null,
+          "labels": {}
+        }
+      ],
+      "lists": [
+        {
+          "use": "doh-endpoints@stable",
+          "action": "deny",
+          "exceptions": [],
+          "categories": []
+        },
+        {
+          "use": "doh-networks@stable",
+          "action": "deny",
+          "exceptions": [],
+          "categories": []
+        }
+      ],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "sni",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}
+=== host-bridge v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "deny",
+      "rules": [],
+      "lists": [],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "ip",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}

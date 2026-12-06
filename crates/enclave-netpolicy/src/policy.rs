@@ -66,6 +66,11 @@ pub enum CnameMode {
 /// block page, so HTTP clients get an explanation instead of a hang.
 pub const DEFAULT_SINKHOLE_V4: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
 
+/// Default floor/ceiling for answer TTL clamping when the policy
+/// leaves them unset.
+pub const DEFAULT_MIN_TTL_SECS: u64 = 30;
+pub const DEFAULT_MAX_TTL_SECS: u64 = 3600;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DnsPolicy {
     #[serde(default)]
@@ -80,6 +85,12 @@ pub struct DnsPolicy {
     pub strip_ech: bool,
     #[serde(default = "default_cname")]
     pub cname: CnameMode,
+    /// Floor for answer TTL clamping. Unset means 30s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_ttl_secs: Option<u64>,
+    /// Ceiling for answer TTL clamping. Unset means 3600s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_ttl_secs: Option<u64>,
 }
 
 fn default_on_deny() -> OnDeny {
@@ -103,6 +114,8 @@ impl Default for DnsPolicy {
             block_private_answers: true,
             strip_ech: true,
             cname: CnameMode::ChainAware,
+            min_ttl_secs: None,
+            max_ttl_secs: None,
         }
     }
 }
@@ -113,6 +126,16 @@ impl DnsPolicy {
     /// reverse) answer empty at the wire layer, never fabricated.
     pub fn effective_sinkhole(&self) -> IpAddr {
         self.sinkhole_address.unwrap_or(DEFAULT_SINKHOLE_V4)
+    }
+
+    /// Effective TTL clamp bounds: explicit wins, else the defaults.
+    pub fn effective_min_ttl(&self) -> u64 {
+        self.min_ttl_secs.unwrap_or(DEFAULT_MIN_TTL_SECS)
+    }
+
+    /// Effective TTL clamp bounds: explicit wins, else the defaults.
+    pub fn effective_max_ttl(&self) -> u64 {
+        self.max_ttl_secs.unwrap_or(DEFAULT_MAX_TTL_SECS)
     }
 }
 
@@ -374,10 +397,12 @@ pub struct Ceiling {
 }
 
 impl Ceiling {
-    pub fn parse(raw: RawCeiling) -> Result<Self, PolicyError> {
+    pub fn parse(raw: RawCeiling, admin: AdminFlags) -> Result<Self, PolicyError> {
         let mut domains = Vec::with_capacity(raw.domains.len());
         for pattern in &raw.domains {
-            domains.push(DomainPattern::parse(pattern).map_err(PolicyError::Domain)?);
+            let parsed = DomainPattern::parse(pattern).map_err(PolicyError::Domain)?;
+            check_wildcard_safety(&parsed, admin)?;
+            domains.push(parsed);
         }
         let mut cidrs = Vec::with_capacity(raw.cidrs.len());
         for cidr in &raw.cidrs {
@@ -524,6 +549,9 @@ impl LayerPolicy {
             for pattern in &rule.domains {
                 check_wildcard_safety(pattern, admin)?;
             }
+            for url in &rule.urls {
+                check_wildcard_safety(&url.host, admin)?;
+            }
             rules.push(rule);
         }
         let mut lists = Vec::with_capacity(raw.lists.len());
@@ -532,7 +560,7 @@ impl LayerPolicy {
         }
         let ceiling = raw
             .ceiling
-            .map(Ceiling::parse)
+            .map(|raw| Ceiling::parse(raw, admin))
             .transpose()?
             .filter(|ceiling| !ceiling.is_empty());
         let ingress = IngressPolicy::parse(raw.ingress)?;
@@ -590,6 +618,12 @@ impl Policy {
         let patterns: usize = layers.values().map(LayerPolicy::inline_pattern_count).sum();
         if patterns > MAX_INLINE_PATTERNS {
             return Err(PolicyError::TooManyPatterns(patterns));
+        }
+        if dns.effective_min_ttl() > dns.effective_max_ttl() {
+            return Err(PolicyError::InvertedTtlBounds {
+                min: dns.effective_min_ttl(),
+                max: dns.effective_max_ttl(),
+            });
         }
         Ok(Self {
             layers,
@@ -659,6 +693,10 @@ pub enum PolicyError {
     SuffixWildcard(String),
     TooManyPatterns(usize),
     UnexpandedProfiles(Vec<String>),
+    InvertedTtlBounds {
+        min: u64,
+        max: u64,
+    },
 }
 
 impl fmt::Display for PolicyError {
@@ -704,6 +742,9 @@ impl fmt::Display for PolicyError {
                 "profiles [{}] need daemon expansion; offline tools cannot compile them",
                 names.join(", ")
             ),
+            Self::InvertedTtlBounds { min, max } => {
+                write!(f, "dns min_ttl_secs {min} exceeds max_ttl_secs {max}")
+            }
         }
     }
 }
@@ -743,6 +784,84 @@ mod tests {
             rules,
             ..RawLayerDocument::default()
         }
+    }
+
+    #[test]
+    fn public_suffix_wildcards_reject_everywhere() {
+        // The PSL guard covers URL hosts and ceilings, not just rule
+        // domains: a wildcard at or above a public suffix is equally
+        // overbroad wherever it appears.
+        let mut url_rule = raw_rule(&[]);
+        url_rule.urls = vec!["https://*.com/admin".to_string()];
+        assert!(matches!(
+            LayerPolicy::parse(
+                layer_with_rules(vec![url_rule]),
+                Layer::Workspace,
+                EnforcementLevel::Sni,
+                admin(),
+            ),
+            Err(PolicyError::SuffixWildcard(_))
+        ));
+        let mut doc = layer_with_rules(Vec::new());
+        doc.ceiling = Some(RawCeiling {
+            domains: vec!["*.com".to_string()],
+            cidrs: Vec::new(),
+        });
+        assert!(matches!(
+            LayerPolicy::parse(doc, Layer::System, EnforcementLevel::Sni, admin()),
+            Err(PolicyError::SuffixWildcard(_))
+        ));
+        let mut ok_rule = raw_rule(&[]);
+        ok_rule.urls = vec!["https://*.example.com/admin".to_string()];
+        assert!(LayerPolicy::parse(
+            layer_with_rules(vec![ok_rule]),
+            Layer::Workspace,
+            EnforcementLevel::Sni,
+            admin(),
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn inverted_ttl_bounds_reject() {
+        let mut layers = BTreeMap::new();
+        layers.insert(
+            Layer::Workspace,
+            LayerPolicy::parse(
+                layer_with_rules(Vec::new()),
+                Layer::Workspace,
+                EnforcementLevel::Sni,
+                admin(),
+            )
+            .unwrap(),
+        );
+        let dns = DnsPolicy {
+            min_ttl_secs: Some(3600),
+            max_ttl_secs: Some(30),
+            ..DnsPolicy::default()
+        };
+        assert!(matches!(
+            Policy::assemble(
+                layers.clone(),
+                Mode::Enforce,
+                EnforcementLevel::Sni,
+                dns,
+                ResponsePolicy::default(),
+                QuicPolicy::default(),
+                TlsPolicy::default(),
+            ),
+            Err(PolicyError::InvertedTtlBounds { .. })
+        ));
+        let dns = DnsPolicy {
+            min_ttl_secs: Some(60),
+            ..DnsPolicy::default()
+        };
+        assert_eq!(dns.effective_min_ttl(), 60);
+        assert_eq!(dns.effective_max_ttl(), DEFAULT_MAX_TTL_SECS);
+        assert_eq!(
+            DnsPolicy::default().effective_min_ttl(),
+            DEFAULT_MIN_TTL_SECS
+        );
     }
 
     fn assembled(rules: Vec<RawRule>) -> Policy {

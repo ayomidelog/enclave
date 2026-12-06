@@ -101,6 +101,16 @@ impl DomainPattern {
     }
 }
 
+impl fmt::Display for DomainPattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Exact(base) => write!(f, "{base}"),
+            Self::Subdomains(base) => write!(f, "*.{base}"),
+            Self::ApexAndSubdomains(base) => write!(f, "**.{}", base),
+        }
+    }
+}
+
 fn is_proper_subdomain(name: &str, base: &str) -> bool {
     name.len() > base.len()
         && name.ends_with(base)

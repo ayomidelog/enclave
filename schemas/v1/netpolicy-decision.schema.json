@@ -64,12 +64,6 @@
             "string",
             "null"
           ]
-        },
-        "punycode_host": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       }
     },

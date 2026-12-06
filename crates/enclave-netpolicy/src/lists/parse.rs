@@ -224,6 +224,9 @@ impl Loader {
                 if prior.source.is_none() {
                     prior.source = source;
                 }
+                // Duplicate expiries narrow to the earliest: re-listing
+                // an entry must not extend a rotation it already set.
+                prior.expires_at = earlier_expiry(prior.expires_at.take(), expires_at);
             }
             return;
         }
@@ -238,6 +241,25 @@ impl Loader {
             source,
             expires_at,
         });
+    }
+}
+
+/// Earlier of two expiries wins; an unparseable timestamp counts as
+/// already expired (fail closed), and a missing one as immortal.
+fn earlier_expiry(first: Option<String>, second: Option<String>) -> Option<String> {
+    fn rank(raw: &Option<String>) -> Option<i64> {
+        raw.as_ref().map(|text| {
+            chrono::DateTime::parse_from_rfc3339(text)
+                .map(|when| when.timestamp())
+                .unwrap_or(i64::MIN)
+        })
+    }
+    match (rank(&first), rank(&second)) {
+        (Some(left), Some(right)) if left <= right => first,
+        (Some(_), Some(_)) => second,
+        (Some(_), None) => first,
+        (None, Some(_)) => second,
+        (None, None) => None,
     }
 }
 
@@ -473,9 +495,11 @@ fn parse_json(text: &str, loader: &mut Loader) -> Result<(), ParseError> {
                 Ok(when) => {
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
-                        .map(|elapsed| elapsed.as_secs() as i64)
-                        .unwrap_or(0);
-                    if when.timestamp() <= now {
+                        .map(|elapsed| elapsed.as_secs())
+                        // A clock before the epoch expires everything,
+                        // matching the matcher and decide clocks.
+                        .unwrap_or(u64::MAX);
+                    if when.timestamp().max(0) as u64 <= now {
                         loader.skipped();
                         continue;
                     }

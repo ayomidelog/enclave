@@ -19,7 +19,7 @@ use super::policy::{
     AdminFlags, Ceiling, DnsPolicy, Layer, LayerPolicy, Mode, Policy, PolicyError, QuicPolicy,
     RawLayerDocument, ResponsePolicy, TlsPolicy,
 };
-use super::rule::{EnforcementLevel, Rule};
+use super::rule::{EnforcementLevel, RawRule, Rule};
 use super::url::Scheme;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -152,6 +152,17 @@ pub fn compile(bundle: RawPolicyBundle, admin: AdminFlags) -> Result<CompiledPol
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or(u64::MAX);
+    for raw_doc in bundle.layers.values() {
+        for (index, raw_rule) in raw_doc.rules.iter().enumerate() {
+            let id = raw_rule
+                .id
+                .clone()
+                .unwrap_or_else(|| format!("rule-{index}"));
+            report
+                .diagnostics
+                .extend(raw_rule_diagnostics(raw_rule, &id));
+        }
+    }
     for (layer, layer_policy) in &policy.layers {
         for rule in &layer_policy.rules {
             report.diagnostics.extend(rule_diagnostics(rule, now));
@@ -196,16 +207,22 @@ fn rule_diagnostics(rule: &Rule, now: u64) -> Vec<Diagnostic> {
             rule: Some(rule.id.clone()),
         });
     }
-    for pattern in &rule.domains {
-        if has_mixed_script_label(pattern.base().as_str()) {
+    diagnostics
+}
+
+fn raw_rule_diagnostics(raw: &RawRule, id: &str) -> Vec<Diagnostic> {
+    // Runs on raw text: compiled patterns hold punycode, where the
+    // script mixing this warns about is no longer visible.
+    let mut diagnostics = Vec::new();
+    for domain in &raw.domains {
+        if has_mixed_script_label(strip_pattern_prefix(domain)) {
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
                 code: "mixed-script".to_string(),
                 message: format!(
-                    "pattern '{}' mixes Unicode scripts; confirm the punycode form is intended",
-                    pattern.base()
+                    "pattern '{domain}' mixes Unicode scripts; confirm this spelling is intended",
                 ),
-                rule: Some(rule.id.clone()),
+                rule: Some(id.to_string()),
             });
         }
     }
@@ -267,18 +284,17 @@ fn host_modes(policy: &Policy, diagnostics: &mut Vec<Diagnostic>) -> Vec<HostRep
     for layer_policy in policy.layers.values() {
         for rule in &layer_policy.rules {
             for url in &rule.urls {
-                let base = url.host.base().as_str().to_string();
                 let mode = if matches!(url.scheme, Scheme::Https | Scheme::Any) {
                     HostMode::UrlMode
                 } else {
                     HostMode::SniSplice
                 };
-                hosts
-                    .entry(base)
-                    .or_insert((HostMode::SniSplice, Vec::new()));
+                // Keyed by full pattern: keying by base merges
+                // `example.com` and `*.example.com` into one entry
+                // that names neither truthfully.
                 let entry = hosts
-                    .get_mut(url.host.base().as_str())
-                    .expect("just inserted");
+                    .entry(url.host.to_string())
+                    .or_insert((HostMode::SniSplice, Vec::new()));
                 if matches!(mode, HostMode::UrlMode) {
                     entry.0 = HostMode::UrlMode;
                 }
@@ -288,7 +304,7 @@ fn host_modes(policy: &Policy, diagnostics: &mut Vec<Diagnostic>) -> Vec<HostRep
             }
             for pattern in &rule.domains {
                 let entry = hosts
-                    .entry(pattern.base().as_str().to_string())
+                    .entry(pattern.to_string())
                     .or_insert((HostMode::SniSplice, Vec::new()));
                 if !entry.1.contains(&rule.id) {
                     entry.1.push(rule.id.clone());
@@ -338,7 +354,16 @@ fn host_modes(policy: &Policy, diagnostics: &mut Vec<Diagnostic>) -> Vec<HostRep
         .collect()
 }
 
+fn strip_pattern_prefix(pattern: &str) -> &str {
+    pattern
+        .strip_prefix("*.")
+        .or_else(|| pattern.strip_prefix("**."))
+        .unwrap_or(pattern)
+}
+
 fn bases_overlap(a: &str, b: &str) -> bool {
+    // Host keys carry wildcard prefixes; overlap compares bases.
+    let (a, b) = (strip_pattern_prefix(a), strip_pattern_prefix(b));
     a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"))
 }
 
@@ -473,6 +498,48 @@ mod tests {
             expires_at: None,
             labels: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn mixed_script_patterns_warn() {
+        let admin = AdminFlags {
+            allow_suffix_wildcards: false,
+        };
+        let compiled =
+            compile(bundle_with(vec![raw_rule("spoof", &["раypal.com"])]), admin).unwrap();
+        let warning = compiled
+            .report
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "mixed-script")
+            .expect("mixed-script warning");
+        assert_eq!(warning.rule.as_deref(), Some("spoof"));
+        assert!(warning.message.contains("раypal.com"));
+    }
+
+    #[test]
+    fn host_reports_keep_wildcard_prefixes() {
+        let admin = AdminFlags {
+            allow_suffix_wildcards: false,
+        };
+        let mut urls = raw_rule("web", &["example.com"]);
+        urls.urls = vec!["https://*.example.com/app/**".to_string()];
+        let compiled = compile(bundle_with(vec![urls]), admin).unwrap();
+        let patterns: Vec<&str> = compiled
+            .report
+            .hosts
+            .iter()
+            .map(|host| host.pattern.as_str())
+            .collect();
+        assert!(patterns.contains(&"example.com"));
+        assert!(patterns.contains(&"*.example.com"));
+        let wildcard = compiled
+            .report
+            .hosts
+            .iter()
+            .find(|host| host.pattern == "*.example.com")
+            .unwrap();
+        assert_eq!(wildcard.mode, HostMode::UrlMode);
     }
 
     #[test]

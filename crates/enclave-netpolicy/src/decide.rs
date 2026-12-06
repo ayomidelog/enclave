@@ -110,6 +110,10 @@ pub fn request_ctx(
         (Some(_), _) | (None, Tier::T3) | (None, Tier::T4) => Some(Protocol::Tcp),
         _ => None,
     };
+    // A URL always carries a concrete port (explicit or scheme
+    // default); without it, port-scoped denies evaluate to Unknown
+    // and never fire for URL contexts.
+    let port = port.or_else(|| url.as_ref().map(|parsed| parsed.port));
     Ok(RequestCtx {
         tier,
         protocol,
@@ -230,8 +234,6 @@ pub struct NormalizedView {
     pub host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub punycode_host: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -410,7 +412,6 @@ fn terminal(
         normalized: NormalizedView {
             host: ctx.name.as_ref().map(|name| name.as_str().to_string()),
             path: ctx.url.as_ref().map(|url| url.path_string()),
-            punycode_host: ctx.name.as_ref().map(|name| name.as_str().to_string()),
         },
     }
 }
@@ -713,10 +714,16 @@ pub fn name_admitted(
         let Some(layer_policy) = policy.layers.get(&layer) else {
             continue;
         };
+        // Deny legs mirror match_rule: the domain must match and
+        // every qualifier must hold on known facts. A deny scoped to
+        // ports, protocols, or methods the gate cannot see yet stays
+        // silent here (deny fires on Yes only); the tier that learns
+        // them delivers the deny instead of killing the host early.
         if layer_policy.rules.iter().any(|rule| {
             rule.action == Action::Deny
                 && rule.is_live(now)
                 && rule.domains.iter().any(|pattern| pattern.matches(name))
+                && qualifiers(rule, &list_ctx, MatcherDefault::Any) == Match3::Yes
         }) {
             return None;
         }
@@ -726,11 +733,15 @@ pub fn name_admitted(
             return None;
         }
     }
-    let mut best: Option<(String, Option<Layer>, (u8, usize))> = None;
     for layer in layers {
         let Some(layer_policy) = policy.layers.get(&layer) else {
             continue;
         };
+        // Layer precedence first: the highest layer with any allow
+        // wins, matching first_match. Specificity only breaks ties
+        // within that layer, so a narrow workspace rule can never
+        // out-attribute a system rule.
+        let mut layer_best: Option<(String, (u8, usize))> = None;
         for rule in &layer_policy.rules {
             if rule.action != Action::Allow {
                 continue;
@@ -748,11 +759,11 @@ pub fn name_admitted(
                 continue;
             }
             let specificity = rule.specificity();
-            let better = best
+            let better = layer_best
                 .as_ref()
-                .is_none_or(|(_, _, best_specificity)| specificity > *best_specificity);
+                .is_none_or(|(_, best_specificity)| specificity > *best_specificity);
             if better {
-                best = Some((rule.id.clone(), Some(layer), specificity));
+                layer_best = Some((rule.id.clone(), specificity));
             }
         }
         for list in &layer_policy.lists {
@@ -762,13 +773,13 @@ pub fn name_admitted(
             if !match_list(list, &list_ctx, lists).grants(Action::Allow) {
                 continue;
             }
-            if best.is_none() {
-                best = Some((format!("list:{}", list.reference), Some(layer), (0, 0)));
+            if layer_best.is_none() {
+                layer_best = Some((format!("list:{}", list.reference), (0, 0)));
             }
         }
-    }
-    if let Some((id, layer, _)) = best {
-        return Some((id, layer));
+        if let Some((id, _)) = layer_best {
+            return Some((id, Some(layer)));
+        }
     }
     match highest_default(policy) {
         (DefaultAction::Allow, layer) => Some(("default".to_string(), layer)),
@@ -776,18 +787,25 @@ pub fn name_admitted(
     }
 }
 
-/// Closed world: unknown parts count as outside. T1 callers pass the
-/// admitted name from the IP-set element comment, so legitimate DNS-fed
-/// traffic still evaluates with its name; anything else fails closed.
+/// Proven outside only: a ceiling denies when every populated
+/// dimension is ruled out by present context. Unknown parts prove
+/// nothing — denying on them here would flip Deny→Allow as later
+/// tiers learn the name or IP, violating may-only-narrow. The later
+/// tier with full context delivers the deny instead.
 fn ceiling_exceeded(ceiling: &super::policy::Ceiling, ctx: &RequestCtx) -> bool {
-    let name_within = ctx
-        .name
-        .as_ref()
-        .is_some_and(|name| ceiling.domains.iter().any(|pattern| pattern.matches(name)));
-    let ip_within = ctx
-        .dst_ip
-        .is_some_and(|ip| ceiling.cidrs.iter().any(|cidr| cidr.contains(ip)));
-    !(name_within || ip_within)
+    // Absent context cannot rule a populated dimension out:
+    // is_some_and is false without a name (or IP), so that half of
+    // the disjunction stays unknown instead of condemned.
+    let name_ruled_out = ceiling.domains.is_empty()
+        || ctx
+            .name
+            .as_ref()
+            .is_some_and(|name| !ceiling.domains.iter().any(|pattern| pattern.matches(name)));
+    let ip_ruled_out = ceiling.cidrs.is_empty()
+        || ctx
+            .dst_ip
+            .is_some_and(|ip| !ceiling.cidrs.iter().any(|cidr| cidr.contains(ip)));
+    name_ruled_out && ip_ruled_out
 }
 
 fn builtin_deny(ctx: &RequestCtx) -> Option<String> {
@@ -896,6 +914,43 @@ mod tests {
             TlsPolicy::default(),
         )
         .unwrap()
+    }
+
+    fn layered_policy(entries: Vec<(Layer, Vec<RawRule>)>, default: DefaultAction) -> Policy {
+        let mut layers = BTreeMap::new();
+        for (layer, rules) in entries {
+            let parsed = LayerPolicy::parse(
+                RawLayerDocument {
+                    default: Some(default),
+                    rules,
+                    lists: Vec::new(),
+                    profiles: Vec::new(),
+                    ceiling: None,
+                    ingress: RawIngressPolicy::default(),
+                },
+                layer,
+                EnforcementLevel::Sni,
+                admin(),
+            )
+            .unwrap();
+            layers.insert(layer, parsed);
+        }
+        Policy::assemble(
+            layers,
+            Mode::Enforce,
+            EnforcementLevel::Sni,
+            DnsPolicy::default(),
+            ResponsePolicy::default(),
+            QuicPolicy::default(),
+            TlsPolicy::default(),
+        )
+        .unwrap()
+    }
+
+    fn admin() -> AdminFlags {
+        AdminFlags {
+            allow_suffix_wildcards: false,
+        }
     }
 
     fn raw_rule(id: &str, action: Action, domains: &[&str]) -> RawRule {
@@ -1135,6 +1190,43 @@ mod tests {
     }
 
     #[test]
+    fn name_gate_prefers_higher_layer_over_specificity() {
+        // A narrow workspace rule must not out-attribute a broad
+        // system rule: layer precedence wins, specificity only
+        // breaks ties within one layer.
+        let policy = layered_policy(
+            vec![
+                (
+                    Layer::System,
+                    vec![raw_rule("corp", Action::Allow, &["*.example.com"])],
+                ),
+                (
+                    Layer::Workspace,
+                    vec![raw_rule("exact", Action::Allow, &["api.example.com"])],
+                ),
+            ],
+            DefaultAction::Deny,
+        );
+        let lists = EmptyLists;
+        assert_eq!(
+            name_admitted(&policy, &normalize_name("api.example.com").unwrap(), &lists),
+            Some(("corp".to_string(), Some(Layer::System)))
+        );
+    }
+
+    #[test]
+    fn request_ctx_inherits_url_port() {
+        // An explicit URL port feeds port-scoped rules; without it a
+        // deny on that port evaluates to Unknown and never fires.
+        let ctx = request_ctx("https://files.test:8443/pub", None, None, None, None).unwrap();
+        assert_eq!(ctx.dst_port, Some(8443));
+        let ctx = request_ctx("https://files.test/pub", None, None, None, None).unwrap();
+        assert_eq!(ctx.dst_port, Some(443));
+        let ctx = request_ctx("https://files.test/pub", None, Some(9443), None, None).unwrap();
+        assert_eq!(ctx.dst_port, Some(9443));
+    }
+
+    #[test]
     fn name_gate_default_allow_admits_unlisted() {
         let policy = workspace_policy(
             vec![
@@ -1283,6 +1375,76 @@ mod tests {
         let ceilinged = decide(&policy, &ctx("x.other.org"), &lists);
         assert_eq!(ceilinged.verdict, Verdict::Deny);
         assert_eq!(ceilinged.reason, Reason::Ceiling);
+    }
+
+    #[test]
+    fn ceiling_unknown_parts_cannot_condemn() {
+        use crate::policy::{AdminFlags, LayerPolicy, RawCeiling, RawLayerDocument};
+
+        // CIDR-only ceiling: a name-only context proves nothing, so
+        // the verdict must stay allow-through and narrow only once
+        // the IP is known. Denying early would flip Deny→Allow.
+        let admin = AdminFlags {
+            allow_suffix_wildcards: false,
+        };
+        let system = LayerPolicy::parse(
+            RawLayerDocument {
+                default: None,
+                rules: Vec::new(),
+                lists: Vec::new(),
+                profiles: Vec::new(),
+                ceiling: Some(RawCeiling {
+                    domains: Vec::new(),
+                    cidrs: vec!["10.0.0.0/8".to_string()],
+                }),
+                ingress: RawIngressPolicy::default(),
+            },
+            Layer::System,
+            EnforcementLevel::Sni,
+            admin,
+        )
+        .unwrap();
+        let workspace = LayerPolicy::parse(
+            RawLayerDocument {
+                default: Some(DefaultAction::Allow),
+                rules: Vec::new(),
+                lists: Vec::new(),
+                profiles: Vec::new(),
+                ceiling: None,
+                ingress: RawIngressPolicy::default(),
+            },
+            Layer::Workspace,
+            EnforcementLevel::Sni,
+            admin,
+        )
+        .unwrap();
+        let mut layers = BTreeMap::new();
+        layers.insert(Layer::System, system);
+        layers.insert(Layer::Workspace, workspace);
+        let policy = Policy::assemble(
+            layers,
+            Mode::Enforce,
+            EnforcementLevel::Sni,
+            DnsPolicy::default(),
+            ResponsePolicy::default(),
+            QuicPolicy::default(),
+            TlsPolicy::default(),
+        )
+        .unwrap();
+        let lists = EmptyLists;
+
+        let early = decide(&policy, &ctx("anything.test"), &lists);
+        assert_eq!(early.verdict, Verdict::Allow);
+
+        let mut full = ctx("anything.test");
+        full.dst_ip = Some("192.0.2.9".parse().unwrap());
+        let narrowed = decide(&policy, &full, &lists);
+        assert_eq!(narrowed.verdict, Verdict::Deny);
+        assert_eq!(narrowed.reason, Reason::Ceiling);
+
+        let mut inside = ctx("anything.test");
+        inside.dst_ip = Some("10.9.9.9".parse().unwrap());
+        assert_eq!(decide(&policy, &inside, &lists).verdict, Verdict::Allow);
     }
 
     fn cidr_rule(id: &str, action: Action, domains: &[&str], cidrs: &[&str]) -> RawRule {

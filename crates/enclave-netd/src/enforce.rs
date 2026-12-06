@@ -29,11 +29,6 @@ use super::dns_wire;
 use super::forwarder::{forward_tcp, forward_udp};
 use super::record::{DecisionRecord, RecordVerdict};
 
-/// Effective TTL bounds (PRD 9.4): the cache, the wire answer, and the T1
-/// set timeout all derive from `clamp(upstream_ttl, MIN, MAX)`, so a client
-/// never holds an address longer than the packet layer admits it.
-pub const MIN_TTL_SECS: u32 = 30;
-pub const MAX_TTL_SECS: u32 = 3600;
 /// Grace past the effective TTL on T1 set entries, so a connection that
 /// starts as an entry expires still finds it.
 pub const SET_GRACE_SECS: u64 = 10;
@@ -739,8 +734,11 @@ impl Enforcer {
                 owned = decide(&policy.compiled.policy, &full, self.lists());
             }
         }
-        let effective = effective_ttl(&records, &answer);
-        let mut relayed = dns_wire::clamp_answer_ttls(&answer, MIN_TTL_SECS, MAX_TTL_SECS)?;
+        let dns = &policy.compiled.policy.dns;
+        let min = u32::try_from(dns.effective_min_ttl()).unwrap_or(u32::MAX);
+        let max = u32::try_from(dns.effective_max_ttl()).unwrap_or(u32::MAX);
+        let effective = effective_ttl(&records, &answer, min, max);
+        let mut relayed = dns_wire::clamp_answer_ttls(&answer, min, max)?;
         if policy.compiled.policy.dns.strip_ech {
             if let Some((stripped, did)) = dns_wire::strip_ech(&relayed) {
                 if did {
@@ -914,13 +912,11 @@ impl Enforcer {
     ) -> Option<(String, Option<enclave_netpolicy::policy::Layer>, Reason)> {
         let mut current = name.as_str().to_string();
         for _ in 0..MAX_CNAME_HOPS {
-            let Some(next) = records
+            // Chain ends: every member scanned, nothing denied.
+            let next = records
                 .iter()
                 .find(|record| record.rtype == dns_wire::RTYPE_CNAME && record.owner == current)
-                .and_then(|record| record.cname_target.clone())
-            else {
-                break;
-            };
+                .and_then(|record| record.cname_target.clone())?;
             let Ok(target) = normalize_name(&next) else {
                 return Some(("builtin:invalid-name".to_string(), None, Reason::Builtin));
             };
@@ -959,6 +955,18 @@ impl Enforcer {
                 }
             }
             current = next;
+        }
+        // Hop budget spent: if the chain continues past it, members
+        // went unscanned, so fail closed rather than admit blind.
+        let truncated = records
+            .iter()
+            .any(|record| record.rtype == dns_wire::RTYPE_CNAME && record.owner == current);
+        if truncated {
+            return Some((
+                "builtin:cname-chain-too-long".to_string(),
+                None,
+                Reason::Builtin,
+            ));
         }
         None
     }
@@ -1361,17 +1369,18 @@ fn https_hint_addresses(records: &[dns_wire::AnswerRecord]) -> Vec<IpAddr> {
 }
 
 /// The effective TTL of an answer: the tightest clamped answer TTL, or
-/// the clamped SOA minimum for answers without records.
-fn effective_ttl(records: &[dns_wire::AnswerRecord], answer: &[u8]) -> u64 {
+/// the clamped SOA minimum for answers without records. Bounds come
+/// from the workspace DNS policy (defaults 30/3600s).
+fn effective_ttl(records: &[dns_wire::AnswerRecord], answer: &[u8], min: u32, max: u32) -> u64 {
     if records.is_empty() {
         let negative = dns_wire::soa_minimum(answer).unwrap_or(NEGATIVE_DEFAULT_SECS as u32);
-        return u64::from(negative.clamp(MIN_TTL_SECS, MAX_TTL_SECS));
+        return u64::from(negative.clamp(min, max));
     }
     records
         .iter()
-        .map(|record| u64::from(record.ttl.clamp(MIN_TTL_SECS, MAX_TTL_SECS)))
+        .map(|record| u64::from(record.ttl.clamp(min, max)))
         .min()
-        .unwrap_or(MIN_TTL_SECS as u64)
+        .unwrap_or(u64::from(min))
 }
 
 /// Whether `addr` in an answer for `name` is covered by an allow rule
@@ -2059,6 +2068,50 @@ mod tests {
         // Zero TTL expires on arrival.
         table.note(workspace, "gone.test", &[addr], 0);
         assert!(!table.contains(workspace, "gone.test", addr));
+    }
+
+    fn wire_name(dotted: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        for label in dotted.split('.') {
+            out.push(label.len() as u8);
+            out.extend_from_slice(label.as_bytes());
+        }
+        out.push(0);
+        out
+    }
+
+    #[test]
+    fn cname_chains_past_the_hop_budget_fail_closed() {
+        // 17 CNAME hops with no denies anywhere: the scan budget
+        // ends at 16 with chain left, so the answer must deny
+        // rather than admit unscanned members.
+        let mut answers = Vec::new();
+        let mut owner = wire_name("shop.example.com");
+        for hop in 0..17 {
+            let target = wire_name(&format!("hop{hop}.cdn.test"));
+            answers.push(rr(&owner, dns_wire::RTYPE_CNAME, 300, &target));
+            owner = target;
+        }
+        let chained = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Allow,
+                Vec::new(),
+                DnsPolicy::default(),
+            ),
+            1,
+            answers,
+            true,
+        );
+        let response =
+            ask(&chained, 0x1007, b"\x04shop\x07example\x03com\x00", 1).expect("answered");
+        assert_ne!(response[3] & 0x0f, 0);
+        let record = next_record(&chained);
+        assert_eq!(record.verdict, RecordVerdict::Deny);
+        assert_eq!(
+            record.rule_id.as_deref(),
+            Some("builtin:cname-chain-too-long")
+        );
     }
 
     #[test]

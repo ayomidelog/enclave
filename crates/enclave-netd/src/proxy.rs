@@ -852,7 +852,6 @@ impl Shared {
                     normalized: NormalizedView {
                         host: Some(name.as_str().to_string()),
                         path: None,
-                        punycode_host: Some(name.as_str().to_string()),
                     },
                 },
                 Some(target.host.clone()),
@@ -2432,7 +2431,6 @@ fn apply_name_gate(
                 normalized: NormalizedView {
                     host: Some(name.as_str().to_string()),
                     path: None,
-                    punycode_host: Some(name.as_str().to_string()),
                 },
             }
         }
@@ -2449,7 +2447,6 @@ fn apply_name_gate(
             normalized: NormalizedView {
                 host: Some(name.as_str().to_string()),
                 path: None,
-                punycode_host: Some(name.as_str().to_string()),
             },
         },
     };

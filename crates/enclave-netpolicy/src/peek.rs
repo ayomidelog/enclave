@@ -572,45 +572,41 @@ fn find_line_end(data: &[u8]) -> Option<usize> {
         .map(|pos| pos + 2)
 }
 
-/// Whether the first line could open an HTTP request: three
-/// space-separated parts ending in an HTTP version. Anything else is
-/// some other protocol, not malformed HTTP.
-fn looks_like_request_line(line: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(line) else {
-        return false;
-    };
+/// Split and validate a request line: three space-separated parts,
+/// a token method, a target without spaces or tabs, an HTTP version.
+/// Shared by the early peek (which only needs yes/no) and the full
+/// head parse, so the two can never disagree on shape.
+fn split_request_line(line: &[u8]) -> Option<(&str, &str, &str)> {
+    let text = std::str::from_utf8(line).ok()?;
     let mut parts = text.trim_end().split(' ');
     let (Some(method), Some(target), Some(version), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return false;
+        return None;
     };
-    !method.is_empty()
-        && method.bytes().all(is_token)
-        && !target.is_empty()
-        && version.starts_with("HTTP/")
+    if method.is_empty() || !method.bytes().all(is_token) {
+        return None;
+    }
+    if target.is_empty() || target.contains([' ', '\t']) {
+        return None;
+    }
+    if !version.starts_with("HTTP/") {
+        return None;
+    }
+    Some((method, target, version))
+}
+
+/// Whether the first line could open an HTTP request. Anything else
+/// is some other protocol, not malformed HTTP.
+fn looks_like_request_line(line: &[u8]) -> bool {
+    split_request_line(line).is_some()
 }
 
 fn parse_http_head(head: &[u8]) -> Result<HttpRequestLine, ()> {
     let text = std::str::from_utf8(head).map_err(|_| ())?;
     let mut lines = text.split("\r\n");
     let request_line = lines.next().ok_or(())?;
-    let mut parts = request_line.split(' ');
-    let method = parts.next().ok_or(())?;
-    let target = parts.next().ok_or(())?;
-    let version = parts.next().ok_or(())?;
-    if parts.next().is_some() {
-        return Err(());
-    }
-    if method.is_empty() || !method.bytes().all(is_token) {
-        return Err(());
-    }
-    if target.is_empty() || target.contains([' ', '\t']) {
-        return Err(());
-    }
-    if !version.starts_with("HTTP/") {
-        return Err(());
-    }
+    let (method, target, _version) = split_request_line(request_line.as_bytes()).ok_or(())?;
     let mut host: Option<String> = None;
     let mut saw_content_length = false;
     let mut saw_transfer_encoding = false;

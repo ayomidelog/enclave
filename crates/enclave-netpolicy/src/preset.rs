@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use super::compiler::RawPolicyBundle;
 use super::policy::{
     DefaultAction, DnsPolicy, Layer, Mode, QuicPolicy, RawIngressPolicy, RawLayerDocument,
-    ResponsePolicy, TlsPolicy,
+    RawListReference, ResponsePolicy, TlsPolicy,
 };
 use super::rule::{Action, EnforcementLevel, PortSpecWire, Protocol, RawRule};
 
@@ -66,6 +66,19 @@ pub const PRESETS: &[Preset] = &[
             "Default-allow with private, loopback, link-local, and multicast ranges denied",
         bundle: internet_no_lan_bundle,
     },
+    Preset {
+        name: "internet-blocklists",
+        version: INTERNET_BLOCKLISTS_VERSION,
+        description: "internet-no-lan plus the built-in DoH resolver lists denied",
+        bundle: internet_blocklists_bundle,
+    },
+    Preset {
+        name: "host-bridge",
+        version: HOST_BRIDGE_VERSION,
+        description:
+            "Default-deny starting point for host-local services; the admin enables host-local access and adds named allows",
+        bundle: host_bridge_bundle,
+    },
 ];
 
 pub const NONE_VERSION: u32 = 1;
@@ -74,6 +87,8 @@ pub const PACKAGE_REGISTRIES_VERSION: u32 = 1;
 pub const GIT_HOSTS_VERSION: u32 = 1;
 pub const INTERNET_VERSION: u32 = 1;
 pub const INTERNET_NO_LAN_VERSION: u32 = 1;
+pub const INTERNET_BLOCKLISTS_VERSION: u32 = 1;
+pub const HOST_BRIDGE_VERSION: u32 = 1;
 
 /// Look a preset up by name.
 pub fn preset(name: &str) -> Option<&'static Preset> {
@@ -236,8 +251,8 @@ fn internet_bundle() -> RawPolicyBundle {
     bundle(DefaultAction::Allow, Vec::new(), EnforcementLevel::Sni)
 }
 
-fn internet_no_lan_bundle() -> RawPolicyBundle {
-    let rules = vec![
+fn no_lan_rules() -> Vec<RawRule> {
+    vec![
         deny_cidrs(
             "no-rfc1918",
             "private IPv4 ranges are unreachable",
@@ -258,8 +273,31 @@ fn internet_no_lan_bundle() -> RawPolicyBundle {
             "loopback, ULA, link-local, and multicast IPv6",
             &["::1/128", "fc00::/7", "fe80::/10", "ff00::/8"],
         ),
-    ];
-    bundle(DefaultAction::Allow, rules, EnforcementLevel::Sni)
+    ]
+}
+
+fn internet_no_lan_bundle() -> RawPolicyBundle {
+    bundle(DefaultAction::Allow, no_lan_rules(), EnforcementLevel::Sni)
+}
+
+fn internet_blocklists_bundle() -> RawPolicyBundle {
+    let mut out = bundle(DefaultAction::Allow, no_lan_rules(), EnforcementLevel::Sni);
+    if let Some(layer) = out.layers.get_mut(&Layer::Workspace) {
+        layer.lists = ["doh-endpoints@stable", "doh-networks@stable"]
+            .iter()
+            .map(|reference| RawListReference {
+                reference: reference.to_string(),
+                action: Action::Deny,
+                exceptions: Vec::new(),
+                categories: Vec::new(),
+            })
+            .collect();
+    }
+    out
+}
+
+fn host_bridge_bundle() -> RawPolicyBundle {
+    bundle(DefaultAction::Deny, Vec::new(), EnforcementLevel::Ip)
 }
 
 #[cfg(test)]

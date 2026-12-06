@@ -35,6 +35,7 @@ pub enum UrlError {
     BadScheme(String),
     MissingHost,
     BadHost(String),
+    IpHost(String),
     BadPort(String),
     MissingPath,
     Fragment,
@@ -52,6 +53,10 @@ impl fmt::Display for UrlError {
             }
             Self::MissingHost => write!(f, "URL pattern has no host"),
             Self::BadHost(host) => write!(f, "invalid host '{host}'"),
+            Self::IpHost(host) => write!(
+                f,
+                "URL patterns take domain hosts, not IPs ('{host}'); use a CIDR rule"
+            ),
             Self::BadPort(port) => write!(f, "invalid port '{port}'"),
             Self::MissingPath => write!(f, "URL pattern needs a path (use /** for any path)"),
             Self::Fragment => write!(f, "URL fragments are never sent; remove '#...'"),
@@ -97,9 +102,7 @@ impl UrlPattern {
             return Err(UrlError::MissingHost);
         }
         if host_text.starts_with('[') || host_text.parse::<IpAddr>().is_ok() {
-            return Err(UrlError::Pattern(PatternError::PartialWildcard(
-                host_text.to_string(),
-            )));
+            return Err(UrlError::IpHost(host_text.to_string()));
         }
         let host = DomainPattern::parse(host_text).map_err(UrlError::Pattern)?;
         if path.is_empty() {
@@ -377,14 +380,19 @@ fn decode_unreserved(segment: &str) -> Result<String, UrlError> {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] != b'%' {
-            out.push(bytes[index] as char);
-            index += 1;
+            // Copy whole chars: pushing raw bytes corrupts multibyte
+            // UTF-8 into mojibake. Index stays on a char boundary
+            // (escapes are ASCII, chars advance by their own width).
+            let ch = segment[index..].chars().next().expect("char boundary");
+            out.push(ch);
+            index += ch.len_utf8();
             continue;
         }
         if index + 2 >= bytes.len() {
             return Err(UrlError::MalformedEscape(segment.to_string()));
         }
-        let hex = &segment[index + 1..index + 3];
+        let hex = std::str::from_utf8(&bytes[index + 1..index + 3])
+            .map_err(|_| UrlError::MalformedEscape(segment.to_string()))?;
         let value = u8::from_str_radix(hex, 16)
             .map_err(|_| UrlError::MalformedEscape(segment.to_string()))?;
         if value.is_ascii_alphanumeric() || matches!(value, b'-' | b'.' | b'_' | b'~') {
@@ -578,6 +586,28 @@ mod tests {
         assert!(both.matches_normalized(&request("http://cdn.example.com/assets/a")));
         assert!(both.matches_normalized(&request("https://cdn.example.com/assets/a")));
         assert!(!both.matches_normalized(&request("https://cdn.example.com/other")));
+    }
+
+    #[test]
+    fn ip_hosts_reject_with_ip_error_not_wildcard_error() {
+        assert!(matches!(
+            UrlPattern::parse("https://10.0.0.1/admin"),
+            Err(UrlError::IpHost(_))
+        ));
+        assert!(matches!(
+            UrlPattern::parse("https://[::1]/admin"),
+            Err(UrlError::IpHost(_))
+        ));
+    }
+
+    #[test]
+    fn multibyte_paths_survive_escape_decoding() {
+        let pattern = UrlPattern::parse("https://example.com/münchen/**").unwrap();
+        assert!(pattern.matches_normalized(&request("https://example.com/münchen/a")));
+        assert!(matches!(
+            UrlPattern::parse("https://example.com/%é"),
+            Err(UrlError::MalformedEscape(_))
+        ));
     }
 
     #[test]
