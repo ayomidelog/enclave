@@ -390,6 +390,17 @@ impl Snapshot {
         })
     }
 
+    /// Whether any URL entry could match `name` by host. Probe
+    /// intersection is necessary but not sufficient for a real match,
+    /// which is exactly the Unknown question: provably-irrelevant
+    /// names answer No, everything else stays provisional (selection
+    /// and expiry only narrow further at the real match).
+    fn url_host_maybe_matches(&self, name: &NormalizedName) -> bool {
+        suffix_probes(name.as_str())
+            .iter()
+            .any(|probe| self.url_hosts.contains_key(probe))
+    }
+
     /// Whether `ip` is listed under `selection`. IPv4-mapped IPv6
     /// addresses normalize first, so `::ffff:1.2.3.4` cannot dodge a
     /// listed `1.2.3.4/32`.
@@ -600,34 +611,38 @@ impl ListMatcher for SnapshotStore {
             return Match3::No;
         };
         let selection = snapshot.selection_mask(categories);
-        let mut unknown = false;
+        // Name and URL entries need their knowledge, mirroring rule
+        // matchers: a name that matches nothing answers No (never a
+        // provisional grant through an unrelated list), and a URL
+        // entry without a request URL stays Unknown only when its
+        // host could match the known name. CIDR entries keep the
+        // provisional Unknown on a missing IP for the answer
+        // collapse.
         if let Some(name) = ctx.name.as_ref() {
             if snapshot.matches_name(name, selection) {
                 return Match3::Yes;
             }
-        } else if snapshot.has_names {
-            unknown = true;
         }
         if let Some(url) = ctx.url.as_ref() {
             let raw_ok = action == Action::Deny;
             if snapshot.matches_url(url, selection, raw_ok) {
                 return Match3::Yes;
             }
-        } else if snapshot.has_urls {
-            unknown = true;
+        } else if let Some(name) = ctx.name.as_ref() {
+            if snapshot.url_host_maybe_matches(name) {
+                return Match3::Unknown;
+            }
         }
         if let Some(ip) = ctx.dst_ip {
             if snapshot.matches_ip(ip, selection) {
                 return Match3::Yes;
             }
-        } else if snapshot.has_cidrs {
-            unknown = true;
+            return Match3::No;
         }
-        if unknown {
-            Match3::Unknown
-        } else {
-            Match3::No
+        if snapshot.has_cidrs {
+            return Match3::Unknown;
         }
+        Match3::No
     }
 }
 
@@ -916,6 +931,63 @@ mod tests {
                 &ctx_with(None, Some("10.1.2.3")),
                 allow,
                 Action::Deny
+            ),
+            Match3::No
+        );
+    }
+
+    #[test]
+    fn store_name_and_url_legs_need_their_knowledge() {
+        let parsed = parse(ListFormat::Plain, "example.com\n", true).expect("parses");
+        let store = SnapshotStore::new();
+        store.install(
+            "names",
+            "1",
+            Snapshot::build(&parsed.entries).expect("builds"),
+        );
+        let parsed = parse(ListFormat::Url, "https://example.com/a/**\n", true).expect("parses");
+        store.install(
+            "links",
+            "1",
+            Snapshot::build(&parsed.entries).expect("builds"),
+        );
+        let allow: &[String] = &[];
+        // IP-only context: names and URL entries cannot match.
+        assert_eq!(
+            store.matches(
+                "names@1",
+                &ctx_with(None, Some("10.1.2.3")),
+                allow,
+                Action::Allow
+            ),
+            Match3::No
+        );
+        assert_eq!(
+            store.matches(
+                "links@1",
+                &ctx_with(None, Some("10.1.2.3")),
+                allow,
+                Action::Allow
+            ),
+            Match3::No
+        );
+        // Named context: URL entries stay provisional only when the
+        // host could match; mismatches rule out.
+        assert_eq!(
+            store.matches(
+                "links@1",
+                &ctx_with(Some("example.com"), None),
+                allow,
+                Action::Allow
+            ),
+            Match3::Unknown
+        );
+        assert_eq!(
+            store.matches(
+                "links@1",
+                &ctx_with(Some("other.test"), None),
+                allow,
+                Action::Allow
             ),
             Match3::No
         );

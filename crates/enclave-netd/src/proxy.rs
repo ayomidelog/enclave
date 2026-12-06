@@ -778,7 +778,6 @@ impl Shared {
                                     &policy,
                                     None,
                                     None,
-                                    workspace,
                                 );
                                 return;
                             }
@@ -790,7 +789,7 @@ impl Shared {
             }
             T3Verdict::Deny(how) => {
                 self.bump(|stats| stats.proxy_denied += 1);
-                answer_deny(client, how, &policy, rule_id.as_deref(), layer, peer.ip());
+                answer_deny(client, how, &policy, rule_id.as_deref(), layer);
             }
         }
     }
@@ -824,7 +823,7 @@ impl Shared {
                 None,
                 None,
                 None,
-                peer.ip(),
+                workspace,
             ));
             self.bump(|stats| stats.proxy_denied += 1);
             return;
@@ -842,7 +841,7 @@ impl Shared {
                 None,
                 Some(request.method.clone()),
                 None,
-                peer.ip(),
+                workspace,
             ));
             self.bump(|stats| stats.proxy_denied += 1);
             answer_bad_request(client, "Bad explicit proxy request\n");
@@ -867,7 +866,7 @@ impl Shared {
                     None,
                     Some(request.method.clone()),
                     Some(dst),
-                    peer.ip(),
+                    workspace,
                 ));
                 if soft {
                     self.bump(|stats| stats.proxied += 1);
@@ -893,7 +892,6 @@ impl Shared {
                         &policy,
                         None,
                         None,
-                        peer.ip(),
                     );
                 }
                 return;
@@ -912,7 +910,7 @@ impl Shared {
                 None,
                 Some(request.method.clone()),
                 Some(dst),
-                peer.ip(),
+                workspace,
             ));
             self.bump(|stats| stats.proxied += 1);
             self.splice_explicit(
@@ -938,7 +936,7 @@ impl Shared {
                     None,
                     Some(request.method.clone()),
                     None,
-                    peer.ip(),
+                    workspace,
                 ));
                 self.bump(|stats| stats.proxy_denied += 1);
                 answer_bad_request(client, "Bad explicit proxy request\n");
@@ -985,7 +983,7 @@ impl Shared {
                 outcome.name,
                 outcome.method,
                 None,
-                peer.ip(),
+                workspace,
             ));
             match outcome.verdict {
                 T3Verdict::Splice => {
@@ -1017,7 +1015,6 @@ impl Shared {
                                 &policy,
                                 Some("default"),
                                 None,
-                                peer.ip(),
                             );
                         }
                     }
@@ -1030,7 +1027,6 @@ impl Shared {
                         &policy,
                         outcome.rule_id.as_deref(),
                         outcome.layer,
-                        peer.ip(),
                     );
                 }
             }
@@ -1057,7 +1053,7 @@ impl Shared {
                 Some(target.host.clone()),
                 Some(request.method.clone()),
                 None,
-                peer.ip(),
+                workspace,
             ));
             self.bump(|stats| stats.proxy_denied += 1);
             answer_deny(
@@ -1071,7 +1067,6 @@ impl Shared {
                 &policy,
                 Some("default"),
                 None,
-                peer.ip(),
             );
             return;
         }
@@ -1084,7 +1079,7 @@ impl Shared {
             Some(target.host.clone()),
             Some(request.method.clone()),
             Some(addrs[0]),
-            peer.ip(),
+            workspace,
         ));
         self.bump(|stats| stats.proxied += 1);
         self.splice_explicit(
@@ -1215,7 +1210,11 @@ impl Shared {
             ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             project: None,
             sandbox: None,
-            workspace: None,
+            workspace: if policy.workspace_name.is_empty() {
+                None
+            } else {
+                Some(policy.workspace_name.clone())
+            },
             tier: Tier::T3,
             verdict,
             mode: policy.compiled.policy.mode,
@@ -1268,7 +1267,7 @@ impl Shared {
         let idle = policy.compiled.policy.tls.resolve_idle_timeout();
         let _flow = FlowGuard::register(&self.flows, &self.flow_ids, workspace, &client, &upstream);
         let pump = FilterPump::new(Box::new(client), Box::new(upstream), prefix, idle);
-        self.filter_loop(pump, policy, peer, workspace, original, RequestScheme::Http);
+        self.filter_loop(pump, policy, peer, original, RequestScheme::Http);
     }
 
     /// The per-request judge shared by plaintext and intercepted legs:
@@ -1280,7 +1279,6 @@ impl Shared {
         mut pump: FilterPump,
         policy: &Arc<WorkspacePolicy>,
         peer: SocketAddr,
-        workspace: IpAddr,
         original: SocketAddr,
         scheme: RequestScheme,
     ) {
@@ -1387,7 +1385,7 @@ impl Shared {
                                     &policy.compiled.policy,
                                     Some(&decision.terminal.rule_id),
                                     decision.terminal.layer,
-                                    workspace,
+                                    &policy.workspace_name,
                                     &request,
                                 );
                                 pump.answer(&page);
@@ -1716,14 +1714,7 @@ impl Shared {
             Vec::new(),
             idle,
         );
-        self.filter_loop(
-            pump,
-            policy,
-            peer,
-            workspace,
-            original,
-            RequestScheme::Https,
-        );
+        self.filter_loop(pump, policy, peer, original, RequestScheme::Https);
     }
 
     /// Splice after the peek gave up (observe-only modes): the bytes flow
@@ -2986,7 +2977,6 @@ fn answer_deny(
     policy: &WorkspacePolicy,
     rule_id: Option<&str>,
     layer: Option<Layer>,
-    workspace: IpAddr,
 ) {
     match how {
         DenyHow::Close => {
@@ -3001,8 +2991,13 @@ fn answer_deny(
             let _ = client.shutdown(std::net::Shutdown::Both);
         }
         DenyHow::Http403 { request } => {
-            let response =
-                render_http403(&policy.compiled.policy, rule_id, layer, workspace, &request);
+            let response = render_http403(
+                &policy.compiled.policy,
+                rule_id,
+                layer,
+                &policy.workspace_name,
+                &request,
+            );
             let _ = client.write_all(&response);
             let _ = client.shutdown(std::net::Shutdown::Both);
         }
@@ -3010,12 +3005,14 @@ fn answer_deny(
 }
 
 /// The 403 block page, shared by the TCP answer path and the filter
-/// pump (whose legs may be TLS sessions, not sockets).
+/// pump (whose legs may be TLS sessions, not sockets). The workspace
+/// prints by name: an address means nothing to the operator holding
+/// this page, and the explain hint takes the name.
 fn render_http403(
     policy: &enclave_netpolicy::policy::Policy,
     rule_id: Option<&str>,
     layer: Option<Layer>,
-    workspace: IpAddr,
+    workspace: &str,
     request: &str,
 ) -> Vec<u8> {
     let mut body = String::from("Blocked by Enclave network policy\n");
@@ -3028,9 +3025,11 @@ fn render_http403(
         }
     }
     body.push_str(&format!("request: {request}\n"));
-    body.push_str(&format!(
-        "explain: enclave network explain {workspace} {request}\n"
-    ));
+    if !workspace.is_empty() {
+        body.push_str(&format!(
+            "explain: enclave network explain {workspace} {request}\n"
+        ));
+    }
     format!(
         "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
@@ -3567,6 +3566,7 @@ mod tests {
         let url_scoped = compiled.policy.url_projection();
         Arc::new(WorkspacePolicy {
             generation: 1,
+            workspace_name: "app".to_string(),
             compiled,
             url_scoped,
             ipv6_egress: false,
@@ -3623,6 +3623,22 @@ mod tests {
             ConnGuard::acquire(&counts, &stats, "10.202.0.1".parse().unwrap()).is_none(),
             "the per-workspace cap refuses past {MAX_PROXIED_PER_WORKSPACE}"
         );
+    }
+
+    #[test]
+    fn block_page_names_the_workspace_in_its_hint() {
+        let policy = workspace_policy();
+        let page = render_http403(
+            &policy.compiled.policy,
+            Some("web"),
+            Some(Layer::Workspace),
+            &policy.workspace_name,
+            "GET https://example.com/",
+        );
+        let text = String::from_utf8(page).expect("utf8");
+        assert!(text.contains("rule: web (workspace layer)"));
+        assert!(text.contains("enclave network explain app GET https://example.com/"));
+        assert!(!text.contains("10.200"), "no raw addresses in the hint");
     }
 
     #[test]
@@ -4179,7 +4195,6 @@ mod tests {
         allow.urls = vec!["https://o.test/pub/**".to_string()];
         let workspace = workspace_policy_with(vec![allow]);
         let peer: SocketAddr = "10.200.0.9:40000".parse().unwrap();
-        let workspace_ip: IpAddr = "10.200.0.9".parse().unwrap();
 
         // One MITM leg pair per request: dial the origin directly
         // (no netns in unit tests), handshake both sides, filter.
@@ -4258,7 +4273,6 @@ mod tests {
                 pump,
                 &workspace,
                 peer,
-                workspace_ip,
                 origin_addr,
                 enclave_netpolicy::url::RequestScheme::Https,
             );
@@ -4353,14 +4367,7 @@ mod tests {
                     .as_bytes(),
             )
             .expect("write");
-            proxy.filter_loop(
-                pump,
-                &workspace,
-                peer,
-                "10.200.0.9".parse().unwrap(),
-                original,
-                RequestScheme::Http,
-            );
+            proxy.filter_loop(pump, &workspace, peer, original, RequestScheme::Http);
             let mut back = Vec::new();
             test.read_to_end(&mut back).ok();
             stub.join().ok();

@@ -564,6 +564,16 @@ fn first_match(
 }
 
 fn match_rule(rule: &Rule, ctx: &RequestCtx) -> Match3 {
+    // Identity legs need their knowledge. A domain pattern means
+    // nothing without a name, so an IP-only context never matches
+    // one: it is decided by IP rules and the default (domain rules
+    // reach it as DNS-fed set entries, not as direct matches). A URL
+    // pattern without a URL checks its host against the known name:
+    // a mismatch rules it out, a match stays Unknown so the name
+    // resolves and the path judges later — but with neither name nor
+    // URL even the host is unknowable, so it cannot match. CIDR legs
+    // keep Unknown on a missing IP: that provisional grant is what
+    // the answer collapse re-decides once addresses arrive.
     let mut result = Match3::No;
     let mut any = false;
     for pattern in &rule.domains {
@@ -576,7 +586,7 @@ fn match_rule(rule: &Rule, ctx: &RequestCtx) -> Match3 {
                     Match3::No
                 }
             }
-            None => Match3::Unknown,
+            None => Match3::No,
         };
         result = result.or(matched.and(qualifiers(rule, ctx, MatcherDefault::Any)));
     }
@@ -599,7 +609,10 @@ fn match_rule(rule: &Rule, ctx: &RequestCtx) -> Match3 {
                     Match3::No
                 }
             }
-            None => Match3::Unknown,
+            None => match ctx.name.as_ref() {
+                Some(name) if pattern.host.matches(name) => Match3::Unknown,
+                _ => Match3::No,
+            },
         };
         result = result.or(matched.and(qualifiers(rule, ctx, MatcherDefault::Tcp)));
     }
@@ -1190,6 +1203,36 @@ mod tests {
     }
 
     #[test]
+    fn name_gate_lets_unseen_qualifiers_through_to_their_tier() {
+        // A deny scoped to a port the gate cannot see stays silent:
+        // the tier that learns the port delivers the deny instead of
+        // the gate killing the whole name early. An unscoped deny on
+        // the same name still blocks it.
+        let mut scoped = raw_rule("scoped", Action::Deny, &["example.com"]);
+        scoped.ports = vec![crate::rule::PortSpecWire::Single(8443)];
+        let policy = workspace_policy(
+            vec![raw_rule("web", Action::Allow, &["example.com"]), scoped],
+            DefaultAction::Deny,
+        );
+        let lists = EmptyLists;
+        assert_eq!(
+            name_admitted(&policy, &normalize_name("example.com").unwrap(), &lists),
+            Some(("web".to_string(), Some(Layer::Workspace)))
+        );
+        let policy = workspace_policy(
+            vec![
+                raw_rule("web", Action::Allow, &["example.com"]),
+                raw_rule("bad", Action::Deny, &["example.com"]),
+            ],
+            DefaultAction::Deny,
+        );
+        assert_eq!(
+            name_admitted(&policy, &normalize_name("example.com").unwrap(), &lists),
+            None
+        );
+    }
+
+    #[test]
     fn name_gate_prefers_higher_layer_over_specificity() {
         // A narrow workspace rule must not out-attribute a broad
         // system rule: layer precedence wins, specificity only
@@ -1211,6 +1254,52 @@ mod tests {
         assert_eq!(
             name_admitted(&policy, &normalize_name("api.example.com").unwrap(), &lists),
             Some(("corp".to_string(), Some(Layer::System)))
+        );
+    }
+
+    #[test]
+    fn ip_contexts_answer_from_ip_rules_and_default_only() {
+        // A domain allow must not admit an IP literal: without a name
+        // there is nothing for it to match, and the packet path only
+        // knows IP rules plus the default.
+        let policy = workspace_policy(
+            vec![raw_rule("web", Action::Allow, &["example.com"])],
+            DefaultAction::Deny,
+        );
+        let lists = EmptyLists;
+        let ctx = request_ctx("10.9.0.5", None, None, None, None).unwrap();
+        assert_eq!(ctx.tier, Tier::T1);
+        let decision = decide(&policy, &ctx, &lists);
+        assert_eq!(decision.verdict, Verdict::Deny);
+        assert_eq!(decision.terminal.rule_id, "default");
+        let mut lan = raw_rule("lan", Action::Allow, &[]);
+        lan.cidrs = vec!["10.0.0.0/8".to_string()];
+        let policy = workspace_policy(
+            vec![raw_rule("web", Action::Allow, &["example.com"]), lan],
+            DefaultAction::Deny,
+        );
+        let decision = decide(&policy, &ctx, &lists);
+        assert_eq!(decision.verdict, Verdict::Allow);
+        assert_eq!(decision.terminal.rule_id, "lan");
+    }
+
+    #[test]
+    fn url_rules_without_a_url_check_their_host() {
+        // Below T4 the path is unknown but the host is not: a name the
+        // host does not cover rules the rule out instead of granting
+        // through it.
+        let mut rule = raw_rule("gh-org", Action::Allow, &[]);
+        rule.urls = vec!["https://github.com/ayomidelog/**".to_string()];
+        let policy = workspace_policy(vec![rule], DefaultAction::Deny);
+        let lists = EmptyLists;
+        assert_eq!(
+            decide(&policy, &ctx("evil.com"), &lists).verdict,
+            Verdict::Deny
+        );
+        assert_eq!(
+            decide(&policy, &ctx("github.com"), &lists).verdict,
+            Verdict::Allow,
+            "a covered host still resolves so T4 can judge the path"
         );
     }
 

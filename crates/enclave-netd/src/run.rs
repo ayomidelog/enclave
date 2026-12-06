@@ -188,6 +188,7 @@ fn spawn_op_thread(
                     }
                     Ok(DaemonToNetd::SetPolicy {
                         workspace_ip,
+                        workspace_name,
                         generation,
                         bundle,
                         admin,
@@ -202,6 +203,7 @@ fn spawn_op_thread(
                             &writer,
                             &cache,
                             workspace_ip,
+                            workspace_name,
                             generation,
                             bundle,
                             admin,
@@ -372,6 +374,7 @@ fn apply_policy(
     writer: &Arc<Mutex<UnixStream>>,
     cache: &Arc<super::enforce::DnsCache>,
     workspace_ip: std::net::IpAddr,
+    workspace_name: String,
     generation: u64,
     bundle: enclave_netpolicy::compiler::RawPolicyBundle,
     admin: enclave_netpolicy::policy::AdminFlags,
@@ -384,6 +387,7 @@ fn apply_policy(
             let url_scoped = compiled.policy.url_projection();
             let workspace = super::enforce::WorkspacePolicy {
                 generation,
+                workspace_name,
                 compiled,
                 url_scoped,
                 ipv6_egress,

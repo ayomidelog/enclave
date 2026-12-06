@@ -86,12 +86,14 @@ pub fn ensure_host_networking() -> Result<()> {
 /// cannot both take the first free one. The address is validated against the
 /// Enclave subnet here because it comes from persisted state rather than from
 /// this call.
+#[allow(clippy::too_many_arguments)]
 pub fn setup_reserved_workspace_network(
     state_dir: &Path,
     pid: u32,
     reserved_ip: &str,
     workspace_rootfs: &Path,
     workspace_id: &str,
+    workspace_name: &str,
     workspace_path: &Path,
     policy: &policy::WorkspaceNetworkPolicy,
 ) -> Result<String> {
@@ -113,18 +115,21 @@ pub fn setup_reserved_workspace_network(
         reserved_ip,
         workspace_rootfs,
         workspace_id,
+        workspace_name,
         workspace_path,
         policy,
     )?;
     Ok(reserved_ip.to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attach_workspace_network(
     state_dir: &Path,
     pid: u32,
     ip: &str,
     workspace_rootfs: &Path,
     workspace_id: &str,
+    workspace_name: &str,
     workspace_path: &Path,
     policy: &policy::WorkspaceNetworkPolicy,
 ) -> Result<()> {
@@ -154,6 +159,7 @@ fn attach_workspace_network(
                 state_dir,
                 crate::workspace::ApplyTarget {
                     workspace_path: workspace_path.to_path_buf(),
+                    workspace_name: workspace_name.to_string(),
                     pid: Some(pid),
                     runtime_starttime_ticks: None,
                     assigned_ip: Some(ip.to_string()),

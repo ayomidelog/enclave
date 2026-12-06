@@ -670,8 +670,8 @@ fn push_lists_cover_only_live_documented_workspaces() {
     let push = collect_push_list(&dir);
     assert_eq!(push.len(), 1);
     assert_eq!(push[0].0.to_string(), "10.200.9.70");
-    assert_eq!(push[0].1, std::process::id());
-    assert_eq!(push[0].3.generation, 1);
+    assert_eq!(push[0].2, std::process::id());
+    assert_eq!(push[0].4.generation, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

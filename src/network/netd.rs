@@ -762,6 +762,7 @@ pub fn ensure_running_with(state_dir: &Path, options: NetdOptions) -> Result<()>
 pub fn set_policy(
     state_dir: &Path,
     workspace_ip: IpAddr,
+    workspace_name: String,
     generation: u64,
     bundle: RawPolicyBundle,
     admin: AdminFlags,
@@ -796,6 +797,7 @@ pub fn set_policy(
     });
     send_op(&DaemonToNetd::SetPolicy {
         workspace_ip,
+        workspace_name,
         generation,
         bundle,
         admin,
@@ -1405,8 +1407,8 @@ pub(crate) fn repush_at_startup(state_dir: &Path) {
 /// address may already belong to someone else, and pushing its document
 /// would enforce a dead policy on a live stranger.
 fn repush_all_policies(state_dir: &Path) {
-    for (workspace_ip, pid, starttime, doc) in collect_push_list(state_dir) {
-        push_resolved_policy(state_dir, workspace_ip, pid, starttime, &doc);
+    for (workspace_ip, name, pid, starttime, doc) in collect_push_list(state_dir) {
+        push_resolved_policy(state_dir, workspace_ip, name, pid, starttime, &doc);
     }
 }
 
@@ -1417,14 +1419,14 @@ fn repush_all_policies(state_dir: &Path) {
 /// re-resolved pins.
 pub(crate) fn reapply_list_consumers(state_dir: &Path, name: &str, channel: &str) {
     let reference = format!("{name}@{channel}");
-    for (workspace_ip, pid, starttime, doc) in collect_push_list(state_dir) {
+    for (workspace_ip, name, pid, starttime, doc) in collect_push_list(state_dir) {
         let follows = doc
             .bundle
             .layers
             .values()
             .any(|layer| layer.lists.iter().any(|list| list.reference == reference));
         if follows {
-            push_resolved_policy(state_dir, workspace_ip, pid, starttime, &doc);
+            push_resolved_policy(state_dir, workspace_ip, name, pid, starttime, &doc);
         }
     }
 }
@@ -1438,21 +1440,22 @@ pub(crate) fn reapply_list_consumers(state_dir: &Path, name: &str, channel: &str
 fn push_resolved_policy(
     state_dir: &Path,
     workspace_ip: IpAddr,
+    workspace_name: String,
     pid: u32,
     starttime: Option<u64>,
     doc: &super::policy_doc::PolicyDocument,
 ) {
-    if try_push_resolved(state_dir, workspace_ip, pid, starttime, doc).is_ok() {
+    if try_push_resolved(state_dir, workspace_ip, workspace_name, pid, starttime, doc).is_ok() {
         return;
     }
     let fresh = collect_push_list(state_dir)
         .into_iter()
-        .find(|(ip, _, _, _)| *ip == workspace_ip);
-    let Some((ip, pid, starttime, doc)) = fresh else {
+        .find(|(ip, _, _, _, _)| *ip == workspace_ip);
+    let Some((ip, name, pid, starttime, doc)) = fresh else {
         tracing::warn!("policy repush to {workspace_ip} failed and the workspace is gone");
         return;
     };
-    if let Err(error) = try_push_resolved(state_dir, ip, pid, starttime, &doc) {
+    if let Err(error) = try_push_resolved(state_dir, ip, name, pid, starttime, &doc) {
         tracing::error!("policy repush to {workspace_ip} failed: {error}");
     }
 }
@@ -1461,6 +1464,7 @@ fn push_resolved_policy(
 fn try_push_resolved(
     state_dir: &Path,
     workspace_ip: IpAddr,
+    workspace_name: String,
     pid: u32,
     starttime: Option<u64>,
     doc: &super::policy_doc::PolicyDocument,
@@ -1490,6 +1494,7 @@ fn try_push_resolved(
     set_policy(
         state_dir,
         workspace_ip,
+        workspace_name,
         doc.generation,
         resolved,
         AdminFlags::default(),
@@ -1506,7 +1511,13 @@ fn try_push_resolved(
 #[allow(clippy::type_complexity)]
 fn collect_push_list(
     state_dir: &Path,
-) -> Vec<(IpAddr, u32, Option<u64>, super::policy_doc::PolicyDocument)> {
+) -> Vec<(
+    IpAddr,
+    String,
+    u32,
+    Option<u64>,
+    super::policy_doc::PolicyDocument,
+)> {
     let found = crate::registry::with_registry(state_dir, |registry| {
         let mut found = Vec::new();
         for sandbox in registry.sandboxes.values() {
@@ -1532,6 +1543,7 @@ fn collect_push_list(
                 };
                 found.push((
                     ip,
+                    workspace.name.clone(),
                     pid,
                     workspace.runtime_starttime_ticks,
                     workspace.workspace_path.clone(),
@@ -1541,9 +1553,9 @@ fn collect_push_list(
         Ok(found)
     });
     let mut push = Vec::new();
-    for (ip, pid, starttime, workspace_path) in found.unwrap_or_default() {
+    for (ip, name, pid, starttime, workspace_path) in found.unwrap_or_default() {
         match super::policy_doc::read_doc(Path::new(&workspace_path)) {
-            Ok(Some(doc)) => push.push((ip, pid, starttime, doc)),
+            Ok(Some(doc)) => push.push((ip, name, pid, starttime, doc)),
             Ok(None) => {}
             Err(error) => {
                 tracing::warn!("skipping unreadable policy for {ip}: {error:#}");

@@ -383,6 +383,7 @@ fn short_rule_hash(rule: &enclave_netpolicy::rule::RawRule) -> String {
 /// under /proc yet); live updates resolve through /proc instead.
 pub(crate) struct ApplyTarget {
     pub workspace_path: PathBuf,
+    pub workspace_name: String,
     pub pid: Option<u32>,
     /// Starttime validating the pid against reuse. `None` on the attach
     /// path, whose pid is a just-spawned child that cannot be stale.
@@ -406,6 +407,7 @@ pub(crate) fn apply_netpolicy_doc(
         state_dir,
         ApplyTarget {
             workspace_path: PathBuf::from(&metadata.workspace_path),
+            workspace_name: metadata.name.clone(),
             pid: metadata.runtime_pid.filter(|_| running),
             runtime_starttime_ticks: metadata.runtime_starttime_ticks.filter(|_| running),
             assigned_ip: metadata.assigned_ip.clone(),
@@ -640,6 +642,7 @@ fn apply_with_backend(
         crate::network::netd::set_policy(
             state_dir,
             ip,
+            target.workspace_name.clone(),
             doc.generation,
             fresh_bundle.unwrap_or(resolved_bundle),
             AdminFlags::default(),

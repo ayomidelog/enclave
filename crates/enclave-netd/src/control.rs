@@ -45,6 +45,10 @@ pub enum DaemonToNetd {
         generation: u64,
         bundle: RawPolicyBundle,
         admin: AdminFlags,
+        /// Human workspace name for block pages and records. Older
+        /// senders omit it; empty renders fall back gracefully.
+        #[serde(default)]
+        workspace_name: String,
         /// Whether the workspace has IPv6 egress. Without it, AAAA queries
         /// answer empty NOERROR instead of upstreaming an unusable family.
         ipv6_egress: bool,
@@ -358,6 +362,7 @@ mod tests {
         };
         let set = DaemonToNetd::SetPolicy {
             workspace_ip: "10.200.0.10".parse().unwrap(),
+            workspace_name: "app".to_string(),
             generation: 7,
             bundle,
             admin: AdminFlags::default(),

@@ -48,6 +48,9 @@ const DNS_PORT: u16 = 53;
 /// One workspace's enforcing policy, as pushed by the daemon.
 pub struct WorkspacePolicy {
     pub generation: u64,
+    /// Human workspace name for block pages and records (empty when
+    /// an older sender pushed without one).
+    pub workspace_name: String,
     pub compiled: enclave_netpolicy::compiler::CompiledPolicy,
     /// URL-scoped projection for T4 (see
     /// [`Policy::url_projection`](enclave_netpolicy::policy::Policy::url_projection)):
@@ -1495,6 +1498,7 @@ mod tests {
         let url_scoped = compiled.policy.url_projection();
         Arc::new(WorkspacePolicy {
             generation,
+            workspace_name: "app".to_string(),
             compiled,
             url_scoped,
             ipv6_egress: false,
@@ -2235,6 +2239,30 @@ mod tests {
         let response =
             ask(&excepted, 0x1009, b"\x08intranet\x04corp\x07example\x00", 1).expect("relayed");
         assert_eq!(response[3] & 0x0f, 0);
+    }
+
+    #[test]
+    fn builtin_ranges_ignore_the_rebinding_exception() {
+        // 169.254.169.254 with an explicit CIDR rule: the rebinding
+        // filter excepts it, but hardcoded metadata protection still
+        // denies at collapse. Explicit listing opens RFC1918, ULA,
+        // and CGNAT answers only — never builtin ranges.
+        let meta = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Deny,
+                vec![allow_cidrs("meta", &["meta.test"], &["169.254.169.254/32"])],
+                DnsPolicy::default(),
+            ),
+            1,
+            vec![a_answer([169, 254, 169, 254], 300)],
+            true,
+        );
+        let response = ask(&meta, 0x100b, b"\x04meta\x04test\x00", 1).expect("answered");
+        assert_ne!(response[3] & 0x0f, 0);
+        let record = next_record(&meta);
+        assert_eq!(record.verdict, RecordVerdict::Deny);
+        assert_eq!(record.rule_id.as_deref(), Some("builtin:metadata"));
     }
 
     #[test]

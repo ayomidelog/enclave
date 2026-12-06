@@ -218,6 +218,7 @@ fn stopped_applies_record_intent_on_both_backends() {
     ] {
         let target = ApplyTarget {
             workspace_path: workspace_path.clone(),
+            workspace_name: "app".to_string(),
             pid: None,
             runtime_starttime_ticks: None,
             assigned_ip: Some("10.200.9.62".to_string()),

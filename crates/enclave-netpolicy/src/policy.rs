@@ -362,13 +362,15 @@ pub struct ListReference {
 }
 
 impl ListReference {
-    pub fn parse(raw: RawListReference) -> Result<Self, PolicyError> {
+    pub fn parse(raw: RawListReference, admin: AdminFlags) -> Result<Self, PolicyError> {
         if raw.reference.is_empty() || !raw.reference.contains('@') {
             return Err(PolicyError::BadListReference(raw.reference));
         }
         let mut exceptions = Vec::with_capacity(raw.exceptions.len());
         for pattern in &raw.exceptions {
-            exceptions.push(DomainPattern::parse(pattern).map_err(PolicyError::Domain)?);
+            let parsed = DomainPattern::parse(pattern).map_err(PolicyError::Domain)?;
+            check_wildcard_safety(&parsed, admin)?;
+            exceptions.push(parsed);
         }
         let mut categories = raw.categories;
         categories.sort();
@@ -556,7 +558,7 @@ impl LayerPolicy {
         }
         let mut lists = Vec::with_capacity(raw.lists.len());
         for raw_list in raw.lists {
-            lists.push(ListReference::parse(raw_list)?);
+            lists.push(ListReference::parse(raw_list, admin)?);
         }
         let ceiling = raw
             .ceiling
@@ -788,9 +790,9 @@ mod tests {
 
     #[test]
     fn public_suffix_wildcards_reject_everywhere() {
-        // The PSL guard covers URL hosts and ceilings, not just rule
-        // domains: a wildcard at or above a public suffix is equally
-        // overbroad wherever it appears.
+        // The PSL guard covers URL hosts, ceilings, and list
+        // exceptions, not just rule domains: a wildcard at or above
+        // a public suffix is equally overbroad wherever it appears.
         let mut url_rule = raw_rule(&[]);
         url_rule.urls = vec!["https://*.com/admin".to_string()];
         assert!(matches!(
@@ -809,6 +811,17 @@ mod tests {
         });
         assert!(matches!(
             LayerPolicy::parse(doc, Layer::System, EnforcementLevel::Sni, admin()),
+            Err(PolicyError::SuffixWildcard(_))
+        ));
+        let mut listed = layer_with_rules(Vec::new());
+        listed.lists = vec![RawListReference {
+            reference: "ads@1".to_string(),
+            action: Action::Deny,
+            exceptions: vec!["*.co.uk".to_string()],
+            categories: Vec::new(),
+        }];
+        assert!(matches!(
+            LayerPolicy::parse(listed, Layer::Workspace, EnforcementLevel::Sni, admin()),
             Err(PolicyError::SuffixWildcard(_))
         ));
         let mut ok_rule = raw_rule(&[]);
