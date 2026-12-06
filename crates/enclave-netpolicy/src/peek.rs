@@ -331,23 +331,58 @@ fn peek_tls(data: &[u8]) -> PeekResult {
     if data.len() < 5 {
         return PeekResult::NeedMore(5);
     }
-    let length = u16::from_be_bytes([data[3], data[4]]) as usize;
-    if length + 5 > MAX_TLS_RECORD {
-        return PeekResult::Done(Peeked::Invalid(PeekInvalid::TlsRecordTooLong));
-    }
-    if data.len() < length + 5 {
-        return PeekResult::NeedMore(length + 5);
-    }
-    match parse_client_hello(&data[5..length + 5]) {
-        Ok(hello) => PeekResult::Done(Peeked::Tls(hello)),
-        Err(_) => PeekResult::Done(Peeked::Invalid(PeekInvalid::BadTls)),
+    // Walk records, reassembling the first handshake message: legal
+    // senders split long hellos across records, and refusing them
+    // would block legitimate clients outright.
+    let mut bodies: Vec<&[u8]> = Vec::new();
+    let mut offset = 0;
+    let mut hello_len: Option<usize> = None;
+    loop {
+        if data.len() < offset + 5 {
+            return PeekResult::NeedMore(offset + 5);
+        }
+        if data[offset] != 0x16 {
+            return PeekResult::Done(Peeked::Invalid(PeekInvalid::BadTls));
+        }
+        let length = u16::from_be_bytes([data[offset + 3], data[offset + 4]]) as usize;
+        if offset + 5 + length > MAX_TLS_RECORD {
+            return PeekResult::Done(Peeked::Invalid(PeekInvalid::TlsRecordTooLong));
+        }
+        if data.len() < offset + 5 + length {
+            return PeekResult::NeedMore(offset + 5 + length);
+        }
+        bodies.push(&data[offset + 5..offset + 5 + length]);
+        offset += 5 + length;
+        let assembled: usize = bodies.iter().map(|body| body.len()).sum();
+        if hello_len.is_none() {
+            if assembled < 4 {
+                continue;
+            }
+            let head: Vec<u8> = bodies.concat();
+            if head[0] != 1 {
+                return PeekResult::Done(Peeked::Invalid(PeekInvalid::BadTls));
+            }
+            hello_len = Some(u24(&head[1..4]) as usize);
+        }
+        if let Some(needed) = hello_len {
+            if assembled >= needed + 4 {
+                let bytes: Vec<u8> = bodies.concat();
+                return match parse_client_hello(&bytes) {
+                    Ok(hello) => PeekResult::Done(Peeked::Tls(hello)),
+                    Err(_) => PeekResult::Done(Peeked::Invalid(PeekInvalid::BadTls)),
+                };
+            }
+        }
     }
 }
 
+fn u24(bytes: &[u8]) -> u32 {
+    ((bytes[0] as u32) << 16) | ((bytes[1] as u32) << 8) | bytes[2] as u32
+}
+
 /// Parse one handshake message, which must be a complete ClientHello.
-/// Record-layer fragmentation inside the message is rejected: the proxy
-/// hands over exactly one record, and a ClientHello split across records
-/// is answered by reassembling at the buffering layer, not here.
+/// The caller reassembles record-layer fragmentation first, so this
+/// sees the whole message or nothing.
 fn parse_client_hello(body: &[u8]) -> Result<ClientHello, ()> {
     let mut cursor = Cursor::new(body);
     if cursor.byte()? != 1 {
@@ -674,6 +709,26 @@ mod tests {
         packet.extend_from_slice(&(body.len() as u16).to_be_bytes());
         packet.extend_from_slice(body);
         packet
+    }
+
+    #[test]
+    fn hellos_split_across_records_reassemble() {
+        let hello = client_hello(Some("frag.test"), &[]);
+        let body = &hello[5..];
+        let cut = body.len() / 2;
+        let mut fragmented = record(&body[..cut]);
+        fragmented.extend_from_slice(&record(&body[cut..]));
+        match peek(&fragmented) {
+            PeekResult::Done(Peeked::Tls(parsed)) => {
+                assert_eq!(parsed.sni.as_deref(), Some("frag.test"));
+            }
+            other => panic!("fragmented hello must reassemble, got {other:?}"),
+        }
+        // A partial second record asks for more rather than failing.
+        match peek(&fragmented[..fragmented.len() - 3]) {
+            PeekResult::NeedMore(_) => {}
+            other => panic!("truncated fragment must ask for more, got {other:?}"),
+        }
     }
 
     /// A ClientHello offering `sni` with optional extra extensions.

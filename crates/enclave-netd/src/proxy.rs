@@ -404,8 +404,14 @@ fn intercept_decision(
         return Intercept::Splice;
     };
     if hello.has_ech {
-        // The inner host hides behind encryption: splicing would
-        // bypass URL rules, so deny even under outer-sni-only.
+        // The inner host hides behind encryption, so interception
+        // could judge nothing anyway. Under outer-sni-only the
+        // outer verdict already admitted this flow: splice per the
+        // outer name rather than denying what the mode allows. Block
+        // mode never reaches here (T3 denies ECH first).
+        if policy.tls.ech == enclave_netpolicy::policy::EchMode::OuterSniOnly {
+            return Intercept::Splice;
+        }
         return Intercept::Deny(Reason::EchBlocked);
     }
     let Ok(sni) = normalize_name(raw) else {
@@ -741,6 +747,10 @@ impl Shared {
                         }
                     }
                     if let Peeked::Tls(hello) = &peeked {
+                        let name_or_ip = hello
+                            .sni
+                            .clone()
+                            .unwrap_or_else(|| original.ip().to_string());
                         match intercept_decision(
                             self.interception().as_deref(),
                             &policy.compiled.policy,
@@ -752,25 +762,35 @@ impl Shared {
                                 );
                                 return;
                             }
+                            Intercept::Deny(reason)
+                                if policy.compiled.policy.mode != Mode::Enforce =>
+                            {
+                                // Soft modes observe: record what would
+                                // happen, then splice like T3 did.
+                                self.emit(self.record(
+                                    &policy,
+                                    RecordVerdict::WouldDeny,
+                                    reason,
+                                    None,
+                                    None,
+                                    Some(name_or_ip),
+                                    None,
+                                    Some(original),
+                                    peer.ip(),
+                                ));
+                            }
                             Intercept::Deny(reason) => {
-                                self.emit(
-                                    self.record(
-                                        &policy,
-                                        RecordVerdict::Deny,
-                                        reason,
-                                        None,
-                                        None,
-                                        Some(
-                                            hello
-                                                .sni
-                                                .clone()
-                                                .unwrap_or_else(|| original.ip().to_string()),
-                                        ),
-                                        None,
-                                        Some(original),
-                                        peer.ip(),
-                                    ),
-                                );
+                                self.emit(self.record(
+                                    &policy,
+                                    RecordVerdict::Deny,
+                                    reason,
+                                    None,
+                                    None,
+                                    Some(name_or_ip),
+                                    None,
+                                    Some(original),
+                                    peer.ip(),
+                                ));
                                 self.bump(|stats| stats.proxy_denied += 1);
                                 answer_deny(
                                     client,
@@ -868,32 +888,25 @@ impl Shared {
                     Some(dst),
                     workspace,
                 ));
-                if soft {
-                    self.bump(|stats| stats.proxied += 1);
-                    self.splice_explicit(
-                        client,
-                        &policy,
-                        peer,
-                        workspace,
-                        vec![dst],
-                        target.connect,
-                        prefix,
-                    );
-                } else {
-                    self.bump(|stats| stats.proxy_denied += 1);
-                    answer_deny(
-                        client,
-                        explicit_deny_how(
-                            &policy.compiled.policy,
-                            &request.method,
-                            &target.host,
-                            &request.target,
-                        ),
-                        &policy,
-                        None,
-                        None,
-                    );
-                }
+                // Soft or not, a denied explicit target refuses: the
+                // WouldDeny record above already observes the verdict,
+                // and originating an upstream connection the policy
+                // denies would create connectivity instead of watching
+                // it. Only transparent splices preserve fate in soft
+                // modes.
+                self.bump(|stats| stats.proxy_denied += 1);
+                answer_deny(
+                    client,
+                    explicit_deny_how(
+                        &policy.compiled.policy,
+                        &request.method,
+                        &target.host,
+                        &request.target,
+                    ),
+                    &policy,
+                    None,
+                    None,
+                );
                 return;
             }
             let (rule_id, layer) = cover.map_or((None, None), |(id, layer)| (Some(id), layer));
@@ -987,37 +1000,22 @@ impl Shared {
             ));
             match outcome.verdict {
                 T3Verdict::Splice => {
-                    // Soft mode would splice, but only a resolved
-                    // destination can carry bytes; without one, refuse.
-                    match self.stub_resolve(&policy, workspace, &name, target.port) {
-                        addrs if !addrs.is_empty() => {
-                            self.bump(|stats| stats.proxied += 1);
-                            self.splice_explicit(
-                                client,
-                                &policy,
-                                peer,
-                                workspace,
-                                addrs,
-                                target.connect,
-                                prefix,
-                            );
-                        }
-                        _ => {
-                            self.bump(|stats| stats.proxy_denied += 1);
-                            answer_deny(
-                                client,
-                                explicit_deny_how(
-                                    &policy.compiled.policy,
-                                    &request.method,
-                                    &target.host,
-                                    &request.target,
-                                ),
-                                &policy,
-                                Some("default"),
-                                None,
-                            );
-                        }
-                    }
+                    // The gate denied but soft mode splices: still
+                    // refuse rather than originating an upstream
+                    // connection the policy denies (see above).
+                    self.bump(|stats| stats.proxy_denied += 1);
+                    answer_deny(
+                        client,
+                        explicit_deny_how(
+                            &policy.compiled.policy,
+                            &request.method,
+                            &target.host,
+                            &request.target,
+                        ),
+                        &policy,
+                        Some("default"),
+                        None,
+                    );
                 }
                 T3Verdict::Deny(how) => {
                     self.bump(|stats| stats.proxy_denied += 1);
@@ -1304,8 +1302,10 @@ impl Shared {
                 Ok(Some((head, head_bytes))) => {
                     if head.method.eq_ignore_ascii_case("connect") {
                         // CONNECT names no URL and transparent mode has
-                        // nothing to tunnel to: close like unknown
-                        // bytes, never splice.
+                        // nothing to tunnel to: never splice. Plaintext
+                        // legs get a final 502 like explicit CONNECT
+                        // failures; TLS legs cannot carry plaintext, so
+                        // they close.
                         self.emit(self.record(
                             policy,
                             RecordVerdict::Deny,
@@ -1318,6 +1318,16 @@ impl Shared {
                             peer.ip(),
                         ));
                         self.bump(|stats| stats.proxy_denied += 1);
+                        if scheme == RequestScheme::Http {
+                            let body = "cannot tunnel CONNECT on transparent paths\n";
+                            let _ = write!(
+                                pump.client,
+                                "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            let _ = pump.client.shutdown_both();
+                        }
                         return;
                     }
                     let Some((name, url, url_logged)) =
@@ -3626,6 +3636,65 @@ mod tests {
     }
 
     #[test]
+    fn intercept_ech_splices_per_outer_name_when_allowed() {
+        let policy = workspace_policy();
+        let hello = enclave_netpolicy::peek::ClientHello {
+            sni: Some("example.com".to_string()),
+            alpn: Vec::new(),
+            has_ech: true,
+        };
+        assert!(matches!(
+            intercept_decision(None, &policy.compiled.policy, &hello),
+            Intercept::Deny(Reason::EchBlocked)
+        ));
+        let mut outer = workspace_policy();
+        Arc::get_mut(&mut outer)
+            .expect("sole owner")
+            .compiled
+            .policy
+            .tls
+            .ech = enclave_netpolicy::policy::EchMode::OuterSniOnly;
+        assert!(matches!(
+            intercept_decision(None, &outer.compiled.policy, &hello),
+            Intercept::Splice
+        ));
+    }
+
+    #[test]
+    fn soft_denied_explicit_connect_refuses_without_dialing() {
+        use std::io::Read;
+        let (proxy, _records) = test_proxy();
+        let mut policy = workspace_policy();
+        Arc::get_mut(&mut policy)
+            .expect("sole owner")
+            .compiled
+            .policy
+            .mode = Mode::Monitor;
+        let (mut client_side, proxy_side) = tcp_pair();
+        let peeked = Peeked::Http(peek::HttpRequestLine {
+            method: "CONNECT".to_string(),
+            target: "evil.test:443".to_string(),
+            host: Some("evil.test".to_string()),
+        });
+        proxy.serve_explicit(
+            proxy_side,
+            policy,
+            "10.200.0.9:40000".parse().unwrap(),
+            "10.200.0.9".parse().unwrap(),
+            peeked,
+            Vec::new(),
+        );
+        let mut out = Vec::new();
+        client_side.read_to_end(&mut out).ok();
+        let text = String::from_utf8_lossy(&out).into_owned();
+        assert!(
+            text.contains("403"),
+            "soft-denied CONNECT refuses, got: {text}"
+        );
+        assert!(!text.contains("200"), "must not tunnel: {text}");
+    }
+
+    #[test]
     fn block_page_names_the_workspace_in_its_hint() {
         let policy = workspace_policy();
         let page = render_http403(
@@ -3836,6 +3905,29 @@ mod tests {
             p99 < Duration::from_millis(5),
             "pump relay p99 {p99:?} exceeds 5ms"
         );
+    }
+
+    #[test]
+    fn filter_loop_answers_transparent_connect_with_502() {
+        let (proxy, _records) = test_proxy();
+        let policy = workspace_policy();
+        let (pump, mut test, stub) = pump_with_stub(Vec::new());
+        test.write_all(b"CONNECT evil.test:443 HTTP/1.1\r\nHost: evil.test\r\n\r\n")
+            .expect("write");
+        proxy.filter_loop(
+            pump,
+            &policy,
+            "10.200.0.9:40000".parse().unwrap(),
+            "93.184.216.34:443".parse().unwrap(),
+            RequestScheme::Http,
+        );
+        let out = read_all(&mut test);
+        let text = String::from_utf8_lossy(&out).into_owned();
+        assert!(
+            text.starts_with("HTTP/1.1 502 Bad Gateway"),
+            "transparent CONNECT gets a final status, got: {text}"
+        );
+        stub.join().ok();
     }
 
     #[test]

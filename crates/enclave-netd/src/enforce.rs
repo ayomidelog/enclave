@@ -680,9 +680,14 @@ impl Enforcer {
         addrs.sort();
         addrs.dedup();
         for addr in &addrs {
-            if dns_wire::is_special_answer_ip(addr)
-                && !rebinding_excepted(&policy.compiled.policy, name, *addr)
-            {
+            // Unusable answers always drop. Private answers drop
+            // unless blocking is disabled or a rule explicitly lists
+            // the CIDR for this name (the rebinding exception).
+            let blocked = dns_wire::is_unusable_answer_ip(addr)
+                || (policy.compiled.policy.dns.block_private_answers
+                    && dns_wire::is_private_answer_ip(addr)
+                    && !rebinding_excepted(&policy.compiled.policy, name, *addr));
+            if blocked {
                 self.bump(|stats| stats.denied_rebinding += 1);
                 let response = dns_wire::server_failure(packet)?;
                 self.emit_reason(
@@ -2239,6 +2244,39 @@ mod tests {
         let response =
             ask(&excepted, 0x1009, b"\x08intranet\x04corp\x07example\x00", 1).expect("relayed");
         assert_eq!(response[3] & 0x0f, 0);
+    }
+
+    #[test]
+    fn disabling_private_blocking_relays_private_but_not_unusable() {
+        let open = DnsPolicy {
+            block_private_answers: false,
+            ..DnsPolicy::default()
+        };
+        let lan = harness(
+            bundle(
+                Mode::Enforce,
+                DefaultAction::Allow,
+                Vec::new(),
+                open.clone(),
+            ),
+            1,
+            vec![a_answer([192, 168, 1, 1], 300)],
+            true,
+        );
+        let response = ask(&lan, 0x100c, b"\x03lan\x04test\x00", 1).expect("answered");
+        assert_eq!(response[3] & 0x0f, 0, "private relays when unblocked");
+        let zero = harness(
+            bundle(Mode::Enforce, DefaultAction::Allow, Vec::new(), open),
+            1,
+            vec![a_answer([0, 0, 0, 0], 300)],
+            true,
+        );
+        let response = ask(&zero, 0x100d, b"\x04zero\x04test\x00", 1).expect("answered");
+        assert_ne!(
+            response[3] & 0x0f,
+            0,
+            "unusable answers drop unconditionally"
+        );
     }
 
     #[test]
