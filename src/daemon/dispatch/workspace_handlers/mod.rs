@@ -337,13 +337,18 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_profile_save(
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace = require_param_str(params, &["workspace", "workspace_id", "name"])?;
     let name = require_param_str(params, &["profile", "name"])?;
-    let bundle: enclave_netpolicy::compiler::RawPolicyBundle = serde_json::from_value(
-        params
-            .get("policy")
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("missing 'policy'"))?,
-    )
-    .map_err(|error| anyhow::anyhow!("invalid 'policy': {error}"))?;
+    // Without a bundle the live document is snapshotted; a workspace
+    // with no document has nothing to save.
+    let bundle: enclave_netpolicy::compiler::RawPolicyBundle = match params.get("policy") {
+        Some(doc) => serde_json::from_value(doc.clone())
+            .map_err(|error| anyhow::anyhow!("invalid 'policy': {error}"))?,
+        None => {
+            let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace)?;
+            crate::network::policy_doc::read_doc(std::path::Path::new(&metadata.workspace_path))?
+                .map(|doc| doc.bundle)
+                .ok_or_else(|| anyhow::anyhow!("no live policy document to save"))?
+        }
+    };
     workspace::save_netpolicy_profile(&config.state_dir, sandbox, workspace, name, bundle)
 }
 

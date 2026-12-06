@@ -72,3 +72,19 @@ export type {
   WorkspaceSpec,
 } from "./types.js";
 export type { ErrorCode, EventType } from "./generated.js";
+export { allowRule, denyRule, workspaceBundle, exampleBundle } from "./network.js";
+export type {
+  NetAction,
+  NetMode,
+  NetEnforcement,
+  NetProtocol,
+  NetDefault,
+  GenerateVerdict,
+  LearnGranularity,
+  NetRule,
+  NetListRef,
+  NetCeiling,
+  NetLayer,
+  NetPolicyBundle,
+  ExplainRequest,
+} from "./network.js";

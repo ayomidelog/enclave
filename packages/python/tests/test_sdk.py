@@ -265,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
             self._envelope({"lists": [{"name": "team"}]})
         elif method == "POST" and self.path == "/v1/network/lists":
             self._envelope({"name": "team", "version": "1"})
-        elif method == "GET" and self.path == "/v1/network/ca":
+        elif method == "GET" and self.path.split("?")[0] == "/v1/network/ca":
             self._envelope({"certificate_pem": "PEM", "sha256": "ab" * 32})
         elif method == "GET" and self.path == "/v1/network/stats":
             self._envelope({"running": True, "stats": {"queries": 9}})
@@ -273,6 +273,52 @@ class Handler(BaseHTTPRequestHandler):
             self._envelope({"generation": 1, "layer": {}})
         elif method == "DELETE" and self.path == "/v1/network/layers/system":
             self._envelope({"cleared": True})
+        elif method == "POST" and self.path.endswith("/network/validate"):
+            self._envelope({"valid": True})
+        elif method == "POST" and self.path.endswith("/network/explain"):
+            self._envelope({"decision": {"verdict": "allow"}})
+        elif method == "POST" and self.path.endswith("/network/rules"):
+            self._envelope({"generation": 2})
+        elif method == "POST" and self.path.endswith("/network/mode"):
+            self._envelope({"mode": "monitor"})
+        elif method == "PUT" and "/network/profile/" in self.path:
+            self._envelope({"profile": "install"})
+        elif method == "POST" and self.path.endswith("/use"):
+            self._envelope({"profile": "install", "generation": 3})
+        elif method == "GET" and self.path == "/v1/network/report":
+            self._envelope({"total": 5})
+        elif method == "GET" and self.path == "/v1/network/presets":
+            self._envelope({"presets": [{"name": "none"}]})
+        elif method == "POST" and self.path == "/v1/network/block":
+            self._envelope({"target": "evil.test", "workspaces": 0})
+        elif method == "GET" and self.path == "/v1/network/feeds":
+            self._envelope({"feeds": []})
+        elif method == "POST" and self.path == "/v1/network/feeds":
+            self._envelope({"list": "ads"})
+        elif method == "POST" and self.path == "/v1/network/ca":
+            self._envelope({"project": "default", "created": True})
+        elif method == "POST" and self.path == "/v1/network/ca/rotate":
+            self._envelope({"rotated": True})
+        elif method == "GET" and self.path.startswith("/v1/network/ca/status"):
+            self._envelope({"provisioned": True})
+        elif method == "POST" and self.path == "/v1/network/ca/attach":
+            self._envelope({"project": "default"})
+        elif method == "POST" and self.path == "/v1/network/ca/detach":
+            self._envelope({"detached": True})
+        elif method == "GET" and self.path == "/v1/projects/default/ceiling":
+            self._envelope({"deny_default_allow": False})
+        elif method == "PUT" and self.path == "/v1/projects/default/ceiling":
+            self._envelope({"deny_default_allow": True})
+        elif method == "GET" and self.path.startswith("/v1/network/layers/project"):
+            self._envelope({"generation": 1})
+        elif method == "PUT" and self.path.startswith("/v1/network/layers/project"):
+            self._envelope({"generation": 2})
+        elif method == "DELETE" and self.path.startswith("/v1/network/layers/project"):
+            self._envelope({"cleared": True})
+        elif method == "GET" and self.path.startswith("/v1/network/lists/ads/diff"):
+            self._envelope({"added": ["b.test"], "removed": []})
+        elif method == "POST" and self.path == "/v1/network/lists/ads/rollback":
+            self._envelope({"version": "1"})
         elif method == "GET" and self.path == "/v1/templates/node/1":
             self._envelope({"name": "node", "version": "1"})
         elif method == "GET" and "/archive?" in self.path:
@@ -559,6 +605,63 @@ class SdkTest(unittest.TestCase):
         self.assertEqual(json.loads(call["body"]), {"layer": {"rules": []}})
         cleared = enc.network.system_layer_clear()
         self.assertTrue(cleared["cleared"])
+
+    def test_network_workspace_and_global_surface(self):
+        from enclave_sdk.network import allow_rule, example_bundle, workspace_bundle
+
+        enc = Enclave.connect(self.socket_path)
+        ws = enc.sandbox("demo").workspace("app")
+        bundle = example_bundle()
+        self.assertEqual(bundle["layers"]["workspace"]["default"], "deny")
+        self.assertTrue(ws.validate_network(bundle)["valid"])
+        call = Handler.records[-1]
+        self.assertTrue(call["path"].endswith("/network/validate"))
+        self.assertEqual(
+            ws.explain_network("example.com")["decision"]["verdict"], "allow"
+        )
+        ws.add_network_rule(allow_rule(["example.com"]))
+        self.assertTrue(Handler.records[-1]["path"].endswith("/network/rules"))
+        ws.set_network_mode("monitor")
+        self.assertTrue(Handler.records[-1]["path"].endswith("/network/mode"))
+        ws.save_network_profile("install")
+        self.assertIn("/network/profile/install", Handler.records[-1]["path"])
+        ws.save_network_profile("install", bundle)
+        body = json.loads(Handler.records[-1]["body"])
+        self.assertIn("policy", body)
+        used = ws.use_network_profile("install")
+        self.assertEqual(used["generation"], 3)
+        log = ws.network_log(verdict="would_deny", name="*.test", since="1h")
+        self.assertEqual(log["next_seq"], 2)
+        call = Handler.records[-1]
+        self.assertIn("verdict=would_deny", call["path"])
+        self.assertIn("since=1h", call["path"])
+        self.assertEqual(enc.network.report()["total"], 5)
+        self.assertEqual(enc.network.presets()["presets"][0]["name"], "none")
+        blocked = enc.network.block("evil.test", reason="incident-1")
+        self.assertEqual(blocked["target"], "evil.test")
+        body = json.loads(Handler.records[-1]["body"])
+        self.assertEqual(body["reason"], "incident-1")
+        self.assertEqual(enc.network.feeds(), {"feeds": []})
+        enc.network.feed_set("ads", {"url": "https://x/y", "channel": "s"})
+        self.assertEqual(enc.network.ca_init()["created"], True)
+        self.assertTrue(enc.network.ca_rotate()["rotated"])
+        self.assertTrue(enc.network.ca_status()["provisioned"])
+        self.assertEqual(enc.network.ca_attach("demo", "app")["project"], "default")
+        self.assertTrue(enc.network.ca_detach("demo", "app")["detached"])
+        self.assertIn("deny_default_allow", enc.network.ceiling_get())
+        enc.network.ceiling_set("default", allow_domains=["**.example.com"])
+        body = json.loads(Handler.records[-1]["body"])
+        self.assertEqual(body["allow_domains"], ["**.example.com"])
+        self.assertEqual(enc.network.project_layer_show()["generation"], 1)
+        enc.network.project_layer_set("default", {"rules": []})
+        self.assertTrue(enc.network.project_layer_clear()["cleared"])
+        diff = enc.network.list_diff("ads", "1", "2")
+        self.assertEqual(diff["added"], ["b.test"])
+        rolled = enc.network.list_rollback("ads", "1")
+        self.assertEqual(rolled["version"], "1")
+        built = workspace_bundle([allow_rule(["a.test"], ports=[443])], mode="monitor")
+        self.assertEqual(built["mode"], "monitor")
+        self.assertEqual(built["layers"]["workspace"]["rules"][0]["ports"], [443])
 
     def test_snapshot_archive_download_and_upload(self):
         enc = Enclave.connect(self.socket_path)

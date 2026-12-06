@@ -309,44 +309,35 @@ fn run_feed_add(socket: &Path, args: NetworkFeedAddArgs) -> Result<()> {
 }
 
 fn run_profile_save(socket: &Path, args: NetworkProfileSaveArgs) -> Result<()> {
-    let policy = match args.file.as_ref() {
+    let policy: Option<serde_json::Value> = match args.file.as_ref() {
         Some(file) => {
             let content = std::fs::read_to_string(file)
                 .with_context(|| format!("failed to read {}", file.display()))?;
-            match file.extension().and_then(|extension| extension.to_str()) {
-                Some("toml") => {
-                    let parsed: toml::Value = toml::from_str(&content)
-                        .with_context(|| format!("failed to parse {} as TOML", file.display()))?;
-                    serde_json::to_value(parsed)?
-                }
-                _ => serde_json::from_str(&content)
-                    .with_context(|| format!("failed to parse {} as JSON", file.display()))?,
-            }
+            Some(
+                match file.extension().and_then(|extension| extension.to_str()) {
+                    Some("toml") => {
+                        let parsed: toml::Value = toml::from_str(&content).with_context(|| {
+                            format!("failed to parse {} as TOML", file.display())
+                        })?;
+                        serde_json::to_value(parsed)?
+                    }
+                    _ => serde_json::from_str(&content)
+                        .with_context(|| format!("failed to parse {} as JSON", file.display()))?,
+                },
+            )
         }
-        None => {
-            let show = send_managed(
-                socket,
-                "workspace.network.get",
-                json!({ "sandbox": args.sandbox, "workspace": args.workspace }),
-            )?;
-            show.get("policy").cloned().ok_or_else(|| {
-                policy_error(format!(
-                    "{}/{} has no new-model policy to save",
-                    args.sandbox, args.workspace
-                ))
-            })?
-        }
+        None => None,
     };
-    let response = send_managed(
-        socket,
-        "workspace.network.profile.save",
-        json!({
-            "sandbox": args.sandbox,
-            "workspace": args.workspace,
-            "profile": args.name,
-            "policy": policy,
-        }),
-    )?;
+    // Without a file the daemon snapshots the live document.
+    let mut params = json!({
+        "sandbox": args.sandbox,
+        "workspace": args.workspace,
+        "profile": args.name,
+    });
+    if let Some(policy) = policy {
+        params["policy"] = policy;
+    }
+    let response = send_managed(socket, "workspace.network.profile.save", params)?;
     if is_json() {
         return emit_json(response);
     }

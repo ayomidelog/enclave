@@ -2,6 +2,7 @@ from .client import BoundLease, Enclave
 from .errors import EnclaveError, EnclaveConnectionError, EnclaveProtocolError, is_retryable, with_retry
 from .exec_stream import ExecStream, ExecStreamResult, StreamChunk
 from .frame_stream import FrameStream, FramedMessage
+from .network import allow_rule, deny_rule, example_bundle, workspace_bundle
 from .spawn import SpawnedEnclave
 from .models import (
     Change,
@@ -31,6 +32,10 @@ __all__ = [
     "StreamChunk",
     "FrameStream",
     "FramedMessage",
+    "allow_rule",
+    "deny_rule",
+    "example_bundle",
+    "workspace_bundle",
     "Change",
     "Event",
     "ExecResult",

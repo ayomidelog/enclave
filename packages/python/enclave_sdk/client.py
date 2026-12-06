@@ -606,23 +606,108 @@ class Workspace:
             "PUT", f"{self.base}/network", {"network": policy}, _idempotency_key()
         )
 
-    def network_summary(self) -> dict[str, Any]:
-        return self.transport.request_json("GET", f"{self.base}/network/summary")
+    def set_network_policy(
+        self, policy: dict[str, Any], preset_ref: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "PUT",
+            f"{self.base}/network",
+            _without_none({"policy": policy, "preset_ref": preset_ref}),
+            _idempotency_key(),
+        )
+
+    def add_network_rule(self, rule: dict[str, Any]) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST", f"{self.base}/network/rules", {"rule": rule}, _idempotency_key()
+        )
+
+    def remove_network_rule(self, rule_id: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "DELETE",
+            f"{self.base}/network/rules/{segment(rule_id)}",
+            None,
+            _idempotency_key(),
+        )
+
+    def set_network_mode(self, mode: str) -> dict[str, Any]:
+        if mode not in ("enforce", "monitor", "learn"):
+            raise ValueError(f"mode must be enforce, monitor, or learn, got {mode!r}")
+        return self.transport.request_json(
+            "POST", f"{self.base}/network/mode", {"mode": mode}, _idempotency_key()
+        )
+
+    def validate_network(self, policy: dict[str, Any]) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/network/validate",
+            {"policy": policy},
+            _idempotency_key(),
+        )
+
+    def explain_network(
+        self,
+        target: str,
+        method: str | None = None,
+        port: int | None = None,
+        ip: str | None = None,
+        tier: str | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/network/explain",
+            _without_none(
+                {"target": target, "method": method, "port": port, "ip": ip, "tier": tier}
+            ),
+            _idempotency_key(),
+        )
+
+    def save_network_profile(
+        self, name: str, policy: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "PUT",
+            f"{self.base}/network/profile/{segment(name)}",
+            {} if policy is None else {"policy": policy},
+            _idempotency_key(),
+        )
+
+    def use_network_profile(self, name: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"{self.base}/network/profile/{segment(name)}/use",
+            {},
+            _idempotency_key(),
+        )
+
+    def network_summary(self, top: int | None = None) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", f"{self.base}/network/summary" + query({"top": top})
+        )
 
     def network_log(
         self,
         verdict: str | None = None,
+        name: str | None = None,
+        since: str | None = None,
         since_seq: int = 0,
         limit: int = 100,
     ) -> dict[str, Any]:
-        if verdict is not None and verdict not in ("allow", "deny"):
+        if verdict is not None and verdict not in ("allow", "deny", "would_deny"):
             raise ValueError(
-                f"verdict must be 'allow' or 'deny', got {verdict!r}"
+                f"verdict must be 'allow', 'deny', or 'would_deny', got {verdict!r}"
             )
         return self.transport.request_json(
             "GET",
             f"{self.base}/network/log"
-            + query({"verdict": verdict, "since_seq": since_seq, "limit": limit}),
+            + query(
+                {
+                    "verdict": verdict,
+                    "name": name,
+                    "since": since,
+                    "since_seq": since_seq,
+                    "limit": limit,
+                }
+            ),
         )
 
     def clone(
@@ -976,6 +1061,9 @@ class Network:
         min_hits: int | None = None,
         top: int | None = None,
         limit: int | None = None,
+        granularity: str | None = None,
+        merge: int | None = None,
+        exclude: list[str] | None = None,
     ) -> dict[str, Any]:
         return self.transport.request_json(
             "GET",
@@ -988,6 +1076,9 @@ class Network:
                     "min_hits": min_hits,
                     "top": top,
                     "limit": limit,
+                    "granularity": granularity,
+                    "merge": merge,
+                    "exclude": ",".join(exclude) if exclude else None,
                 }
             ),
         )
@@ -1016,8 +1107,41 @@ class Network:
             "DELETE", f"/v1/network/profiles/{segment(name)}", None, _idempotency_key()
         )
 
-    def ca_show(self) -> dict[str, Any]:
-        return self.transport.request_json("GET", "/v1/network/ca")
+    def ca_show(self, project: str = "default") -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", "/v1/network/ca" + query({"project": project})
+        )
+
+    def ca_init(self, project: str = "default") -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST", "/v1/network/ca", {"project": project}, _idempotency_key()
+        )
+
+    def ca_rotate(self, project: str = "default") -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST", "/v1/network/ca/rotate", {"project": project}, _idempotency_key()
+        )
+
+    def ca_status(self, project: str = "default") -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", "/v1/network/ca/status" + query({"project": project})
+        )
+
+    def ca_attach(self, sandbox: str, workspace: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            "/v1/network/ca/attach",
+            {"sandbox": sandbox, "workspace": workspace},
+            _idempotency_key(),
+        )
+
+    def ca_detach(self, sandbox: str, workspace: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            "/v1/network/ca/detach",
+            {"sandbox": sandbox, "workspace": workspace},
+            _idempotency_key(),
+        )
 
     def stats(self) -> dict[str, Any]:
         return self.transport.request_json("GET", "/v1/network/stats")
@@ -1025,14 +1149,50 @@ class Network:
     def system_layer_show(self) -> dict[str, Any]:
         return self.transport.request_json("GET", "/v1/network/layers/system")
 
-    def system_layer_set(self, layer: dict[str, Any]) -> dict[str, Any]:
+    def system_layer_set(
+        self,
+        layer: dict[str, Any],
+        reason: str | None = None,
+        approved_by: int | None = None,
+    ) -> dict[str, Any]:
         return self.transport.request_json(
-            "PUT", "/v1/network/layers/system", {"layer": layer}, _idempotency_key()
+            "PUT",
+            "/v1/network/layers/system",
+            _without_none({"layer": layer, "reason": reason, "approved_by": approved_by}),
+            _idempotency_key(),
         )
 
-    def system_layer_clear(self) -> dict[str, Any]:
+    def system_layer_clear(
+        self, reason: str | None = None, approved_by: int | None = None
+    ) -> dict[str, Any]:
         return self.transport.request_json(
-            "DELETE", "/v1/network/layers/system", None, _idempotency_key()
+            "DELETE",
+            "/v1/network/layers/system",
+            _without_none({"reason": reason, "approved_by": approved_by}),
+            _idempotency_key(),
+        )
+
+    def project_layer_show(self, project: str = "default") -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", "/v1/network/layers/project" + query({"project": project})
+        )
+
+    def project_layer_set(
+        self, project: str, layer: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "PUT",
+            "/v1/network/layers/project" + query({"project": project}),
+            {"layer": layer},
+            _idempotency_key(),
+        )
+
+    def project_layer_clear(self, project: str = "default") -> dict[str, Any]:
+        return self.transport.request_json(
+            "DELETE",
+            "/v1/network/layers/project" + query({"project": project}),
+            None,
+            _idempotency_key(),
         )
 
     def validate(self, policy: dict[str, Any]) -> dict[str, Any]:
@@ -1062,6 +1222,133 @@ class Network:
                     "tier": tier,
                 }
             ),
+            _idempotency_key(),
+        )
+
+    def log(
+        self,
+        sandbox: str | None = None,
+        workspace: str | None = None,
+        verdict: str | None = None,
+        name: str | None = None,
+        since: str | None = None,
+        since_seq: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET",
+            "/v1/network/log"
+            + query(
+                {
+                    "sandbox": sandbox,
+                    "workspace": workspace,
+                    "verdict": verdict,
+                    "name": name,
+                    "since": since,
+                    "since_seq": since_seq,
+                    "limit": limit,
+                }
+            ),
+        )
+
+    def summary(
+        self,
+        sandbox: str | None = None,
+        workspace: str | None = None,
+        top: int | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET",
+            "/v1/network/summary"
+            + query({"sandbox": sandbox, "workspace": workspace, "top": top}),
+        )
+
+    def report(
+        self,
+        sandbox: str | None = None,
+        workspace: str | None = None,
+        since: str | None = None,
+        top: int | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET",
+            "/v1/network/report"
+            + query(
+                {"sandbox": sandbox, "workspace": workspace, "since": since, "top": top}
+            ),
+        )
+
+    def list_diff(self, name: str, from_ref: str = "stable", to_ref: str = "stable"):
+        return self.transport.request_json(
+            "GET",
+            f"/v1/network/lists/{segment(name)}/diff"
+            + query({"from": from_ref, "to": to_ref}),
+        )
+
+    def list_rollback(
+        self, name: str, version: str, channel: str | None = None
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            f"/v1/network/lists/{segment(name)}/rollback",
+            _without_none({"version": version, "channel": channel}),
+            _idempotency_key(),
+        )
+
+    def presets(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/network/presets")
+
+    def preset_show(self, name: str) -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", f"/v1/network/presets/{segment(name)}"
+        )
+
+    def block(
+        self,
+        target: str,
+        reason: str | None = None,
+        approved_by: int | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            "/v1/network/block",
+            _without_none({"target": target, "reason": reason, "approved_by": approved_by}),
+            _idempotency_key(),
+        )
+
+    def feeds(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/network/feeds")
+
+    def feed_set(self, list: str, feed: dict[str, Any]) -> dict[str, Any]:
+        return self.transport.request_json(
+            "POST",
+            "/v1/network/feeds",
+            {"list": list, "feed": feed},
+            _idempotency_key(),
+        )
+
+    def ceiling_get(self, project: str = "default") -> dict[str, Any]:
+        return self.transport.request_json(
+            "GET", f"/v1/projects/{segment(project)}/ceiling"
+        )
+
+    def ceiling_set(
+        self,
+        project: str,
+        denied_presets: list[str] | None = None,
+        deny_default_allow: bool = False,
+        allow_domains: list[str] | None = None,
+        allow_cidrs: list[str] | None = None,
+    ) -> dict[str, Any]:
+        return self.transport.request_json(
+            "PUT",
+            f"/v1/projects/{segment(project)}/ceiling",
+            {
+                "denied_presets": denied_presets or [],
+                "deny_default_allow": deny_default_allow,
+                "allow_domains": allow_domains or [],
+                "allow_cidrs": allow_cidrs or [],
+            },
             _idempotency_key(),
         )
 

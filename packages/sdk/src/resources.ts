@@ -304,6 +304,96 @@ export class WorkspaceResource {
     );
   }
 
+  async setNetworkPolicy(
+    policy: Record<string, unknown>,
+    presetRef?: { name: string; version: number },
+  ): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "PUT",
+      `${this.base}/network`,
+      {
+        policy,
+        ...(presetRef === undefined ? {} : { preset_ref: presetRef }),
+      },
+      newIdempotencyKey(),
+    );
+  }
+
+  async addNetworkRule(rule: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/network/rules`,
+      { rule },
+      newIdempotencyKey(),
+    );
+  }
+
+  async removeNetworkRule(ruleId: string): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "DELETE",
+      `${this.base}/network/rules/${segment(ruleId)}`,
+      undefined,
+      newIdempotencyKey(),
+    );
+  }
+
+  async setNetworkMode(mode: "enforce" | "monitor" | "learn"): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/network/mode`,
+      { mode },
+      newIdempotencyKey(),
+    );
+  }
+
+  async validateNetwork(policy: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/network/validate`,
+      { policy },
+      newIdempotencyKey(),
+    );
+  }
+
+  async explainNetwork(spec: {
+    target: string;
+    method?: string;
+    port?: number;
+    ip?: string;
+    tier?: string;
+  }): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/network/explain`,
+      {
+        target: spec.target,
+        ...(spec.method === undefined ? {} : { method: spec.method }),
+        ...(spec.port === undefined ? {} : { port: spec.port }),
+        ...(spec.ip === undefined ? {} : { ip: spec.ip }),
+        ...(spec.tier === undefined ? {} : { tier: spec.tier }),
+      },
+      newIdempotencyKey(),
+    );
+  }
+
+  async saveNetworkProfile(name: string, policy?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "PUT",
+      `${this.base}/network/profile/${segment(name)}`,
+      policy === undefined ? {} : { policy },
+      newIdempotencyKey(),
+    );
+  }
+
+  async useNetworkProfile(name: string): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `${this.base}/network/profile/${segment(name)}/use`,
+      {},
+      newIdempotencyKey(),
+    );
+  }
+
   async clone(
     newName: string,
     options: {
@@ -348,19 +438,25 @@ export class WorkspaceResource {
     );
   }
 
-  async networkSummary(): Promise<Record<string, unknown>> {
+  async networkSummary(top?: number): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
-      `${this.base}/network/summary`,
+      `${this.base}/network/summary${query({ top })}`,
     );
   }
 
   async networkLog(
-    options: { verdict?: "allow" | "deny"; sinceSeq?: number; limit?: number } = {},
+    options: {
+      verdict?: "allow" | "deny" | "would_deny";
+      name?: string;
+      since?: string;
+      sinceSeq?: number;
+      limit?: number;
+    } = {},
   ): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
-      `${this.base}/network/log${query({ verdict: options.verdict, since_seq: options.sinceSeq, limit: options.limit })}`,
+      `${this.base}/network/log${query({ verdict: options.verdict, name: options.name, since: options.since, since_seq: options.sinceSeq, limit: options.limit })}`,
     );
   }
 
@@ -922,10 +1018,13 @@ export class NetworkResource {
     minHits?: number;
     top?: number;
     limit?: number;
+    granularity?: "host" | "registrable-domain" | "url-prefix";
+    merge?: number;
+    exclude?: string[];
   }): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
-      `/v1/network/learn/generate${query({ workspace: spec.workspace, sandbox: spec.sandbox, verdict: spec.verdict, min_hits: spec.minHits, top: spec.top, limit: spec.limit })}`,
+      `/v1/network/learn/generate${query({ workspace: spec.workspace, sandbox: spec.sandbox, verdict: spec.verdict, min_hits: spec.minHits, top: spec.top, limit: spec.limit, granularity: spec.granularity, merge: spec.merge, exclude: spec.exclude === undefined ? undefined : spec.exclude.join(",") })}`,
     );
   }
 
@@ -964,8 +1063,11 @@ export class NetworkResource {
     );
   }
 
-  async caShow(): Promise<Record<string, unknown>> {
-    return this.transport.request<Record<string, unknown>>("GET", "/v1/network/ca");
+  async caShow(project = "default"): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `/v1/network/ca${query({ project })}`,
+    );
   }
 
   async stats(): Promise<Record<string, unknown>> {
@@ -979,20 +1081,30 @@ export class NetworkResource {
     );
   }
 
-  async systemLayerSet(layer: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async systemLayerSet(
+    layer: Record<string, unknown>,
+    options: { reason?: string; approvedBy?: number } = {},
+  ): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "PUT",
       "/v1/network/layers/system",
-      { layer },
+      {
+        layer,
+        ...(options.reason === undefined ? {} : { reason: options.reason }),
+        ...(options.approvedBy === undefined ? {} : { approved_by: options.approvedBy }),
+      },
       newIdempotencyKey(),
     );
   }
 
-  async systemLayerClear(): Promise<Record<string, unknown>> {
+  async systemLayerClear(options: { reason?: string; approvedBy?: number } = {}): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "DELETE",
       "/v1/network/layers/system",
-      undefined,
+      {
+        ...(options.reason === undefined ? {} : { reason: options.reason }),
+        ...(options.approvedBy === undefined ? {} : { approved_by: options.approvedBy }),
+      },
       newIdempotencyKey(),
     );
   }
@@ -1025,6 +1137,190 @@ export class NetworkResource {
         ...(spec.ip === undefined ? {} : { ip: spec.ip }),
         ...(spec.tier === undefined ? {} : { tier: spec.tier }),
       },
+      newIdempotencyKey(),
+    );
+  }
+
+  async log(
+    options: {
+      sandbox?: string;
+      workspace?: string;
+      verdict?: "allow" | "deny" | "would_deny";
+      name?: string;
+      since?: string;
+      sinceSeq?: number;
+      limit?: number;
+    } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `/v1/network/log${query({ sandbox: options.sandbox, workspace: options.workspace, verdict: options.verdict, name: options.name, since: options.since, since_seq: options.sinceSeq, limit: options.limit })}`,
+    );
+  }
+
+  async summary(options: { sandbox?: string; workspace?: string; top?: number } = {}): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `/v1/network/summary${query({ sandbox: options.sandbox, workspace: options.workspace, top: options.top })}`,
+    );
+  }
+
+  async report(options: {
+    sandbox?: string;
+    workspace?: string;
+    since?: string;
+    top?: number;
+  } = {}): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `/v1/network/report${query({ sandbox: options.sandbox, workspace: options.workspace, since: options.since, top: options.top })}`,
+    );
+  }
+
+  async listDiff(name: string, from = "stable", to = "stable"): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `/v1/network/lists/${segment(name)}/diff${query({ from, to })}`,
+    );
+  }
+
+  async listRollback(name: string, version: string, channel?: string): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      `/v1/network/lists/${segment(name)}/rollback`,
+      {
+        version,
+        ...(channel === undefined ? {} : { channel }),
+      },
+      newIdempotencyKey(),
+    );
+  }
+
+  async presets(): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>("GET", "/v1/network/presets");
+  }
+
+  async presetShow(name: string): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `/v1/network/presets/${segment(name)}`,
+    );
+  }
+
+  async block(target: string, options: { reason?: string; approvedBy?: number } = {}): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      "/v1/network/block",
+      {
+        target,
+        ...(options.reason === undefined ? {} : { reason: options.reason }),
+        ...(options.approvedBy === undefined ? {} : { approved_by: options.approvedBy }),
+      },
+      newIdempotencyKey(),
+    );
+  }
+
+  async feeds(): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>("GET", "/v1/network/feeds");
+  }
+
+  async feedSet(list: string, feed: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      "/v1/network/feeds",
+      { list, feed },
+      newIdempotencyKey(),
+    );
+  }
+
+  async caInit(project = "default"): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      "/v1/network/ca",
+      { project },
+      newIdempotencyKey(),
+    );
+  }
+
+  async caRotate(project = "default"): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      "/v1/network/ca/rotate",
+      { project },
+      newIdempotencyKey(),
+    );
+  }
+
+  async caStatus(project = "default"): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `/v1/network/ca/status${query({ project })}`,
+    );
+  }
+
+  async caAttach(sandbox: string, workspace: string): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      "/v1/network/ca/attach",
+      { sandbox, workspace },
+      newIdempotencyKey(),
+    );
+  }
+
+  async caDetach(sandbox: string, workspace: string): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "POST",
+      "/v1/network/ca/detach",
+      { sandbox, workspace },
+      newIdempotencyKey(),
+    );
+  }
+
+  async ceilingGet(project = "default"): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `/v1/projects/${segment(project)}/ceiling`,
+    );
+  }
+
+  async ceilingSet(
+    project: string,
+    ceiling: {
+      denied_presets?: string[];
+      deny_default_allow?: boolean;
+      allow_domains?: string[];
+      allow_cidrs?: string[];
+    },
+  ): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "PUT",
+      `/v1/projects/${segment(project)}/ceiling`,
+      ceiling,
+      newIdempotencyKey(),
+    );
+  }
+
+  async projectLayerShow(project = "default"): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "GET",
+      `/v1/network/layers/project${query({ project })}`,
+    );
+  }
+
+  async projectLayerSet(project: string, layer: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "PUT",
+      `/v1/network/layers/project${query({ project })}`,
+      { layer },
+      newIdempotencyKey(),
+    );
+  }
+
+  async projectLayerClear(project = "default"): Promise<Record<string, unknown>> {
+    return this.transport.request<Record<string, unknown>>(
+      "DELETE",
+      `/v1/network/layers/project${query({ project })}`,
+      undefined,
       newIdempotencyKey(),
     );
   }

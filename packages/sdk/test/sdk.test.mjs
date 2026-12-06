@@ -6,12 +6,15 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  allowRule,
   Enclave,
   EnclaveConnectionError,
   EnclaveError,
+  exampleBundle,
   isRetryable,
   SpawnedEnclave,
   withRetry,
+  workspaceBundle,
 } from "../dist/index.js";
 
 async function mockDaemon(handler, upgrade) {
@@ -762,6 +765,172 @@ test("reads the network summary and log", async () => {
   }
 });
 
+test("exercises the network workspace and global surface", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    seen.push({
+      method: request.method,
+      url: request.url,
+      payload: (await body({ req: request })).toString("utf8"),
+    });
+    if (request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "test" });
+      return;
+    }
+    const ws = "/v1/sandboxes/demo/workspaces/app";
+    if (request.method === "POST" && request.url === `${ws}/network/validate`) {
+      envelope({ res: response }, 200, { valid: true });
+      return;
+    }
+    if (request.method === "POST" && request.url === `${ws}/network/explain`) {
+      envelope({ res: response }, 200, { decision: { verdict: "allow" } });
+      return;
+    }
+    if (request.method === "POST" && request.url === `${ws}/network/rules`) {
+      envelope({ res: response }, 200, { generation: 2 });
+      return;
+    }
+    if (request.method === "POST" && request.url === `${ws}/network/mode`) {
+      envelope({ res: response }, 200, { mode: "monitor" });
+      return;
+    }
+    if (request.method === "PUT" && request.url === `${ws}/network/profile/install`) {
+      envelope({ res: response }, 200, { profile: "install" });
+      return;
+    }
+    if (request.method === "POST" && request.url === `${ws}/network/profile/install/use`) {
+      envelope({ res: response }, 200, { profile: "install", generation: 3 });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/network/report") {
+      envelope({ res: response }, 200, { total: 5 });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/network/presets") {
+      envelope({ res: response }, 200, { presets: [{ name: "none" }] });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/block") {
+      envelope({ res: response }, 200, { target: "evil.test", workspaces: 0 });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/network/feeds") {
+      envelope({ res: response }, 200, { feeds: [] });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/feeds") {
+      envelope({ res: response }, 200, { list: "ads" });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/ca") {
+      envelope({ res: response }, 200, { project: "default", created: true });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/ca/rotate") {
+      envelope({ res: response }, 200, { rotated: true });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/network/ca/status?project=default") {
+      envelope({ res: response }, 200, { provisioned: true });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/ca/attach") {
+      envelope({ res: response }, 200, { project: "default" });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/ca/detach") {
+      envelope({ res: response }, 200, { detached: true });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/projects/default/ceiling") {
+      envelope({ res: response }, 200, { deny_default_allow: false });
+      return;
+    }
+    if (request.method === "PUT" && request.url === "/v1/projects/default/ceiling") {
+      envelope({ res: response }, 200, { deny_default_allow: true });
+      return;
+    }
+    if (
+      request.method === "GET" &&
+      request.url === "/v1/network/layers/project?project=default"
+    ) {
+      envelope({ res: response }, 200, { generation: 1 });
+      return;
+    }
+    if (
+      request.method === "PUT" &&
+      request.url === "/v1/network/layers/project?project=default"
+    ) {
+      envelope({ res: response }, 200, { generation: 2 });
+      return;
+    }
+    if (
+      request.method === "DELETE" &&
+      request.url === "/v1/network/layers/project?project=default"
+    ) {
+      envelope({ res: response }, 200, { cleared: true });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/network/lists/ads/diff?from=1&to=2") {
+      envelope({ res: response }, 200, { added: ["b.test"], removed: [] });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/network/lists/ads/rollback") {
+      envelope({ res: response }, 200, { version: "1" });
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: "no", retryable: false });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const ws = enc.sandbox("demo").workspace("app");
+    const bundle = exampleBundle();
+    assert.equal(bundle.layers.workspace.default, "deny");
+    assert.equal((await ws.validateNetwork(bundle)).valid, true);
+    assert.ok(seen.some((entry) => entry.url.endsWith("/network/validate")));
+    assert.equal((await ws.explainNetwork({ target: "example.com" })).decision.verdict, "allow");
+    await ws.addNetworkRule(allowRule(["example.com"]));
+    assert.ok(seen.some((entry) => entry.url.endsWith("/network/rules")));
+    await ws.setNetworkMode("monitor");
+    assert.ok(seen.some((entry) => entry.url.endsWith("/network/mode")));
+    await ws.saveNetworkProfile("install");
+    assert.ok(seen.some((entry) => entry.url.endsWith("/network/profile/install")));
+    await ws.saveNetworkProfile("install", bundle);
+    const saved = seen.filter((entry) => entry.url.endsWith("/network/profile/install"))[1];
+    assert.ok(JSON.parse(saved.payload).policy);
+    assert.equal((await ws.useNetworkProfile("install")).generation, 3);
+    assert.equal((await enc.network.report()).total, 5);
+    assert.equal((await enc.network.presets()).presets[0].name, "none");
+    const blocked = await enc.network.block("evil.test", { reason: "incident-1" });
+    assert.equal(blocked.target, "evil.test");
+    const blockCall = seen.find((entry) => entry.url === "/v1/network/block");
+    assert.equal(JSON.parse(blockCall.payload).reason, "incident-1");
+    assert.deepEqual(await enc.network.feeds(), { feeds: [] });
+    await enc.network.feedSet("ads", { url: "https://x/y", channel: "s" });
+    assert.equal((await enc.network.caInit()).created, true);
+    assert.equal((await enc.network.caRotate()).rotated, true);
+    assert.equal((await enc.network.caStatus()).provisioned, true);
+    assert.equal((await enc.network.caAttach("demo", "app")).project, "default");
+    assert.equal((await enc.network.caDetach("demo", "app")).detached, true);
+    assert.equal("deny_default_allow" in (await enc.network.ceilingGet()), true);
+    await enc.network.ceilingSet("default", { allow_domains: ["**.example.com"] });
+    const ceiling = seen.find(
+      (entry) => entry.method === "PUT" && entry.url === "/v1/projects/default/ceiling",
+    );
+    assert.deepEqual(JSON.parse(ceiling.payload), { allow_domains: ["**.example.com"] });
+    assert.equal((await enc.network.projectLayerShow()).generation, 1);
+    await enc.network.projectLayerSet("default", { rules: [] });
+    assert.equal((await enc.network.projectLayerClear()).cleared, true);
+    assert.deepEqual((await enc.network.listDiff("ads", "1", "2")).added, ["b.test"]);
+    assert.equal((await enc.network.listRollback("ads", "1")).version, "1");
+    const built = workspaceBundle([allowRule(["a.test"], { ports: [443] })], { mode: "monitor" });
+    assert.equal(built.mode, "monitor");
+    assert.deepEqual(built.layers.workspace.rules[0].ports, [443]);
+  } finally {
+    await daemon.close();
+  }
+});
+
 test("downloads a snapshot archive through the framed upgrade", async () => {
   const daemon = await mockDaemon(
     (request, response) => {
@@ -928,7 +1097,7 @@ test("manages network lists, profiles, layers, ca and stats", async () => {
       envelope({ res: response }, 200, { name: "team", version: "2", added: 1, removed: 0 });
       return;
     }
-    if (request.method === "GET" && request.url === "/v1/network/ca") {
+    if (request.method === "GET" && request.url.split("?")[0] === "/v1/network/ca") {
       envelope({ res: response }, 200, { certificate_pem: "PEM", sha256: "ab".repeat(32) });
       return;
     }

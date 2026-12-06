@@ -250,3 +250,51 @@ fn rollback_moves_the_channel_and_reapplies() {
     dispatch_network_lists_rollback(&builtin, &config).expect_err("builtin refuses");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn profile_save_without_a_bundle_snapshots_the_live_document() {
+    use super::super::workspace_handlers::dispatch_workspace_network_profile_save;
+
+    let dir = state_dir("profile-snapshot");
+    let config = test_config(&dir);
+    let workspace_path = dir.join("ws");
+    std::fs::create_dir_all(&workspace_path).expect("workspace dir");
+    register_workspace(&dir, &workspace_path);
+    let bare = serde_json::json!({"sandbox": "sb", "workspace": "ws", "profile": "snap"});
+    let error =
+        dispatch_workspace_network_profile_save(&bare, &config).expect_err("nothing to snapshot");
+    assert!(
+        format!("{error:#}").contains("no live policy document"),
+        "unexpected error: {error:#}"
+    );
+    // CIDR-only: `use` applies, and domains need the nft backend this
+    // host may lack.
+    let bundle = serde_json::json!({
+        "layers": {"workspace": {"default": "deny", "rules": [
+            {"id": "a", "action": "allow", "cidrs": ["10.20.0.0/16"]},
+        ]}},
+        "mode": "enforce",
+        "enforcement": "ip",
+    });
+    let seeded = serde_json::json!({
+        "sandbox": "sb",
+        "workspace": "ws",
+        "profile": "seed",
+        "policy": bundle,
+    });
+    dispatch_workspace_network_profile_save(&seeded, &config).expect("saves seed");
+    crate::workspace::use_netpolicy_profile(&dir, "sb", "ws", "seed").expect("applies seed");
+    let saved = dispatch_workspace_network_profile_save(&bare, &config).expect("snapshots live");
+    assert_eq!(saved["profile"], serde_json::json!("snap"));
+    let profile = crate::network::policy_doc::read_profile(&workspace_path, "snap")
+        .expect("reads profile")
+        .expect("profile stored");
+    let live = crate::network::policy_doc::read_doc(&workspace_path)
+        .expect("reads doc")
+        .expect("doc stored");
+    assert_eq!(
+        serde_json::to_value(&profile.bundle).expect("profile json"),
+        serde_json::to_value(&live.bundle).expect("live json"),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
