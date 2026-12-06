@@ -447,6 +447,8 @@ pub(super) fn execute(
                 id,
                 timeout,
                 &crate::project::current(),
+                &env.services.active_operations,
+                env.stream,
             )
         }
         Route::CancelOperation(id) => operations::cancel(
@@ -885,6 +887,12 @@ fn workspace_action(
                     return Err(ApiError::new(
                         ErrorCode::InvalidArgument,
                         "clone 'names' must not be empty",
+                    ));
+                }
+                if names.len() > 64 {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "clone 'names' accepts at most 64 entries",
                     ));
                 }
                 names
@@ -1333,10 +1341,13 @@ fn health_report(env: &Env<'_>) -> Result<Value, ApiError> {
             "daemon wedged: queued requests with no completions"
         );
         if std::env::var("ENCLAVE_WEDGE_ACTION").as_deref() == Ok("restart") {
-            std::thread::spawn(|| {
-                std::thread::sleep(Duration::from_secs(2));
-                std::process::exit(1);
-            });
+            // Graceful: flag the shutdown and wake the accept loop, so
+            // the sweeper joins, sockets close, and the supervisor
+            // restarts a clean daemon instead of inheriting a corpse.
+            tracing::error!("wedge action restart: requesting graceful shutdown");
+            crate::daemon::shutdown::SIGNAL_SHUTDOWN
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            crate::daemon::shutdown::wake_shutdown_wait();
         }
     }
     let state = if draining {

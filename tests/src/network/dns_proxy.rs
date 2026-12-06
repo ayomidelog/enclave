@@ -34,3 +34,45 @@ fn log_entries_filter_by_workspace_and_verdict() {
     let high = u64::MAX - 1;
     assert!(log_entries(None, None, high, 10).is_empty());
 }
+
+#[test]
+fn deny_events_publish_first_then_batch_per_name() {
+    use crate::daemon::events::EventBroker;
+    let broker = EventBroker::new();
+    set_event_broker(std::sync::Arc::clone(&broker));
+    let before = broker.len();
+    record(
+        Some("sb-batch"),
+        Some("ws-batch"),
+        "flood.test",
+        1,
+        Verdict::Deny,
+        Vec::new(),
+    );
+    record(
+        Some("sb-batch"),
+        Some("ws-batch"),
+        "flood.test",
+        1,
+        Verdict::Deny,
+        Vec::new(),
+    );
+    record(
+        Some("sb-batch"),
+        Some("ws-batch"),
+        "flood.test",
+        1,
+        Verdict::Deny,
+        Vec::new(),
+    );
+    assert_eq!(broker.len(), before + 1, "repeats in one window batch");
+    record(
+        Some("sb-batch"),
+        Some("ws-batch"),
+        "other.test",
+        1,
+        Verdict::Deny,
+        Vec::new(),
+    );
+    assert_eq!(broker.len(), before + 2, "other names publish");
+}

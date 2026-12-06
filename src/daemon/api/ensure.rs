@@ -145,20 +145,15 @@ pub(super) fn workspace(
     let flattened = flattened_map(body);
     let create_body = create_params_from(flattened.clone(), sandbox, Some(workspace));
     let start = body.get("start").and_then(Value::as_bool).unwrap_or(true);
-    let wait = body.get("wait").and_then(Value::as_bool).unwrap_or(false);
+    let wait = wait_spec(body.get("wait"), start);
     let mut retried = false;
     loop {
         match status(env, sandbox, workspace) {
             Ok(current) => {
                 let result =
                     update_existing(sandbox, workspace, body, &flattened, &current, start, env)?;
-                if wait {
-                    wait_for_workspace(
-                        env,
-                        sandbox,
-                        workspace,
-                        if start { "running" } else { "stopped" },
-                    )?;
+                if let Some((condition, timeout)) = &wait {
+                    wait_for_workspace(env, sandbox, workspace, condition, *timeout)?;
                 }
                 return Ok(result);
             }
@@ -187,13 +182,8 @@ pub(super) fn workspace(
                                 json!({ "sandbox": sandbox, "workspace": workspace }),
                             )?;
                         }
-                        if wait {
-                            wait_for_workspace(
-                                env,
-                                sandbox,
-                                workspace,
-                                if start { "running" } else { "stopped" },
-                            )?;
+                        if let Some((condition, timeout)) = &wait {
+                            wait_for_workspace(env, sandbox, workspace, condition, *timeout)?;
                         }
                         return Ok(json!({
                             "workspace": created,
@@ -472,11 +462,39 @@ fn status(env: &Env<'_>, sandbox: &str, workspace: &str) -> Result<Value, ApiErr
     )
 }
 
+/// The ensure `wait` argument: `true` waits for the start/stop
+/// default, while the SDKs send `{condition, timeout_ms}` to name
+/// their own. Anything else (including `false` and absent) waits
+/// for nothing.
+fn wait_spec(wait: Option<&Value>, start: bool) -> Option<(String, Duration)> {
+    let default_condition = if start { "running" } else { "stopped" };
+    match wait {
+        Some(Value::Bool(true)) => Some((default_condition.to_string(), ENSURE_WAIT_TIMEOUT)),
+        Some(Value::Object(object)) => {
+            let condition = object
+                .get("condition")
+                .and_then(Value::as_str)
+                .unwrap_or(default_condition)
+                .to_string();
+            let timeout_ms = object
+                .get("timeout_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(30_000);
+            Some((
+                condition,
+                Duration::from_millis(timeout_ms.clamp(1, 300_000)),
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn wait_for_workspace(
     env: &Env<'_>,
     sandbox: &str,
     workspace: &str,
     condition: &str,
+    timeout: Duration,
 ) -> Result<(), ApiError> {
     let started = Instant::now();
     loop {
@@ -488,12 +506,12 @@ fn wait_for_workspace(
         if state == condition {
             return Ok(());
         }
-        if started.elapsed() >= ENSURE_WAIT_TIMEOUT {
+        if started.elapsed() >= timeout {
             return Err(ApiError::new(
                 ErrorCode::OperationTimeout,
                 format!(
                     "workspace {workspace} did not reach condition {condition} within {} ms",
-                    ENSURE_WAIT_TIMEOUT.as_millis()
+                    timeout.as_millis()
                 ),
             )
             .with_details(json!({

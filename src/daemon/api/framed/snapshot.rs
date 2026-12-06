@@ -248,7 +248,9 @@ fn push_chunk(
     offset: u64,
     data: &[u8],
 ) -> Result<u64, ApiError> {
-    let mut guard = upload_sessions().write().expect("upload sessions lock");
+    let mut guard = upload_sessions()
+        .write()
+        .unwrap_or_else(|error| error.into_inner());
     let entry = guard
         .sessions
         .entry(session)
@@ -285,7 +287,9 @@ fn push_chunk(
 }
 
 fn take_session(session: &str, sandbox: &str, workspace_name: &str) -> Result<Vec<u8>, ApiError> {
-    let mut guard = upload_sessions().write().expect("upload sessions lock");
+    let mut guard = upload_sessions()
+        .write()
+        .unwrap_or_else(|error| error.into_inner());
     match guard.sessions.remove(session) {
         Some(entry) if entry.sandbox == sandbox && entry.workspace == workspace_name => {
             Ok(entry.buffer)

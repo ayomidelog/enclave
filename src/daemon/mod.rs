@@ -321,7 +321,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             config.clone(),
             services.clone(),
             Arc::clone(&shutdown),
-        ))
+        )?)
     } else {
         None
     };

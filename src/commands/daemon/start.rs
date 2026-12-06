@@ -34,8 +34,8 @@ const MAX_DAEMON_LOG_BYTES: u64 = 10 * 1024 * 1024;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
-    if args.ephemeral && args.state_dir == crate::paths::default_state_dir() {
-        args.state_dir =
+    if args.launch.ephemeral && args.launch.state_dir == crate::paths::default_state_dir() {
+        args.launch.state_dir =
             std::env::temp_dir().join(format!("enclave-ephemeral-{}", uuid::Uuid::new_v4()));
     }
     let client = enclave_client::Client::new(socket.to_path_buf());
@@ -51,11 +51,11 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
         return Ok(());
     }
 
-    prepare_service_dir(&args.state_dir)?;
+    prepare_service_dir(&args.launch.state_dir)?;
     if let Some(runtime_dir) = socket.parent() {
         prepare_service_dir(runtime_dir)?;
     }
-    if let Some(pid_dir) = args.pid_file.parent() {
+    if let Some(pid_dir) = args.launch.pid_file.parent() {
         prepare_service_dir(pid_dir)?;
     }
 
@@ -80,32 +80,35 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
         .arg("daemon")
         .arg("run")
         .arg("--state-dir")
-        .arg(args.state_dir)
+        .arg(args.launch.state_dir)
         .arg("--pid-file")
-        .arg(args.pid_file)
+        .arg(args.launch.pid_file)
         .arg("--debootstrap-binary")
-        .arg(args.debootstrap_binary)
+        .arg(args.launch.debootstrap_binary)
         .args(
-            args.workspace_apparmor_profile
+            args.launch
+                .workspace_apparmor_profile
                 .as_ref()
                 .map(|value| vec!["--workspace-apparmor-profile".to_string(), value.clone()])
                 .unwrap_or_default(),
         )
         .args(policy_args)
-        .args(tls_args(&args.tls))
-        .args(if args.ephemeral {
+        .args(tls_args(&args.launch.tls))
+        .args(if args.launch.ephemeral {
             vec!["--ephemeral".to_string()]
         } else {
             Vec::new()
         })
         .args(
-            args.socket_group
+            args.launch
+                .socket_group
                 .as_ref()
                 .map(|group| vec!["--socket-group".to_string(), group.clone()])
                 .unwrap_or_default(),
         )
         .args(
-            args.workspace_selinux_label
+            args.launch
+                .workspace_selinux_label
                 .as_ref()
                 .map(|value| vec!["--workspace-selinux-label".to_string(), value.clone()])
                 .unwrap_or_default(),
@@ -176,53 +179,53 @@ fn tls_args(args: &crate::cli::TlsServerArgs) -> Vec<String> {
 fn daemon_policy_args(args: &StartArgs) -> Vec<String> {
     let mut rendered = vec![
         "--sweep-interval-secs".to_string(),
-        args.sweep_interval_secs.to_string(),
+        args.launch.sweep_interval_secs.to_string(),
         "--task-count-threshold".to_string(),
-        args.task_count_threshold.to_string(),
+        args.launch.task_count_threshold.to_string(),
         "--detached-process-threshold".to_string(),
-        args.detached_process_threshold.to_string(),
+        args.launch.detached_process_threshold.to_string(),
         "--audit-max-bytes".to_string(),
-        args.audit_max_bytes.to_string(),
+        args.launch.audit_max_bytes.to_string(),
         "--audit-retain-files".to_string(),
-        args.audit_retain_files.to_string(),
+        args.launch.audit_retain_files.to_string(),
         "--snapshot-high-water-percent".to_string(),
-        args.snapshot_high_water_percent.to_string(),
+        args.launch.snapshot_high_water_percent.to_string(),
     ];
-    if let Some(value) = args.idle_stop_after_secs {
+    if let Some(value) = args.launch.idle_stop_after_secs {
         rendered.extend(["--idle-stop-after-secs".to_string(), value.to_string()]);
     }
-    if let Some(value) = args.destroy_after_secs {
+    if let Some(value) = args.launch.destroy_after_secs {
         rendered.extend(["--destroy-after-secs".to_string(), value.to_string()]);
     }
-    if let Some(value) = args.default_workspace_cpu_percent {
+    if let Some(value) = args.launch.default_workspace_cpu_percent {
         rendered.extend([
             "--default-workspace-cpu-percent".to_string(),
             value.to_string(),
         ]);
     }
-    if let Some(value) = args.default_workspace_max_processes {
+    if let Some(value) = args.launch.default_workspace_max_processes {
         rendered.extend([
             "--default-workspace-max-processes".to_string(),
             value.to_string(),
         ]);
     }
-    if let Some(value) = args.max_running_workspaces {
+    if let Some(value) = args.launch.max_running_workspaces {
         rendered.extend(["--max-running-workspaces".to_string(), value.to_string()]);
     }
-    if !args.sweep_enabled {
+    if !args.launch.sweep_enabled {
         rendered.extend(["--sweep-enabled".to_string(), "false".to_string()]);
     } else {
         rendered.extend(["--sweep-enabled".to_string(), "true".to_string()]);
     }
-    if !args.evict_idle {
+    if !args.launch.evict_idle {
         rendered.extend(["--evict-idle".to_string(), "false".to_string()]);
     } else {
         rendered.extend(["--evict-idle".to_string(), "true".to_string()]);
     }
-    if args.metrics_enabled {
+    if args.launch.metrics_enabled {
         rendered.extend(["--metrics-enabled".to_string()]);
     }
-    if args.allow_host_local {
+    if args.launch.allow_host_local {
         rendered.extend(["--allow-host-local".to_string()]);
     }
     rendered

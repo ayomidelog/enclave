@@ -308,8 +308,7 @@ fn send_path(
         metadata.len()
     );
     if let Err(error) = stream.write_all(header.as_bytes()) {
-        tracing::warn!("file response header failed for {label}: {error}");
-        return Ok(());
+        return Err(io_error(label, error));
     }
     let mut buffer = [0_u8; 64 * 1024];
     loop {
@@ -317,13 +316,11 @@ fn send_path(
             Ok(0) => break,
             Ok(read) => {
                 if let Err(error) = stream.write_all(&buffer[..read]) {
-                    tracing::warn!("file response body failed for {label}: {error}");
-                    return Ok(());
+                    return Err(io_error(label, error));
                 }
             }
             Err(error) => {
-                tracing::warn!("file read failed for {label}: {error}");
-                return Ok(());
+                return Err(io_error(label, error));
             }
         }
     }

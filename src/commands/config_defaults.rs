@@ -29,13 +29,13 @@ pub(crate) fn apply_config_defaults(cli: &mut Cli, matches: &ArgMatches, file_co
         Commands::Daemon { command } => match command.as_mut() {
             DaemonCommands::Run(args) => {
                 let run_matches = nested_subcommand_matches(matches, &["daemon", "run"]);
-                apply_daemon_common_defaults(args, run_matches, file_config);
-                apply_sweep_defaults(args, run_matches, file_config);
+                apply_daemon_common_defaults(&mut args.launch, run_matches, file_config);
+                apply_sweep_defaults(&mut args.launch, run_matches, file_config);
             }
             DaemonCommands::Start(args) => {
                 let start_matches = nested_subcommand_matches(matches, &["daemon", "start"]);
-                apply_daemon_common_defaults(args, start_matches, file_config);
-                apply_sweep_defaults(args, start_matches, file_config);
+                apply_daemon_common_defaults(&mut args.launch, start_matches, file_config);
+                apply_sweep_defaults(&mut args.launch, start_matches, file_config);
                 if arg_uses_default_opt(start_matches, "wait_secs") {
                     if let Some(wait_secs) = file_config.wait_secs {
                         args.wait_secs = wait_secs;
@@ -226,25 +226,7 @@ trait SweepDefaults {
     fn detached_process_threshold_mut(&mut self) -> &mut u64;
 }
 
-impl SweepDefaults for crate::cli::RunArgs {
-    fn sweep_interval_secs_mut(&mut self) -> &mut u64 {
-        &mut self.sweep_interval_secs
-    }
-    fn sweep_enabled_mut(&mut self) -> &mut bool {
-        &mut self.sweep_enabled
-    }
-    fn evict_idle_mut(&mut self) -> &mut bool {
-        &mut self.evict_idle
-    }
-    fn task_count_threshold_mut(&mut self) -> &mut u64 {
-        &mut self.task_count_threshold
-    }
-    fn detached_process_threshold_mut(&mut self) -> &mut u64 {
-        &mut self.detached_process_threshold
-    }
-}
-
-impl SweepDefaults for crate::cli::StartArgs {
+impl SweepDefaults for crate::cli::DaemonLaunchArgs {
     fn sweep_interval_secs_mut(&mut self) -> &mut u64 {
         &mut self.sweep_interval_secs
     }
@@ -287,46 +269,7 @@ trait StateDirDefault {
     fn state_dir_mut(&mut self) -> &mut std::path::PathBuf;
 }
 
-impl DaemonDefaults for crate::cli::RunArgs {
-    fn state_dir_mut(&mut self) -> &mut std::path::PathBuf {
-        &mut self.state_dir
-    }
-    fn pid_file_mut(&mut self) -> &mut std::path::PathBuf {
-        &mut self.pid_file
-    }
-    fn debootstrap_binary_mut(&mut self) -> &mut String {
-        &mut self.debootstrap_binary
-    }
-    fn workspace_apparmor_profile_mut(&mut self) -> &mut Option<String> {
-        &mut self.workspace_apparmor_profile
-    }
-    fn workspace_selinux_label_mut(&mut self) -> &mut Option<String> {
-        &mut self.workspace_selinux_label
-    }
-    fn idle_stop_after_secs_mut(&mut self) -> &mut Option<u64> {
-        &mut self.idle_stop_after_secs
-    }
-    fn destroy_after_secs_mut(&mut self) -> &mut Option<u64> {
-        &mut self.destroy_after_secs
-    }
-    fn default_workspace_cpu_percent_mut(&mut self) -> &mut Option<f64> {
-        &mut self.default_workspace_cpu_percent
-    }
-    fn default_workspace_max_processes_mut(&mut self) -> &mut Option<u64> {
-        &mut self.default_workspace_max_processes
-    }
-    fn max_running_workspaces_mut(&mut self) -> &mut Option<usize> {
-        &mut self.max_running_workspaces
-    }
-    fn socket_group_mut(&mut self) -> &mut Option<String> {
-        &mut self.socket_group
-    }
-    fn metrics_enabled_mut(&mut self) -> &mut bool {
-        &mut self.metrics_enabled
-    }
-}
-
-impl DaemonDefaults for crate::cli::StartArgs {
+impl DaemonDefaults for crate::cli::DaemonLaunchArgs {
     fn state_dir_mut(&mut self) -> &mut std::path::PathBuf {
         &mut self.state_dir
     }

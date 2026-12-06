@@ -86,3 +86,26 @@ fn a_described_operation_carries_the_fields_a_report_needs() {
     assert!(described["elapsed_secs"].is_u64());
     drop(guard);
 }
+
+#[test]
+fn removal_wait_wakes_on_completion_and_lapses_otherwise() {
+    let active = Arc::new(ActiveOperations::default());
+    let guard = active.begin("op-w", "workspace.start", "ws", "default", 1000);
+    let waiter = Arc::clone(&active);
+    let woken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&woken);
+    let handle = thread::spawn(move || {
+        waiter.wait_for_removal("op-w", Duration::from_secs(10));
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    thread::sleep(Duration::from_millis(50));
+    assert!(!woken.load(std::sync::atomic::Ordering::SeqCst));
+    drop(guard);
+    handle.join().expect("waiter joins");
+    assert!(woken.load(std::sync::atomic::Ordering::SeqCst));
+    // Unknown ids return at once; the caller re-checks the record
+    // file itself instead of spinning on the registry.
+    let start = std::time::Instant::now();
+    active.wait_for_removal("op-absent", Duration::from_millis(100));
+    assert!(start.elapsed() < Duration::from_secs(5));
+}

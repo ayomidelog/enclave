@@ -1,4 +1,3 @@
-use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -185,46 +184,123 @@ pub(super) fn release(id: &str, env: &Env<'_>) -> Result<Value, ApiError> {
     Ok(outcome)
 }
 
+struct MonitorEntry {
+    config: crate::daemon::DaemonConfig,
+    services: crate::daemon::services::DaemonServices,
+    stream: UnixStream,
+}
+
+static MONITORS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, MonitorEntry>>,
+> = std::sync::OnceLock::new();
+static WATCHER_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn monitors() -> &'static std::sync::Mutex<std::collections::HashMap<String, MonitorEntry>> {
+    MONITORS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 pub(super) fn spawn_connection_monitor(
     config: crate::daemon::DaemonConfig,
     services: crate::daemon::services::DaemonServices,
     lease_id: String,
-    mut stream: UnixStream,
+    stream: UnixStream,
 ) {
-    let _ = std::thread::Builder::new()
-        .name(format!("enclave-lease-{lease_id}"))
-        .spawn(move || {
-            let mut buffer = [0_u8; 64];
-            loop {
-                match stream.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(_) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
-                }
+    // One watcher thread for all leases: a thread per lease exhausts
+    // the process under many holders.
+    if let Ok(mut monitors) = monitors().lock() {
+        monitors.insert(
+            lease_id,
+            MonitorEntry {
+                config,
+                services,
+                stream,
+            },
+        );
+    }
+    WATCHER_STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("enclave-lease-watcher".to_string())
+            .spawn(watcher_loop);
+    });
+}
+
+/// Poll every bound connection for hangup, releasing dead ones. The
+/// watcher never reads: these connections are keep-alive, so protocol
+/// bytes belong to the worker, and only a full close (not a
+/// half-close) ends the lease.
+fn watcher_loop() {
+    use std::os::fd::AsRawFd;
+    loop {
+        let fds: Vec<(String, std::os::fd::RawFd)> = monitors()
+            .lock()
+            .map(|monitors| {
+                monitors
+                    .iter()
+                    .map(|(id, entry)| (id.clone(), entry.stream.as_raw_fd()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if fds.is_empty() {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        let mut pollfds: Vec<libc::pollfd> = fds
+            .iter()
+            .map(|(_, fd)| libc::pollfd {
+                fd: *fd,
+                events: 0,
+                revents: 0,
+            })
+            .collect();
+        // SAFETY: fds borrowed for the call only; entries live in the
+        // registry until released below.
+        let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as _, 1000) };
+        if ready <= 0 {
+            continue;
+        }
+        for (index, pollfd) in pollfds.iter().enumerate() {
+            if pollfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) == 0 {
+                continue;
             }
-            let Some(lease) = services.lease_manager.release(&lease_id) else {
-                return;
+            let lease_id = fds[index].0.clone();
+            let entry = monitors()
+                .lock()
+                .ok()
+                .and_then(|mut monitors| monitors.remove_entry(&lease_id).map(|(_, entry)| entry));
+            let Some(entry) = entry else {
+                continue;
             };
-            let release = crate::daemon::lease_release::release(&config, &services, &lease);
-            tracing::info!(
-                lease = %lease.lease_id,
-                holder = %lease.holder,
-                "connection-bound lease released after disconnect"
-            );
-            services.events.publish(
-                enclave_protocol::EventType::LeaseReleased,
-                lease.target.sandbox.clone(),
-                lease.target.workspace.clone(),
-                None,
-                json!({
-                    "lease_id": lease.lease_id,
-                    "holder": lease.holder,
-                    "reason": "connection_closed",
-                    "release": release,
-                }),
-            );
-        });
+            release_disconnected(entry.config, entry.services, &lease_id);
+        }
+    }
+}
+
+fn release_disconnected(
+    config: crate::daemon::DaemonConfig,
+    services: crate::daemon::services::DaemonServices,
+    lease_id: &str,
+) {
+    let Some(lease) = services.lease_manager.release(lease_id) else {
+        return;
+    };
+    let release = crate::daemon::lease_release::release(&config, &services, &lease);
+    tracing::info!(
+        lease = %lease.lease_id,
+        holder = %lease.holder,
+        "connection-bound lease released after disconnect"
+    );
+    services.events.publish(
+        enclave_protocol::EventType::LeaseReleased,
+        lease.target.sandbox.clone(),
+        lease.target.workspace.clone(),
+        None,
+        json!({
+            "lease_id": lease.lease_id,
+            "holder": lease.holder,
+            "reason": "connection_closed",
+            "release": release,
+        }),
+    );
 }
 
 fn not_found(id: &str) -> ApiError {

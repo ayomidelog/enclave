@@ -190,7 +190,15 @@ impl TlsListener {
                 return Ok(());
             }
         };
-        let head = inject_attribution(&head, &peer.to_string(), &subject);
+        let Some(head) = inject_attribution(&head, &peer.to_string(), &subject) else {
+            write_http_error(
+                &mut tls,
+                400,
+                "BAD_REQUEST",
+                "request head has no header terminator",
+            )?;
+            return Ok(());
+        };
         let (worker_side, mut bridge_side) =
             UnixStream::pair().context("failed to create TLS bridge")?;
         bridge_side
@@ -312,10 +320,12 @@ fn head_header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 ///
 /// The workers attribute audit entries from these headers, so a remote call
 /// carries where it came from and what authenticated it.
-fn inject_attribution(head: &[u8], peer: &str, subject: &str) -> Vec<u8> {
+fn inject_attribution(head: &[u8], peer: &str, subject: &str) -> Option<Vec<u8>> {
     let mut stamped = head.to_vec();
     // Insert before the header terminator, whichever line ending it uses,
-    // so the attribution is parsed as headers rather than body.
+    // so the attribution is parsed as headers rather than body. No
+    // terminator means a malformed head: refuse it rather than splicing
+    // headers into what the bridge would parse as body.
     let at = stamped
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
@@ -325,11 +335,10 @@ fn inject_attribution(head: &[u8], peer: &str, subject: &str) -> Vec<u8> {
                 .windows(2)
                 .position(|window| window == b"\n\n")
                 .map(|at| at + 1)
-        })
-        .unwrap_or(stamped.len());
+        })?;
     let extra = format!("Enclave-Remote-Addr: {peer}\r\nEnclave-Remote-Subject: {subject}\r\n");
     stamped.splice(at..at, extra.bytes());
-    stamped
+    Some(stamped)
 }
 
 fn write_http_error(
@@ -634,4 +643,27 @@ fn common_name(cert: &CertificateDer<'_>) -> Option<String> {
         .and_then(|name| name.as_str().ok())
         .map(str::to_string);
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attribution_inserts_before_the_terminator() {
+        let head = b"POST /v1/x HTTP/1.1\r\nHost: h\r\n\r\nbody";
+        let stamped = inject_attribution(head, "10.0.0.9", "user").expect("terminated head stamps");
+        let text = String::from_utf8(stamped).expect("utf8");
+        assert!(text.contains("Enclave-Remote-Addr: 10.0.0.9\r\n"));
+        assert!(text.ends_with("body"), "body must stay after the headers");
+        let lf = b"POST /v1/x HTTP/1.1\nHost: h\n\nbody";
+        let stamped = inject_attribution(lf, "10.0.0.9", "user").expect("LF head stamps");
+        assert!(String::from_utf8(stamped).expect("utf8").ends_with("body"));
+    }
+
+    #[test]
+    fn terminator_less_heads_refuse_instead_of_corrupting() {
+        assert!(inject_attribution(b"GET / HTTP/1.1", "10.0.0.9", "user").is_none());
+        assert!(inject_attribution(b"", "10.0.0.9", "user").is_none());
+    }
 }

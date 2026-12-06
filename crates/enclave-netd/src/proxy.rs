@@ -38,7 +38,7 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::io::AsRawFd;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -60,6 +60,10 @@ use super::record::{DecisionRecord, RecordVerdict};
 pub const PROXY_PORT: u16 = 8443;
 /// concurrent proxied connections per workspace.
 const MAX_PROXIED_PER_WORKSPACE: usize = 1024;
+/// concurrent proxied connections across all workspaces. Each flow
+/// holds threads and sockets, so the per-workspace cap alone would
+/// let N workspaces exhaust the process.
+const MAX_PROXIED_TOTAL: usize = 4096;
 /// total budget to complete the peek, drips included.
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 /// Timeout for the upstream TCP connect.
@@ -96,6 +100,8 @@ pub struct Proxy {
     fd: super::fdpass::FdClient,
     enforcer: Arc<super::enforce::Enforcer>,
     upstreams: Arc<Vec<SocketAddr>>,
+    flows: FlowTable,
+    flow_ids: Arc<AtomicU64>,
 }
 
 struct ListenerHandle {
@@ -104,6 +110,65 @@ struct ListenerHandle {
     /// same pid reuse the listener (rebinding races the old accept
     /// thread's exit); a restart's new pid rebinds.
     pid: u32,
+}
+
+/// Live proxied flows per workspace, tracked so a push can close
+/// what the new policy revokes. Entries hold cloned sockets: shutting
+/// them wakes the relay loops immediately instead of waiting out
+/// idle timeouts.
+type FlowTable = Arc<Mutex<HashMap<IpAddr, HashMap<u64, TrackedFlow>>>>;
+
+struct TrackedFlow {
+    client: TcpStream,
+    upstream: TcpStream,
+}
+
+/// Unregisters its flow on drop, so the table cannot leak entries no
+/// matter how the relay ends.
+struct FlowGuard {
+    table: FlowTable,
+    workspace: IpAddr,
+    id: u64,
+}
+
+impl FlowGuard {
+    fn register(
+        table: &FlowTable,
+        ids: &AtomicU64,
+        workspace: IpAddr,
+        client: &TcpStream,
+        upstream: &TcpStream,
+    ) -> Option<Self> {
+        let id = ids.fetch_add(1, Ordering::Relaxed);
+        let flow = TrackedFlow {
+            client: client.try_clone().ok()?,
+            upstream: upstream.try_clone().ok()?,
+        };
+        table
+            .lock()
+            .ok()?
+            .entry(workspace)
+            .or_default()
+            .insert(id, flow);
+        Some(Self {
+            table: Arc::clone(table),
+            workspace,
+            id,
+        })
+    }
+}
+
+impl Drop for FlowGuard {
+    fn drop(&mut self) {
+        if let Ok(mut table) = self.table.lock() {
+            if let Some(flows) = table.get_mut(&self.workspace) {
+                flows.remove(&self.id);
+                if flows.is_empty() {
+                    table.remove(&self.workspace);
+                }
+            }
+        }
+    }
 }
 
 impl Proxy {
@@ -134,6 +199,8 @@ impl Proxy {
             fd,
             enforcer,
             upstreams,
+            flows: Arc::new(Mutex::new(HashMap::new())),
+            flow_ids: Arc::new(AtomicU64::new(1)),
         }
     }
 
@@ -151,6 +218,8 @@ impl Proxy {
             fd: self.fd.clone(),
             enforcer: Arc::clone(&self.enforcer),
             upstreams: Arc::clone(&self.upstreams),
+            flows: Arc::clone(&self.flows),
+            flow_ids: Arc::clone(&self.flow_ids),
         }
     }
 
@@ -170,6 +239,10 @@ impl Proxy {
             self.remove_workspace(workspace_ip);
             return;
         }
+        // Flows close on every push, even when the listener below is
+        // reused: the new policy is already installed, so anything it
+        // revokes ends here.
+        self.revoke_flows(workspace_ip);
         if let Some(pid) = runtime_pid {
             if let Ok(listeners) = self.listeners.lock() {
                 if listeners
@@ -181,7 +254,9 @@ impl Proxy {
             }
         }
         // The old listener retires before any early return: a pid-less
-        // push must still strand nothing.
+        // push must still strand nothing. Live flows close with it: the
+        // new policy is already installed, so anything it revokes ends
+        // here and clients re-establish under the new document.
         self.remove_workspace(workspace_ip);
         let Some(pid) = runtime_pid else {
             eprintln!("netd: no runtime pid for {workspace_ip}; T3 refuses until a push names one");
@@ -220,7 +295,35 @@ impl Proxy {
                 handle.shutdown.store(true, Ordering::Relaxed);
             }
         }
+        self.revoke_flows(workspace_ip);
     }
+
+    /// Close every live proxied flow for the workspace. Pushes call
+    /// this after installing: flows the new policy revokes must not
+    /// outlive it, and re-evaluating each flow's verdict would race
+    /// the install, so all of them close and clients re-establish
+    /// under the new document. A flow that dials between the install
+    /// and this call registers after it and survives; the next push
+    /// catches it.
+    fn revoke_flows(&self, workspace_ip: IpAddr) {
+        let closed = revoke_flows_in(&self.flows, workspace_ip);
+        if closed > 0 {
+            eprintln!("netd: closed {closed} revoked flows for {workspace_ip}");
+        }
+    }
+}
+
+fn revoke_flows_in(table: &FlowTable, workspace_ip: IpAddr) -> usize {
+    let drained = table
+        .lock()
+        .ok()
+        .and_then(|mut table| table.remove(&workspace_ip))
+        .unwrap_or_default();
+    for flow in drained.values() {
+        let _ = flow.client.shutdown(std::net::Shutdown::Both);
+        let _ = flow.upstream.shutdown(std::net::Shutdown::Both);
+    }
+    drained.len()
 }
 
 /// Accept until the listener or the process shuts down. The listener
@@ -271,6 +374,8 @@ struct Shared {
     fd: super::fdpass::FdClient,
     enforcer: Arc<super::enforce::Enforcer>,
     upstreams: Arc<Vec<SocketAddr>>,
+    flows: FlowTable,
+    flow_ids: Arc<AtomicU64>,
 }
 
 /// One connection's verdict: splice it, or answer the denial this way.
@@ -1059,6 +1164,13 @@ impl Shared {
         for dst in &addrs {
             match self.fd.dial(workspace, *dst, EXPLICIT_DIAL_TIMEOUT) {
                 Ok(upstream) => {
+                    let _flow = FlowGuard::register(
+                        &self.flows,
+                        &self.flow_ids,
+                        workspace,
+                        &client,
+                        &upstream,
+                    );
                     let idle = policy.compiled.policy.tls.resolve_idle_timeout();
                     if connect {
                         let mut client = client;
@@ -1154,6 +1266,7 @@ impl Shared {
             }
         };
         let idle = policy.compiled.policy.tls.resolve_idle_timeout();
+        let _flow = FlowGuard::register(&self.flows, &self.flow_ids, workspace, &client, &upstream);
         let pump = FilterPump::new(Box::new(client), Box::new(upstream), prefix, idle);
         self.filter_loop(pump, policy, peer, workspace, original, RequestScheme::Http);
     }
@@ -1592,6 +1705,7 @@ impl Shared {
             deny(self, Reason::UnknownProtocol);
             return;
         }
+        let _flow = FlowGuard::register(&self.flows, &self.flow_ids, workspace, &client, &upstream);
         let pump = FilterPump::new(
             Box::new(TlsServerStream {
                 inner: rustls::StreamOwned::new(client_conn, client),
@@ -1624,13 +1738,17 @@ impl Shared {
         prefix: Vec<u8>,
     ) {
         match self.fd.dial(workspace, dst, CONNECT_TIMEOUT) {
-            Ok(upstream) => splice(
-                client,
-                upstream,
-                &self.shutdown,
-                &prefix,
-                policy.compiled.policy.tls.resolve_idle_timeout(),
-            ),
+            Ok(upstream) => {
+                let _flow =
+                    FlowGuard::register(&self.flows, &self.flow_ids, workspace, &client, &upstream);
+                splice(
+                    client,
+                    upstream,
+                    &self.shutdown,
+                    &prefix,
+                    policy.compiled.policy.tls.resolve_idle_timeout(),
+                )
+            }
             Err(error) => eprintln!("netd: blind splice to {dst} for {peer} failed: {error}"),
         }
     }
@@ -1645,13 +1763,17 @@ impl Shared {
         prefix: Vec<u8>,
     ) {
         match self.fd.dial(workspace, dst, CONNECT_TIMEOUT) {
-            Ok(upstream) => splice(
-                client,
-                upstream,
-                &self.shutdown,
-                &prefix,
-                policy.compiled.policy.tls.resolve_idle_timeout(),
-            ),
+            Ok(upstream) => {
+                let _flow =
+                    FlowGuard::register(&self.flows, &self.flow_ids, workspace, &client, &upstream);
+                splice(
+                    client,
+                    upstream,
+                    &self.shutdown,
+                    &prefix,
+                    policy.compiled.policy.tls.resolve_idle_timeout(),
+                )
+            }
             Err(error) => {
                 eprintln!("netd: upstream dial to {dst} for {peer} failed: {error}");
                 self.bump(|stats| stats.upstream_errors += 1);
@@ -1674,8 +1796,9 @@ impl ConnGuard {
     ) -> Option<Self> {
         let mut guard = counts.lock().ok()?;
         let used = guard.get(&workspace).copied().unwrap_or(0);
-        if used >= MAX_PROXIED_PER_WORKSPACE {
-            eprintln!("netd: workspace {workspace} at proxy capacity; refusing");
+        let total: usize = guard.values().sum();
+        if used >= MAX_PROXIED_PER_WORKSPACE || total >= MAX_PROXIED_TOTAL {
+            eprintln!("netd: proxy at capacity ({used} for {workspace}, {total} total); refusing");
             if let Ok(mut stats) = stats.lock() {
                 stats.proxy_denied += 1;
             }
@@ -3464,6 +3587,62 @@ mod tests {
         peer.set_read_timeout(Some(Duration::from_secs(5)))
             .expect("timeout");
         (local, peer)
+    }
+
+    #[test]
+    fn connection_guard_enforces_global_cap() {
+        let counts = Arc::new(Mutex::new(HashMap::new()));
+        let stats = Arc::new(Mutex::new(ForwarderStats::default()));
+        let mut held = Vec::new();
+        for index in 0..MAX_PROXIED_TOTAL {
+            let workspace: IpAddr = format!("10.{}.{}.1", index / 256, index % 256)
+                .parse()
+                .unwrap();
+            held.push(
+                ConnGuard::acquire(&counts, &stats, workspace).expect("headroom below the cap"),
+            );
+        }
+        assert!(
+            ConnGuard::acquire(&counts, &stats, "10.201.0.1".parse().unwrap()).is_none(),
+            "the global cap refuses past {MAX_PROXIED_TOTAL}"
+        );
+        drop(held);
+        assert!(
+            ConnGuard::acquire(&counts, &stats, "10.201.0.1".parse().unwrap()).is_some(),
+            "released flows free the cap"
+        );
+        // The per-workspace cap still binds below the global one.
+        let mut single = Vec::new();
+        for _ in 0..MAX_PROXIED_PER_WORKSPACE {
+            single.push(
+                ConnGuard::acquire(&counts, &stats, "10.202.0.1".parse().unwrap())
+                    .expect("headroom below the per-workspace cap"),
+            );
+        }
+        assert!(
+            ConnGuard::acquire(&counts, &stats, "10.202.0.1".parse().unwrap()).is_none(),
+            "the per-workspace cap refuses past {MAX_PROXIED_PER_WORKSPACE}"
+        );
+    }
+
+    #[test]
+    fn revoke_closes_tracked_flows_and_unregisters() {
+        use std::io::Read;
+        let table: FlowTable = Arc::new(Mutex::new(HashMap::new()));
+        let ids = Arc::new(AtomicU64::new(1));
+        let workspace: IpAddr = "10.200.0.9".parse().unwrap();
+        let (client, mut probe) = tcp_pair();
+        let (upstream, _) = tcp_pair();
+        let guard =
+            FlowGuard::register(&table, &ids, workspace, &client, &upstream).expect("registers");
+        assert_eq!(revoke_flows_in(&table, workspace), 1);
+        // The shutdown lands on the shared socket: the far end reads
+        // EOF instead of hanging.
+        let mut byte = [0u8; 1];
+        assert_eq!(probe.read(&mut byte).expect("read"), 0);
+        drop(guard);
+        assert!(table.lock().expect("lock").is_empty());
+        assert_eq!(revoke_flows_in(&table, workspace), 0);
     }
 
     fn filter_head(method: &str, target: &str, host: Option<&str>) -> peek::HttpHead {

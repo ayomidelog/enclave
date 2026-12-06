@@ -93,6 +93,26 @@ impl ActiveOperations {
         self.lock().get(id).cloned()
     }
 
+    /// Sleep until `id` leaves the registry or `timeout` lapses.
+    /// Completion wakes the waiter at once instead of on the next
+    /// poll slice; ids that never register resolve through the
+    /// caller's own re-check when the slice lapses.
+    pub(crate) fn wait_for_removal(&self, id: &str, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.lock();
+        while state.contains_key(id) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return;
+            }
+            let (next, _) = self
+                .idle
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(|error| error.into_inner());
+            state = next;
+        }
+    }
+
     /// The operations running now.
     pub(crate) fn in_flight(&self) -> Vec<ActiveOperation> {
         self.lock().values().cloned().collect()

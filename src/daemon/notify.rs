@@ -25,13 +25,15 @@ pub(super) fn spawn_watchdog() {
     if std::env::var_os("NOTIFY_SOCKET").is_none() {
         return;
     }
-    std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name("enclave-watchdog".to_string())
         .spawn(move || loop {
             std::thread::sleep(every);
             send("WATCHDOG=1\n");
         })
-        .expect("spawn the watchdog thread");
+    {
+        tracing::warn!("watchdog thread failed to spawn, continuing without it: {error}");
+    }
 }
 
 fn send(message: &str) {

@@ -29,7 +29,7 @@ pub(super) fn spawn(
     config: DaemonConfig,
     services: DaemonServices,
     shutdown: Arc<AtomicBool>,
-) -> thread::JoinHandle<()> {
+) -> Result<thread::JoinHandle<()>> {
     thread::Builder::new()
         .name("enclave-idle-sweeper".to_string())
         .spawn(move || {
@@ -41,7 +41,7 @@ pub(super) fn spawn(
                 wait_or_shutdown(interval, &shutdown);
             }
         })
-        .expect("failed to spawn the idle sweeper")
+        .map_err(|error| anyhow::anyhow!("failed to spawn the idle sweeper: {error}"))
 }
 
 fn refresh_fqdn_policies(config: &DaemonConfig, services: &DaemonServices) {

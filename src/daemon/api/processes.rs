@@ -156,12 +156,14 @@ fn attach_children(node: &mut Value, children: &mut BTreeMap<u64, Vec<Value>>) {
         }
         nested
     });
-    node.as_object_mut()
-        .expect("process record is an object")
-        .insert(
+    // Records are built as objects just above, but a non-object must
+    // skip nesting, never panic the worker.
+    if let Some(map) = node.as_object_mut() {
+        map.insert(
             "children".to_string(),
             Value::Array(nested.unwrap_or_default()),
         );
+    }
 }
 
 pub(super) fn signal(

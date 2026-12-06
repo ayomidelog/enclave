@@ -60,6 +60,17 @@ struct View {
     fetched_at: Instant,
 }
 
+/// Deny-event batching: the first deny in a window publishes
+/// immediately, further denies for the same name suppress into a
+/// count that rides on the next window's event.
+const DENY_WINDOW: Duration = Duration::from_secs(10);
+const DENY_WINDOWS_CAP: usize = 4096;
+
+struct DenyWindow {
+    started: Instant,
+    suppressed: u64,
+}
+
 struct ProxyState {
     running: bool,
     state_dir: Option<PathBuf>,
@@ -67,6 +78,7 @@ struct ProxyState {
     views: HashMap<IpAddr, View>,
     log: VecDeque<LogEntry>,
     next_seq: u64,
+    deny_windows: HashMap<(String, String, String), DenyWindow>,
 }
 
 impl ProxyState {
@@ -78,6 +90,7 @@ impl ProxyState {
             views: HashMap::new(),
             log: VecDeque::new(),
             next_seq: 1,
+            deny_windows: HashMap::new(),
         }
     }
 }
@@ -494,13 +507,48 @@ fn record(
     }
     if verdict == Verdict::Deny {
         if let Some(broker) = guard.broker.clone() {
-            broker.publish(
-                enclave_protocol::EventType::NetworkDenied,
-                sandbox.map(str::to_string),
-                workspace.map(str::to_string),
-                None,
-                serde_json::json!({ "name": name, "qtype": qtype }),
+            let key = (
+                sandbox.unwrap_or_default().to_string(),
+                workspace.unwrap_or_default().to_string(),
+                name.to_string(),
             );
+            let now = Instant::now();
+            let fresh = guard
+                .deny_windows
+                .get(&key)
+                .is_none_or(|window| now.duration_since(window.started) >= DENY_WINDOW);
+            if fresh {
+                let suppressed = guard
+                    .deny_windows
+                    .remove(&key)
+                    .map(|window| window.suppressed)
+                    .unwrap_or(0);
+                if guard.deny_windows.len() >= DENY_WINDOWS_CAP {
+                    if let Some(victim) = guard.deny_windows.keys().next().cloned() {
+                        guard.deny_windows.remove(&victim);
+                    }
+                }
+                guard.deny_windows.insert(
+                    key,
+                    DenyWindow {
+                        started: now,
+                        suppressed: 0,
+                    },
+                );
+                broker.publish(
+                    enclave_protocol::EventType::NetworkDenied,
+                    sandbox.map(str::to_string),
+                    workspace.map(str::to_string),
+                    None,
+                    serde_json::json!({
+                        "name": name,
+                        "qtype": qtype,
+                        "suppressed": suppressed,
+                    }),
+                );
+            } else if let Some(window) = guard.deny_windows.get_mut(&key) {
+                window.suppressed += 1;
+            }
         }
     }
 }

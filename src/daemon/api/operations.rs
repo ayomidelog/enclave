@@ -62,6 +62,8 @@ pub(super) fn wait(
     id: &str,
     timeout: Duration,
     project: &str,
+    active: &crate::daemon::active_operations::ActiveOperations,
+    peer: Option<&std::os::unix::net::UnixStream>,
 ) -> Result<serde_json::Value, ApiError> {
     let started = Instant::now();
     loop {
@@ -73,6 +75,15 @@ pub(super) fn wait(
             return serde_json::to_value(to_api(record))
                 .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()));
         }
+        if peer_gone(peer) {
+            // The answer has nowhere to go: free the worker instead of
+            // holding it to the timeout for a client that left.
+            return Err(ApiError::new(
+                ErrorCode::OperationCancelled,
+                format!("client disconnected while waiting for operation {id}"),
+            )
+            .with_details(serde_json::json!({ "operation_id": id })));
+        }
         if started.elapsed() >= timeout {
             return Err(ApiError::new(
                 ErrorCode::OperationTimeout,
@@ -83,8 +94,41 @@ pub(super) fn wait(
             )
             .with_details(serde_json::json!({ "operation_id": id })));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        // Sleep until the registry reports this operation done, the
+        // peer check cadence, or the deadline — whichever first. Ops
+        // that bypass the registry still resolve through the file
+        // re-check when the slice lapses.
+        let remaining = timeout.saturating_sub(started.elapsed());
+        let slice = remaining.min(Duration::from_millis(250));
+        if active.get(id).is_some() {
+            active.wait_for_removal(id, slice);
+        } else {
+            std::thread::sleep(slice);
+        }
     }
+}
+
+/// Whether the waiting client went away, without consuming anything:
+/// these connections may pipeline, so protocol bytes belong to the
+/// reader. A hangup counts even with bytes still pending (a peek
+/// would see the data and miss the close); a mere half-close does
+/// not, since a client that stopped writing may still be reading.
+fn peer_gone(peer: Option<&std::os::unix::net::UnixStream>) -> bool {
+    let Some(stream) = peer else {
+        return false;
+    };
+    use std::os::fd::AsRawFd;
+    let mut pollfd = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one borrowed fd, return-only revents.
+    let ready = unsafe { libc::poll(&mut pollfd, 1, 0) };
+    if ready < 0 {
+        return false;
+    }
+    pollfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
 }
 
 pub(super) fn cancel(
@@ -228,5 +272,31 @@ pub(super) fn to_api(record: OperationRecord) -> Operation {
                 });
             ApiError::new(code, message)
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pair() -> (
+        std::os::unix::net::UnixStream,
+        std::os::unix::net::UnixStream,
+    ) {
+        std::os::unix::net::UnixStream::pair().expect("socketpair")
+    }
+
+    #[test]
+    fn peer_probe_sees_close_but_not_data() {
+        use std::io::Write;
+        let (one, mut two) = pair();
+        assert!(!peer_gone(Some(&one)));
+        assert!(!peer_gone(None));
+        // Pipelined bytes must not read as gone, and the probe must
+        // leave them for the real reader.
+        two.write_all(b"x").expect("write");
+        assert!(!peer_gone(Some(&one)));
+        drop(two);
+        assert!(peer_gone(Some(&one)));
     }
 }

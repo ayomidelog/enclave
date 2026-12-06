@@ -33,10 +33,10 @@ pub(crate) fn apply_selection(cli: &mut crate::cli::Cli, matches: &clap::ArgMatc
                         .subcommand_matches("daemon")
                         .and_then(|matches| matches.subcommand_matches("run"));
                     if arg_is_default(nested, "state_dir") {
-                        args.state_dir = project.state_dir.clone();
+                        args.launch.state_dir = project.state_dir.clone();
                     }
                     if arg_is_default(nested, "pid_file") {
-                        args.pid_file = project.pid_file.clone();
+                        args.launch.pid_file = project.pid_file.clone();
                     }
                 }
                 crate::cli::DaemonCommands::Start(args) => {
@@ -44,10 +44,10 @@ pub(crate) fn apply_selection(cli: &mut crate::cli::Cli, matches: &clap::ArgMatc
                         .subcommand_matches("daemon")
                         .and_then(|matches| matches.subcommand_matches("start"));
                     if arg_is_default(nested, "state_dir") {
-                        args.state_dir = project.state_dir.clone();
+                        args.launch.state_dir = project.state_dir.clone();
                     }
                     if arg_is_default(nested, "pid_file") {
-                        args.pid_file = project.pid_file.clone();
+                        args.launch.pid_file = project.pid_file.clone();
                     }
                 }
                 _ => {}

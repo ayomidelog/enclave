@@ -12,6 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::Context;
 
@@ -123,16 +124,20 @@ pub fn run(
         cache,
         Arc::clone(&stats),
     )?;
-    let pump = spawn_pump(writer, records_recv, Arc::clone(&stats))?;
+    let (pump, pump_done) = spawn_pump(writer, records_recv, Arc::clone(&stats))?;
 
     forwarder.serve_on(udp, tcp)?;
     // serve_on returned: the flag is set. Dropping our sender lets the pump
     // see disconnect once straggler connections finish, then it flushes
-    // stats and exits; joining it bounds shutdown by the slowest conn.
-    // Proxy accept threads notice the same flag; dropping the proxy here
-    // ends them.
+    // stats and exits. The wait is bounded: a stalled connection delays
+    // shutdown by the grace period, never hangs it. Proxy accept threads
+    // notice the same flag; dropping the proxy here ends them.
     drop(proxy);
     drop(forwarder);
+    if pump_done.recv_timeout(PUMP_SHUTDOWN_GRACE).is_err() {
+        eprintln!("netd: record pump still flushing after grace; exiting anyway");
+        return Ok(());
+    }
     pump.join()
         .map_err(|_| anyhow::anyhow!("netd: record pump panicked"))?;
     eprintln!("netd: shutdown complete");
@@ -408,12 +413,18 @@ fn apply_policy(
     }
 }
 
+/// How long shutdown waits for the record pump to flush after the
+/// listeners stop. A stalled connection must delay exit, never hang
+/// it: the process dies with the pump still joined or not.
+const PUMP_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+
 fn spawn_pump(
     writer: Arc<Mutex<UnixStream>>,
     records: mpsc::Receiver<DecisionRecord>,
     stats: Arc<Mutex<ForwarderStats>>,
-) -> anyhow::Result<std::thread::JoinHandle<()>> {
-    std::thread::Builder::new()
+) -> anyhow::Result<(std::thread::JoinHandle<()>, mpsc::Receiver<()>)> {
+    let (done_send, done_recv) = mpsc::channel();
+    let handle = std::thread::Builder::new()
         .name("netd-pump".to_string())
         .spawn(move || {
             for record in records {
@@ -431,6 +442,8 @@ fn spawn_pump(
             if let Ok(mut writer) = writer.lock() {
                 let _ = send_line(&mut writer, &NetdToDaemon::Stats(snapshot));
             }
+            let _ = done_send.send(());
         })
-        .map_err(|error| anyhow::anyhow!("netd: cannot spawn record pump: {error}"))
+        .map_err(|error| anyhow::anyhow!("netd: cannot spawn record pump: {error}"))?;
+    Ok((handle, done_recv))
 }

@@ -72,3 +72,29 @@ fn flattened_requests_merge_limit_and_lifecycle_groups() {
     assert_eq!(flat.get("start"), Some(&json!(false)));
     assert!(!flat.contains_key("limits"));
 }
+
+#[test]
+fn wait_spec_accepts_bools_and_sdk_objects() {
+    assert_eq!(wait_spec(None, true), None);
+    assert_eq!(wait_spec(Some(&json!(false)), true), None);
+    assert_eq!(
+        wait_spec(Some(&json!(true)), true),
+        Some(("running".to_string(), Duration::from_secs(30)))
+    );
+    assert_eq!(
+        wait_spec(Some(&json!(true)), false),
+        Some(("stopped".to_string(), Duration::from_secs(30)))
+    );
+    assert_eq!(
+        wait_spec(
+            Some(&json!({"condition": "running", "timeout_ms": 5000})),
+            true
+        ),
+        Some(("running".to_string(), Duration::from_millis(5000)))
+    );
+    assert_eq!(
+        wait_spec(Some(&json!({})), false),
+        Some(("stopped".to_string(), Duration::from_millis(30_000)))
+    );
+    assert_eq!(wait_spec(Some(&json!("running")), true), None);
+}

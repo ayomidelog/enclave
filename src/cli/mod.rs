@@ -41,7 +41,7 @@ pub use common::{
     UpArgs, ValidateArgs, WipeArgs,
 };
 pub use config::{ConfigCommands, ConfigShowArgs};
-pub use daemon::{DrainArgs, RunArgs, StartArgs};
+pub use daemon::{DaemonLaunchArgs, DrainArgs, RunArgs, StartArgs};
 pub use dev::DevArgs;
 pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use migrate::{MigrateCheckArgs, MigrateCommands};

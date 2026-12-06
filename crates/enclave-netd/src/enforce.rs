@@ -331,14 +331,20 @@ impl DnsCache {
         if inner.map.len() >= CACHE_CAP && !inner.map.contains_key(&key) {
             let now = Instant::now();
             inner.map.retain(|_, entry| entry.expires > now);
-            while inner.map.len() >= CACHE_CAP {
-                let Some(oldest) = inner.order.pop_front() else {
+            let CacheInner { map, order } = &mut *inner;
+            order.retain(|key| map.contains_key(key));
+            while map.len() >= CACHE_CAP {
+                let Some(oldest) = order.pop_front() else {
                     break;
                 };
-                inner.map.remove(&oldest);
+                map.remove(&oldest);
             }
         }
-        inner.order.push_back(key.clone());
+        // Dedupe: re-putting an existing key must not grow the order
+        // queue (or it leaks one entry per refresh, forever).
+        if !inner.map.contains_key(&key) {
+            inner.order.push_back(key.clone());
+        }
         inner.map.insert(
             key,
             CacheEntry {
@@ -2372,6 +2378,27 @@ mod tests {
             310,
         );
         assert!(!admitted);
+    }
+
+    #[test]
+    fn cache_reput_does_not_grow_the_order_queue() {
+        let cache = DnsCache::new();
+        let key = CacheKey {
+            workspace: "10.200.0.1".parse().unwrap(),
+            generation: 1,
+            name: "x.test".to_string(),
+            qtype: 1,
+        };
+        for _ in 0..100 {
+            cache.put(key.clone(), vec![1], Vec::new(), 300);
+        }
+        let inner = cache.inner.lock().expect("lock");
+        assert_eq!(inner.map.len(), 1);
+        assert_eq!(
+            inner.order.len(),
+            1,
+            "re-put must refresh in place, not queue duplicates"
+        );
     }
 
     #[test]

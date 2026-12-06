@@ -29,6 +29,9 @@ pub(super) fn run_workspace_snapshot(
             "quiesce": args.quiesce,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let snapshot: WorkspaceSnapshotInfo = serde_json::from_value(response)?;
     println!("snapshot created: {}", snapshot.name);
     println!("created_at: {}", snapshot.created_at);
