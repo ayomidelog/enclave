@@ -175,7 +175,16 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
       const type = this.buffer[0] ?? 0;
       const payload = this.buffer.subarray(5, 5 + length);
       this.buffer = this.buffer.subarray(5 + length);
-      this.handleFrame(type, payload);
+      try {
+        this.handleFrame(type, payload);
+      } catch (error) {
+        this.fail(
+          new EnclaveProtocolError(
+            `malformed frame: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+        return;
+      }
       if (this.ended) {
         return;
       }

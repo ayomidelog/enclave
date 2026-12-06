@@ -252,11 +252,18 @@ export class McpServer {
 
     switch (name) {
       case "workspace_create": {
+        const limits: { memoryMb?: number; diskMb?: number } = {};
+        if (typeof args["memory_mb"] === "number") {
+          limits.memoryMb = args["memory_mb"];
+        }
+        if (typeof args["disk_mb"] === "number") {
+          limits.diskMb = args["disk_mb"];
+        }
         const ensured = await ws.ensure({
           ...(typeof args["workspace_dir"] === "string"
             ? { workspaceDir: args["workspace_dir"] }
             : {}),
-          ...(typeof args["memory_mb"] === "number" ? { limits: { memoryMb: args["memory_mb"] } } : {}),
+          ...(Object.keys(limits).length > 0 ? { limits } : {}),
           ...(Array.isArray(args["ports"]) ? { ports: args["ports"] as string[] } : {}),
         });
         return textResult(`workspace ${workspace} is ${ensured.value.status}`);

@@ -271,18 +271,33 @@ pub(super) fn cancel_job(
     }))
 }
 
-fn signal_number(name: &str) -> Option<i32> {
-    Some(match name.to_ascii_uppercase().as_str() {
-        "TERM" => libc::SIGTERM,
-        "INT" => libc::SIGINT,
-        "HUP" => libc::SIGHUP,
-        "KILL" => libc::SIGKILL,
-        "STOP" => libc::SIGSTOP,
-        "CONT" => libc::SIGCONT,
-        "USR1" => libc::SIGUSR1,
-        "USR2" => libc::SIGUSR2,
-        _ => return None,
-    })
+/// The one signal policy for workspace processes, shared by the
+/// processes API and exec-stream control frames: eight names, with
+/// or without a `SIG` prefix and in any case, or their numbers.
+/// Anything else refuses.
+pub(super) fn signal_number(raw: &str) -> Option<i32> {
+    const ALLOWED: [(&str, i32); 8] = [
+        ("TERM", libc::SIGTERM),
+        ("INT", libc::SIGINT),
+        ("HUP", libc::SIGHUP),
+        ("KILL", libc::SIGKILL),
+        ("STOP", libc::SIGSTOP),
+        ("CONT", libc::SIGCONT),
+        ("USR1", libc::SIGUSR1),
+        ("USR2", libc::SIGUSR2),
+    ];
+    if let Ok(number) = raw.trim().parse::<i32>() {
+        return ALLOWED
+            .iter()
+            .find(|(_, allowed)| *allowed == number)
+            .map(|(_, allowed)| *allowed);
+    }
+    let name = raw.trim().to_ascii_uppercase();
+    let name = name.strip_prefix("SIG").unwrap_or(&name);
+    ALLOWED
+        .iter()
+        .find(|(allowed, _)| *allowed == name)
+        .map(|(_, number)| *number)
 }
 
 fn workspace_error(sandbox: &str, workspace_name: &str, error: anyhow::Error) -> ApiError {

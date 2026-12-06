@@ -228,7 +228,12 @@ class Transport:
             head, rest = buffer.split(b"\r\n\r\n", 1)
             lines = head.decode(errors="replace").split("\r\n")
             parts = lines[0].split()
-            status = int(parts[1]) if len(parts) > 1 else 0
+            try:
+                status = int(parts[1]) if len(parts) > 1 else 0
+            except ValueError:
+                raise EnclaveProtocolError(
+                    f"malformed upgrade status line: {lines[0]!r}"
+                ) from None
             headers = {}
             for line in lines[1:]:
                 if ":" in line:
@@ -236,7 +241,12 @@ class Transport:
                     headers[name.strip().lower()] = value.strip()
             if status == 101:
                 return sock, rest, headers
-            length = int(headers.get("content-length", "0"))
+            try:
+                length = int(headers.get("content-length", "0"))
+            except ValueError:
+                raise EnclaveProtocolError(
+                    "malformed content-length in upgrade response"
+                ) from None
             while len(rest) < length:
                 chunk = sock.recv(65536)
                 if not chunk:

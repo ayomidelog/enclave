@@ -77,16 +77,21 @@ class ExecStream:
                 raise EnclaveProtocolError("exec stream closed before an exit frame")
             kind, payload = frame
             if kind == META:
-                self.meta = json.loads(payload)
+                self.meta = _parse_frame_json(payload, "meta")
             elif kind in (STDOUT, STDERR):
                 self._grant(len(payload))
                 yield StreamChunk("stdout" if kind == STDOUT else "stderr", payload)
             elif kind == EXIT:
-                data = json.loads(payload)
-                self.result = ExecStreamResult(
-                    exit_code=int(data["exit_code"]),
-                    duration_ms=int(data["duration_ms"]),
-                )
+                data = _parse_frame_json(payload, "exit")
+                try:
+                    self.result = ExecStreamResult(
+                        exit_code=int(data["exit_code"]),
+                        duration_ms=int(data["duration_ms"]),
+                    )
+                except (KeyError, TypeError, ValueError) as error:
+                    raise EnclaveProtocolError(
+                        f"malformed exit frame: {error}"
+                    ) from None
                 self.ended = True
                 self._socket.close()
                 return
@@ -170,3 +175,10 @@ def _error_message(payload: bytes) -> str:
     if isinstance(data, dict) and isinstance(data.get("message"), str):
         return data["message"]
     return payload.decode(errors="replace")
+
+
+def _parse_frame_json(payload: bytes, frame: str) -> Any:
+    try:
+        return json.loads(payload)
+    except json.JSONDecodeError as error:
+        raise EnclaveProtocolError(f"malformed {frame} frame: {error}") from None

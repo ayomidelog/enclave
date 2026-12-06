@@ -463,20 +463,7 @@ fn handle_control(
 }
 
 fn parse_signal(raw: &str) -> Option<i32> {
-    if let Ok(number) = raw.parse::<i32>() {
-        return (0 < number && number < 65).then_some(number);
-    }
-    let name = raw.trim().trim_start_matches("SIG").to_ascii_uppercase();
-    match name.as_str() {
-        "TERM" => Some(libc::SIGTERM),
-        "KILL" => Some(libc::SIGKILL),
-        "INT" => Some(libc::SIGINT),
-        "HUP" => Some(libc::SIGHUP),
-        "QUIT" => Some(libc::SIGQUIT),
-        "USR1" => Some(libc::SIGUSR1),
-        "USR2" => Some(libc::SIGUSR2),
-        _ => None,
-    }
+    super::processes::signal_number(raw)
 }
 
 fn join(thread: Option<std::thread::JoinHandle<()>>) {
