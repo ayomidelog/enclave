@@ -59,15 +59,12 @@ pub struct WorkspacePolicy {
     /// Exact built-in DoH reference whose matching answers feed the T1
     /// doh sets. `None` disables the dynamic feed.
     pub doh: Option<String>,
-    /// Pinned workspace netns for proxied upstream dials. The FD pins the
-    /// namespace against pid reuse; the starttime is checked at open.
-    /// `None` means DNS-only: T3 dials refuse until a push pins one.
-    pub netns: Mutex<Option<std::fs::File>>,
 }
 
 /// Open and pin `/proc/<pid>/ns/net`, refusing when `expected` names a
 /// different process. `None` expected skips validation (the attach path's
-/// pid is a just-spawned child); any open failure refuses.
+/// pid is a just-spawned child); any open failure refuses. Used by the
+/// daemon's privileged helper; `netd` itself never pins namespaces.
 pub fn pin_netns(pid: u32, expected: Option<u64>) -> Option<std::fs::File> {
     if let Some(want) = expected {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -1496,7 +1493,6 @@ mod tests {
             url_scoped,
             ipv6_egress: false,
             host_local_allowed: false,
-            netns: Mutex::new(None),
             doh,
         })
     }

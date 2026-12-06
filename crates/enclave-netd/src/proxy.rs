@@ -11,8 +11,9 @@
 //! Direct dials to the same listener are explicit mode (opt-in via
 //! `tls.explicit_proxy`): CONNECT tunnels and absolute/origin-form
 //! requests name their own destination, resolve it through the
-//! workspace resolver from inside the workspace netns (so the real T2
-//! decides and grants), and dial with the same T1 gating. Explicit is
+//! enforcer in-process under the workspace's identity (so the real
+//! T2 decides and grants), and dial with the same T1 gating.
+//! Explicit is
 //! always in addition to transparent interception, never instead of
 //! it; with the knob off, direct dials refuse, and CONNECT to the
 //! transparent path is rejected.
@@ -22,8 +23,11 @@
 //! the real destination. For the same reason the upstream dial leaves
 //! from the workspace's own netns (pinned at push time), so T1 still
 //! gates the upstream leg: a spoofed SNI to an unlisted IP dies there
-//! even without the consistency check. The dial carries [`UPSTREAM_MARK`]
-//! so the T3 REDIRECT rules skip it instead of looping it back in.
+//! even without the consistency check. The dial carries the upstream
+//! mark so the T3 REDIRECT rules skip it instead of looping it back
+//! in. Dials and binds run in the daemon (which passes the finished
+//! sockets over the fd channel): this process holds no privilege to
+//! join namespaces or mark sockets.
 //!
 //! In monitor/learn the proxy splices everything and records `would_deny`
 //! for what enforce mode would have refused, including malformed input:
@@ -52,10 +56,6 @@ use super::control::ForwarderStats;
 use super::enforce::{ObservedTable, PolicyTable, WorkspacePolicy};
 use super::record::{DecisionRecord, RecordVerdict};
 
-/// Packet mark on upstream sockets. Mirrors
-/// `enclave::network::ipam::NETD_UPSTREAM_MARK`; the two must agree or
-/// proxied dials loop back into this listener.
-pub const UPSTREAM_MARK: u32 = 0xEAC1;
 /// In-netns T3 listen port. Mirrors `enclave::network::ipam::NETD_PROXY_PORT`.
 pub const PROXY_PORT: u16 = 8443;
 /// concurrent proxied connections per workspace.
@@ -67,9 +67,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Timeout for one explicit-mode candidate dial. Shorter than the
 /// transparent connect: several candidates may be tried in turn.
 const EXPLICIT_DIAL_TIMEOUT: Duration = Duration::from_secs(3);
-/// Timeout for the explicit stub resolver's single query attempt. The
-/// forwarder is local; anything slower is effectively down.
-const STUB_TIMEOUT: Duration = Duration::from_secs(5);
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 
 /// TLS `fatal access_denied` alert, sent when the policy answers denied
@@ -86,10 +83,6 @@ pub struct Proxy {
     counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
     listeners: Arc<Mutex<HashMap<IpAddr, ListenerHandle>>>,
     snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
-    /// The workspace resolver (the forwarder's own listen address).
-    /// Explicit-mode dials resolve through it from inside the workspace
-    /// netns, so the real T2 decides, collapses, and grants.
-    resolver: SocketAddr,
     /// Lazily built TLS interception state. The issuing
     /// intermediate appears only after the first URL-policy push, so
     /// eager construction at boot would pin `None` forever; each
@@ -98,6 +91,11 @@ pub struct Proxy {
     /// past their URL rules.
     tls: Arc<Mutex<Option<Arc<super::intercept::TlsInterception>>>>,
     state_dir: PathBuf,
+    /// Privileged helper client: upstream dials and in-netns binds
+    /// run in the daemon, which passes the finished sockets back.
+    fd: super::fdpass::FdClient,
+    enforcer: Arc<super::enforce::Enforcer>,
+    upstreams: Arc<Vec<SocketAddr>>,
 }
 
 struct ListenerHandle {
@@ -116,9 +114,11 @@ impl Proxy {
         stats: Arc<Mutex<ForwarderStats>>,
         observed: Arc<ObservedTable>,
         shutdown: Arc<AtomicBool>,
-        resolver: SocketAddr,
         snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
         state_dir: PathBuf,
+        fd: super::fdpass::FdClient,
+        enforcer: Arc<super::enforce::Enforcer>,
+        upstreams: Arc<Vec<SocketAddr>>,
     ) -> Self {
         Self {
             policies,
@@ -128,10 +128,12 @@ impl Proxy {
             shutdown,
             counts: Arc::new(Mutex::new(HashMap::new())),
             listeners: Arc::new(Mutex::new(HashMap::new())),
-            resolver,
             snapshots,
             tls: Arc::new(Mutex::new(None)),
             state_dir,
+            fd,
+            enforcer,
+            upstreams,
         }
     }
 
@@ -143,10 +145,12 @@ impl Proxy {
             observed: Arc::clone(&self.observed),
             shutdown: Arc::clone(&self.shutdown),
             counts: Arc::clone(&self.counts),
-            resolver: self.resolver,
             snapshots: Arc::clone(&self.snapshots),
             tls: Arc::clone(&self.tls),
             state_dir: self.state_dir.clone(),
+            fd: self.fd.clone(),
+            enforcer: Arc::clone(&self.enforcer),
+            upstreams: Arc::clone(&self.upstreams),
         }
     }
 
@@ -166,29 +170,24 @@ impl Proxy {
             self.remove_workspace(workspace_ip);
             return;
         }
+        if let Some(pid) = runtime_pid {
+            if let Ok(listeners) = self.listeners.lock() {
+                if listeners
+                    .get(&workspace_ip)
+                    .is_some_and(|handle| handle.pid == pid)
+                {
+                    return;
+                }
+            }
+        }
+        // The old listener retires before any early return: a pid-less
+        // push must still strand nothing.
+        self.remove_workspace(workspace_ip);
         let Some(pid) = runtime_pid else {
             eprintln!("netd: no runtime pid for {workspace_ip}; T3 refuses until a push names one");
             return;
         };
-        if let Ok(listeners) = self.listeners.lock() {
-            if listeners
-                .get(&workspace_ip)
-                .is_some_and(|handle| handle.pid == pid)
-            {
-                return;
-            }
-        }
-        self.remove_workspace(workspace_ip);
-        let netns = policy
-            .netns
-            .lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().and_then(|file| file.try_clone().ok()));
-        let Some(netns) = netns else {
-            eprintln!("netd: no pinned netns for {workspace_ip}; T3 refuses until a push pins one");
-            return;
-        };
-        match bind_in_netns(&netns) {
+        match self.fd.bind_listener(workspace_ip, Duration::from_secs(10)) {
             Ok(listener) => {
                 let handle = ListenerHandle {
                     shutdown: Arc::new(AtomicBool::new(false)),
@@ -258,43 +257,6 @@ fn accept_loop(
     }
 }
 
-/// Bind the T3 listener inside `netns` on a throwaway thread: `setns`
-/// joins the calling thread permanently, so it must never run on shared
-/// work. Returns the bound socket to the caller.
-fn bind_in_netns(netns: &std::fs::File) -> std::io::Result<TcpListener> {
-    let ns = netns.try_clone()?;
-    let (send, recv) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("netd-listen-bind".to_string())
-        .spawn(move || {
-            // SAFETY: this thread exits right after; the namespace join
-            // cannot leak anywhere.
-            if unsafe { libc::setns(ns.as_raw_fd(), 0) } != 0 {
-                let _ = send.send(Err(std::io::Error::last_os_error()));
-                return;
-            }
-            let bound = (|| -> std::io::Result<TcpListener> {
-                let socket = socket2::Socket::new(
-                    socket2::Domain::IPV4,
-                    socket2::Type::STREAM,
-                    Some(socket2::Protocol::TCP),
-                )?;
-                socket.set_reuse_address(true)?;
-                socket.bind(&socket2::SockAddr::from(SocketAddr::from((
-                    Ipv4Addr::UNSPECIFIED,
-                    PROXY_PORT,
-                ))))?;
-                socket.listen(128)?;
-                socket.set_nonblocking(true)?;
-                Ok(socket.into())
-            })();
-            let _ = send.send(bound);
-        })
-        .map_err(std::io::Error::other)?;
-    recv.recv_timeout(Duration::from_secs(10))
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "bind thread hung"))?
-}
-
 #[derive(Clone)]
 struct Shared {
     policies: PolicyTable,
@@ -303,10 +265,12 @@ struct Shared {
     observed: Arc<ObservedTable>,
     shutdown: Arc<AtomicBool>,
     counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
-    resolver: SocketAddr,
     snapshots: Arc<enclave_netpolicy::lists::SnapshotStore>,
     tls: Arc<Mutex<Option<Arc<super::intercept::TlsInterception>>>>,
     state_dir: PathBuf,
+    fd: super::fdpass::FdClient,
+    enforcer: Arc<super::enforce::Enforcer>,
+    upstreams: Arc<Vec<SocketAddr>>,
 }
 
 /// One connection's verdict: splice it, or answer the denial this way.
@@ -551,7 +515,7 @@ impl Shared {
                     Some(dst),
                     peer.ip(),
                 ));
-                self.splice_uninspected(client, &policy, dst, peer, prefix);
+                self.splice_uninspected(client, &policy, workspace, dst, peer, prefix);
                 return;
             }
         };
@@ -717,7 +681,7 @@ impl Shared {
                         }
                     }
                 }
-                self.splice(client, &policy, original, peer, prefix);
+                self.splice(client, &policy, workspace, original, peer, prefix);
             }
             T3Verdict::Deny(how) => {
                 self.bump(|stats| stats.proxy_denied += 1);
@@ -728,17 +692,18 @@ impl Shared {
 
     /// One direct-dialed connection (explicit mode): the request names
     /// its own destination (CONNECT authority, absolute-form URL, or
-    /// origin-form Host). Names resolve through the workspace resolver
-    /// from inside the workspace netns, so the real T2 decides,
-    /// collapses, and grants before the dial; the dial itself still
-    /// faces T1. Denials answer 403 (policy) or 400 (malformed);
+    /// origin-form Host). Names resolve through the enforcer
+    /// in-process under the workspace's identity, so the real T2
+    /// decides, collapses, and grants before the dial; the dial
+    /// itself still faces T1. Denials answer 403 (policy) or 400
+    /// (malformed);
     /// unreachable upstreams answer 502.
     fn serve_explicit(
         &self,
         client: TcpStream,
         policy: Arc<WorkspacePolicy>,
         peer: SocketAddr,
-        _workspace: IpAddr,
+        workspace: IpAddr,
         peeked: Peeked,
         prefix: Vec<u8>,
     ) {
@@ -801,7 +766,15 @@ impl Shared {
                 ));
                 if soft {
                     self.bump(|stats| stats.proxied += 1);
-                    self.splice_explicit(client, &policy, peer, vec![dst], target.connect, prefix);
+                    self.splice_explicit(
+                        client,
+                        &policy,
+                        peer,
+                        workspace,
+                        vec![dst],
+                        target.connect,
+                        prefix,
+                    );
                 } else {
                     self.bump(|stats| stats.proxy_denied += 1);
                     answer_deny(
@@ -837,7 +810,15 @@ impl Shared {
                 peer.ip(),
             ));
             self.bump(|stats| stats.proxied += 1);
-            self.splice_explicit(client, &policy, peer, vec![dst], target.connect, prefix);
+            self.splice_explicit(
+                client,
+                &policy,
+                peer,
+                workspace,
+                vec![dst],
+                target.connect,
+                prefix,
+            );
             return;
         }
         let name = match normalize_name(&target.host) {
@@ -905,13 +886,14 @@ impl Shared {
                 T3Verdict::Splice => {
                     // Soft mode would splice, but only a resolved
                     // destination can carry bytes; without one, refuse.
-                    match self.stub_resolve(&policy, &name, target.port) {
+                    match self.stub_resolve(&policy, workspace, &name, target.port) {
                         addrs if !addrs.is_empty() => {
                             self.bump(|stats| stats.proxied += 1);
                             self.splice_explicit(
                                 client,
                                 &policy,
                                 peer,
+                                workspace,
                                 addrs,
                                 target.connect,
                                 prefix,
@@ -957,7 +939,7 @@ impl Shared {
         } else {
             Reason::Rule
         };
-        let addrs = self.stub_resolve(&policy, &name, target.port);
+        let addrs = self.stub_resolve(&policy, workspace, &name, target.port);
         if addrs.is_empty() {
             // T2 refused (collapse, CNAME deny, rebinding): its own
             // record carries the true reason; here, fall through.
@@ -1000,98 +982,82 @@ impl Shared {
             peer.ip(),
         ));
         self.bump(|stats| stats.proxied += 1);
-        self.splice_explicit(client, &policy, peer, addrs, target.connect, prefix);
+        self.splice_explicit(
+            client,
+            &policy,
+            peer,
+            workspace,
+            addrs,
+            target.connect,
+            prefix,
+        );
     }
 
-    /// Resolve `name` through the workspace resolver from inside the
-    /// workspace netns, returning dialable addresses. The query is a
-    /// real workspace query: T2 decides, collapses, inserts, and logs
-    /// it exactly as if the workload had asked. Empty on any failure.
+    /// Resolve `name` as the workspace, returning dialable addresses.
+    /// The query runs through the enforcer in-process with the
+    /// workspace's identity: T2 decides, collapses, inserts, and logs
+    /// it exactly as if the workload had asked, with no namespace
+    /// join and no UDP round trip. Empty on any failure.
     fn stub_resolve(
         &self,
         policy: &Arc<WorkspacePolicy>,
+        workspace: IpAddr,
         name: &NormalizedName,
         port: u16,
     ) -> Vec<SocketAddr> {
-        let netns = policy
-            .netns
-            .lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().and_then(|file| file.try_clone().ok()));
-        let Some(netns) = netns else {
-            return Vec::new();
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u16;
+        let query = match super::dns_wire::build_a_query(name.as_str(), id) {
+            Some(query) => query,
+            None => return Vec::new(),
         };
-        let resolver = self.resolver;
-        let query_name = name.as_str().to_string();
-        let owned = Arc::clone(policy);
-        let (send, recv) = mpsc::channel();
-        // The join runs on a throwaway thread: `setns` is permanent for
-        // the calling thread, like the listener bind.
-        let joined = std::thread::Builder::new()
-            .name("netd-stub-resolve".to_string())
-            .spawn(move || {
-                let addrs = (|| -> Option<Vec<SocketAddr>> {
-                    // SAFETY: this thread exits right after; the join
-                    // cannot leak anywhere.
-                    if unsafe { libc::setns(netns.as_raw_fd(), 0) } != 0 {
-                        return None;
-                    }
-                    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-                    socket.set_read_timeout(Some(STUB_TIMEOUT)).ok()?;
-                    let mut id_bytes = [0u8; 2];
-                    std::fs::File::open("/dev/urandom")
-                        .ok()?
-                        .read_exact(&mut id_bytes)
-                        .ok()?;
-                    let id = u16::from_be_bytes(id_bytes);
-                    let query = super::dns_wire::build_a_query(&query_name, id)?;
-                    socket.send_to(&query, resolver).ok()?;
-                    let mut response = vec![0u8; 4096];
-                    let (n, _) = socket.recv_from(&mut response).ok()?;
-                    let addrs = super::dns_wire::parse_stub_response(&response[..n], id);
-                    // A sinkhole answer means T2 denied: refuse without
-                    // dialing the operator's sinkhole.
-                    let sinkholed = !addrs.is_empty()
-                        && owned
-                            .compiled
-                            .policy
-                            .dns
-                            .sinkhole_address
-                            .is_some_and(|sink| addrs.iter().all(|addr| IpAddr::V4(*addr) == sink));
-                    if sinkholed {
-                        return None;
-                    }
-                    Some(
-                        addrs
-                            .into_iter()
-                            .map(|addr| SocketAddr::new(IpAddr::V4(addr), port))
-                            .collect(),
-                    )
-                })()
-                .unwrap_or_default();
-                let _ = send.send(addrs);
-            });
-        if joined.is_err() {
+        // Port zero: cache, collapse, and observation keys use the IP
+        // only, so the synthetic peer attributes exactly like the real
+        // workload query would.
+        let peer = SocketAddr::new(workspace, 0);
+        let response =
+            match self
+                .enforcer
+                .handle(&query, peer, Protocol::Udp, &self.upstreams, policy)
+            {
+                Some(response) => response,
+                None => return Vec::new(),
+            };
+        let addrs = super::dns_wire::parse_stub_response(&response, id);
+        // A sinkhole answer means T2 denied: refuse without dialing
+        // the operator's sinkhole.
+        let sinkholed = !addrs.is_empty()
+            && policy
+                .compiled
+                .policy
+                .dns
+                .sinkhole_address
+                .is_some_and(|sink| addrs.iter().all(|addr| IpAddr::V4(*addr) == sink));
+        if sinkholed {
             return Vec::new();
         }
-        recv.recv_timeout(STUB_TIMEOUT + Duration::from_secs(2))
-            .unwrap_or_default()
+        addrs
+            .into_iter()
+            .map(|addr| SocketAddr::new(IpAddr::V4(addr), port))
+            .collect()
     }
 
     /// Dial the first reachable candidate and splice. CONNECT consumes
     /// its head (the tunnel starts after `200`); plain requests flow
     /// whole, prefix first. All candidates failing answers 502.
+    #[allow(clippy::too_many_arguments)]
     fn splice_explicit(
         &self,
         client: TcpStream,
         policy: &Arc<WorkspacePolicy>,
         peer: SocketAddr,
+        workspace: IpAddr,
         addrs: Vec<SocketAddr>,
         connect: bool,
         prefix: Vec<u8>,
     ) {
         for dst in &addrs {
-            match dial_upstream_with_timeout(policy, *dst, EXPLICIT_DIAL_TIMEOUT) {
+            match self.fd.dial(workspace, *dst, EXPLICIT_DIAL_TIMEOUT) {
                 Ok(upstream) => {
                     let idle = policy.compiled.policy.tls.resolve_idle_timeout();
                     if connect {
@@ -1179,7 +1145,7 @@ impl Shared {
         original: SocketAddr,
         prefix: Vec<u8>,
     ) {
-        let upstream = match dial_upstream(policy, original) {
+        let upstream = match self.fd.dial(workspace, original, CONNECT_TIMEOUT) {
             Ok(upstream) => upstream,
             Err(error) => {
                 eprintln!("netd: filter dial to {original} for {peer} failed: {error}");
@@ -1551,7 +1517,7 @@ impl Shared {
             }
         };
         // Upstream leg before the client leg: dial, then verify.
-        let mut upstream = match dial_upstream(policy, original) {
+        let mut upstream = match self.fd.dial(workspace, original, CONNECT_TIMEOUT) {
             Ok(upstream) => upstream,
             Err(error) => {
                 eprintln!("netd: intercept dial to {original} for {peer} failed: {error}");
@@ -1652,11 +1618,12 @@ impl Shared {
         &self,
         client: TcpStream,
         policy: &Arc<WorkspacePolicy>,
+        workspace: IpAddr,
         dst: SocketAddr,
         peer: SocketAddr,
         prefix: Vec<u8>,
     ) {
-        match dial_upstream(policy, dst) {
+        match self.fd.dial(workspace, dst, CONNECT_TIMEOUT) {
             Ok(upstream) => splice(
                 client,
                 upstream,
@@ -1672,11 +1639,12 @@ impl Shared {
         &self,
         client: TcpStream,
         policy: &Arc<WorkspacePolicy>,
+        workspace: IpAddr,
         dst: SocketAddr,
         peer: SocketAddr,
         prefix: Vec<u8>,
     ) {
-        match dial_upstream(policy, dst) {
+        match self.fd.dial(workspace, dst, CONNECT_TIMEOUT) {
             Ok(upstream) => splice(
                 client,
                 upstream,
@@ -2994,56 +2962,6 @@ fn original_dst(stream: &TcpStream) -> Option<SocketAddr> {
     }
 }
 
-/// Dial upstream from the workspace netns so T1 gates the upstream leg
-/// exactly as if the workload had dialed it. The socket carries
-/// [`UPSTREAM_MARK`] so the T3 DNAT skips it instead of looping it back.
-/// A missing netns (DNS-only push, dead runtime) refuses: fail closed.
-fn dial_upstream(policy: &Arc<WorkspacePolicy>, dst: SocketAddr) -> std::io::Result<TcpStream> {
-    dial_upstream_with_timeout(policy, dst, CONNECT_TIMEOUT)
-}
-
-fn dial_upstream_with_timeout(
-    policy: &Arc<WorkspacePolicy>,
-    dst: SocketAddr,
-    timeout: Duration,
-) -> std::io::Result<TcpStream> {
-    let netns = policy
-        .netns
-        .lock()
-        .ok()
-        .and_then(|guard| guard.as_ref().and_then(|file| file.try_clone().ok()))
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotConnected, "no pinned netns"))?;
-    // SAFETY: this thread serves one connection and exits; it never
-    // returns to shared work, so joining the workspace netns cannot leak
-    // into anything else. Mirrors the published-port dial path.
-    if unsafe { libc::setns(netns.as_raw_fd(), 0) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let socket = socket2::Socket::new(
-        socket2::Domain::IPV4,
-        socket2::Type::STREAM,
-        Some(socket2::Protocol::TCP),
-    )?;
-    let mark: libc::c_uint = UPSTREAM_MARK;
-    if unsafe {
-        libc::setsockopt(
-            socket.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_MARK,
-            &mark as *const libc::c_uint as *const libc::c_void,
-            std::mem::size_of::<libc::c_uint>() as libc::socklen_t,
-        )
-    } != 0
-    {
-        return Err(std::io::Error::last_os_error());
-    }
-    socket.set_nonblocking(true)?;
-    let dst = socket2::SockAddr::from(dst);
-    socket.connect_timeout(&dst, timeout)?;
-    socket.set_nonblocking(false)?;
-    Ok(socket.into())
-}
-
 /// Bidirectional copy until either side ends, idles out, or shuts
 /// down. The peeked prefix flushes upstream first: it is already off
 /// the client socket, and dropping it would corrupt the stream.
@@ -3464,16 +3382,33 @@ mod tests {
     }
 
     fn test_proxy() -> (Shared, mpsc::Receiver<DecisionRecord>) {
+        use crate::enforce::{Enforcer, InsertClient, PendingInserts};
         let (send, records) = mpsc::sync_channel(64);
+        let policies = Arc::new(Mutex::new(HashMap::new()));
+        let stats = Arc::new(Mutex::new(ForwarderStats::default()));
+        let observed = Arc::new(ObservedTable::new());
+        let snapshots = Arc::new(enclave_netpolicy::lists::SnapshotStore::new());
+        let (writer, _reader) = std::os::unix::net::UnixStream::pair().expect("pair");
+        let pending: PendingInserts = Arc::new(Mutex::new(HashMap::new()));
+        let enforcer = Arc::new(Enforcer::new(
+            Arc::clone(&policies),
+            InsertClient::new(Arc::new(Mutex::new(writer)), pending),
+            send.clone(),
+            Arc::clone(&stats),
+            Arc::clone(&observed),
+            Arc::clone(&snapshots),
+        ));
         let proxy = Proxy::new(
-            Arc::new(Mutex::new(HashMap::new())),
+            policies,
             send,
-            Arc::new(Mutex::new(ForwarderStats::default())),
-            Arc::new(ObservedTable::new()),
+            stats,
+            observed,
             Arc::new(AtomicBool::new(false)),
-            "127.0.0.1:53".parse().unwrap(),
-            Arc::new(enclave_netpolicy::lists::SnapshotStore::new()),
+            snapshots,
             std::env::temp_dir(),
+            crate::fdpass::FdClient::new(std::env::temp_dir().join("no-fd.sock")),
+            enforcer,
+            Arc::new(Vec::new()),
         );
         (proxy.shared(), records)
     }
@@ -3513,7 +3448,6 @@ mod tests {
             url_scoped,
             ipv6_egress: false,
             host_local_allowed: true,
-            netns: Mutex::new(None),
             doh: None,
         })
     }

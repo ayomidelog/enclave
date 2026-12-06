@@ -32,7 +32,7 @@ pub struct Forwarder {
     records: mpsc::SyncSender<DecisionRecord>,
     stats: Arc<Mutex<ForwarderStats>>,
     shutdown: Arc<AtomicBool>,
-    enforcer: Option<super::enforce::Enforcer>,
+    enforcer: Option<Arc<super::enforce::Enforcer>>,
 }
 
 impl Forwarder {
@@ -55,7 +55,7 @@ impl Forwarder {
 
     /// Attach policy enforcement: queries from workspaces with a pushed
     /// policy evaluate at T2, while everyone else forwards unfiltered.
-    pub fn set_enforcer(&mut self, enforcer: super::enforce::Enforcer) {
+    pub fn set_enforcer(&mut self, enforcer: Arc<super::enforce::Enforcer>) {
         self.enforcer = Some(enforcer);
     }
 
@@ -134,7 +134,7 @@ struct Shared {
     records: mpsc::SyncSender<DecisionRecord>,
     stats: Arc<Mutex<ForwarderStats>>,
     shutdown: Arc<AtomicBool>,
-    enforcer: Option<super::enforce::Enforcer>,
+    enforcer: Option<Arc<super::enforce::Enforcer>>,
 }
 
 impl Shared {

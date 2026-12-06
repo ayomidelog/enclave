@@ -48,7 +48,8 @@ const ALPN_H1: &[u8] = b"http/1.1";
 struct CachedLeaf {
     chain: Vec<rustls::pki_types::CertificateDer<'static>>,
     // `PrivateKeyDer` is not Clone (use `clone_key`); no derive here.
-    key: rustls::pki_types::PrivateKeyDer<'static>,
+    // Zeroized on eviction: the wrapper wipes the key bytes on drop.
+    key: zeroize::Zeroizing<rustls::pki_types::PrivateKeyDer<'static>>,
     issued_at: Instant,
 }
 
@@ -193,7 +194,7 @@ impl TlsInterception {
                 sni.to_string(),
                 CachedLeaf {
                     chain: chain.clone(),
-                    key: key.clone_key(),
+                    key: zeroize::Zeroizing::new(key.clone_key()),
                     issued_at: Instant::now(),
                 },
             );
@@ -417,7 +418,7 @@ mod tests {
                     format!("fill-{index}.test"),
                     CachedLeaf {
                         chain: chain.clone(),
-                        key: key.clone_key(),
+                        key: zeroize::Zeroizing::new(key.clone_key()),
                         issued_at: now - Duration::from_secs(index as u64),
                     },
                 );

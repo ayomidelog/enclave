@@ -3,9 +3,11 @@
 //! `netd` binds the socket; the daemon connects once and holds the
 //! connection for the process lifetime. The daemon sends `{op}` lines,
 //! `netd` replies with `{msg}` lines. Records and insertion requests carry
-//! the querier's source IP and the daemon attributes them; `netd` holds no
-//! `CAP_NET_ADMIN`, so every nft set insertion round-trips through the
-//! daemon for validation.
+//! the querier's source IP and the daemon attributes them. `netd` runs
+//! with zero capabilities under a seccomp denylist, so every nft set
+//! insertion round-trips through the daemon for validation, and every
+//! upstream dial and in-netns bind runs in the daemon's privileged
+//! helper (sockets pass back over the fd channel).
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::IpAddr;
@@ -99,6 +101,17 @@ pub enum DaemonToNetd {
     StatsRequest {
         id: u64,
     },
+    /// Answer one [`NetdToDaemon::DialRequest` / `BindRequest` from
+    /// the fd channel. Success means a socket travels next: the
+    /// daemon sends one marker byte plus the fd over that same
+    /// channel, so `netd` reads the reply and then receives exactly
+    /// one fd. Failure carries no fd.
+    FdResult {
+        id: u64,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 /// `netd` → daemon.
@@ -162,6 +175,27 @@ pub enum NetdToDaemon {
     StatsSnapshot {
         id: u64,
         stats: ForwarderStats,
+    },
+    /// Ask the daemon to dial `dst` from the workspace's netns with
+    /// the upstream mark set, and pass the connected socket back.
+    /// `netd` holds no privilege to `setns` or mark sockets itself;
+    /// the daemon validates the workspace is live, dials on a
+    /// throwaway thread, and answers [`DaemonToNetd::FdResult`]. Sent
+    /// over the fd channel, not the control stream.
+    DialRequest {
+        id: u64,
+        workspace_ip: IpAddr,
+        dst: std::net::SocketAddr,
+        /// Connect timeout in milliseconds.
+        #[serde(default)]
+        timeout_ms: u64,
+    },
+    /// Ask the daemon to bind the T3 listener inside the workspace's
+    /// netns and pass the listening socket back. Same channel and
+    /// answer as [`NetdToDaemon::DialRequest`].
+    BindRequest {
+        id: u64,
+        workspace_ip: IpAddr,
     },
 }
 

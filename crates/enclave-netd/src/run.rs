@@ -35,9 +35,10 @@ pub fn run(
     let policies: PolicyTable = Arc::new(Mutex::new(std::collections::HashMap::new()));
     let pending: PendingInserts = Arc::new(Mutex::new(std::collections::HashMap::new()));
 
+    let upstreams = Arc::new(upstreams);
     let mut forwarder = Forwarder::new(
         listen,
-        upstreams,
+        (*upstreams).clone(),
         records_send.clone(),
         Arc::clone(&stats),
         Arc::clone(&shutdown),
@@ -52,6 +53,9 @@ pub fn run(
     listener
         .set_nonblocking(true)
         .context("netd: cannot set control nonblocking")?;
+    // Sockets bound: shed privilege before serving anything. Every
+    // thread spawned below inherits the confinement.
+    super::lockdown::lockdown().context("netd: lockdown failed")?;
     eprintln!("netd: DNS on {bound}, waiting for the daemon on control socket");
     let control = await_daemon(&listener)?;
     drop(listener);
@@ -81,17 +85,17 @@ pub fn run(
 
     let observed = Arc::new(super::enforce::ObservedTable::new());
     let snapshots = Arc::new(enclave_netpolicy::lists::SnapshotStore::new());
-    let enforcer = Enforcer::new(
+    let enforcer = Arc::new(Enforcer::new(
         Arc::clone(&policies),
         InsertClient::new(Arc::clone(&writer), Arc::clone(&pending)),
         records_send.clone(),
         Arc::clone(&stats),
         Arc::clone(&observed),
         Arc::clone(&snapshots),
-    );
+    ));
     // Built before the forwarder takes `policies`; served after the pump.
-    // Explicit-mode dials resolve through the same listen address the
-    // workspace resolver serves. Interception builds lazily per flow:
+    // Explicit-mode dials resolve through the enforcer in-process under
+    // the workspace's identity. Interception builds lazily per flow:
     // the issuer appears only after the first URL-policy push, and
     // without it flows deny at intercept, never splice blind.
     let proxy = super::proxy::Proxy::new(
@@ -100,9 +104,11 @@ pub fn run(
         Arc::clone(&stats),
         Arc::clone(&observed),
         Arc::clone(&shutdown),
-        listen,
         Arc::clone(&snapshots),
         state_dir.to_path_buf(),
+        super::fdpass::FdClient::new(super::fdpass::FdClient::channel_path(state_dir)),
+        Arc::clone(&enforcer),
+        Arc::clone(&upstreams),
     );
     let cache = enforcer.cache_handle();
     forwarder.set_enforcer(enforcer);
@@ -183,7 +189,7 @@ fn spawn_op_thread(
                         ipv6_egress,
                         host_local_allowed,
                         runtime_pid,
-                        runtime_starttime_ticks,
+                        runtime_starttime_ticks: _,
                         doh,
                     }) => {
                         apply_policy(
@@ -196,8 +202,6 @@ fn spawn_op_thread(
                             admin,
                             ipv6_egress,
                             host_local_allowed,
-                            runtime_pid,
-                            runtime_starttime_ticks,
                             doh,
                         );
                         if let Some(installed) = policies
@@ -267,6 +271,9 @@ fn spawn_op_thread(
                         if let Ok(mut writer) = writer.lock() {
                             let _ = send_line(&mut writer, &message);
                         }
+                    }
+                    Ok(DaemonToNetd::FdResult { id, .. }) => {
+                        eprintln!("netd: fd reply {id} on the control stream; ignoring");
                     }
                     Err(error) => eprintln!("netd: ignoring bad control line: {error}"),
                 },
@@ -365,14 +372,10 @@ fn apply_policy(
     admin: enclave_netpolicy::policy::AdminFlags,
     ipv6_egress: bool,
     host_local_allowed: bool,
-    runtime_pid: Option<u32>,
-    runtime_starttime_ticks: Option<u64>,
     doh: Option<String>,
 ) {
     match enclave_netpolicy::compiler::compile(bundle, admin) {
         Ok(compiled) => {
-            let netns =
-                runtime_pid.and_then(|pid| super::enforce::pin_netns(pid, runtime_starttime_ticks));
             let url_scoped = compiled.policy.url_projection();
             let workspace = super::enforce::WorkspacePolicy {
                 generation,
@@ -380,7 +383,6 @@ fn apply_policy(
                 url_scoped,
                 ipv6_egress,
                 host_local_allowed,
-                netns: std::sync::Mutex::new(netns),
                 doh,
             };
             if let Ok(mut table) = policies.lock() {

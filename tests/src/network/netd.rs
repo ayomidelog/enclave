@@ -88,6 +88,7 @@ fn applied_gate(ip: &str, generation: u64, rules: &[&str]) -> InsertionGate {
         rules.iter().map(ToString::to_string).collect(),
         Vec::new(),
         Vec::new(),
+        None,
     );
     gate
 }
@@ -128,6 +129,7 @@ fn list_admissions_land_in_per_list_sets() {
         vec!["web".to_string()],
         vec!["list:ads@3".to_string()],
         Vec::new(),
+        None,
     );
     let seen = std::sync::Mutex::new(Vec::new());
     let (admitted, reason) = handle_insert(
@@ -768,6 +770,7 @@ fn issuer_union_merges_workspaces_and_snapshots() {
             "a.example.com".to_string(),
             "shared.example.com".to_string(),
         ],
+        None,
     );
     gate.set_applied(
         "10.200.0.3".parse().unwrap(),
@@ -775,6 +778,7 @@ fn issuer_union_merges_workspaces_and_snapshots() {
         Vec::new(),
         Vec::new(),
         vec!["b.example.com".to_string()],
+        None,
     );
     gate.snapshots.insert(
         ("ads".to_string(), "3".to_string()),
