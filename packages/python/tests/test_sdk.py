@@ -193,6 +193,16 @@ class Handler(BaseHTTPRequestHandler):
             self._envelope({"workspace": {"id": "app-1", "name": "app"}})
         elif method == "DELETE" and self.path == "/v1/templates/node/1":
             self._envelope({"removed": True})
+        elif method == "GET" and self.path == "/v1/templates?scope=user":
+            self._envelope([{"name": "node", "version": "1"}])
+        elif method == "POST" and self.path == "/v1/templates/build":
+            self._envelope({"name": "node", "version": "2"})
+        elif method == "POST" and self.path == "/v1/templates/node/1/export":
+            self._envelope({"name": "node", "version": "1", "archive": "/tmp/node.tgz"})
+        elif method == "POST" and self.path == "/v1/templates/import":
+            self._envelope({"name": "node", "version": "1"})
+        elif method == "POST" and self.path == "/v1/templates/fetch":
+            self._envelope({"name": "node", "version": "3"})
         elif method == "POST" and self.path == "/v1/leases":
             self._envelope({"lease_id": "lease-1"})
         elif method == "DELETE" and self.path == "/v1/leases/lease-1":
@@ -495,6 +505,23 @@ class SdkTest(unittest.TestCase):
         self.assertEqual(enc.templates.list()[0]["version"], "1")
         enc.templates.instantiate("node", "1", "demo", "app-copy")
         enc.templates.remove("node", "1")
+        self.assertEqual(enc.templates.list(scope="user")[0]["version"], "1")
+        built = enc.templates.build_file("demo", '[template]\nname="node"')
+        self.assertEqual(built["version"], "2")
+        exported = enc.templates.export_template("node", "1", "/tmp/node.tgz")
+        self.assertEqual(exported["archive"], "/tmp/node.tgz")
+        imported = enc.templates.import_template("/tmp/node.tgz")
+        self.assertEqual(imported["name"], "node")
+        fetched = enc.templates.fetch(url="https://x/node.tgz")
+        self.assertEqual(fetched["version"], "3")
+        enc.templates.fetch(git="https://x/node.git", rev="main", digest="sha256:ab")
+        bodies = [
+            json.loads(call["body"])
+            for call in Handler.records
+            if call["path"] == "/v1/templates/fetch"
+        ]
+        self.assertEqual(bodies[0]["url"], "https://x/node.tgz")
+        self.assertEqual(bodies[1]["digest"], "sha256:ab")
 
     def test_processes_and_jobs(self):
         enc = Enclave.connect(self.socket_path)

@@ -218,11 +218,43 @@ export interface TemplateBuildSpec {
   workspace: string;
   name: string;
   version?: string;
+  scope?: string;
+  idempotencyKey?: string;
+}
+
+export interface TemplateBuildFileSpec {
+  sandbox: string;
+  template: string;
+  params?: Record<string, unknown>;
+  scope?: string;
   idempotencyKey?: string;
 }
 
 export interface TemplateInstantiateSpec {
   sandbox: string;
   workspace: string;
+  scope?: string;
+  idempotencyKey?: string;
+}
+
+export interface TemplateExportSpec {
+  output: string;
+  scope?: string;
+  idempotencyKey?: string;
+}
+
+export interface TemplateImportSpec {
+  archive: string;
+  scope?: string;
+  idempotencyKey?: string;
+}
+
+export interface TemplateFetchSpec {
+  url?: string;
+  git?: string;
+  rev?: string;
+  path?: string;
+  digest?: string;
+  scope?: string;
   idempotencyKey?: string;
 }

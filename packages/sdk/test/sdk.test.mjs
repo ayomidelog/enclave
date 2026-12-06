@@ -450,6 +450,26 @@ test("manages leases and templates", async () => {
       envelope({ res: response }, 200, { removed: true });
       return;
     }
+    if (request.method === "GET" && request.url === "/v1/templates?scope=user") {
+      envelope({ res: response }, 200, [{ name: "node", version: "1" }]);
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/templates/build") {
+      envelope({ res: response }, 200, { name: "node", version: "2" });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/templates/node/1/export") {
+      envelope({ res: response }, 200, { name: "node", version: "1", archive: "/tmp/node.tgz" });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/templates/import") {
+      envelope({ res: response }, 200, { name: "node", version: "1" });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/templates/fetch") {
+      envelope({ res: response }, 200, { name: "node", version: "3" });
+      return;
+    }
     failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: "no", retryable: false });
   });
   try {
@@ -465,8 +485,21 @@ test("manages leases and templates", async () => {
     assert.equal((await enc.templates.get("node", "1")).version, "1");
     await enc.templates.instantiate("node", "1", { sandbox: "demo", workspace: "app-copy" });
     await enc.templates.remove("node", "1");
+    assert.equal((await enc.templates.list("user"))[0].version, "1");
+    assert.equal(
+      (await enc.templates.buildFile({ sandbox: "demo", template: "[template]\nname=\"node\"" })).version,
+      "2",
+    );
+    const exported = await enc.templates.exportTemplate("node", "1", { output: "/tmp/node.tgz" });
+    assert.equal(exported.archive, "/tmp/node.tgz");
+    assert.equal((await enc.templates.importTemplate({ archive: "/tmp/node.tgz" })).name, "node");
+    assert.equal((await enc.templates.fetch({ url: "https://x/node.tgz" })).version, "3");
+    await enc.templates.fetch({ git: "https://x/node.git", rev: "main", digest: "sha256:ab" });
     assert.ok(seen.some((entry) => entry.url === "/v1/leases" && entry.payload.includes("\"ttl_ms\":5000")));
     assert.ok(seen.some((entry) => entry.url.endsWith("/instantiate")));
+    const fetched = seen.filter((entry) => entry.url === "/v1/templates/fetch");
+    assert.ok(fetched[0].payload.includes("https://x/node.tgz"));
+    assert.ok(fetched[1].payload.includes("\"digest\":\"sha256:ab\""));
   } finally {
     await daemon.close();
   }
