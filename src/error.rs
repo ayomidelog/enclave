@@ -57,6 +57,20 @@ pub enum ErrorCode {
     NetworkPolicyUnsupported,
     /// A compiled network policy did not apply; the old ruleset stays in force.
     NetworkPolicyApplyFailed,
+    /// A ceiling administration crossed a higher ceiling.
+    NetworkCeilingExceeded,
+    /// The named network list does not exist.
+    NetworkListNotFound,
+    /// A list feed fetch failed upstream.
+    NetworkListFetchFailed,
+    /// Fetched list content did not match its pinned digest.
+    NetworkListDigestMismatch,
+    /// A shrinking or destructive list change needs explicit confirmation.
+    NetworkListConfirmationRequired,
+    /// The interception CA is missing, corrupt, or unusable.
+    NetworkCaUnavailable,
+    /// The requested network mode is forbidden by administration.
+    NetworkModeForbidden,
     /// The network enforcer (enclave-netd) is not reachable.
     NetworkEnforcerUnavailable,
     /// Anything the raising code did not classify.
@@ -85,6 +99,13 @@ impl ErrorCode {
             Self::NetworkPolicyInvalid => "network_policy_invalid",
             Self::NetworkPolicyUnsupported => "network_policy_unsupported",
             Self::NetworkPolicyApplyFailed => "network_policy_apply_failed",
+            Self::NetworkCeilingExceeded => "network_ceiling_exceeded",
+            Self::NetworkListNotFound => "network_list_not_found",
+            Self::NetworkListFetchFailed => "network_list_fetch_failed",
+            Self::NetworkListDigestMismatch => "network_list_digest_mismatch",
+            Self::NetworkListConfirmationRequired => "network_list_confirmation_required",
+            Self::NetworkCaUnavailable => "network_ca_unavailable",
+            Self::NetworkModeForbidden => "network_mode_forbidden",
             Self::NetworkEnforcerUnavailable => "network_enforcer_unavailable",
             Self::Internal => "internal",
         }

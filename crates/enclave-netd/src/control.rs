@@ -239,6 +239,53 @@ pub struct ForwarderStats {
     /// HTTP requests denied at T4.
     #[serde(default)]
     pub http_denied: u64,
+    /// Live proxied connections per workspace and mode, filled at
+    /// query time from the flow table (empty on the shutdown flush).
+    #[serde(default)]
+    pub proxy_live: Vec<ProxyLive>,
+    /// Connection-setup latency per workspace and mode, accumulated
+    /// over the generation: the upstream dial for splices and
+    /// plaintext filters, both TLS handshake legs for intercepts.
+    #[serde(default)]
+    pub proxy_handshakes: Vec<ProxyHandshake>,
+}
+
+/// Live proxied connections for one workspace and proxy mode
+/// (`splice` for blind relays, `intercept` for TLS-intercepted and
+/// HTTP-filtered flows).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyLive {
+    pub workspace: IpAddr,
+    pub mode: String,
+    pub connections: u64,
+}
+
+/// Accumulated dial/handshake latency for one workspace and mode.
+/// Bucket `i` counts observations at or below
+/// [`HANDSHAKE_BUCKETS`]`[i]`; sums are microseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyHandshake {
+    pub workspace: IpAddr,
+    pub mode: String,
+    pub count: u64,
+    pub sum_micros: u64,
+    pub buckets: [u64; HANDSHAKE_BUCKETS.len()],
+}
+
+/// Handshake latency bucket bounds, seconds.
+pub const HANDSHAKE_BUCKETS: [f64; 8] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.5, 1.0, 5.0];
+
+impl ProxyHandshake {
+    /// Record one setup latency: cumulative buckets, count, and sum.
+    pub fn observe(&mut self, secs: f64, micros: u64) {
+        self.count += 1;
+        self.sum_micros += micros;
+        for (bound, bucket) in HANDSHAKE_BUCKETS.iter().zip(self.buckets.iter_mut()) {
+            if secs <= *bound {
+                *bucket += 1;
+            }
+        }
+    }
 }
 
 /// Bind the control socket, replacing a stale one from a dead `netd`.
@@ -423,5 +470,22 @@ mod tests {
             serde_json::from_str::<NetdToDaemon>(&rendered).expect("decode"),
             rejected
         );
+    }
+
+    #[test]
+    fn handshake_observations_fill_cumulative_buckets() {
+        let mut slot = ProxyHandshake {
+            workspace: "10.200.0.10".parse().unwrap(),
+            mode: "splice".to_string(),
+            count: 0,
+            sum_micros: 0,
+            buckets: [0; HANDSHAKE_BUCKETS.len()],
+        };
+        slot.observe(0.007, 7_000);
+        slot.observe(6.0, 6_000_000);
+        assert_eq!(slot.count, 2);
+        assert_eq!(slot.sum_micros, 6_007_000);
+        // 7ms lands in every bound from 0.01 up; 6s in none.
+        assert_eq!(slot.buckets, [0, 1, 1, 1, 1, 1, 1, 1]);
     }
 }

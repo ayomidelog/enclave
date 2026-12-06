@@ -270,7 +270,9 @@ fn spawn_op_thread(
                         complete_insert(&pending, id, admitted);
                     }
                     Ok(DaemonToNetd::StatsRequest { id }) => {
-                        let snapshot = stats.lock().map(|stats| stats.clone()).unwrap_or_default();
+                        let mut snapshot =
+                            stats.lock().map(|stats| stats.clone()).unwrap_or_default();
+                        snapshot.proxy_live = proxy.live_snapshot();
                         let message = NetdToDaemon::StatsSnapshot {
                             id,
                             stats: snapshot,

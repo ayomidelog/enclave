@@ -36,6 +36,19 @@ struct PluginStats {
     duration: Histogram,
 }
 
+#[derive(Default)]
+struct DnsStats {
+    results: BTreeMap<String, u64>,
+    latency: Histogram,
+}
+
+/// (project, workspace, tier, verdict, reason).
+type DecisionKey = (String, String, String, String, String);
+/// (project, workspace, rule id).
+type RuleKey = (String, String, String);
+/// (project, workspace).
+type DnsKey = (String, String);
+
 pub struct Metrics {
     operations: Mutex<BTreeMap<String, OperationStats>>,
     plugins: Mutex<BTreeMap<String, PluginStats>>,
@@ -46,9 +59,33 @@ pub struct Metrics {
     queue_oldest: Mutex<BTreeMap<&'static str, Instant>>,
     last_progress_ms: AtomicU64,
     leases: Mutex<BTreeMap<&'static str, u64>>,
+    network_decisions: Mutex<BTreeMap<DecisionKey, u64>>,
+    network_rule_hits: Mutex<BTreeMap<RuleKey, u64>>,
+    network_dns: Mutex<BTreeMap<DnsKey, DnsStats>>,
+    network_flows_revoked: Mutex<BTreeMap<String, u64>>,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+/// One list's scrape-time state for the list gauges.
+#[derive(Debug, Clone, Default)]
+pub struct ListGauge {
+    pub list: String,
+    pub entries: u64,
+    pub age_secs: Option<u64>,
+    pub last_update_ok: Option<bool>,
+}
+
+/// One proxy handshake histogram for the handshake series.
+#[derive(Debug, Clone, Default)]
+pub struct HandshakeGauge {
+    pub project: String,
+    pub workspace: String,
+    pub mode: String,
+    pub count: u64,
+    pub sum_secs: f64,
+    pub buckets: Vec<u64>,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Gauges {
     pub active_workspaces: u64,
     pub operations_in_flight: u64,
@@ -58,6 +95,16 @@ pub struct Gauges {
     pub reconciler_repairs: u64,
     pub disk_free_bytes: Option<u64>,
     pub queue_capacity: [(&'static str, u64); 3],
+    /// (workspace, family) held T1 set entries.
+    pub network_ipset: Vec<(String, String, u64)>,
+    pub network_lists: Vec<ListGauge>,
+    /// (workspace, enforcer up) for workspaces with an applied document.
+    pub network_enforcer: Vec<(String, u64)>,
+    /// (workspace, installed policy generation).
+    pub network_generations: Vec<(String, u64)>,
+    /// (project, workspace, mode, live connections).
+    pub network_proxy_live: Vec<(String, String, String, u64)>,
+    pub network_proxy_handshakes: Vec<HandshakeGauge>,
 }
 
 static METRICS: OnceLock<Metrics> = OnceLock::new();
@@ -78,6 +125,10 @@ impl Default for Metrics {
             queue_oldest: Mutex::new(BTreeMap::new()),
             last_progress_ms: AtomicU64::new(0),
             leases: Mutex::new(BTreeMap::new()),
+            network_decisions: Mutex::new(BTreeMap::new()),
+            network_rule_hits: Mutex::new(BTreeMap::new()),
+            network_dns: Mutex::new(BTreeMap::new()),
+            network_flows_revoked: Mutex::new(BTreeMap::new()),
         }
     }
 }
@@ -104,6 +155,30 @@ pub fn queue_removed(class: &'static str, count: usize) {
 
 pub fn lease_event(event: &'static str) {
     global().record_lease(event);
+}
+
+/// One ingested network decision: the decisions counter always, the
+/// rule-hits counter when a rule decided.
+pub fn network_decision(
+    project: &str,
+    workspace: &str,
+    tier: &str,
+    verdict: &str,
+    reason: &str,
+    rule_id: Option<&str>,
+) {
+    global().record_network_decision(project, workspace, tier, verdict, reason, rule_id);
+}
+
+/// One T2 answer: counted under its verdict, with upstream latency
+/// when the query left the box (cache answers carry none).
+pub fn network_dns_query(project: &str, workspace: &str, result: &str, latency: Option<Duration>) {
+    global().record_network_dns(project, workspace, result, latency);
+}
+
+/// Flows cut by revocation on a policy apply.
+pub fn network_flows_revoked(workspace: &str, count: u64) {
+    global().record_network_flows_revoked(workspace, count);
 }
 
 /// How long the oldest queued request per class has waited, if any.
@@ -303,6 +378,71 @@ impl Metrics {
         }
     }
 
+    fn record_network_decision(
+        &self,
+        project: &str,
+        workspace: &str,
+        tier: &str,
+        verdict: &str,
+        reason: &str,
+        rule_id: Option<&str>,
+    ) {
+        let mut decisions = self
+            .network_decisions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *decisions
+            .entry((
+                project.to_string(),
+                workspace.to_string(),
+                tier.to_string(),
+                verdict.to_string(),
+                reason.to_string(),
+            ))
+            .or_default() += 1;
+        drop(decisions);
+        if let Some(rule) = rule_id {
+            let mut hits = self
+                .network_rule_hits
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            *hits
+                .entry((project.to_string(), workspace.to_string(), rule.to_string()))
+                .or_default() += 1;
+        }
+    }
+
+    fn record_network_dns(
+        &self,
+        project: &str,
+        workspace: &str,
+        result: &str,
+        latency: Option<Duration>,
+    ) {
+        let mut dns = self
+            .network_dns
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let stats = dns
+            .entry((project.to_string(), workspace.to_string()))
+            .or_default();
+        *stats.results.entry(result.to_string()).or_default() += 1;
+        if let Some(latency) = latency {
+            stats.latency.observe(latency.as_secs_f64());
+        }
+    }
+
+    fn record_network_flows_revoked(&self, workspace: &str, count: u64) {
+        if count == 0 {
+            return;
+        }
+        let mut revoked = self
+            .network_flows_revoked
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *revoked.entry(workspace.to_string()).or_default() += count;
+    }
+
     pub fn render(&self, gauges: Gauges) -> String {
         let mut output = String::new();
         output.push_str("# HELP enclave_up Whether the daemon is serving metrics.\n");
@@ -474,8 +614,223 @@ impl Metrics {
                 stats.duration.count
             ));
         }
+        drop(plugins);
+        self.render_network(&mut output, &gauges);
         output
     }
+
+    /// Network policy series. Counters accumulate at ingest; gauges
+    /// arrive with the scrape. Domain names never appear as labels:
+    /// per-domain data lives in the log and `summary`, not here.
+    fn render_network(&self, output: &mut String, gauges: &Gauges) {
+        let decisions = self
+            .network_decisions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !decisions.is_empty() {
+            output.push_str("# HELP enclave_network_decisions_total Policy decisions by project, workspace, tier, verdict, and reason.\n");
+            output.push_str("# TYPE enclave_network_decisions_total counter\n");
+            for ((project, workspace, tier, verdict, reason), count) in &*decisions {
+                output.push_str(&format!(
+                    "enclave_network_decisions_total{{project=\"{}\",workspace=\"{}\",tier=\"{tier}\",verdict=\"{verdict}\",reason=\"{reason}\"}} {count}\n",
+                    escape(project),
+                    escape(workspace),
+                ));
+            }
+        }
+        drop(decisions);
+        let hits = self
+            .network_rule_hits
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !hits.is_empty() {
+            output.push_str(
+                "# HELP enclave_network_rule_hits_total Decisions attributed to a rule.\n",
+            );
+            output.push_str("# TYPE enclave_network_rule_hits_total counter\n");
+            for ((project, workspace, rule), count) in &*hits {
+                output.push_str(&format!(
+                    "enclave_network_rule_hits_total{{project=\"{}\",workspace=\"{}\",rule_id=\"{}\"}} {count}\n",
+                    escape(project),
+                    escape(workspace),
+                    escape(rule),
+                ));
+            }
+        }
+        drop(hits);
+        let dns = self
+            .network_dns
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !dns.is_empty() {
+            output.push_str("# HELP enclave_network_dns_queries_total DNS answers by verdict.\n");
+            output.push_str("# TYPE enclave_network_dns_queries_total counter\n");
+            for ((project, workspace), stats) in &*dns {
+                for (result, count) in &stats.results {
+                    output.push_str(&format!(
+                        "enclave_network_dns_queries_total{{project=\"{}\",workspace=\"{}\",result=\"{result}\"}} {count}\n",
+                        escape(project),
+                        escape(workspace),
+                    ));
+                }
+            }
+            output.push_str("# HELP enclave_network_dns_latency_seconds Upstream DNS latency.\n");
+            output.push_str("# TYPE enclave_network_dns_latency_seconds histogram\n");
+            for ((project, workspace), stats) in &*dns {
+                render_histogram(
+                    output,
+                    "enclave_network_dns_latency_seconds",
+                    &format!(
+                        "project=\"{}\",workspace=\"{}\"",
+                        escape(project),
+                        escape(workspace)
+                    ),
+                    &stats.latency,
+                );
+            }
+        }
+        drop(dns);
+        let revoked = self
+            .network_flows_revoked
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !revoked.is_empty() {
+            output
+                .push_str("# HELP enclave_network_flows_revoked_total Flows cut by revocation.\n");
+            output.push_str("# TYPE enclave_network_flows_revoked_total counter\n");
+            for (workspace, count) in &*revoked {
+                output.push_str(&format!(
+                    "enclave_network_flows_revoked_total{{workspace=\"{}\"}} {count}\n",
+                    escape(workspace),
+                ));
+            }
+        }
+        drop(revoked);
+        if !gauges.network_ipset.is_empty() {
+            output
+                .push_str("# HELP enclave_network_ipset_entries Held T1 set entries by family.\n");
+            output.push_str("# TYPE enclave_network_ipset_entries gauge\n");
+            for (workspace, family, entries) in &gauges.network_ipset {
+                output.push_str(&format!(
+                    "enclave_network_ipset_entries{{workspace=\"{}\",family=\"{family}\"}} {entries}\n",
+                    escape(workspace),
+                ));
+            }
+        }
+        if !gauges.network_lists.is_empty() {
+            output.push_str("# HELP enclave_network_list_entries Installed list entries.\n");
+            output.push_str("# TYPE enclave_network_list_entries gauge\n");
+            for list in &gauges.network_lists {
+                output.push_str(&format!(
+                    "enclave_network_list_entries{{list=\"{}\"}} {}\n",
+                    escape(&list.list),
+                    list.entries
+                ));
+            }
+            output.push_str(
+                "# HELP enclave_network_list_age_seconds Seconds since the installed version landed.\n",
+            );
+            output.push_str("# TYPE enclave_network_list_age_seconds gauge\n");
+            for list in &gauges.network_lists {
+                if let Some(age) = list.age_secs {
+                    output.push_str(&format!(
+                        "enclave_network_list_age_seconds{{list=\"{}\"}} {age}\n",
+                        escape(&list.list),
+                    ));
+                }
+            }
+            output.push_str("# HELP enclave_network_list_last_update_status Whether the last feed update succeeded (1) or failed (0).\n");
+            output.push_str("# TYPE enclave_network_list_last_update_status gauge\n");
+            for list in &gauges.network_lists {
+                if let Some(ok) = list.last_update_ok {
+                    output.push_str(&format!(
+                        "enclave_network_list_last_update_status{{list=\"{}\"}} {}\n",
+                        escape(&list.list),
+                        u8::from(ok)
+                    ));
+                }
+            }
+        }
+        if !gauges.network_enforcer.is_empty() {
+            output.push_str(
+                "# HELP enclave_network_enforcer_up Whether the enforcer serves the workspace.\n",
+            );
+            output.push_str("# TYPE enclave_network_enforcer_up gauge\n");
+            for (workspace, up) in &gauges.network_enforcer {
+                output.push_str(&format!(
+                    "enclave_network_enforcer_up{{workspace=\"{}\"}} {up}\n",
+                    escape(workspace),
+                ));
+            }
+        }
+        if !gauges.network_generations.is_empty() {
+            output.push_str(
+                "# HELP enclave_network_policy_generation Installed policy generation.\n",
+            );
+            output.push_str("# TYPE enclave_network_policy_generation gauge\n");
+            for (workspace, generation) in &gauges.network_generations {
+                output.push_str(&format!(
+                    "enclave_network_policy_generation{{workspace=\"{}\"}} {generation}\n",
+                    escape(workspace),
+                ));
+            }
+        }
+        if !gauges.network_proxy_live.is_empty() {
+            output.push_str(
+                "# HELP enclave_network_proxy_connections Live proxied connections by mode.\n",
+            );
+            output.push_str("# TYPE enclave_network_proxy_connections gauge\n");
+            for (project, workspace, mode, connections) in &gauges.network_proxy_live {
+                output.push_str(&format!(
+                    "enclave_network_proxy_connections{{project=\"{}\",workspace=\"{}\",mode=\"{mode}\"}} {connections}\n",
+                    escape(project),
+                    escape(workspace),
+                ));
+            }
+        }
+        if !gauges.network_proxy_handshakes.is_empty() {
+            output.push_str("# HELP enclave_network_proxy_handshake_seconds Connection-setup latency by mode.\n");
+            output.push_str("# TYPE enclave_network_proxy_handshake_seconds histogram\n");
+            for handshake in &gauges.network_proxy_handshakes {
+                let labels = format!(
+                    "project=\"{}\",workspace=\"{}\",mode=\"{}\"",
+                    escape(&handshake.project),
+                    escape(&handshake.workspace),
+                    handshake.mode
+                );
+                render_buckets(
+                    output,
+                    "enclave_network_proxy_handshake_seconds",
+                    &labels,
+                    &enclave_netd::control::HANDSHAKE_BUCKETS,
+                    &handshake.buckets,
+                    handshake.count,
+                    handshake.sum_secs,
+                );
+            }
+        }
+    }
+}
+
+/// Render a histogram collected elsewhere (netd handshake buckets),
+/// with explicit bounds rather than the local [`BUCKETS`].
+fn render_buckets(
+    output: &mut String,
+    name: &str,
+    labels: &str,
+    bounds: &[f64],
+    buckets: &[u64],
+    count: u64,
+    sum: f64,
+) {
+    for (bound, bucket) in bounds.iter().zip(buckets.iter()) {
+        output.push_str(&format!(
+            "{name}_bucket{{{labels},le=\"{bound}\"}} {bucket}\n"
+        ));
+    }
+    output.push_str(&format!("{name}_bucket{{{labels},le=\"+Inf\"}} {count}\n"));
+    output.push_str(&format!("{name}_sum{{{labels}}} {sum}\n"));
+    output.push_str(&format!("{name}_count{{{labels}}} {count}\n"));
 }
 
 fn render_histogram(output: &mut String, name: &str, labels: &str, histogram: &Histogram) {

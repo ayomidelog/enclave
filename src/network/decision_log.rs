@@ -184,6 +184,7 @@ fn rotate_if_needed(path: &Path, rotate_bytes: u64) -> anyhow::Result<()> {
 }
 
 struct Attribution {
+    project: String,
     sandbox: String,
     workspace: String,
     fetched_at: Instant,
@@ -222,11 +223,48 @@ pub fn ingest(state_dir: &Path, mut record: DecisionRecord) -> anyhow::Result<u6
     let mut guard = lock(state_dir);
     if let Some(client) = record.client_ip {
         if let Some(names) = attribute(&mut guard, client) {
-            record.sandbox = Some(names.0);
-            record.workspace = Some(names.1);
+            record.project = Some(names.0);
+            record.sandbox = Some(names.1);
+            record.workspace = Some(names.2);
         }
     }
+    observe_metrics(&record);
     guard.store.push(record)
+}
+
+/// Feed the Prometheus counters from one attributed record. Series
+/// stay unattributed-safe: records the registry cannot place still
+/// count, under empty project/workspace labels.
+fn observe_metrics(record: &DecisionRecord) {
+    let project = record.project.as_deref().unwrap_or("");
+    let workspace = record.workspace.as_deref().unwrap_or("");
+    let tier = format!("{:?}", record.tier);
+    let verdict = wire_label(&record.verdict);
+    let reason = wire_label(&record.reason);
+    crate::metrics::network_decision(
+        project,
+        workspace,
+        &tier,
+        &verdict,
+        &reason,
+        record.rule_id.as_deref(),
+    );
+    if matches!(record.tier, enclave_netpolicy::decide::Tier::T2) {
+        crate::metrics::network_dns_query(
+            project,
+            workspace,
+            &verdict,
+            record.upstream_ms.map(std::time::Duration::from_millis),
+        );
+    }
+}
+
+/// The serde wire string of a snake_case label enum.
+fn wire_label(value: &impl serde::Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 /// Read stored records newest-first. `state_dir` selects the singleton on
@@ -244,23 +282,30 @@ pub fn read_recent(
         .read(sandbox, workspace, verdict, since_seq, limit)
 }
 
-fn attribute(state: &mut StoreState, client: IpAddr) -> Option<(String, String)> {
+fn attribute(state: &mut StoreState, client: IpAddr) -> Option<(String, String, String)> {
     if let Some(cached) = state.attribution.get(&client) {
         if cached.fetched_at.elapsed().as_secs() < ATTRIBUTION_TTL_SECS {
-            return Some((cached.sandbox.clone(), cached.workspace.clone()));
+            return Some((
+                cached.project.clone(),
+                cached.sandbox.clone(),
+                cached.workspace.clone(),
+            ));
         }
     }
     // The registry is keyed by sandbox, but only the workspace record knows
     // its assigned IP, so attribution scans for the matching address. The
-    // 30s cache above keeps this off the per-query hot path. Project stays
-    // unset: project membership lives in the catalog, not the registry, and
-    // catalog attribution is not wired yet.
+    // 30s cache above keeps this off the per-query hot path. Project comes
+    // from the sandbox's membership file, defaulting to the default project.
     let found = crate::registry::with_registry(&state.state_dir, |registry| {
         let mut hit = None;
         for sandbox in registry.sandboxes.values() {
             for workspace in sandbox.workspaces.values() {
                 if workspace.assigned_ip.as_deref() == Some(&client.to_string()) {
-                    hit = Some((sandbox.metadata.name.clone(), workspace.name.clone()));
+                    hit = Some((
+                        crate::project::sandbox_project(&sandbox.metadata),
+                        sandbox.metadata.name.clone(),
+                        workspace.name.clone(),
+                    ));
                     break;
                 }
             }
@@ -271,8 +316,9 @@ fn attribute(state: &mut StoreState, client: IpAddr) -> Option<(String, String)>
     state.attribution.insert(
         client,
         Attribution {
-            sandbox: found.0.clone(),
-            workspace: found.1.clone(),
+            project: found.0.clone(),
+            sandbox: found.1.clone(),
+            workspace: found.2.clone(),
             fetched_at: Instant::now(),
         },
     );

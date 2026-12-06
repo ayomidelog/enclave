@@ -68,6 +68,7 @@ struct SupervisorState {
     child: Option<Child>,
     control_write: Option<UnixStream>,
     broker: Option<Arc<crate::daemon::events::EventBroker>>,
+    enforcer_healthy: bool,
 }
 
 impl SupervisorState {
@@ -79,6 +80,7 @@ impl SupervisorState {
             child: None,
             control_write: None,
             broker: None,
+            enforcer_healthy: true,
         }
     }
 }
@@ -117,11 +119,12 @@ struct InsertionGate {
     /// every teardown caller.
     state_dir: Option<PathBuf>,
     buckets: HashMap<IpAddr, Bucket>,
-    /// Entries admitted per IP since the policy was (re)applied. Monotonic
-    /// within a generation: the kernel expires entries the counter cannot
-    /// see, so this over-counts (fail-closed) until the reconciler reads
-    /// the kernel truth back.
-    counts: HashMap<IpAddr, u64>,
+    /// Entries admitted per IP since the policy was (re)applied, split
+    /// by family for the ipset gauges. Monotonic within a generation:
+    /// the kernel expires entries the counter cannot see, so this
+    /// over-counts (fail-closed) until the reconciler reads the kernel
+    /// truth back.
+    counts: HashMap<IpAddr, (u64, u64)>,
     capacity_events: HashMap<IpAddr, Instant>,
 }
 
@@ -272,15 +275,24 @@ impl InsertionGate {
     }
 
     fn check_cap(&self, workspace: IpAddr, addrs: usize) -> Result<(), Refusal> {
-        let held = self.counts.get(&workspace).copied().unwrap_or(0);
-        if held + addrs as u64 > SET_CAP_PER_WORKSPACE {
+        if Self::held(&self.counts, workspace) + addrs as u64 > SET_CAP_PER_WORKSPACE {
             return Err(Refusal::AtCapacity);
         }
         Ok(())
     }
 
-    fn commit(&mut self, workspace: IpAddr, addrs: usize) {
-        *self.counts.entry(workspace).or_insert(0) += addrs as u64;
+    fn held(counts: &HashMap<IpAddr, (u64, u64)>, workspace: IpAddr) -> u64 {
+        counts.get(&workspace).map(|(v4, v6)| v4 + v6).unwrap_or(0)
+    }
+
+    fn commit(&mut self, workspace: IpAddr, addrs: &[IpAddr]) {
+        let slot = self.counts.entry(workspace).or_insert((0, 0));
+        for addr in addrs {
+            match addr {
+                IpAddr::V4(_) => slot.0 += 1,
+                IpAddr::V6(_) => slot.1 += 1,
+            }
+        }
     }
 
     /// Whether a capacity event for this workspace is due (throttled).
@@ -342,10 +354,7 @@ fn handle_insert(
     }
     if let Err(refusal) = gate.check_cap(workspace_ip, addrs.len()) {
         if gate.capacity_event_due(workspace_ip) {
-            publish_capacity_event(
-                &target,
-                gate.counts.get(&workspace_ip).copied().unwrap_or(0),
-            );
+            publish_capacity_event(&target, InsertionGate::held(&gate.counts, workspace_ip));
         }
         return (false, Some(refusal.reason().to_string()));
     }
@@ -360,7 +369,7 @@ fn handle_insert(
         tracing::warn!("nft insertion for {workspace_ip} failed: {error:#}");
         return (false, Some(format!("nft insertion failed: {error:#}")));
     }
-    gate.commit(workspace_ip, addrs.len());
+    gate.commit(workspace_ip, addrs);
     (true, None)
 }
 
@@ -876,6 +885,23 @@ pub fn install_snapshot(state_dir: &Path, resolved: &super::lists::ResolvedSnaps
     }
 }
 
+/// Whether supervision has a ready generation. The scrape reads
+/// this rather than querying: a scrape must not start the supervisor.
+pub(crate) fn is_ready() -> bool {
+    lock().ready
+}
+
+/// Held insertion counts per workspace IP, split by family, for the
+/// ipset gauges. Over-counts like the gate (fail-closed); entries the
+/// kernel expired still read until the next apply resets the counter.
+pub(crate) fn insertion_counts() -> Vec<(IpAddr, u64, u64)> {
+    gate_lock()
+        .counts
+        .iter()
+        .map(|(ip, (v4, v6))| (*ip, *v4, *v6))
+        .collect()
+}
+
 /// Read the live forwarder counters from the running `netd`. Unlike
 /// installs this never starts the supervisor: a missing `netd` fails
 /// with `NetworkEnforcerUnavailable` so callers can report it down.
@@ -1044,10 +1070,7 @@ fn handle_insert_doh(
     }
     if let Err(refusal) = gate.check_cap(workspace_ip, fresh.len()) {
         if gate.capacity_event_due(workspace_ip) {
-            publish_capacity_event(
-                &target,
-                gate.counts.get(&workspace_ip).copied().unwrap_or(0),
-            );
+            publish_capacity_event(&target, InsertionGate::held(&gate.counts, workspace_ip));
         }
         return (false, Some(refusal.reason().to_string()));
     }
@@ -1057,7 +1080,7 @@ fn handle_insert_doh(
         tracing::warn!("nft doh insertion for {workspace_ip} failed: {error:#}");
         return (false, Some(format!("nft insertion failed: {error:#}")));
     }
-    gate.commit(workspace_ip, fresh.len());
+    gate.commit(workspace_ip, &fresh);
     (true, None)
 }
 
@@ -1317,9 +1340,13 @@ fn supervise(state_dir: PathBuf, options: NetdOptions) {
     let mut backoff = Duration::from_secs(1);
     while !shutdown.load(Ordering::Relaxed) {
         match run_generation(&state_dir, &options, &shutdown) {
-            Ok(()) => backoff = Duration::from_secs(1),
+            Ok(()) => {
+                backoff = Duration::from_secs(1);
+                mark_enforcer_unhealthy("generation exited");
+            }
             Err(error) => {
                 tracing::warn!("enclave-netd generation failed: {error:#}");
+                mark_enforcer_unhealthy(&format!("{error:#}"));
             }
         }
         if shutdown.load(Ordering::Relaxed) {
@@ -1329,6 +1356,44 @@ fn supervise(state_dir: PathBuf, options: NetdOptions) {
         backoff = (backoff * 2).min(MAX_BACKOFF);
     }
     lock().running = false;
+}
+
+/// Record a failed generation: the first failure publishes
+/// `enforcer_unhealthy`; retries stay silent until a generation
+/// reports ready again (which publishes `enforcer_recovered`).
+/// Shutdown exits never publish: stopping is not a failure.
+fn mark_enforcer_unhealthy(reason: &str) {
+    let mut guard = lock();
+    if guard.shutdown.load(Ordering::Relaxed) || !guard.enforcer_healthy {
+        return;
+    }
+    guard.enforcer_healthy = false;
+    if let Some(broker) = guard.broker.clone() {
+        broker.publish(
+            enclave_protocol::EventType::NetworkEnforcerUnhealthy,
+            None,
+            None,
+            None,
+            serde_json::json!({ "reason": reason }),
+        );
+    }
+}
+
+fn mark_enforcer_recovered() {
+    let mut guard = lock();
+    if guard.enforcer_healthy {
+        return;
+    }
+    guard.enforcer_healthy = true;
+    if let Some(broker) = guard.broker.clone() {
+        broker.publish(
+            enclave_protocol::EventType::NetworkEnforcerRecovered,
+            None,
+            None,
+            None,
+            serde_json::json!({}),
+        );
+    }
 }
 
 /// One child from spawn to EOF. `Ok` means it lived and exited (or we are
@@ -1371,6 +1436,7 @@ fn run_generation(
     lock().ready = true;
     lock().control_write = stream.try_clone().ok();
     tracing::info!("enclave-netd is ready");
+    mark_enforcer_recovered();
     // The pump runs first: repush installs snapshots synchronously and
     // blocks on their acks, so the ack reader must already be live or
     // the first install deadlocks the generation to its timeout.

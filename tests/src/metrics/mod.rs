@@ -15,6 +15,7 @@ fn renders_fixed_metric_names_and_histogram_buckets() {
         reconciler_repairs: 3,
         disk_free_bytes: Some(1024),
         queue_capacity: [("control", 128), ("transfer", 8), ("exec", 512)],
+        ..Default::default()
     });
     assert!(rendered.contains("enclave_up 1"));
     assert!(rendered.contains("enclave_active_workspaces 2"));
@@ -125,4 +126,71 @@ fn renders_lease_churn_queue_age_and_absent_gauges() {
     assert!(!rendered.contains("enclave_reconciler_lag_ms"));
     assert!(rendered.contains("enclave_reconciler_repairs_total 0"));
     assert!(!rendered.contains("enclave_disk_free_bytes"));
+}
+
+#[test]
+fn renders_network_counters_and_gauges() {
+    let metrics = Metrics::default();
+    metrics.record_network_decision("agents", "coder", "T2", "allow", "rule", Some("npm"));
+    metrics.record_network_decision("agents", "coder", "T3", "deny", "default", None);
+    metrics.record_network_dns("agents", "coder", "allow", Some(Duration::from_millis(12)));
+    metrics.record_network_dns("agents", "coder", "deny", None);
+    metrics.record_network_flows_revoked("coder", 4);
+    metrics.record_network_flows_revoked("coder", 0);
+    let rendered = metrics.render(Gauges {
+        network_ipset: vec![("coder".to_string(), "v4".to_string(), 9)],
+        network_lists: vec![ListGauge {
+            list: "ads".to_string(),
+            entries: 120,
+            age_secs: Some(60),
+            last_update_ok: Some(true),
+        }],
+        network_enforcer: vec![("coder".to_string(), 1)],
+        network_generations: vec![("coder".to_string(), 17)],
+        network_proxy_live: vec![(
+            "agents".to_string(),
+            "coder".to_string(),
+            "splice".to_string(),
+            2,
+        )],
+        network_proxy_handshakes: vec![HandshakeGauge {
+            project: "agents".to_string(),
+            workspace: "coder".to_string(),
+            mode: "splice".to_string(),
+            count: 3,
+            sum_secs: 0.06,
+            buckets: vec![1, 2, 3, 3, 3, 3, 3, 3],
+        }],
+        ..Default::default()
+    });
+    for line in [
+        "enclave_network_decisions_total{project=\"agents\",workspace=\"coder\",tier=\"T2\",verdict=\"allow\",reason=\"rule\"} 1",
+        "enclave_network_decisions_total{project=\"agents\",workspace=\"coder\",tier=\"T3\",verdict=\"deny\",reason=\"default\"} 1",
+        "enclave_network_rule_hits_total{project=\"agents\",workspace=\"coder\",rule_id=\"npm\"} 1",
+        "enclave_network_dns_queries_total{project=\"agents\",workspace=\"coder\",result=\"allow\"} 1",
+        "enclave_network_dns_queries_total{project=\"agents\",workspace=\"coder\",result=\"deny\"} 1",
+        "enclave_network_dns_latency_seconds_count{project=\"agents\",workspace=\"coder\"} 1",
+        "enclave_network_flows_revoked_total{workspace=\"coder\"} 4",
+        "enclave_network_ipset_entries{workspace=\"coder\",family=\"v4\"} 9",
+        "enclave_network_list_entries{list=\"ads\"} 120",
+        "enclave_network_list_age_seconds{list=\"ads\"} 60",
+        "enclave_network_list_last_update_status{list=\"ads\"} 1",
+        "enclave_network_enforcer_up{workspace=\"coder\"} 1",
+        "enclave_network_policy_generation{workspace=\"coder\"} 17",
+        "enclave_network_proxy_connections{project=\"agents\",workspace=\"coder\",mode=\"splice\"} 2",
+        "enclave_network_proxy_handshake_seconds_count{project=\"agents\",workspace=\"coder\",mode=\"splice\"} 3",
+    ] {
+        assert!(rendered.contains(line), "{rendered}");
+    }
+    // One histogram observation lands in every bound at or above it.
+    assert!(
+        rendered.contains(
+            "enclave_network_proxy_handshake_seconds_bucket{project=\"agents\",workspace=\"coder\",mode=\"splice\",le=\"0.01\"} 2"
+        ),
+        "{rendered}"
+    );
+    // Unattributed series stay absent when nothing recorded them.
+    let empty = Metrics::default().render(Gauges::default());
+    assert!(!empty.contains("enclave_network_decisions_total"));
+    assert!(!empty.contains("enclave_network_proxy_connections"));
 }

@@ -89,6 +89,15 @@ fn error_code(error: &Error, context: &Context<'_>) -> ErrorCode {
         crate::error::ErrorCode::NetworkPolicyInvalid => ErrorCode::NetworkPolicyInvalid,
         crate::error::ErrorCode::NetworkPolicyUnsupported => ErrorCode::NetworkPolicyUnsupported,
         crate::error::ErrorCode::NetworkPolicyApplyFailed => ErrorCode::NetworkPolicyApplyFailed,
+        crate::error::ErrorCode::NetworkCeilingExceeded => ErrorCode::NetworkCeilingExceeded,
+        crate::error::ErrorCode::NetworkListNotFound => ErrorCode::NetworkListNotFound,
+        crate::error::ErrorCode::NetworkListFetchFailed => ErrorCode::NetworkListFetchFailed,
+        crate::error::ErrorCode::NetworkListDigestMismatch => ErrorCode::NetworkListDigestMismatch,
+        crate::error::ErrorCode::NetworkListConfirmationRequired => {
+            ErrorCode::NetworkListConfirmationRequired
+        }
+        crate::error::ErrorCode::NetworkCaUnavailable => ErrorCode::NetworkCaUnavailable,
+        crate::error::ErrorCode::NetworkModeForbidden => ErrorCode::NetworkModeForbidden,
         crate::error::ErrorCode::NetworkEnforcerUnavailable => {
             ErrorCode::NetworkEnforcerUnavailable
         }

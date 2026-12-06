@@ -36,8 +36,25 @@ pub struct RefreshOutcome {
     pub version: Option<String>,
     pub entries: usize,
     pub kept_last_good: bool,
+    /// The shrink/growth guards held an otherwise valid fetch.
+    pub held: bool,
     pub error: Option<String>,
 }
+
+/// A guard hold, distinct from a fetch failure: the content arrived
+/// fine but shrank below the floor or grew past the ratio, so
+/// last-good stays installed and the hold is reported as its own
+/// outcome rather than an error.
+#[derive(Debug)]
+struct GuardHold(String);
+
+impl std::fmt::Display for GuardHold {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for GuardHold {}
 
 /// Validate a feed config before storing it. Fails closed on
 /// nonsense rather than scheduling a broken feed.
@@ -142,6 +159,7 @@ fn persist_outcome(
                 .map(|record| record.entries)
                 .unwrap_or(0),
             kept_last_good: true,
+            held: false,
             error: None,
         },
         RefreshAttempt::Accepted {
@@ -153,15 +171,24 @@ fn persist_outcome(
                 version: Some(version.clone()),
                 entries: *entries,
                 kept_last_good: false,
+                held: false,
                 error: None,
             }
         }
+        RefreshAttempt::Held { reason } => RefreshOutcome {
+            version: None,
+            entries: 0,
+            kept_last_good: true,
+            held: true,
+            error: Some(reason.clone()),
+        },
         RefreshAttempt::Failed { error } => {
             state.consecutive_failures += 1;
             RefreshOutcome {
                 version: None,
                 entries: 0,
                 kept_last_good: true,
+                held: false,
                 error: Some(error.clone()),
             }
         }
@@ -185,7 +212,7 @@ fn persist_outcome(
                 state.last_modified = last_modified;
             }
         }
-        RefreshAttempt::Failed { .. } => {}
+        RefreshAttempt::Held { .. } | RefreshAttempt::Failed { .. } => {}
     }
     push_history(&mut state, &public);
     manifest.feed_state = Some(state);
@@ -222,6 +249,9 @@ enum RefreshAttempt {
         etag: Option<String>,
         last_modified: Option<String>,
     },
+    Held {
+        reason: String,
+    },
     Failed {
         error: String,
     },
@@ -231,8 +261,13 @@ fn refresh_inner(state_dir: &Path, manifest: &ListManifest, config: &FeedConfig)
     let outcome = refresh_fetch(state_dir, manifest, config);
     match outcome {
         Ok(attempt) => attempt,
-        Err(error) => RefreshAttempt::Failed {
-            error: format!("{error:#}"),
+        Err(error) => match error.downcast_ref::<GuardHold>() {
+            Some(held) => RefreshAttempt::Held {
+                reason: held.0.clone(),
+            },
+            None => RefreshAttempt::Failed {
+                error: format!("{error:#}"),
+            },
         },
     }
 }
@@ -280,7 +315,9 @@ fn refresh_fetch(
     }
     if let Some(floor) = config.min_entries {
         if entries < floor {
-            anyhow::bail!("feed shrank to {entries} entries (floor {floor})");
+            return Err(anyhow::Error::new(GuardHold(format!(
+                "feed shrank to {entries} entries (floor {floor})"
+            ))));
         }
     }
     if hex_digest(&body)
@@ -303,11 +340,10 @@ fn refresh_fetch(
     {
         let ceiling = (last.entries as f64 * config.max_growth_ratio).ceil() as usize;
         if entries > ceiling.max(1) {
-            anyhow::bail!(
+            return Err(anyhow::Error::new(GuardHold(format!(
                 "feed grew to {entries} entries (last good {}, ratio {})",
-                last.entries,
-                config.max_growth_ratio
-            );
+                last.entries, config.max_growth_ratio
+            ))));
         }
     }
     let record = lists::store_compiled(

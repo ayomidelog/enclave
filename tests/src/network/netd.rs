@@ -317,7 +317,7 @@ fn admissions_reach_exec_with_clamped_ttl_and_attribution() {
     assert_eq!(seen[0].5, "registry.npmjs.org npm");
     assert_eq!(
         gate.counts.get(&"10.200.9.13".parse().unwrap()).copied(),
-        Some(1)
+        Some((1, 0))
     );
 }
 
@@ -460,7 +460,7 @@ fn rate_limit_trips_on_an_empty_bucket_and_refills() {
 fn capacity_refuses_past_the_cap() {
     let mut gate = applied_gate("10.200.9.17", 1, &["npm", "r"]);
     let ip: IpAddr = "10.200.9.17".parse().unwrap();
-    gate.commit(ip, SET_CAP_PER_WORKSPACE as usize);
+    gate.counts.insert(ip, (SET_CAP_PER_WORKSPACE, 0));
     let (admitted, reason) = handle_insert(
         &mut gate,
         ip,

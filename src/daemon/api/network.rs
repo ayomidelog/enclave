@@ -556,17 +556,22 @@ pub(super) fn list_refresh(state_dir: &std::path::Path, body: &Value) -> Result<
                 }
             }
         }
+        emit_refresh_outcome(name, &outcome);
         return Ok(json!({
             "name": name,
             "version": outcome.version,
             "entries": outcome.entries,
             "kept_last_good": outcome.kept_last_good,
+            "held": outcome.held,
             "error": outcome.error,
         }));
     }
     let outcomes = crate::network::feeds::refresh_due(state_dir, &|name, channel| {
         crate::network::netd::reapply_list_consumers(state_dir, name, channel);
     });
+    for (name, outcome) in &outcomes {
+        emit_refresh_outcome(name, outcome);
+    }
     Ok(json!({
         "refreshed": outcomes
             .iter()
@@ -576,11 +581,56 @@ pub(super) fn list_refresh(state_dir: &std::path::Path, body: &Value) -> Result<
                     "version": outcome.version,
                     "entries": outcome.entries,
                     "kept_last_good": outcome.kept_last_good,
+                    "held": outcome.held,
                     "error": outcome.error,
                 })
             })
             .collect::<Vec<_>>(),
     }))
+}
+
+/// Publish one refresh outcome: a new version is an update, a guard
+/// hold is its own event, any other error is a failure. Unchanged
+/// feeds stay silent. No broker, no events.
+fn emit_refresh_outcome(name: &str, outcome: &crate::network::feeds::RefreshOutcome) {
+    let Some(broker) = crate::network::event_broker() else {
+        return;
+    };
+    if let Some(version) = outcome.version.as_deref() {
+        broker.publish(
+            enclave_protocol::EventType::NetworkListUpdated,
+            None,
+            None,
+            None,
+            serde_json::json!({
+                "list": name,
+                "version": version,
+                "entries": outcome.entries,
+            }),
+        );
+    } else if outcome.held {
+        broker.publish(
+            enclave_protocol::EventType::NetworkListShrinkHeld,
+            None,
+            None,
+            None,
+            serde_json::json!({
+                "list": name,
+                "reason": outcome.error,
+            }),
+        );
+    } else if let Some(error) = outcome.error.as_deref() {
+        broker.publish(
+            enclave_protocol::EventType::NetworkListUpdateFailed,
+            None,
+            None,
+            None,
+            serde_json::json!({
+                "list": name,
+                "error": error,
+            }),
+        );
+    }
 }
 
 /// `POST /v1/network/validate`: expand profiles, then compile; always

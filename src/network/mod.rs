@@ -31,6 +31,18 @@ use anyhow::{bail, Context, Result};
 static HOST_NETWORKING_READY: AtomicBool = AtomicBool::new(false);
 static HOST_NETWORKING_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static ALLOW_HOST_LOCAL: AtomicBool = AtomicBool::new(false);
+static EVENT_BROKER: OnceLock<std::sync::Arc<crate::daemon::events::EventBroker>> = OnceLock::new();
+
+/// Hand the network layer the daemon's event broker. Called once at
+/// daemon startup; CLI and test paths never set it, and emission
+/// without it is a silent no-op.
+pub fn set_event_broker(broker: std::sync::Arc<crate::daemon::events::EventBroker>) {
+    let _ = EVENT_BROKER.set(broker);
+}
+
+pub(crate) fn event_broker() -> Option<std::sync::Arc<crate::daemon::events::EventBroker>> {
+    EVENT_BROKER.get().cloned()
+}
 
 /// Let workspaces reach host-local addresses and the metadata endpoint.
 ///

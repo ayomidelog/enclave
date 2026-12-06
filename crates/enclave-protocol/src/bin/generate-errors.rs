@@ -137,6 +137,34 @@ const FIXES: &[(&str, &str)] = &[
         "The compiled ruleset did not apply; the previous ruleset is still in force and nothing partially applied. Fix the cause in `details` and retry.",
     ),
     (
+        "NETWORK_CEILING_EXCEEDED",
+        "The change crosses an allow-ceiling a higher layer set. Narrow the domains or CIDRs to fit, or have the ceiling owner widen it.",
+    ),
+    (
+        "NETWORK_LIST_NOT_FOUND",
+        "No list with that name exists in this project. List names with `network list` to confirm the spelling.",
+    ),
+    (
+        "NETWORK_LIST_FETCH_FAILED",
+        "The feed fetch failed upstream; last-good stays installed. Retry once the feed recovers; sustained failures mean the URL or network needs attention.",
+    ),
+    (
+        "NETWORK_LIST_DIGEST_MISMATCH",
+        "Fetched content did not match the pinned digest; last-good stays installed. Re-pin with the feed's published digest after verifying it out of band.",
+    ),
+    (
+        "NETWORK_LIST_CONFIRMATION_REQUIRED",
+        "The change shrinks or replaces installed content. Repeat with explicit confirmation once the new version is reviewed.",
+    ),
+    (
+        "NETWORK_CA_UNAVAILABLE",
+        "The interception CA is missing or unusable. Initialize it (`network ca init`) or repair the stored keys, then retry.",
+    ),
+    (
+        "NETWORK_MODE_FORBIDDEN",
+        "Administration forbids that mode here. Use an allowed mode, or have the admin relax the mode governance.",
+    ),
+    (
         "NETWORK_ENFORCER_UNAVAILABLE",
         "The DNS enforcer (`enclave-netd`) is not reachable. The supervisor is restarting it; retry shortly, and check `enclave doctor` if it persists.",
     ),

@@ -118,9 +118,26 @@ struct ListenerHandle {
 /// idle timeouts.
 type FlowTable = Arc<Mutex<HashMap<IpAddr, HashMap<u64, TrackedFlow>>>>;
 
+/// How a flow relays: blind bytes or inspected content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ProxyMode {
+    Splice,
+    Intercept,
+}
+
+impl ProxyMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Splice => "splice",
+            Self::Intercept => "intercept",
+        }
+    }
+}
+
 struct TrackedFlow {
     client: TcpStream,
     upstream: TcpStream,
+    mode: ProxyMode,
 }
 
 /// Unregisters its flow on drop, so the table cannot leak entries no
@@ -136,6 +153,7 @@ impl FlowGuard {
         table: &FlowTable,
         ids: &AtomicU64,
         workspace: IpAddr,
+        mode: ProxyMode,
         client: &TcpStream,
         upstream: &TcpStream,
     ) -> Option<Self> {
@@ -143,6 +161,7 @@ impl FlowGuard {
         let flow = TrackedFlow {
             client: client.try_clone().ok()?,
             upstream: upstream.try_clone().ok()?,
+            mode,
         };
         table
             .lock()
@@ -311,6 +330,39 @@ impl Proxy {
             eprintln!("netd: closed {closed} revoked flows for {workspace_ip}");
         }
     }
+
+    /// Live proxied connections per workspace and mode, counted from
+    /// the flow table. The stats query fills `proxy_live` from this.
+    pub fn live_snapshot(&self) -> Vec<super::control::ProxyLive> {
+        match self.flows.lock() {
+            Ok(table) => count_live(&table),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+/// Count live flows per workspace and mode, sorted for stable output.
+fn count_live(
+    table: &HashMap<IpAddr, HashMap<u64, TrackedFlow>>,
+) -> Vec<super::control::ProxyLive> {
+    let mut counts: HashMap<(IpAddr, ProxyMode), u64> = HashMap::new();
+    for (workspace, flows) in table.iter() {
+        for flow in flows.values() {
+            *counts.entry((*workspace, flow.mode)).or_default() += 1;
+        }
+    }
+    let mut live: Vec<super::control::ProxyLive> = counts
+        .into_iter()
+        .map(
+            |((workspace, mode), connections)| super::control::ProxyLive {
+                workspace,
+                mode: mode.as_str().to_string(),
+                connections,
+            },
+        )
+        .collect();
+    live.sort_by(|a, b| (a.workspace, &a.mode).cmp(&(b.workspace, &b.mode)));
+    live
 }
 
 fn revoke_flows_in(table: &FlowTable, workspace_ip: IpAddr) -> usize {
@@ -524,6 +576,35 @@ impl Shared {
         if let Ok(mut stats) = self.stats.lock() {
             apply(&mut stats);
         }
+    }
+
+    /// Record one connection-setup latency (dial or TLS handshake leg)
+    /// for the workspace and mode. Failures never reach here: only
+    /// successful setups observe, so the histogram reads as setup
+    /// cost rather than failure noise.
+    fn observe_handshake(&self, workspace: IpAddr, mode: ProxyMode, elapsed: Duration) {
+        let secs = elapsed.as_secs_f64();
+        let micros = elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
+        self.bump(|stats| {
+            let slot = match stats
+                .proxy_handshakes
+                .iter_mut()
+                .find(|slot| slot.workspace == workspace && slot.mode == mode.as_str())
+            {
+                Some(slot) => slot,
+                None => {
+                    stats.proxy_handshakes.push(super::control::ProxyHandshake {
+                        workspace,
+                        mode: mode.as_str().to_string(),
+                        count: 0,
+                        sum_micros: 0,
+                        buckets: [0; super::control::HANDSHAKE_BUCKETS.len()],
+                    });
+                    stats.proxy_handshakes.last_mut().expect("just pushed")
+                }
+            };
+            slot.observe(secs, micros);
+        });
     }
 
     fn emit(&self, record: DecisionRecord) {
@@ -1177,12 +1258,15 @@ impl Shared {
         prefix: Vec<u8>,
     ) {
         for dst in &addrs {
+            let dial_started = Instant::now();
             match self.fd.dial(workspace, *dst, EXPLICIT_DIAL_TIMEOUT) {
                 Ok(upstream) => {
+                    self.observe_handshake(workspace, ProxyMode::Splice, dial_started.elapsed());
                     let _flow = FlowGuard::register(
                         &self.flows,
                         &self.flow_ids,
                         workspace,
+                        ProxyMode::Splice,
                         &client,
                         &upstream,
                     );
@@ -1276,6 +1360,7 @@ impl Shared {
         original: SocketAddr,
         prefix: Vec<u8>,
     ) {
+        let dial_started = Instant::now();
         let upstream = match self.fd.dial(workspace, original, CONNECT_TIMEOUT) {
             Ok(upstream) => upstream,
             Err(error) => {
@@ -1284,8 +1369,16 @@ impl Shared {
                 return;
             }
         };
+        self.observe_handshake(workspace, ProxyMode::Intercept, dial_started.elapsed());
         let idle = policy.compiled.policy.tls.resolve_idle_timeout();
-        let _flow = FlowGuard::register(&self.flows, &self.flow_ids, workspace, &client, &upstream);
+        let _flow = FlowGuard::register(
+            &self.flows,
+            &self.flow_ids,
+            workspace,
+            ProxyMode::Intercept,
+            &client,
+            &upstream,
+        );
         let pump = FilterPump::new(Box::new(client), Box::new(upstream), prefix, idle);
         self.filter_loop(pump, policy, peer, original, RequestScheme::Http);
     }
@@ -1685,6 +1778,7 @@ impl Shared {
                     return;
                 }
             };
+        let upstream_handshake_started = Instant::now();
         if let Err(error) = drive_handshake(&mut upstream_conn, &mut upstream) {
             if is_cert_failure(&error) {
                 eprintln!("netd: upstream certificate rejected for {peer}: {error}");
@@ -1695,6 +1789,11 @@ impl Shared {
             }
             return;
         }
+        self.observe_handshake(
+            workspace,
+            ProxyMode::Intercept,
+            upstream_handshake_started.elapsed(),
+        );
         // Client leg, with the peeked flight fed first.
         let server_config = match tls.server_config(chain, key) {
             Ok(config) => config,
@@ -1730,12 +1829,25 @@ impl Shared {
             deny(self, Reason::UnknownProtocol);
             return;
         }
+        let client_handshake_started = Instant::now();
         if let Err(error) = drive_handshake(&mut client_conn, &mut client) {
             eprintln!("netd: client handshake for {peer} failed: {error}");
             deny(self, Reason::UnknownProtocol);
             return;
         }
-        let _flow = FlowGuard::register(&self.flows, &self.flow_ids, workspace, &client, &upstream);
+        self.observe_handshake(
+            workspace,
+            ProxyMode::Intercept,
+            client_handshake_started.elapsed(),
+        );
+        let _flow = FlowGuard::register(
+            &self.flows,
+            &self.flow_ids,
+            workspace,
+            ProxyMode::Intercept,
+            &client,
+            &upstream,
+        );
         let pump = FilterPump::new(
             Box::new(TlsServerStream {
                 inner: rustls::StreamOwned::new(client_conn, client),
@@ -1760,10 +1872,18 @@ impl Shared {
         peer: SocketAddr,
         prefix: Vec<u8>,
     ) {
+        let dial_started = Instant::now();
         match self.fd.dial(workspace, dst, CONNECT_TIMEOUT) {
             Ok(upstream) => {
-                let _flow =
-                    FlowGuard::register(&self.flows, &self.flow_ids, workspace, &client, &upstream);
+                self.observe_handshake(workspace, ProxyMode::Splice, dial_started.elapsed());
+                let _flow = FlowGuard::register(
+                    &self.flows,
+                    &self.flow_ids,
+                    workspace,
+                    ProxyMode::Splice,
+                    &client,
+                    &upstream,
+                );
                 splice(
                     client,
                     upstream,
@@ -1785,10 +1905,18 @@ impl Shared {
         peer: SocketAddr,
         prefix: Vec<u8>,
     ) {
+        let dial_started = Instant::now();
         match self.fd.dial(workspace, dst, CONNECT_TIMEOUT) {
             Ok(upstream) => {
-                let _flow =
-                    FlowGuard::register(&self.flows, &self.flow_ids, workspace, &client, &upstream);
+                self.observe_handshake(workspace, ProxyMode::Splice, dial_started.elapsed());
+                let _flow = FlowGuard::register(
+                    &self.flows,
+                    &self.flow_ids,
+                    workspace,
+                    ProxyMode::Splice,
+                    &client,
+                    &upstream,
+                );
                 splice(
                     client,
                     upstream,
@@ -3740,8 +3868,15 @@ mod tests {
         let workspace: IpAddr = "10.200.0.9".parse().unwrap();
         let (client, mut probe) = tcp_pair();
         let (upstream, _) = tcp_pair();
-        let guard =
-            FlowGuard::register(&table, &ids, workspace, &client, &upstream).expect("registers");
+        let guard = FlowGuard::register(
+            &table,
+            &ids,
+            workspace,
+            ProxyMode::Splice,
+            &client,
+            &upstream,
+        )
+        .expect("registers");
         assert_eq!(revoke_flows_in(&table, workspace), 1);
         // The shutdown lands on the shared socket: the far end reads
         // EOF instead of hanging.
@@ -3750,6 +3885,50 @@ mod tests {
         drop(guard);
         assert!(table.lock().expect("lock").is_empty());
         assert_eq!(revoke_flows_in(&table, workspace), 0);
+    }
+
+    #[test]
+    fn live_counts_split_workspaces_and_modes() {
+        let table: FlowTable = Arc::new(Mutex::new(HashMap::new()));
+        let ids = Arc::new(AtomicU64::new(1));
+        let one: IpAddr = "10.200.0.9".parse().unwrap();
+        let two: IpAddr = "10.200.0.10".parse().unwrap();
+        let (client_a, _) = tcp_pair();
+        let (upstream_a, _) = tcp_pair();
+        let (client_b, _) = tcp_pair();
+        let (upstream_b, _) = tcp_pair();
+        let (client_c, _) = tcp_pair();
+        let (upstream_c, _) = tcp_pair();
+        let _a = FlowGuard::register(&table, &ids, one, ProxyMode::Splice, &client_a, &upstream_a)
+            .expect("registers");
+        let _b = FlowGuard::register(
+            &table,
+            &ids,
+            one,
+            ProxyMode::Intercept,
+            &client_b,
+            &upstream_b,
+        )
+        .expect("registers");
+        let _c = FlowGuard::register(&table, &ids, two, ProxyMode::Splice, &client_c, &upstream_c)
+            .expect("registers");
+        let live = count_live(&table.lock().expect("lock"));
+        assert_eq!(live.len(), 3);
+        assert!(live.contains(&crate::control::ProxyLive {
+            workspace: one,
+            mode: "splice".to_string(),
+            connections: 1,
+        }));
+        assert!(live.contains(&crate::control::ProxyLive {
+            workspace: one,
+            mode: "intercept".to_string(),
+            connections: 1,
+        }));
+        assert!(live.contains(&crate::control::ProxyLive {
+            workspace: two,
+            mode: "splice".to_string(),
+            connections: 1,
+        }));
     }
 
     fn filter_head(method: &str, target: &str, host: Option<&str>) -> peek::HttpHead {

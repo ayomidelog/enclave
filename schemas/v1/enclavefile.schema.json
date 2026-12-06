@@ -84,6 +84,24 @@
             }
           ]
         },
+        "max_ttl_secs": {
+          "description": "Ceiling for answer TTL clamping. Unset means 3600s.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "min_ttl_secs": {
+          "description": "Floor for answer TTL clamping. Unset means 30s.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
         "on_deny": {
           "default": "nxdomain",
           "allOf": [

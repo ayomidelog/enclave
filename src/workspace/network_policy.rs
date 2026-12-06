@@ -498,6 +498,114 @@ pub(crate) fn apply_netpolicy_to_target(
     target: ApplyTarget,
     doc: &policy_doc::PolicyDocument,
 ) -> Result<serde_json::Value> {
+    let workspace = target.workspace_name.clone();
+    let workspace_path = target.workspace_path.clone();
+    let old = policy_doc::read_applied(&workspace_path).ok().flatten();
+    let result = apply_inner(state_dir, target, doc);
+    emit_apply_outcome(
+        state_dir,
+        &workspace_path,
+        &workspace,
+        doc,
+        old.as_ref(),
+        &result,
+    );
+    result
+}
+
+/// Publish the apply outcome: applied/failed always, mode-changed when
+/// the installed mode moved, flows-revoked when revocation cut flows.
+/// Silent without a broker (CLI and test paths never install one).
+fn emit_apply_outcome(
+    state_dir: &Path,
+    workspace_path: &Path,
+    workspace: &str,
+    doc: &policy_doc::PolicyDocument,
+    old: Option<&policy_doc::AppliedPolicy>,
+    result: &Result<serde_json::Value>,
+) {
+    let Some(broker) = crate::network::event_broker() else {
+        return;
+    };
+    let sandbox = sandbox_for_workspace(state_dir, workspace_path);
+    match result {
+        Ok(report) => {
+            broker.publish(
+                enclave_protocol::EventType::NetworkPolicyApplied,
+                sandbox.clone(),
+                Some(workspace.to_string()),
+                None,
+                serde_json::json!({
+                    "generation": report.get("generation"),
+                    "backend": report.get("backend"),
+                    "mode": doc.bundle.mode,
+                    "flows_revoked": report.get("flows_revoked"),
+                }),
+            );
+            if let Some(old) = old {
+                if old.mode != doc.bundle.mode {
+                    broker.publish(
+                        enclave_protocol::EventType::NetworkModeChanged,
+                        sandbox.clone(),
+                        Some(workspace.to_string()),
+                        None,
+                        serde_json::json!({
+                            "from": old.mode,
+                            "to": doc.bundle.mode,
+                        }),
+                    );
+                }
+            }
+            if report
+                .get("flows_revoked")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0)
+                > 0
+            {
+                broker.publish(
+                    enclave_protocol::EventType::NetworkFlowsRevoked,
+                    sandbox,
+                    Some(workspace.to_string()),
+                    None,
+                    serde_json::json!({ "count": report.get("flows_revoked") }),
+                );
+            }
+        }
+        Err(error) => {
+            broker.publish(
+                enclave_protocol::EventType::NetworkPolicyApplyFailed,
+                sandbox,
+                Some(workspace.to_string()),
+                None,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            );
+        }
+    }
+}
+
+/// Resolve a workspace path to its sandbox name through the registry.
+fn sandbox_for_workspace(state_dir: &Path, workspace_path: &Path) -> Option<String> {
+    let wanted = workspace_path.to_string_lossy();
+    crate::registry::with_registry(state_dir, |registry| {
+        let mut hit = None;
+        for sandbox in registry.sandboxes.values() {
+            for workspace in sandbox.workspaces.values() {
+                if workspace.workspace_path == wanted {
+                    hit = Some(sandbox.metadata.name.clone());
+                    break;
+                }
+            }
+        }
+        Ok(hit)
+    })
+    .ok()?
+}
+
+fn apply_inner(
+    state_dir: &Path,
+    target: ApplyTarget,
+    doc: &policy_doc::PolicyDocument,
+) -> Result<serde_json::Value> {
     crate::operation::check_cancelled()?;
     // Profiles expand daemon-side before compiling, then channels
     // resolve: validation, snapshots, nft, and netd all see exact
@@ -671,7 +779,13 @@ fn apply_with_backend(
             if workspace_netns_alive(pid) {
                 let condemned = revoke_condemned(&pushed.policy, &attribution, host_local);
                 match crate::network::revoke::revoke_where(pid, &condemned) {
-                    Ok(report) => flows_revoked = report.deleted,
+                    Ok(report) => {
+                        flows_revoked = report.deleted;
+                        crate::metrics::network_flows_revoked(
+                            &target.workspace_name,
+                            flows_revoked,
+                        );
+                    }
                     Err(error) => {
                         tracing::warn!("flow revocation failed: {error:#}");
                         revocation_error = Some(error.to_string());

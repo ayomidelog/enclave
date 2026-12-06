@@ -208,17 +208,20 @@ fn guards_keep_last_good_on_shrink_poison_and_sig_failure() {
     let mut config = feed_config(&format!("http://{}/feed.txt", stub.addr));
     config.min_entries = Some(5);
     super::super::lists::set_feed(&dir, name, config).expect("attach");
-    // One entry against a floor of five: kept.
+    // One entry against a floor of five: kept, and reported as a
+    // guard hold rather than a failure.
     let shrunk = refresh_one(&dir, name).expect("refreshes");
     assert!(shrunk.kept_last_good);
+    assert!(shrunk.held);
     assert!(shrunk.error.as_deref().unwrap_or("").contains("floor"));
-    // Wrong signature: kept.
+    // Wrong signature: kept, and a plain failure, not a hold.
     let poison = serve_stub(FEED_V2, &[("/feed.txt.minisig", SIG_V1)]);
     let mut config = feed_config(&format!("http://{}/feed.txt", poison.addr));
     config.min_entries = None;
     super::super::lists::set_feed(&dir, name, config).expect("repoint");
     let bad_sig = refresh_one(&dir, name).expect("refreshes");
     assert!(bad_sig.kept_last_good);
+    assert!(!bad_sig.held);
     assert!(bad_sig.error.as_deref().unwrap_or("").contains("minisign"));
     // No version moved in either failure.
     let manifest = super::super::lists::read_manifest(&dir, name)

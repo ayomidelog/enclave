@@ -49,10 +49,37 @@
     "leases": {
       "type": "boolean"
     },
+    "network_ca": {
+      "type": "boolean"
+    },
+    "network_dns": {
+      "type": "boolean"
+    },
+    "network_explicit_proxy": {
+      "type": "boolean"
+    },
     "network_fqdn": {
       "type": "boolean"
     },
+    "network_ingress": {
+      "type": "boolean"
+    },
+    "network_ipv6": {
+      "type": "boolean"
+    },
+    "network_learn": {
+      "type": "boolean"
+    },
+    "network_lists": {
+      "type": "boolean"
+    },
     "network_policy": {
+      "type": "boolean"
+    },
+    "network_sni": {
+      "type": "boolean"
+    },
+    "network_url": {
       "type": "boolean"
     },
     "nftables_backend": {
@@ -122,8 +149,17 @@
     "idmapped_mounts",
     "json",
     "leases",
+    "network_ca",
+    "network_dns",
+    "network_explicit_proxy",
     "network_fqdn",
+    "network_ingress",
+    "network_ipv6",
+    "network_learn",
+    "network_lists",
     "network_policy",
+    "network_sni",
+    "network_url",
     "nftables_backend",
     "operations",
     "plugins",

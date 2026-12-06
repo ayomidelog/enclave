@@ -788,6 +788,18 @@ fn daemon_info(env: &Env<'_>) -> Result<Value, ApiError> {
     capabilities.network_policy = crate::doctor::iptables_available();
     capabilities.network_fqdn = capabilities.network_policy;
     capabilities.nftables_backend = crate::network::nft::available();
+    // The full policy surface needs the nft backend; the legacy path
+    // enforces CIDR policy only.
+    let full = capabilities.nftables_backend;
+    capabilities.network_dns = full;
+    capabilities.network_sni = full;
+    capabilities.network_url = full;
+    capabilities.network_lists = full;
+    capabilities.network_learn = full;
+    capabilities.network_ingress = full;
+    capabilities.network_ipv6 = full;
+    capabilities.network_ca = full;
+    capabilities.network_explicit_proxy = full;
     capabilities.remote_mtls = env.config.tls.is_some();
     capabilities.health_detailed = true;
     capabilities.audit_chain = true;
