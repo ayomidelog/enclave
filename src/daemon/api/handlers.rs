@@ -619,9 +619,11 @@ pub(super) fn execute(
         ),
         Route::WorkspaceNetworkLog(sandbox, workspace) => {
             let verdict = request.query.get("verdict").map(String::as_str);
+            // `since` aliases `since_seq`: the store is seq-indexed.
             let since_seq = request
                 .query
                 .get("since_seq")
+                .or_else(|| request.query.get("since"))
                 .and_then(|value| value.parse::<u64>().ok())
                 .unwrap_or(0);
             let limit = request
@@ -638,6 +640,7 @@ pub(super) fn execute(
                     "sandbox": sandbox,
                     "workspace": workspace,
                     "verdict": verdict,
+                    "name": request.query.get("name"),
                     "since_seq": since_seq,
                     "limit": limit,
                 }),

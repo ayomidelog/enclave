@@ -61,16 +61,24 @@ pub fn network_log(
     sandbox_selector: &str,
     workspace_selector: &str,
     verdict: Option<crate::network::dns_proxy::Verdict>,
+    name: Option<&str>,
     since_seq: u64,
     limit: usize,
 ) -> Result<serde_json::Value> {
     let metadata = super::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
-    let entries = crate::network::dns_proxy::log_entries(
+    let entries: Vec<_> = crate::network::dns_proxy::log_entries(
         Some(&metadata.name),
         verdict,
         since_seq,
         limit.clamp(1, 500),
-    );
+    )
+    .into_iter()
+    .filter(|entry| {
+        name.is_none_or(|pattern| {
+            crate::network::decision_log::matches_name(Some(entry.name.as_str()), pattern)
+        })
+    })
+    .collect();
     Ok(serde_json::to_value(entries)?)
 }
 

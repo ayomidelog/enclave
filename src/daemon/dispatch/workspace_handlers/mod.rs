@@ -134,9 +134,22 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_network_log(
             anyhow::bail!("verdict must be allow or deny, found '{other}'");
         }
     };
-    let since = params.get("since_seq").and_then(Value::as_u64).unwrap_or(0);
+    let since = params
+        .get("since_seq")
+        .or_else(|| params.get("since"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
-    workspace::network_log(&config.state_dir, sandbox, workspace, verdict, since, limit)
+    let name = params.get("name").and_then(Value::as_str);
+    workspace::network_log(
+        &config.state_dir,
+        sandbox,
+        workspace,
+        verdict,
+        name,
+        since,
+        limit,
+    )
 }
 
 pub(in crate::daemon::dispatch) fn dispatch_workspace_network_monitor(
