@@ -129,6 +129,7 @@ fn run(
         shutdown,
         services,
         stream: None,
+        peer_uid: request.peer_uid,
     };
     let executed = operation::with_phase_observer(Some(observer), || {
         handlers::execute(&request.route, &request.http, &request.body, &env)

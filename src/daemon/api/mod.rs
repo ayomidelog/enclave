@@ -421,6 +421,7 @@ fn process(
         shutdown,
         services,
         stream: Some(&*stream),
+        peer_uid,
     };
 
     let build = || -> Result<(u16, Value), ApiError> {

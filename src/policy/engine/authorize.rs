@@ -19,19 +19,24 @@ pub(super) const POLICY_EXEMPT_ACTIONS: &[&str] =
 
 /// The actions only root may run, whoever the policy says otherwise.
 ///
-/// These are the actions that decide the policy. Letting them be authorized by the
-/// policy they edit is circular: a rule that allowed `policy.allow` would let its
-/// holder grant itself every other action, so the check has to be independent of the
-/// file. Root is the answer because root is already unconditionally allowed every
-/// other action, so this adds no restriction an operator would notice. It is not the
-/// only boundary — the socket is created `0600` and owned by root, so a non-root
-/// process cannot connect at all — but it is the one that keeps the policy file from
-/// being the way around itself if that ever changes.
+/// Two families live here. The `policy.*` actions decide the policy itself:
+/// letting them be authorized by the policy they edit is circular, so the
+/// check has to be independent of the file. The snapshot/template
+/// export/import actions read and write arbitrary daemon-host paths, which
+/// is root-equivalent filesystem access no policy grant should confer;
+/// non-root callers use the streaming archive endpoints instead, where
+/// the client reads and writes its own files. Root is already
+/// unconditionally allowed every other action, so this adds no restriction
+/// an operator would notice.
 pub(super) const ROOT_ONLY_ACTIONS: &[&str] = &[
     "policy.set_default",
     "policy.allow",
     "policy.deny",
     "policy.clear",
+    "workspace.snapshot.export",
+    "workspace.snapshot.import",
+    "template.export",
+    "template.import",
 ];
 
 pub(super) fn is_policy_exempt(action: &str) -> bool {

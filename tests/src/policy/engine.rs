@@ -95,6 +95,10 @@ fn the_policy_is_only_editable_by_root() {
             "policy.allow",
             "policy.deny",
             "policy.clear",
+            "workspace.snapshot.export",
+            "workspace.snapshot.import",
+            "template.export",
+            "template.import",
         ],
         "the set of actions only root may run changed"
     );

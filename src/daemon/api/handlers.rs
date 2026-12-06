@@ -23,6 +23,7 @@ pub(super) struct Env<'a> {
     pub(super) shutdown: &'a Arc<AtomicBool>,
     pub(super) services: &'a DaemonServices,
     pub(super) stream: Option<&'a std::os::unix::net::UnixStream>,
+    pub(super) peer_uid: u32,
 }
 
 impl Env<'_> {

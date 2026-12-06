@@ -111,7 +111,7 @@ pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
             ));
         }
     }
-    let uid = body.get("uid").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let uid = env.peer_uid;
     let connection_bound = body
         .get("bind")
         .or_else(|| body.get("connection_bound"))
