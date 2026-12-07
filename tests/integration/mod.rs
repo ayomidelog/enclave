@@ -33,7 +33,7 @@ mod mcp_smoke;
 mod metrics;
 mod mtls;
 mod netd_monitor;
-mod netpolicy_apply;
+mod netpolicy;
 mod network_ceiling;
 mod network_collision;
 mod network_enforcement;
