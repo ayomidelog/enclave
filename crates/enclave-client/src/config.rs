@@ -13,6 +13,7 @@ pub struct ClientConfig {
 }
 
 impl ClientConfig {
+    /// Defaults for `socket_path`: 60s timeouts, 16 MiB ceiling, no project or auth.
     pub fn new(socket_path: impl Into<PathBuf>) -> Self {
         Self {
             socket_path: socket_path.into(),

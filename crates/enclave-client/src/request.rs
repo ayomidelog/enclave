@@ -1,6 +1,7 @@
 use super::*;
 
 impl Client {
+    /// One request with an explicit method, optional body, and idempotency key.
     pub fn request(
         &self,
         method: Method,

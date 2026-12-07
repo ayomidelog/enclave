@@ -1,5 +1,6 @@
 use super::*;
 
+/// A handle for one sandbox and its workspaces.
 pub struct Sandbox {
     pub(crate) client: Client,
     pub(crate) name: String,
@@ -10,10 +11,12 @@ impl Sandbox {
         format!("/v1/sandboxes/{}", segment(&self.name))
     }
 
+    /// Read the sandbox record.
     pub fn get(&self) -> Result<Value, ClientError> {
         self.client.get(&self.base())
     }
 
+    /// Create the sandbox from `spec` or converge it to match.
     pub fn ensure(&self, spec: &Value) -> Result<Value, ClientError> {
         let (body, key) = split_key(spec);
         mutating_with_key(
@@ -25,6 +28,7 @@ impl Sandbox {
         )
     }
 
+    /// Delete the sandbox and its workspaces.
     pub fn delete(&self) -> Result<Value, ClientError> {
         mutating(
             &self.client,
@@ -34,6 +38,7 @@ impl Sandbox {
         )
     }
 
+    /// Delete, first waiting up to `wait_for_leases_ms` for lease holders.
     pub fn delete_waiting(&self, wait_for_leases_ms: u64) -> Result<Value, ClientError> {
         let body = serde_json::json!({ "wait_for_leases_ms": wait_for_leases_ms });
         mutating(
@@ -44,6 +49,7 @@ impl Sandbox {
         )
     }
 
+    /// Start a stopped sandbox.
     pub fn start(&self) -> Result<Value, ClientError> {
         mutating(
             &self.client,
@@ -53,6 +59,7 @@ impl Sandbox {
         )
     }
 
+    /// Stop a running sandbox.
     pub fn stop(&self) -> Result<Value, ClientError> {
         mutating(
             &self.client,
@@ -62,6 +69,7 @@ impl Sandbox {
         )
     }
 
+    /// Freeze the sandbox cgroup in place.
     pub fn pause(&self) -> Result<Value, ClientError> {
         mutating(
             &self.client,
@@ -71,6 +79,7 @@ impl Sandbox {
         )
     }
 
+    /// Thaw a paused sandbox.
     pub fn resume(&self) -> Result<Value, ClientError> {
         mutating(
             &self.client,
@@ -80,6 +89,7 @@ impl Sandbox {
         )
     }
 
+    /// Change sandbox limits from `limits`.
     pub fn resize(&self, limits: &Value) -> Result<Value, ClientError> {
         let (body, key) = split_key(limits);
         mutating_with_key(
@@ -91,6 +101,7 @@ impl Sandbox {
         )
     }
 
+    /// A handle for one workspace in this sandbox.
     pub fn workspace(&self, name: impl Into<String>) -> Workspace {
         Workspace {
             client: self.client.clone(),
@@ -99,10 +110,12 @@ impl Sandbox {
         }
     }
 
+    /// List this sandbox's workspaces.
     pub fn workspaces(&self) -> Result<Value, ClientError> {
         self.client.get(&format!("{}/workspaces", self.base()))
     }
 
+    /// Aggregate stats for this sandbox.
     pub fn stats(&self) -> Result<Value, ClientError> {
         self.client.get(&format!("{}/stats", self.base()))
     }

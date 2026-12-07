@@ -1,6 +1,7 @@
 use super::*;
 
 impl Client {
+    /// Read one workspace file through the daemon.
     pub fn read_file(
         &self,
         sandbox: &str,
@@ -28,6 +29,7 @@ impl Client {
         }
     }
 
+    /// Write one workspace file, creating parents as needed.
     pub fn write_file(
         &self,
         sandbox: &str,
@@ -54,6 +56,7 @@ impl Client {
         .and_then(envelope_data)
     }
 
+    /// List a workspace directory, optionally recursive.
     pub fn list_files(
         &self,
         sandbox: &str,

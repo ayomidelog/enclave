@@ -1,14 +1,17 @@
 use super::*;
 
+/// Workspace template build, lookup, instantiate, and removal.
 pub struct Templates {
     pub(crate) client: Client,
 }
 
 impl Templates {
+    /// List templates, optionally scoped.
     pub fn list(&self) -> Result<Value, ClientError> {
         self.client.get("/v1/templates")
     }
 
+    /// Read one template version.
     pub fn get(&self, name: &str, version: &str) -> Result<Value, ClientError> {
         self.client.get(&format!(
             "/v1/templates/{}/{}",
@@ -17,6 +20,7 @@ impl Templates {
         ))
     }
 
+    /// Build a template from `spec`.
     pub fn build(&self, spec: &Value) -> Result<Value, ClientError> {
         let (body, key) = split_key(spec);
         mutating_with_key(
@@ -28,6 +32,7 @@ impl Templates {
         )
     }
 
+    /// Create a workspace from a template version.
     pub fn instantiate(
         &self,
         name: &str,
@@ -48,6 +53,7 @@ impl Templates {
         )
     }
 
+    /// Remove a template version.
     pub fn remove(&self, name: &str, version: &str) -> Result<Value, ClientError> {
         mutating(
             &self.client,

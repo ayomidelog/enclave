@@ -1,5 +1,6 @@
 use super::*;
 
+/// A server-sent event stream over one long-lived connection.
 pub struct EventStream {
     reader: std::io::BufReader<crate::tls::ClientStream>,
 }
@@ -53,6 +54,7 @@ impl EventStream {
         Ok(Self { reader })
     }
 
+    /// The next event, or `None` once the stream ends.
     pub fn next_event(&mut self) -> Option<Result<Value, ClientError>> {
         use std::io::BufRead;
         let mut payload = String::new();

@@ -1,3 +1,10 @@
+//! Rust client for the Enclave v1 control API.
+//!
+//! [`Client`] speaks HTTP over the daemon Unix socket (or TLS); the
+//! typed handles in [`resources`] wrap one resource each. Requests and
+//! responses stay as JSON values; paths, methods, and idempotency
+//! live here instead of at every call site.
+
 mod error;
 pub mod exec_stream;
 mod flow;

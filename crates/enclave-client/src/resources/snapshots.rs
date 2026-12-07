@@ -1,5 +1,6 @@
 use super::*;
 
+/// Snapshot list, create, restore, delete, verify, diff, and archives.
 pub struct Snapshots {
     pub(crate) client: Client,
     pub(crate) sandbox: String,
@@ -15,10 +16,12 @@ impl Snapshots {
         )
     }
 
+    /// List snapshots.
     pub fn list(&self) -> Result<Value, ClientError> {
         self.client.get(&self.base())
     }
 
+    /// Snapshot the workspace, named or auto-named.
     pub fn create(&self, name: Option<&str>) -> Result<Value, ClientError> {
         let body = match name {
             Some(name) => serde_json::json!({ "name": name }),
@@ -32,6 +35,7 @@ impl Snapshots {
         )
     }
 
+    /// Restore the workspace from `name`.
     pub fn restore(&self, name: &str) -> Result<Value, ClientError> {
         let body = serde_json::json!({ "snapshot": name });
         mutating(
@@ -42,6 +46,7 @@ impl Snapshots {
         )
     }
 
+    /// Delete `name`.
     pub fn delete(&self, name: &str) -> Result<Value, ClientError> {
         mutating(
             &self.client,
@@ -51,11 +56,13 @@ impl Snapshots {
         )
     }
 
+    /// Recompute the tree digest and compare.
     pub fn verify(&self, name: &str) -> Result<Value, ClientError> {
         self.client
             .get(&format!("{}/{}/verify", self.base(), segment(name)))
     }
 
+    /// List paths changed between two snapshots.
     pub fn diff(&self, before: &str, after: &str) -> Result<Value, ClientError> {
         self.client.get(&format!(
             "{}/diff?a={}&b={}",
@@ -65,6 +72,7 @@ impl Snapshots {
         ))
     }
 
+    /// Stream a snapshot archive from `offset`.
     pub fn download_archive(
         &self,
         name: &str,
@@ -74,6 +82,7 @@ impl Snapshots {
             .stream_snapshot_archive(&self.sandbox, &self.workspace, name, offset)
     }
 
+    /// Upload one archive chunk for import.
     pub fn upload_chunk(
         &self,
         session: &str,

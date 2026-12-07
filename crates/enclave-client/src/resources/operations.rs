@@ -1,18 +1,22 @@
 use super::*;
 
+/// Lifecycle operation inspection, waits, and cancellation.
 pub struct Operations {
     pub(crate) client: Client,
 }
 
 impl Operations {
+    /// List recent operations.
     pub fn list(&self) -> Result<Value, ClientError> {
         self.client.get("/v1/operations")
     }
 
+    /// Read one operation with its phases and result.
     pub fn get(&self, id: &str) -> Result<Value, ClientError> {
         self.client.get(&format!("/v1/operations/{}", segment(id)))
     }
 
+    /// Block until the operation leaves queued/running, or the timeout passes.
     pub fn wait(&self, id: &str, timeout_ms: u64) -> Result<Value, ClientError> {
         self.client.get(&format!(
             "/v1/operations/{}/wait?timeout_ms={}",
@@ -21,6 +25,7 @@ impl Operations {
         ))
     }
 
+    /// Request cooperative cancellation at the next checkpoint.
     pub fn cancel(&self, id: &str) -> Result<Value, ClientError> {
         mutating(
             &self.client,
@@ -30,6 +35,7 @@ impl Operations {
         )
     }
 
+    /// Poll until terminal, calling `on_progress` on each new phase; the server wait would swallow progress callbacks.
     pub fn wait_for(
         &self,
         id: &str,

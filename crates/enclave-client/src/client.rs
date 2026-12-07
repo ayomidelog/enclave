@@ -12,34 +12,40 @@ pub fn new_idempotency_key() -> String {
 }
 
 impl Client {
+    /// Connect over `socket_path` with default timeouts.
     pub fn new(socket_path: impl Into<PathBuf>) -> Self {
         Self {
             config: ClientConfig::new(socket_path),
         }
     }
 
+    /// Use a fully-specified `ClientConfig`.
     pub fn with_config(config: ClientConfig) -> Self {
         Self { config }
     }
 
+    /// Scope requests to a project namespace.
     pub fn with_project(&self, project: impl Into<String>) -> Self {
         let mut config = self.config.clone();
         config.project = Some(project.into());
         Self { config }
     }
 
+    /// Identify this client in daemon logs and audit entries.
     pub fn with_client_name(&self, client_name: impl Into<String>) -> Self {
         let mut config = self.config.clone();
         config.client_name = client_name.into();
         Self { config }
     }
 
+    /// Authenticate with a bearer token instead of peer credentials.
     pub fn with_token(&self, token: impl Into<String>) -> Self {
         let mut config = self.config.clone();
         config.token = Some(token.into());
         Self { config }
     }
 
+    /// Reach the daemon over TLS instead of the Unix socket.
     pub fn with_tls(&self, tls: TlsOptions) -> Self {
         let mut config = self.config.clone();
         config.tls = Some(tls);
@@ -54,14 +60,17 @@ impl Client {
             .unwrap_or_default()
     }
 
+    /// The socket (or TLS endpoint) this client dials.
     pub fn socket_path(&self) -> &Path {
         &self.config.socket_path
     }
 
+    /// GET `path` and decode the envelope data.
     pub fn get(&self, path: &str) -> Result<Value, ClientError> {
         self.request(Method::Get, path, None, None)
     }
 
+    /// Block until the daemon answers, or `timeout` elapses.
     pub fn wait_ready(&self, timeout: Duration) -> Result<(), ClientError> {
         let started = std::time::Instant::now();
         loop {
@@ -84,18 +93,22 @@ impl Client {
         }
     }
 
+    /// POST an optional JSON body and decode the envelope data.
     pub fn post(&self, path: &str, body: Option<&Value>) -> Result<Value, ClientError> {
         self.request(Method::Post, path, body, None)
     }
 
+    /// PUT an optional JSON body and decode the envelope data.
     pub fn put(&self, path: &str, body: Option<&Value>) -> Result<Value, ClientError> {
         self.request(Method::Put, path, body, None)
     }
 
+    /// DELETE `path` and decode the envelope data.
     pub fn delete(&self, path: &str) -> Result<Value, ClientError> {
         self.request(Method::Delete, path, None, None)
     }
 
+    /// GET `path` and return the raw response body.
     pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>, ClientError> {
         let response = self.send(
             Method::Get,
@@ -112,6 +125,7 @@ impl Client {
         }
     }
 
+    /// POST raw bytes and decode the envelope data.
     pub fn post_bytes(&self, path: &str, body: &[u8]) -> Result<Value, ClientError> {
         self.send(
             Method::Post,
@@ -124,6 +138,7 @@ impl Client {
         .and_then(envelope_data)
     }
 
+    /// GET `path` and return the body as text.
     pub fn get_text(&self, path: &str) -> Result<String, ClientError> {
         let response = self.send(Method::Get, path, &[], "text/plain", None, None)?;
         if !(200..300).contains(&response.status) {
