@@ -12,8 +12,8 @@ leaves for later.
 | N2.1 | Transparent proxy in `netd`: original-destination recovery, TLS peek/ClientHello parser, plain HTTP host parsing, splice | `crates/enclave-netd/src/proxy/`, `crates/enclave-netpolicy/src/peek/` |
 | N2.2 | SNI/IP consistency check, no-SNI and ECH policies, unknown-protocol handling | `proxy/` (`verify_sni_ip`, `allow_no_sni`, `ech`, `unknown_protocol`), `decide/` (`name_admitted`) |
 | N2.3 | Deny responses (TLS close/alert, HTTP 403 body, reset/drop) | `proxy/` (`DenyHow`, block page) |
-| N2.4 | Explicit proxy mode with env injection | `proxy/` (provenance routing, CONNECT, stub resolve), `src/workspace/exec/mod.rs`, `src/network/policy_doc.rs` |
-| N2.5 | Per-workspace resource limits; fail-closed supervision and health checks | `proxy/` (1024/conn, 10 s handshake, 64 KiB headers, 4096 records, configurable idle), `src/network/netd.rs` (supervise + repush) |
+| N2.4 | Explicit proxy mode with env injection | `proxy/` (provenance routing, CONNECT, stub resolve), `src/workspace/exec/mod.rs`, `src/network/policy_doc/` |
+| N2.5 | Per-workspace resource limits; fail-closed supervision and health checks | `proxy/` (1024/conn, 10 s handshake, 64 KiB headers, 4096 records, configurable idle), `src/network/netd/` (supervise + repush) |
 | N2.6 | Block-page and sinkhole behavior | `DEFAULT_SINKHOLE_V4`, nftgen redirect/allow, `enforce/` deny answers |
 | N2.7 | `enforcement = "sni"` as default for presets that use domains | `crates/enclave-netpolicy/src/preset.rs` (already SNI; pinned) |
 

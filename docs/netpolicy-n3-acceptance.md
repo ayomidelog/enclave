@@ -12,12 +12,12 @@ what N3 explicitly leaves for later.
 | ID | Deliverable | Where |
 |---|---|---|
 | N3-A | List formats and parsers (plain, hosts, wildcard, adblock, RPZ, URL, CIDR, JSON) with categories, duplicates, and strict mode | `crates/enclave-netpolicy/src/lists/parse.rs` |
-| N3-B | Compiled matcher (suffix tables, CIDR indexes, URL hosts) plus the versioned snapshot format | `lists/matcher.rs`, `lists/snapshot.rs` |
-| N3-C | Versioned store, snapshot sync with install acks, live DNS/packet/SNI enforcement with answer-time re-attribution | `src/network/lists.rs`, `src/network/netd.rs`, `crates/enclave-netd/src/enforce/` |
+| N3-B | Compiled matcher (suffix tables, CIDR indexes, URL hosts) plus the versioned snapshot format | `lists/matcher/`, `lists/snapshot.rs` |
+| N3-C | Versioned store, snapshot sync with install acks, live DNS/packet/SNI enforcement with answer-time re-attribution | `src/network/lists/`, `src/network/netd/`, `crates/enclave-netd/src/enforce/` |
 | N3-D | Feed manager: etag/304 fetch, minisign/digest trust, shrink and growth guards, per-list locks, jittered scheduler, channel exact-rewrite with consumer re-push | `src/network/feeds.rs` |
 | N3-E | Built-in DoH lists with static T1 install and dynamic answer feeding (CNAME-chain aware), fail-closed on refused feeds | `src/network/builtin/`, `NetdToDaemon::InsertDoh` |
 | N3-F | Custom list CRUD with incremental entries, channel moves, reference delete guards, HTTP/CLI surfaces | `src/daemon/api/network/`, `src/commands/network/` (`network lists`) |
-| N3-G | Learn aggregation over the decision log with show and candidate generation (names, list text, rules) | `src/network/learn.rs`, `network learn` |
+| N3-G | Learn aggregation over the decision log with show and candidate generation (names, list text, rules) | `src/network/learn/`, `network learn` |
 | N3-H | Rule expiry enforcement (engine, nft, diagnostics, effective view) and named list profiles with store-side expansion | `Rule::is_live`, `src/network/profiles.rs` |
 
 Key design points proven live in-session: channels resolve

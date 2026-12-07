@@ -244,7 +244,7 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/daemon/mod.rs` | Daemon main loop, shutdown, and connection handling |
 | `src/daemon/dispatch/` | Action routing and parameter extraction |
 | `src/daemon/workers/` | Bounded control, transfer, and exec worker pools with per-project fair queues, per-workspace exec admission, and JSON/HTTP request classification |
-| `src/daemon/sweeper.rs` | Idle-stop, retention, TTL, and job reconciliation background policy |
+| `src/daemon/sweeper/` | Idle-stop, retention, TTL, and job reconciliation background policy |
 | `src/daemon/leases.rs` | Per-sandbox lifecycle serialization |
 | `src/daemon/active_operations.rs` | The lifecycle operations in flight, named for shutdown reporting |
 | `src/daemon/state_lock.rs` | Exclusive state-directory daemon ownership lock and metadata record |
@@ -257,7 +257,7 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/sandbox/` | Sandbox lifecycle, rootfs bootstrap and cache, and the sandbox cgroup |
 | `src/workspace/` | Workspace lifecycle, sessions, storage, snapshots, cleanup certificates, and process status |
 | `src/workspace/activity.rs` | Durable workspace activity timestamps and idle/destroy policy helpers |
-| `src/workspace/activity_service.rs` | Command leases, live job tracking, TTL reaping, and idle candidates |
+| `src/workspace/activity_service/` | Command leases, live job tracking, TTL reaping, and idle candidates |
 | `src/workspace/jobs.rs` | Durable foreground and background job records and terminal transitions |
 | `src/workspace/processes.rs` | Workspace PID-namespace process discovery and process-group identity checks |
 | `src/workspace/control/` | The workspace lifecycle state machine: start, stop, destroy, resize, and reconcile |

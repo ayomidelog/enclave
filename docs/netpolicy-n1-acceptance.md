@@ -9,12 +9,12 @@ each exit criterion is proven, and what N1 explicitly leaves for later.
 | ID | Deliverable | Where |
 |---|---|---|
 | N1.1 | DNS enforcement (allow/deny, wildcards, `on_deny`, CNAME/HTTPS handling, rebinding, answer-time collapse) | `crates/enclave-netd`, `crates/enclave-netpolicy` |
-| N1.2 | nft generator (per-workspace table, dynamic timeout sets, atomic apply) | `src/network/nftgen.rs` |
-| N1.3 | Daemon-side insertion channel with capacity limits | `src/network/netd.rs` (gate), `crates/enclave-netd` (client) |
+| N1.2 | nft generator (per-workspace table, dynamic timeout sets, atomic apply) | `src/network/nftgen/` |
+| N1.3 | Daemon-side insertion channel with capacity limits | `src/network/netd/` (gate), `crates/enclave-netd` (client) |
 | N1.4 | Port-53 redirect, DoT/QUIC drops, hardcoded protections | generator + `enclave-netd` |
-| N1.5 | Live apply, conntrack revocation on narrowing | `src/workspace/network_policy.rs`, `src/network/revoke.rs` |
-| N1.6 | Presets with versioning and drift reporting | `crates/enclave-netpolicy/src/preset.rs`, `src/network/policy_doc.rs` |
-| N1.7 | IPv6 parity (detection, dual-stack, suppression), ingress sources | `src/network/veth.rs`, `src/network/nftgen.rs`, `src/network/publish/filter.rs` |
+| N1.5 | Live apply, conntrack revocation on narrowing | `src/workspace/network_policy/`, `src/network/revoke.rs` |
+| N1.6 | Presets with versioning and drift reporting | `crates/enclave-netpolicy/src/preset.rs`, `src/network/policy_doc/` |
+| N1.7 | IPv6 parity (detection, dual-stack, suppression), ingress sources | `src/network/veth.rs`, `src/network/nftgen/`, `src/network/publish/filter.rs` |
 | N1.8 | Enclavefile syntax, CLI, `NETWORK_*` errors, capability flags | `src/enclavefile.rs`, `src/cli/network.rs`, `src/commands/network/` |
 
 Rollback is store-then-apply: a failed apply leaves the previous document
