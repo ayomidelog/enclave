@@ -126,6 +126,11 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     // back. Every later `init_storage` call is a create, which must leave a
     // concurrent start alone.
     crate::sandbox::reconcile_runtime_state(&config.state_dir)?;
+    // Adopted runtimes keep their old hosts files; rebuild discovery so names
+    // of siblings that died while the daemon was down stop resolving.
+    if let Err(error) = crate::workspace::services::refresh_all_services(&config.state_dir) {
+        tracing::warn!("failed to refresh service discovery at startup: {error:#}");
+    }
     // Live runtimes survived with their kernel state; `netd` did not.
     // Respawn and repush their policies before serving, so enforcement
     // never lapses across a daemon restart.

@@ -265,6 +265,15 @@ pub fn destroy_workspace_with_mode(
         }
     };
     journal.succeed()?;
+    if let Err(error) = crate::workspace::services::refresh_sandbox_services(
+        state_dir,
+        &destroyed.workspace.sandbox_id,
+    ) {
+        tracing::warn!(
+            "failed to refresh service discovery for sandbox '{}': {error:#}",
+            destroyed.workspace.sandbox_id
+        );
+    }
 
     Ok(WorkspaceDestroyReport {
         workspace_id,

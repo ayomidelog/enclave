@@ -16,6 +16,7 @@ pub(super) fn execute(
             body.clone(),
         ),
         Route::SandboxStats(sandbox) => super::super::stats::sandbox(env, sandbox),
+        Route::SandboxServices(sandbox) => super::super::stats::services(env, sandbox),
         Route::SandboxWait(sandbox) => wait_sandbox(sandbox, request, env),
         Route::Sandbox(sandbox) => env.call(
             Target::Sandbox,

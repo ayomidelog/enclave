@@ -245,3 +245,42 @@ pub(crate) fn run_wipe(socket: &Path, args: WipeArgs) -> Result<()> {
     }
     Ok(())
 }
+
+pub(crate) fn run_services(socket: &Path, sandbox: &str) -> Result<()> {
+    daemon::ensure_daemon_running_for_action(socket, "sandbox.status")?;
+    let client = enclave_client::Client::new(socket);
+    let response = client
+        .get(&format!("/v1/sandboxes/{sandbox}/services"))
+        .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let entries: Vec<crate::workspace::services::ServiceEntry> = serde_json::from_value(response)?;
+    if entries.is_empty() {
+        println!("no workspaces");
+        return Ok(());
+    }
+    println!("SERVICE  WORKSPACE  STATUS  BRIDGE_IP  PORTS");
+    for entry in entries {
+        let ports = entry
+            .published_ports
+            .iter()
+            .map(|port| {
+                format!(
+                    "{}:{}/{}",
+                    port.host_port, port.workspace_port, port.protocol
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        println!(
+            "{}  {}  {}  {}  {}",
+            entry.service_name,
+            entry.workspace_name,
+            entry.status,
+            entry.bridge_ip.as_deref().unwrap_or("-"),
+            if ports.is_empty() { "-" } else { &ports }
+        );
+    }
+    Ok(())
+}

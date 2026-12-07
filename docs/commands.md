@@ -337,6 +337,7 @@ enclave ps [--processes]
 enclave ps --local
 enclave resize  <sandbox> [--memory-mb N | --no-memory-limit] [--disk-mb N | --no-disk-budget] [--max-procs N] [--max-running-workspaces N | --no-max-running-workspaces]
 enclave status  <sandbox>
+enclave services <sandbox>
 enclave remove  <sandbox-id>
 enclave wipe
 ```
@@ -355,6 +356,7 @@ enclave wipe
 | `ps` | Show live process status for all running workspaces across all sandboxes. `--processes` includes a row for every process in each workspace: PID, PPID, PGID, command, age, CPU sample, RSS, thread count, detached state, and tracked job id. |
 | `ps --local` | Show only workspaces defined by the Enclavefile in the current directory. |
 | `status` | Show detailed status for a sandbox. |
+| `services` | List a sandbox's workspaces as discoverable services: stable `<workspace>.<sandbox>.enclave` names, status, bridge IPs, and published ports. Running siblings resolve each other by these names from a managed `/etc/hosts` block that tracks start, stop, and destroy. |
 | `remove` | Remove a sandbox entry from the registry (does not delete files). |
 | `wipe` | Destroy all sandboxes. Requires confirmation and an already-running daemon unless `--start-daemon` is supplied. |
 

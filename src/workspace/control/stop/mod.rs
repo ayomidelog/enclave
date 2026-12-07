@@ -226,6 +226,13 @@ pub fn stop_workspace_with_certificate(
                 );
             }
             journal.succeed()?;
+            if let Err(error) =
+                crate::workspace::services::refresh_sandbox_services(state_dir, &sandbox_id)
+            {
+                tracing::warn!(
+                    "failed to refresh service discovery for sandbox '{sandbox_id}': {error:#}"
+                );
+            }
             Ok((metadata, certificate))
         }
         Err(error) => {

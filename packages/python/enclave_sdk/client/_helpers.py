@@ -16,7 +16,9 @@ from ..models import (
     OperationActor,
     OperationPhase,
     OperationTarget,
+    PublishedPortSpec,
     SandboxInfo,
+    ServiceEntry,
     UsageBucket,
     WorkspaceInfo,
 )
@@ -126,6 +128,26 @@ def _error_from(status: int, payload: bytes) -> Exception:
 
 def _without_none(values: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in values.items() if value is not None}
+
+
+def _service_entry(data: dict[str, Any]) -> ServiceEntry:
+    return ServiceEntry(
+        published_ports=[
+            PublishedPortSpec(
+                host_ip=str(port.get("host_ip", "")),
+                host_port=int(port.get("host_port", 0)),
+                protocol=str(port.get("protocol", "")),
+                workspace_port=int(port.get("workspace_port", 0)),
+            )
+            for port in data.get("published_ports", [])
+            if isinstance(port, dict)
+        ],
+        service_name=str(data.get("service_name", "")),
+        status=str(data.get("status", "")),
+        workspace_id=str(data.get("workspace_id", "")),
+        workspace_name=str(data.get("workspace_name", "")),
+        bridge_ip=data.get("bridge_ip"),
+    )
 
 
 def _usage_bucket(data: dict[str, Any]) -> UsageBucket:

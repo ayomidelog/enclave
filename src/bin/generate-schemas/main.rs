@@ -51,6 +51,7 @@ fn main() {
         "usage-history",
         schema_for!(Vec<enclave::wire::UsageBucket>),
     );
+    schemas.insert("services", schema_for!(Vec<enclave::wire::ServiceEntry>));
 
     let mut components = serde_json::Map::new();
     for (name, schema) in &schemas {

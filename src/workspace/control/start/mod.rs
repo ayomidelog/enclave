@@ -225,6 +225,15 @@ pub fn start_workspace_with_security(
     match commit {
         Ok(metadata) => {
             journal.succeed()?;
+            // Discovery is best-effort: a sibling whose hosts file cannot be
+            // written must not fail a start that already committed.
+            if let Err(error) =
+                crate::workspace::services::refresh_sandbox_services(state_dir, &sandbox_id)
+            {
+                tracing::warn!(
+                    "failed to refresh service discovery for sandbox '{sandbox_id}': {error:#}"
+                );
+            }
             Ok(metadata)
         }
         Err(error) => {

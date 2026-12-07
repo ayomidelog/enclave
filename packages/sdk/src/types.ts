@@ -32,6 +32,8 @@ export type {
   SandboxListItem,
   SandboxStatus,
   SandboxStatusReport,
+  ServiceEntry,
+  Services,
   TemplateManifest,
   TemplateProvenance,
   TemplateSpec,

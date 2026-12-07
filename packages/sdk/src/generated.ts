@@ -599,3 +599,21 @@ export interface UsageBucket {
 }
 
 export type UsageHistory = UsageBucket[];
+
+export interface PublishedPortSpec {
+  host_ip: string;
+  host_port: number;
+  protocol: string;
+  workspace_port: number;
+}
+
+export interface ServiceEntry {
+  bridge_ip?: string | null;
+  published_ports: PublishedPortSpec[];
+  service_name: string;
+  status: string;
+  workspace_id: string;
+  workspace_name: string;
+}
+
+export type Services = ServiceEntry[];

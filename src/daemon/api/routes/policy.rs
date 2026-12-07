@@ -69,7 +69,10 @@ impl Route {
             Self::WorkspaceWipe => "workspace.wipe",
             Self::Sandboxes => "sandbox.list",
             Self::CreateSandbox => "sandbox.create",
-            Self::Sandbox(_) | Self::SandboxWait(_) | Self::SandboxStats(_) => "sandbox.status",
+            Self::Sandbox(_)
+            | Self::SandboxWait(_)
+            | Self::SandboxStats(_)
+            | Self::SandboxServices(_) => "sandbox.status",
             Self::EnsureSandbox(_) => "sandbox.create",
             Self::DeleteSandbox(_) => "sandbox.destroy",
             Self::SandboxAction(_, action) => match action {

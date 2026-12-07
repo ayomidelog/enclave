@@ -190,6 +190,7 @@ impl Route {
             Self::CreateSandbox => "sandbox.create",
             Self::Sandbox(_) => "sandbox.get",
             Self::SandboxStats(_) => "sandbox.stats",
+            Self::SandboxServices(_) => "sandbox.services",
             Self::SandboxWait(_) => "sandbox.wait",
             Self::EnsureSandbox(_) => "sandbox.ensure",
             Self::DeleteSandbox(_) => "sandbox.delete",

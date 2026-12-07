@@ -11,9 +11,7 @@ Still open from the target design:
 
 ## Near term
 
-1. **Better multi-workspace service discovery**
-   - Add first-class naming or registration for workspace-to-workspace communication.
-   - Reduce the need to manually track bridge IP addresses when several services run together.
+No open items: service discovery (`<workspace>.<sandbox>.enclave` names plus the services listing) is implemented.
 
 ## After that
 

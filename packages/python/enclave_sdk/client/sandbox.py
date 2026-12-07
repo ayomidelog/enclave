@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-from ..models import EnsureResult, SandboxInfo, WorkspaceInfo
+from ..models import EnsureResult, SandboxInfo, ServiceEntry, WorkspaceInfo
 from ..transport import Transport, segment
 from typing import Any
 
-from ._helpers import _changes, _idempotency_key, _sandbox, _without_none, _workspace
+from ._helpers import _changes, _idempotency_key, _sandbox, _service_entry, _without_none, _workspace
 from .workspace import Workspace
 
 class Sandbox:
@@ -97,4 +97,11 @@ class Sandbox:
         return [
             _workspace(item)
             for item in self.transport.request_json("GET", f"{self.base}/workspaces")
+        ]
+
+    def services(self) -> list[ServiceEntry]:
+        """List this sandbox's workspaces as discoverable services."""
+        return [
+            _service_entry(item)
+            for item in self.transport.request_json("GET", f"{self.base}/services")
         ]

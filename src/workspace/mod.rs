@@ -28,6 +28,7 @@ pub(crate) mod processes;
 pub mod ps;
 mod runtime;
 mod runtime_limits;
+pub mod services;
 pub(crate) mod session;
 mod snapshot;
 mod stats;

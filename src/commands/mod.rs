@@ -195,6 +195,7 @@ pub fn run() -> Result<()> {
         Commands::Stats => stats::run_stats(&cli.socket),
         Commands::Ps(args) => ps::run_ps(&cli.socket, args),
         Commands::Status { sandbox } => sandbox::run_status(&cli.socket, &sandbox),
+        Commands::Services { sandbox } => sandbox::run_services(&cli.socket, &sandbox),
         Commands::Remove { sandbox_id } => sandbox::run_remove(&cli.socket, &sandbox_id),
         Commands::Resize(args) => sandbox::run_resize(&cli.socket, args),
         Commands::Wipe(args) => sandbox::run_wipe(&cli.socket, args),

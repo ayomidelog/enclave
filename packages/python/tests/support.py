@@ -71,6 +71,19 @@ class Handler(BaseHTTPRequestHandler):
             self._envelope({"daemon_version": "2.5.0", "capabilities": {}})
         elif method == "GET" and self.path.startswith("/v1/daemon/wait-ready"):
             self._envelope({"ready": True})
+        elif method == "GET" and self.path == "/v1/sandboxes/demo/services":
+            self._envelope(
+                [
+                    {
+                        "workspace_id": "w-1",
+                        "workspace_name": "db",
+                        "service_name": "db.demo.enclave",
+                        "status": "running",
+                        "bridge_ip": "10.200.0.61",
+                        "published_ports": [],
+                    }
+                ]
+            )
         elif method == "PUT" and self.path == "/v1/sandboxes/demo":
             self._envelope(
                 {

@@ -7,6 +7,7 @@ impl Route {
             | Self::CreateSandbox
             | Self::Sandbox(_)
             | Self::SandboxStats(_)
+            | Self::SandboxServices(_)
             | Self::SandboxWait(_)
             | Self::EnsureSandbox(_)
             | Self::DeleteSandbox(_)
@@ -55,6 +56,7 @@ impl Route {
         match self {
             Self::Sandbox(sandbox)
             | Self::SandboxStats(sandbox)
+            | Self::SandboxServices(sandbox)
             | Self::SandboxWait(sandbox)
             | Self::EnsureSandbox(sandbox)
             | Self::DeleteSandbox(sandbox)

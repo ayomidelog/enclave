@@ -439,3 +439,14 @@ fn projects_read_usage_and_history() {
         "GET /v1/projects/acme/usage/history?from=2026-12-07T00%3A00%3A00Z&granularity=hour HTTP/1.1"
     );
 }
+
+#[test]
+fn sandbox_services_hits_its_route() {
+    let (path, requests, _server) = capture(&ok("[]"));
+    let client = Client::new(&path);
+    client.sandbox("demo").services().expect("services");
+    assert_eq!(
+        request_line(&requests.recv().expect("request")),
+        "GET /v1/sandboxes/demo/services HTTP/1.1"
+    );
+}

@@ -71,5 +71,13 @@ class LifecycleTest(SdkTestBase):
             {"wait_for_leases_ms": 500},
         )
 
+    def test_sandbox_services(self):
+        enc = Enclave.connect(self.socket_path)
+        services = enc.sandbox("demo").services()
+        self.assertEqual(len(services), 1)
+        self.assertEqual(services[0].service_name, "db.demo.enclave")
+        self.assertEqual(services[0].bridge_ip, "10.200.0.61")
+
+
 if __name__ == "__main__":
     unittest.main()

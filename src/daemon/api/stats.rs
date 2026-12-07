@@ -48,6 +48,13 @@ pub(super) fn sandbox(env: &Env<'_>, sandbox: &str) -> Result<Value, ApiError> {
     }))
 }
 
+pub(super) fn services(env: &Env<'_>, sandbox: &str) -> Result<Value, ApiError> {
+    let entries = workspace::services::list_services(&env.config.state_dir, sandbox)
+        .map_err(|error| ApiError::new(ErrorCode::SandboxNotFound, format!("{error:#}")))?;
+    serde_json::to_value(entries)
+        .map_err(|error| ApiError::new(ErrorCode::Internal, error.to_string()))
+}
+
 fn aggregate(collection: workspace::StatsCollection) -> Value {
     let workspace::StatsCollection { reports, missing } = collection;
     let stats = &reports;

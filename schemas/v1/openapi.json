@@ -1184,6 +1184,33 @@
         ],
         "type": "object"
       },
+      "PublishedPortSpec": {
+        "properties": {
+          "host_ip": {
+            "type": "string"
+          },
+          "host_port": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "workspace_port": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host_ip",
+          "host_port",
+          "protocol",
+          "workspace_port"
+        ],
+        "type": "object"
+      },
       "PublishedPortState": {
         "enum": [
           "configured",
@@ -1672,6 +1699,51 @@
           "from_snapshot"
         ],
         "type": "object"
+      },
+      "ServiceEntry": {
+        "description": "One workspace as a discoverable service.",
+        "properties": {
+          "bridge_ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "published_ports": {
+            "items": {
+              "$ref": "#/components/schemas/PublishedPortSpec"
+            },
+            "type": "array"
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "workspace_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "published_ports",
+          "service_name",
+          "status",
+          "workspace_id",
+          "workspace_name"
+        ],
+        "type": "object"
+      },
+      "Services": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "items": {
+          "$ref": "#/components/schemas/ServiceEntry"
+        },
+        "title": "Array_of_ServiceEntry",
+        "type": "array"
       },
       "TemplateManifest": {
         "$schema": "http://json-schema.org/draft-07/schema#",
@@ -5227,6 +5299,33 @@
           },
           "required": false
         },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
+    "/v1/sandboxes/{sandbox}/services": {
+      "get": {
+        "operationId": "getSandboxServices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

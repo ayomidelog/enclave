@@ -221,6 +221,7 @@ pub(super) fn execute(
         r @ (Route::Sandboxes
         | Route::CreateSandbox
         | Route::SandboxStats(_)
+        | Route::SandboxServices(_)
         | Route::SandboxWait(_)
         | Route::Sandbox(_)
         | Route::EnsureSandbox(_)

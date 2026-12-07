@@ -1,5 +1,5 @@
 import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
-import type { Change, EnsureResult, Limits, SandboxListItem, SandboxSpec, SandboxStatusReport } from "../types.js";
+import type { Change, EnsureResult, Limits, SandboxListItem, SandboxSpec, SandboxStatusReport, Services } from "../types.js";
 import { limitsBody, SandboxEnsureData } from "./common.js";
 import { WorkspaceResource, WorkspacesResource } from "./workspaces.js";
 
@@ -38,6 +38,14 @@ export class SandboxResource {
     return this.transport.request<SandboxStatusReport>(
       "GET",
       `/v1/sandboxes/${segment(this.name)}`,
+    );
+  }
+
+  /** List this sandbox's workspaces as discoverable services. */
+  async services(): Promise<Services> {
+    return this.transport.request<Services>(
+      "GET",
+      `/v1/sandboxes/${segment(this.name)}/services`,
     );
   }
 

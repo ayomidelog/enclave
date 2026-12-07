@@ -27,6 +27,7 @@ const ROOTS = [
   ["template.schema.json", "TemplateManifest"],
   ["preflight.schema.json", "PreflightCheck"],
   ["usage-history.schema.json", "UsageHistory"],
+  ["services.schema.json", "Services"],
 ];
 
 function refName(ref) {

@@ -83,6 +83,9 @@ impl Route {
             (Method::Get, ["sandboxes", sandbox, "stats"]) => {
                 Ok(Self::SandboxStats(decode(sandbox)))
             }
+            (Method::Get, ["sandboxes", sandbox, "services"]) => {
+                Ok(Self::SandboxServices(decode(sandbox)))
+            }
             (Method::Get, ["sandboxes", sandbox, "wait"]) => Ok(Self::SandboxWait(decode(sandbox))),
             (Method::Put, ["sandboxes", sandbox]) => Ok(Self::EnsureSandbox(decode(sandbox))),
             (Method::Delete, ["sandboxes", sandbox]) => Ok(Self::DeleteSandbox(decode(sandbox))),

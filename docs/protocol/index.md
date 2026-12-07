@@ -61,6 +61,10 @@ The event stream publishes operation start, phase, and finish; sandbox and works
 
 `GET /v1/stats` returns aggregate resource information for the running workspaces visible to the caller: counts, processes and tasks, CPU, memory, network, block I/O, and the per-workspace `items`. `GET /v1/sandboxes/{sandbox}/stats` has the same shape for one sandbox. Per-workspace stats remain at `GET .../workspaces/{workspace}/stats`; the aggregate is a point-in-time sample, not a time series.
 
+## Services
+
+`GET /v1/sandboxes/{sandbox}/services` lists the sandbox's workspaces as discoverable services: stable `<workspace>.<sandbox>.enclave` names, status, bridge IPs, and published ports. Every running workspace resolves its running siblings by those names from a daemon-managed `/etc/hosts` block that start, stop, destroy, and daemon startup keep current; a name that stops resolving means the service is down. Resolution is local to the hosts file, so it works in every DNS mode and under any egress policy — the connection itself is still policed.
+
 ## Lifecycle and ensure
 
 `PUT /v1/sandboxes/{name}` and `PUT /v1/sandboxes/{name}/workspaces/{workspace}` converge to a desired state. `GET /v1/sandboxes/{name}/wait?condition=&timeout_ms=` and the matching workspace wait long-poll until a state is reached, including `absent`. `POST .../workspaces/{workspace}/pause` freezes the workspace runtime and withdraws its published ports; `POST .../resume` thaws it and restores them. An absent field is left alone, a present field is converged, and an explicit `null` removes a limit. Nested `limits` and `lifecycle` objects are accepted and flattened, and a network-only change updates the live policy. The response reports `changed` and the applied changes. Concurrent calls for the same missing workspace converge on one creation. A disk change to a running workspace returns `RESTART_REQUIRED` unless `allow_restart` is true. `wait: true` waits for the requested running or stopped state.

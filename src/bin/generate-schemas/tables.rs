@@ -37,6 +37,7 @@ pub(crate) fn gets() -> Vec<(&'static str, &'static str)> {
         ("/v1/sandboxes", "listSandboxes"),
         ("/v1/sandboxes/{sandbox}", "getSandbox"),
         ("/v1/sandboxes/{sandbox}/stats", "getSandboxStats"),
+        ("/v1/sandboxes/{sandbox}/services", "getSandboxServices"),
         ("/v1/sandboxes/{sandbox}/wait", "waitSandbox"),
         ("/v1/sandboxes/{sandbox}/workspaces", "listWorkspaces"),
         (

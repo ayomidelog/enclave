@@ -1320,3 +1320,35 @@ test("connect uses the connection file socket", async () => {
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
+test("lists sandbox services", async () => {
+  const daemon = await mockDaemon(async (request, response) => {
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/sandboxes/demo/services") {
+      envelope({ res: response }, 200, [
+        {
+          workspace_id: "w-1",
+          workspace_name: "db",
+          service_name: "db.demo.enclave",
+          status: "running",
+          bridge_ip: "10.200.0.61",
+          published_ports: [],
+        },
+      ]);
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: request.url });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const services = await enc.sandbox("demo").services();
+    assert.equal(services.length, 1);
+    assert.equal(services[0].service_name, "db.demo.enclave");
+    assert.equal(services[0].bridge_ip, "10.200.0.61");
+  } finally {
+    await daemon.close();
+  }
+});

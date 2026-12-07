@@ -43,6 +43,7 @@ pub(super) enum Route {
     ProjectCeilingSet(String),
     ProjectUsage(String),
     ProjectUsageHistory(String),
+    SandboxServices(String),
     BuildTemplate,
     BuildTemplateFile,
     InstantiateTemplate(String, String),

@@ -240,6 +240,11 @@ pub enum Commands {
         #[arg(value_parser = parse_entity_name)]
         sandbox: String,
     },
+    /// List a sandbox's workspaces as discoverable services.
+    Services {
+        #[arg(value_parser = parse_entity_name)]
+        sandbox: String,
+    },
     Remove {
         #[arg(value_parser = parse_entity_name)]
         sandbox_id: String,

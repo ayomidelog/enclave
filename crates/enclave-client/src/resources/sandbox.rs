@@ -119,4 +119,9 @@ impl Sandbox {
     pub fn stats(&self) -> Result<Value, ClientError> {
         self.client.get(&format!("{}/stats", self.base()))
     }
+
+    /// List this sandbox's workspaces as discoverable services.
+    pub fn services(&self) -> Result<Value, ClientError> {
+        self.client.get(&format!("{}/services", self.base()))
+    }
 }
