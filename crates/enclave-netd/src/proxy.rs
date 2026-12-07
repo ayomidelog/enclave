@@ -1988,12 +1988,6 @@ impl Drop for ConnGuard {
     }
 }
 
-/// Read until the peek decides, the deadline passes, or the client goes
-/// away. Returns the verdict plus the consumed prefix, which the splice
-/// flushes upstream first (it is already off the client socket). `Err`
-/// carries the partial prefix for the same reason; it is only the
-/// deadline/client failure, never a peek verdict: malformed and unknown
-/// inputs are decisions, not errors.
 /// A filtered leg: plaintext TCP or a terminated TLS session. The
 /// pump frames reads, writes verbatim, and closes; nothing in it
 /// knows which transport it holds.
@@ -2516,6 +2510,12 @@ fn relay_opaque(
     }
 }
 
+/// Read until the peek decides, the deadline passes, or the client goes
+/// away. Returns the verdict plus the consumed prefix, which the splice
+/// flushes upstream first (it is already off the client socket). `Err`
+/// carries the partial prefix for the same reason; it is only the
+/// deadline/client failure, never a peek verdict: malformed and unknown
+/// inputs are decisions, not errors.
 fn peek_client(mut client: &TcpStream, peer: SocketAddr) -> Result<(Peeked, Vec<u8>), Vec<u8>> {
     let deadline = Instant::now() + HANDSHAKE_DEADLINE;
     let mut buffered = Vec::new();

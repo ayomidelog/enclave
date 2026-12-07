@@ -1,8 +1,6 @@
-//! Offline network policy commands: `validate` and `explain` against a file.
-//!
-//! These never touch the daemon; they compile with default admin flags and
-//! evaluate with no lists, so they answer "what would this document do"
-//! rather than "what does the running workspace enforce".
+//! The `network` command tree: policy show/set, rules, profiles, lists,
+//! feeds, presets, learn, CA, layers, log, and reports against the daemon,
+//! plus offline `validate`/`explain` against a file.
 
 use std::path::Path;
 

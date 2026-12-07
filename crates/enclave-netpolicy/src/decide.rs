@@ -469,18 +469,11 @@ pub fn matches_deny(
     first_match(policy, ctx, lists, Action::Deny)
 }
 
-/// Answer-time collapse (T2): a name decision that granted provisionally
-/// — through `Unknown` matchers it could not evaluate yet — is re-run
-/// with each answer address known. The first address whose full decision
-/// denies collapses the relay; `None` means every address still grants
-/// and the relay stands.
-///
-/// This is the "later tiers re-evaluate" half of the three-valued design:
-/// without it, any allow rule carrying a CIDR or URL matcher would admit
-/// every name at T2 (its unknowable matchers grant `Unknown`), insert the
-/// public answers into T1, and open the packet path despite default-deny.
-/// Monotonicity holds: decided legs never flip, so only provisional
-/// grants can collapse, never expand.
+/// Answer-time collapse (T2): a provisional grant — one made through
+/// `Unknown` matchers — is re-run with each answer address known. The
+/// first address whose full decision denies collapses the relay; `None`
+/// means every address still grants. Decided legs never flip, so
+/// collapse only ever narrows.
 pub fn collapse_with_answers(
     policy: &Policy,
     ctx: &RequestCtx,

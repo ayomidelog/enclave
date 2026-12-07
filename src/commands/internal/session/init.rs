@@ -4,11 +4,6 @@
 //! step, which runs inside them. It applies the workspace resource limits, makes
 //! the mount tree private, sets the hostname, records the namespace references
 //! and the host pid, and then becomes the hardened bootstrap helper.
-//!
-//! This used to be a shell script. Every step the script could not do itself —
-//! the private mount, the hostname, each namespace reference — was a process, and
-//! those processes were on the critical path of every workspace start. Doing the
-//! same work in this process removes them without changing what happens.
 
 use super::*;
 

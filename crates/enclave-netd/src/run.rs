@@ -163,7 +163,6 @@ fn await_daemon(listener: &std::os::unix::net::UnixListener) -> anyhow::Result<U
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn spawn_op_thread(
     control: UnixStream,
     shutdown: Arc<AtomicBool>,
@@ -370,8 +369,6 @@ fn hex_digest(bytes: &[u8]) -> String {
 /// Compile and install one workspace's policy. A bundle that does not
 /// compile is reported back and the previous policy stays in force; the
 /// daemon always pre-compiles, so this only fires on version skew.
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn apply_policy(
     policies: &PolicyTable,

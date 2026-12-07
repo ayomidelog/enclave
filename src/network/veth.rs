@@ -155,38 +155,13 @@ fn configure_host_veth(host: &str, peer: &str, pid: u32) -> Result<()> {
 
 /// The `ip -batch` script that builds the host end of a workspace veth pair.
 ///
-/// One ip process configures the whole pair instead of one per operation. On a
-/// loaded host each spawn costs ~15 ms, which dominated workspace startup for a
-/// handful of link commands.
-///
-/// The plan proposes replacing this with rtnetlink, and the measurement says not to.
-/// A start now runs two ip processes for the whole of workspace networking, and the
-/// spawn floor is about 4.5 ms each, so the total a netlink client could remove is
-/// under 10 ms of a start that measures about 205 ms. What it would not remove is
-/// the kernel's own work: measured on this host, one veth pair created and deleted is
-/// 33 ms of kernel time against a 17 ms floor for the two spawns that did it. That is
-/// the larger part of the phase, and it is the same either way. Against 10 ms stands
-/// several hundred lines of hand-rolled netlink, or an async runtime this project
-/// does not otherwise depend on, on the path that decides a workspace's network
-/// isolation. The plan's own completion criterion for this item, that no shell is
-/// spawned for standard workspace networking, is already met: `ip -batch` reads its
-/// script from standard input and no shell is involved.
-///
-/// The peer is created directly inside the workspace's network namespace rather
-/// than created here and moved into it afterwards. Moving an interface between
-/// namespaces is the expensive half of building a pair: measured on this host, a
-/// pair created here and moved costs 64.5 ms against 24.1 ms for the same pair with
-/// the peer already in place, both including the deletion that follows. That is
-/// about 40 ms off a start that measures 205 ms.
-///
-/// Naming the peer by its final name is what makes this possible. It is `eth0`
-/// inside a namespace the session created, where nothing else exists, so there is no
-/// name to collide with and no rename afterwards.
-///
-/// Port isolation goes through ip's `bridge_slave` type rather than the separate
-/// `bridge` utility, so the host side stays one process. The `bridge`
-/// subcommand cannot be reached from an `ip` batch, and that second spawn cost as
-/// much as everything else on this side put together.
+/// One `ip` process configures the whole pair instead of one per operation;
+/// see ADR 0005 for why this stays a batch script rather than rtnetlink.
+/// The peer is created directly inside the workspace's network namespace
+/// under its final name (`eth0`, uncontested there) instead of being
+/// created here and moved, which is the expensive half of building a
+/// pair. Isolation goes through `bridge_slave` rather than the separate
+/// `bridge` utility so the host side stays one process.
 fn host_veth_batch(host: &str, peer: &str, pid: u32) -> String {
     format!(
         "link add {host} type veth peer name {peer} netns {pid}\n\

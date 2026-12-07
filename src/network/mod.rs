@@ -246,41 +246,12 @@ where
 
 /// The host octets that another daemon's Enclave workspaces are already using.
 ///
-/// The registry is not the only record of which addresses are taken. A second
-/// daemon with its own state directory allocates from its own empty pool, and both
-/// daemons attach to the same bridge, so the two can hand the same address to two
-/// workspaces without either registry disagreeing with the other. The address
-/// itself is inside a network namespace and invisible from the host, but the
-/// interface name is not: a host veth is named for the octet it carries, so an
-/// interface on the bridge names an octet that is in use, whoever created it.
-///
-/// The bridge membership is the part that makes this an answer rather than a guess.
-/// A named interface that is not on the bridge is not necessarily another daemon's
-/// workspace: it is also the shape of a leftover from a start that failed, which
-/// this daemon's own next start replaces rather than routes around. Only a member of
-/// the bridge is evidence of an address something else is holding.
-///
-/// An interface whose name carries one of `own_hashes` is this daemon's own, for the
-/// workspace that hash is derived from, because the hash is a function of the
-/// workspace id and of nothing else. When the registry does not currently expect it,
-/// it is a leftover: the address it was built for is not one any record names. That
-/// happens when a teardown was forced or a registry was repaired away, and the next
-/// start of that workspace replaces the interface rather than building its pair under
-/// a second name. Counting it would instead hand the workspace a different address
-/// and leave the leftover on the bridge forever, holding an octet that no record
-/// names and no command releases.
-///
-/// A workspace id ends in twelve random hex characters, so two daemons naming a
-/// workspace the same thing still produce different ids, and therefore different
-/// hashes. A hash in this daemon's registry is not another daemon's to produce.
-///
-/// A live workspace's address is in the registry, so excluding its interface here
-/// takes nothing away: the caller has already counted that octet. Only a leftover is
-/// freed by this, and only for the workspace that owns it.
-///
-/// Reading this is one directory listing, and it makes the allocator refuse an
-/// address another daemon's workspace is holding rather than trusting a registry
-/// that cannot see it.
+/// A second daemon allocates from its own empty pool, so the registry alone
+/// cannot see its addresses — but a host veth is named for the octet it
+/// carries, and only a member of the bridge counts as held (anything else
+/// is this daemon's own leftover, replaced rather than routed around).
+/// Names carrying one of `own_hashes` are this daemon's own and are
+/// skipped: counting one would strand its octet under a second name.
 pub fn host_veth_octets_held_by_others(own_hashes: &BTreeSet<String>) -> BTreeSet<u8> {
     let Ok(entries) = std::fs::read_dir(NET_CLASS_DIR) else {
         return BTreeSet::new();

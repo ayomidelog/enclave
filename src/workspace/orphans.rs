@@ -1,19 +1,13 @@
 //! Finding the runtime of a workspace whose own records are gone.
 //!
-//! `workspace.json` is the only file that records a runtime's pid, so losing it
-//! used to mean losing the workspace: repair saw a directory with no metadata,
-//! treated it as a leftover, and deleted it — while the runtime kept running with
-//! its cgroup, its interface, and its firewall rules, now owned by nothing.
+//! Two markers survive the loss of `workspace.json`: `ns/pid.ref` and
+//! `ns/mnt.ref` record the running session's namespace inodes, and the
+//! session's cgroup is named from the sandbox and workspace ids. Either
+//! proves a live process still owns the directory.
 //!
-//! The workspace directory carries two markers that survive the loss of its
-//! metadata. `ns/pid.ref` and `ns/mnt.ref` record the namespace inodes of the
-//! running session, and the session's cgroup is named from the sandbox and
-//! workspace ids rather than from anything in the metadata. Either one is enough
-//! to prove that a live process still owns the directory.
-//!
-//! Discovery only ever reads. Nothing here signals a process: a pid found this way
-//! is reported for an operator to act on, and the namespace inode is what makes it
-//! the right process rather than a reused pid.
+//! Discovery only ever reads. Nothing here signals a process: a pid found
+//! this way is reported for an operator to act on, and the namespace
+//! inode is what makes it the right process rather than a reused pid.
 
 use std::fs;
 use std::path::{Path, PathBuf};

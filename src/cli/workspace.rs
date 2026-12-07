@@ -65,17 +65,9 @@ pub struct WorkspaceCloneArgs {
 /// Change a workspace's disk allocation, its memory limit, or both.
 ///
 /// Each target is an absolute size in MiB, not a delta, and an omitted one is left
-/// alone. Both can be raised or lowered.
-///
-/// The two limits are applied differently, because they are different things. Memory
-/// is a cgroup value, so it is written to the running runtime and a workspace that is
-/// already running is not interrupted for it. Disk is an image and the filesystem
-/// inside it, which can only be resized with the workspace stopped, so a disk change
-/// stops the workspace and starts it again through the normal lifecycle. Asking for
-/// both does one stop rather than two.
-///
-/// A shrink is refused before anything is written when the filesystem holds more data
-/// than the target, and the message names the smallest allocation that would work.
+/// alone. A memory change applies live; a disk change stops the workspace and
+/// starts it again (once, when both are asked for). A shrink is refused before
+/// anything is written when the filesystem holds more data than the target.
 #[derive(Args, Debug)]
 #[command(group(
     clap::ArgGroup::new("target")
