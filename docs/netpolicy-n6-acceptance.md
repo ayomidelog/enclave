@@ -25,7 +25,7 @@ before declaring the network policy track done.
 - `cargo test -p enclave-netpolicy --test perf` and the netd
   pump perf test pass with the budgets above (run with
   `-- --nocapture` for the full report).
-- Three straight `netpolicy_apply` privileged runs green.
+- Three straight `netpolicy` privileged suite runs green.
 - `check-errors` passes; `check-schemas` passes except the
   pre-existing openapi generator drift (documented in N4,
   untouched by this track).

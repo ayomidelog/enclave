@@ -39,7 +39,7 @@ origins, and provisions trust to clients.
 
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D
   warnings`, and `cargo test --workspace` green at every commit.
-- The privileged `netpolicy_apply` E2E proves live: allow/deny by
+- The privileged `netpolicy` E2E suite proves live: allow/deny by
   path with pipelined split verdicts and T4 records (gen 12);
   intercepted allow/deny/pipelined pair with origin-transcript
   silence and T4 https records (gen 13); foreign-upstream

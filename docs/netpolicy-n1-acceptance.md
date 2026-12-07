@@ -15,7 +15,7 @@ each exit criterion is proven, and what N1 explicitly leaves for later.
 | N1.5 | Live apply, conntrack revocation on narrowing | `src/workspace/network_policy.rs`, `src/network/revoke.rs` |
 | N1.6 | Presets with versioning and drift reporting | `crates/enclave-netpolicy/src/preset.rs`, `src/network/policy_doc.rs` |
 | N1.7 | IPv6 parity (detection, dual-stack, suppression), ingress sources | `src/network/veth.rs`, `src/network/nftgen.rs`, `src/network/publish/filter.rs` |
-| N1.8 | Enclavefile syntax, CLI, `NETWORK_*` errors, capability flags | `src/enclavefile.rs`, `src/cli/network.rs`, `src/commands/network.rs` |
+| N1.8 | Enclavefile syntax, CLI, `NETWORK_*` errors, capability flags | `src/enclavefile.rs`, `src/cli/network.rs`, `src/commands/network/` |
 
 Rollback is store-then-apply: a failed apply leaves the previous document
 and ruleset in place (`nft -f` is transactional), and the previous
@@ -29,7 +29,7 @@ custom resolver, and by DoT; policy narrowing cuts existing flows within
 1 s; apply is atomic under injected failures; B1–B5, B18, B20, B23 pass."*
 
 All items are proven by the hermetic privileged E2E
-(`tests/integration/netpolicy_apply.rs`, fake upstream on `127.0.0.2:53`,
+(`tests/integration/netpolicy/ (per-area files)`, fake upstream on `127.0.0.2:53`,
 no internet) plus unit/harness pins:
 
 - **By name**: allowed name resolves, unlisted names NXDOMAIN (collapse).
