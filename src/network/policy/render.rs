@@ -1,0 +1,111 @@
+use super::*;
+
+impl WorkspaceNetworkPolicy {
+    pub fn restore_script(&self) -> String {
+        format!("*filter\n{}COMMIT\n", self.chain_section())
+    }
+
+    pub fn chain_section(&self) -> String {
+        if !self.requires_rules() {
+            return String::new();
+        }
+        let chain = "ENCLAVE_EGRESS";
+        let ingress = "ENCLAVE_INGRESS";
+        let mut script = format!(
+            ":{chain} - [0:0]\n:{ingress} - [0:0]\n\
+             -A {chain} -o lo -j ACCEPT\n\
+             -A {chain} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n"
+        );
+        if !self.egress.is_empty() {
+            let mut resolvers = vec![ipam::GATEWAY_IP.to_string()];
+            resolvers.extend(crate::network::dns::resolver_ips().into_iter().filter_map(
+                |address| match address {
+                    IpAddr::V4(address) => Some(address.to_string()),
+                    IpAddr::V6(_) => None,
+                },
+            ));
+            resolvers.sort();
+            resolvers.dedup();
+            for resolver in resolvers {
+                script.push_str(&format!(
+                    "-A {chain} -d {resolver} -p udp --dport 53 -j ACCEPT\n\
+                     -A {chain} -d {resolver} -p tcp --dport 53 -j ACCEPT\n"
+                ));
+            }
+        }
+        for rule in &self.egress {
+            let target = match rule.action {
+                EgressAction::Allow => "ACCEPT",
+                EgressAction::Deny => "DROP",
+            };
+            let destinations = if rule.to.is_empty() {
+                vec![None]
+            } else {
+                rule.to.iter().map(|target| Some(target.as_str())).collect()
+            };
+            for destination in destinations {
+                if rule.protocol.is_none() || rule.ports.is_empty() {
+                    script.push_str(&format!(
+                        "-A {chain}{} -j {target}\n",
+                        destination
+                            .map(|destination| format!(" -d {destination}"))
+                            .unwrap_or_default()
+                    ));
+                    continue;
+                }
+                let protocol = rule.protocol.as_deref().unwrap_or("tcp");
+                for port in &rule.ports {
+                    script.push_str(&format!(
+                        "-A {chain}{} -p {protocol} --dport {port} -j {target}\n",
+                        destination
+                            .map(|destination| format!(" -d {destination}"))
+                            .unwrap_or_default()
+                    ));
+                }
+            }
+        }
+        if self.default == PolicyDefault::Deny {
+            script.push_str(&format!("-A {chain} -j DROP\n"));
+        }
+        if !self.ingress.is_empty() {
+            script.push_str(&format!(
+                "-A {ingress} -i lo -j ACCEPT\n\
+                 -A {ingress} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n"
+            ));
+            for rule in &self.ingress {
+                let sources = if rule.from.is_empty() {
+                    vec![None]
+                } else {
+                    rule.from
+                        .iter()
+                        .map(|source| Some(source.as_str()))
+                        .collect()
+                };
+                let protocol = rule.protocol.as_deref();
+                for source in sources {
+                    if protocol.is_none() || rule.ports.is_empty() {
+                        script.push_str(&format!(
+                            "-A {ingress}{} -j ACCEPT\n",
+                            source
+                                .map(|source| format!(" -s {source}"))
+                                .unwrap_or_default()
+                        ));
+                        continue;
+                    }
+                    for port in &rule.ports {
+                        script.push_str(&format!(
+                            "-A {ingress}{} -p {} --dport {port} -j ACCEPT\n",
+                            source
+                                .map(|source| format!(" -s {source}"))
+                                .unwrap_or_default(),
+                            protocol.unwrap_or("tcp")
+                        ));
+                    }
+                }
+            }
+            script.push_str(&format!("-A {ingress} -j DROP\n-A INPUT -j {ingress}\n"));
+        }
+        script.push_str(&format!("-A OUTPUT -j {chain}\n"));
+        script
+    }
+}
