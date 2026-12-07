@@ -404,24 +404,30 @@ mod tests {
         let (first, _) = test_forwarder(vec!["127.0.0.1:53".parse().unwrap()]);
         let (udp, tcp) = first.bind().expect("first bind");
         let addr = udp.local_addr().expect("bound addr");
-        // A connection closed server-first leaves the 4-tuple in TIME_WAIT;
-        // rebinding the listener port must still succeed.
-        let client = TcpStream::connect(addr).expect("connect");
-        // The listener is nonblocking; poll for the pending connection.
-        let mut server = None;
-        for _ in 0..100 {
-            match tcp.accept() {
-                Ok((stream, _)) => {
-                    server = Some(stream);
-                    break;
-                }
-                Err(_) => std::thread::sleep(Duration::from_millis(10)),
-            }
-        }
-        let server = server.expect("accept");
-        drop(server);
-        drop(client);
         drop((udp, tcp));
+        // Park the port in TIME_WAIT the way a drained connection does: an
+        // outbound socket bound here, connected, and closed first, so this
+        // side holds the wait state on the tuple.
+        let sink = TcpListener::bind("127.0.0.1:0").expect("sink");
+        let probe = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)
+            .expect("probe");
+        // Like every forwarder socket, so the wait state below is one a
+        // restart is entitled to reclaim.
+        probe.set_reuse_address(true).expect("probe reuse");
+        probe.bind(&addr.into()).expect("probe bind");
+        probe
+            .connect(&sink.local_addr().expect("sink addr").into())
+            .expect("probe connect");
+        let _accepted = sink.accept().expect("sink accept");
+        drop(probe);
+        // Control: without SO_REUSEADDR the wait state really does refuse
+        // the port, so the reclaim below proves something.
+        let bare =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).expect("bare");
+        assert!(
+            bare.bind(&addr.into()).is_err(),
+            "expected TIME_WAIT to refuse a bare rebind"
+        );
         let (send, _) = mpsc::sync_channel(1);
         let second = Forwarder::new(
             addr,
