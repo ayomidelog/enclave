@@ -11,9 +11,12 @@
 //!
 //! - `start` spawns the daemon, prepares its directories, and rotates its log.
 //! - `autostart` decides whether a command may start a daemon by itself.
+//! - `stop` asks it to shut down, waits for the exit, and escalates to
+//!   signals under `--force` when the daemon does not go on its own.
 
 mod autostart;
 mod start;
+mod stop;
 
 use std::path::Path;
 
@@ -70,24 +73,7 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
             })
         }
         DaemonCommands::Start(args) => start::start_daemon(socket, args),
-        DaemonCommands::Stop => {
-            let outcome = match send(socket, "shutdown", json!({})) {
-                Ok(_) => json!({ "state": "stopping" }),
-                Err(err) if crate::client::is_daemon_unreachable(&err) => {
-                    json!({ "state": "not_running" })
-                }
-                Err(err) => return Err(err),
-            };
-            if crate::commands::is_json() {
-                return crate::commands::emit_json(outcome);
-            }
-            if outcome["state"] == "stopping" {
-                println!("daemon stop signal sent");
-            } else {
-                println!("daemon is not running");
-            }
-            Ok(())
-        }
+        DaemonCommands::Stop(args) => stop::run_stop(socket, args.force),
         DaemonCommands::Drain(args) => {
             let client = enclave_client::Client::new(socket.to_path_buf());
             let response = client.post(

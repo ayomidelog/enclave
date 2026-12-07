@@ -21,7 +21,7 @@ The operation id ties the command to its journal record under `<state-dir>/opera
 enclave daemon run    [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH [--tls-client-ca PATH] [--tls-principal CN=UID]...]
 enclave daemon start  [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--wait-secs N] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH [--tls-client-ca PATH] [--tls-principal CN=UID]...]
 enclave daemon status
-enclave daemon stop
+enclave daemon stop [--force]
 enclave daemon drain [--timeout-ms N] [--cancel]
 enclave ping
 enclave health
@@ -33,7 +33,7 @@ enclave doctor [--repair]
 | `daemon run` | Run the daemon in the foreground. The lifecycle flags set the sweep interval, idle and retention windows, daemon-wide running-workspace cap, default workspace CPU/process limits, and doctor thresholds. |
 | `daemon start` | Start the daemon in the background and wait for it to be ready. It accepts the same lifecycle policy flags as `daemon run`. |
 | `daemon status` | Check if the daemon is running, and report the lifecycle operation running now and the last one that ran. |
-| `daemon stop` | Stop the daemon. |
+| `daemon stop` | Ask the daemon to shut down and wait until it has exited. If it does not exit in time the command names the surviving pid and suggests `--force`, which escalates to SIGTERM then SIGKILL. Signals only go to a process proven to be this daemon (socket listener or sibling pid file); anything else is reported, never killed. |
 | `daemon drain` | Enter drain mode: reads stay available, new mutations return `DAEMON_DRAINING`, and in-flight lifecycle work is allowed to finish or is cancelled with `--cancel` before the timeout. |
 | `daemon start --metrics-enabled` | Also serve the opt-in Prometheus endpoint on `GET /v1/metrics`; see [Metrics](metrics.md). |
 | `daemon run/start --audit-max-bytes --audit-retain-files` | Rotate the audit chain past BYTES (default 64 MiB) and keep N rotated segments (default 10). |

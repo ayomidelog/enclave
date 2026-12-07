@@ -2,7 +2,7 @@ use super::is_local_only;
 use crate::cli::{
     AuthCommands, AuthListArgs, AuthStateArgs, Cli, Commands, CompletionsArgs, ConfigCommands,
     ConfigShowArgs, DaemonCommands, DoctorArgs, RootfsCommands, RootfsFetchArgs, RuntimeCommands,
-    RuntimeListArgs, ServiceCommands, ValidateArgs,
+    RuntimeListArgs, ServiceCommands, StopArgs, ValidateArgs,
 };
 use clap::Parser;
 
@@ -66,7 +66,7 @@ fn local_only_commands_are_exactly_the_local_ones() {
             host: false,
         }),
         Commands::Daemon {
-            command: Box::new(DaemonCommands::Stop),
+            command: Box::new(DaemonCommands::Stop(StopArgs { force: false })),
         },
         Commands::Daemon {
             command: Box::new(DaemonCommands::Status),

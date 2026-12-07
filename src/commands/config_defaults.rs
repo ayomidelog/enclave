@@ -42,7 +42,7 @@ pub(crate) fn apply_config_defaults(cli: &mut Cli, matches: &ArgMatches, file_co
                     }
                 }
             }
-            DaemonCommands::Stop | DaemonCommands::Status | DaemonCommands::Drain(_) => {}
+            DaemonCommands::Stop(_) | DaemonCommands::Status | DaemonCommands::Drain(_) => {}
         },
         Commands::Create(args) => {
             let create_matches = nested_subcommand_matches(matches, &["create"]);

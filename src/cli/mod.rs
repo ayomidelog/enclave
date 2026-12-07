@@ -41,7 +41,7 @@ pub use common::{
     UpArgs, ValidateArgs, WipeArgs,
 };
 pub use config::{ConfigCommands, ConfigShowArgs};
-pub use daemon::{DaemonLaunchArgs, DrainArgs, RunArgs, StartArgs};
+pub use daemon::{DaemonLaunchArgs, DrainArgs, RunArgs, StartArgs, StopArgs};
 pub use dev::DevArgs;
 pub use lease::{LeaseCommands, LeaseIdArgs};
 pub use migrate::{MigrateCheckArgs, MigrateCommands};
@@ -328,7 +328,7 @@ pub enum Commands {
 pub enum DaemonCommands {
     Run(RunArgs),
     Start(StartArgs),
-    Stop,
+    Stop(StopArgs),
     Status,
     Drain(DrainArgs),
 }

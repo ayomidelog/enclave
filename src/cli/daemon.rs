@@ -6,6 +6,13 @@ use super::common::parse_non_empty_arg;
 use super::{default_pid_file_arg, default_state_dir_arg};
 
 #[derive(Args, Debug)]
+pub struct StopArgs {
+    /// Escalate to SIGTERM, then SIGKILL, if the daemon does not exit in time.
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct DrainArgs {
     /// How long to wait for in-flight lifecycle operations.
     #[arg(long, default_value_t = 30_000, value_name = "MS")]

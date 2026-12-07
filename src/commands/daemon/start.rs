@@ -149,9 +149,10 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
     }
 
     bail!(
-        "daemon did not become ready on {} within {}s",
+        "daemon did not become ready on {} within {}s; see {} (raise --wait-secs on slow hosts)",
         socket.display(),
-        args.wait_secs
+        args.wait_secs,
+        log_path.display(),
     )
 }
 
