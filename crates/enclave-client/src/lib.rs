@@ -5,6 +5,7 @@
 //! responses stay as JSON values; paths, methods, and idempotency
 //! live here instead of at every call site.
 
+pub mod connection_file;
 mod error;
 pub mod exec_stream;
 mod flow;
@@ -15,6 +16,7 @@ pub mod stream;
 pub mod testing;
 mod tls;
 
+pub use connection_file::{parse_connection_file, read_connection_file, ConnectionFile};
 pub use error::ClientError;
 pub use exec_stream::{ExecStream, ExecStreamOptions};
 pub use lease::BoundLease;

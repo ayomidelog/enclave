@@ -7,6 +7,11 @@ from enclave_sdk import Enclave, SpawnedEnclave
 
 enc = Enclave.connect("/run/enclave/manager.sock")
 
+# Or connect with zero configuration: with no socket path, connect() uses
+# ENCLAVE_SOCKET, then the nearest enclave.toml ([connection] socket and
+# [project] name, walking up from the working directory), then the default.
+auto = Enclave.connect()
+
 # Or start an ephemeral daemon that is stopped and removed on close:
 with SpawnedEnclave.spawn() as spawned:
     tmp = spawned.enclave

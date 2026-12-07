@@ -19,6 +19,21 @@ impl Client {
         }
     }
 
+    /// Connect with zero configuration: `ENCLAVE_SOCKET`, then the nearest
+    /// `enclave.toml`, then the built-in default. The project comes from
+    /// `ENCLAVE_PROJECT` or the connection file.
+    pub fn connect() -> Result<Self, ClientError> {
+        let socket =
+            crate::connection_file::default_socket_path().map_err(ClientError::Protocol)?;
+        let mut client = Self::new(socket);
+        if client.config.project.is_none() {
+            client.config.project = crate::connection_file::read_connection_file()
+                .map_err(ClientError::Protocol)?
+                .and_then(|file| file.project);
+        }
+        Ok(client)
+    }
+
     /// Use a fully-specified `ClientConfig`.
     pub fn with_config(config: ClientConfig) -> Self {
         Self { config }

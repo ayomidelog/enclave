@@ -32,6 +32,28 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup
 
+      # One version everywhere: the tag, the binary, the npm packages, and the
+      # Python SDK must agree, or the release ships artifacts that disagree
+      # about what release they are. tools/release/bump-versions.sh sets them.
+      - name: Tag matches every releasable version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF#refs/tags/v}"
+          fail=0
+          check() {
+            if [[ "$1" != "$tag" ]]; then
+              echo "::error::$2 is $1, tag is $tag"
+              fail=1
+            fi
+          }
+          check "$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)" Cargo.toml
+          for package in packages/*/package.json; do
+            check "$(node -p "require('./$package').version")" "$package"
+          done
+          check "$(grep -m1 '^version = ' packages/python/pyproject.toml | cut -d'"' -f2)" packages/python/pyproject.toml
+          exit "$fail"
+
       - name: Formatting, lint, docs, scripts, and tests
         run: bash tools/ci/verify.sh
 
@@ -394,3 +416,67 @@ jobs:
         run: |
           set -euo pipefail
           docker push "ghcr.io/ayomidelog/enclave:${{ env.ENCLAVE_IMAGE_TAG }}"
+
+  # The SDKs ship to their registries only after the binary release published:
+  # they share its version, and a failed binary release must not leave SDKs
+  # claiming it. npm needs the NPM_TOKEN automation secret; PyPI uses trusted
+  # publishing (the enclave-sdk project must list this repository as a trusted
+  # publisher). Both run only for tags; anything else only proves the packages
+  # still pack and the versions still agree.
+  npm:
+    name: npm
+    needs: [publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+
+      - name: Publish the @enclave packages
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo '::error::NPM_TOKEN is not set; cannot publish to npm'
+            exit 1
+          fi
+          npm config set registry https://registry.npmjs.org/
+          bash tools/release/publish-npm.sh
+
+      - name: Dry-run the @enclave packages
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        run: bash tools/release/publish-npm.sh --dry-run
+
+  pypi:
+    name: pypi
+    needs: [publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+
+      - name: Build the distributions
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade build
+          cd packages/python
+          python3 -m build
+
+      - name: Publish enclave-sdk to PyPI
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: pypa/gh-action-pypi-publish@76edd2b212d1511bec315bd8a9cbf5c2f74d9f9 # v1.13.0
+        with:
+          packages-dir: packages/python/dist/

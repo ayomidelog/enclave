@@ -7,6 +7,11 @@ import { Enclave, SpawnedEnclave } from "@enclave/sdk";
 
 const enc = await Enclave.connect({ socketPath: "/run/enclave/manager.sock" });
 
+// Or connect with zero configuration: with no socketPath, connect() uses
+// ENCLAVE_SOCKET, then the nearest enclave.toml ([connection] socket and
+// [project] name, walking up from the working directory), then the default.
+const auto = await Enclave.connect();
+
 // Or start an ephemeral daemon that is stopped and removed on dispose:
 await using spawned = await SpawnedEnclave.spawn();
 const tmp = spawned.enclave;

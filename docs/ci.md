@@ -53,7 +53,18 @@ With the default `upload-logs-on-failure: true` a failing job runs `enclave bug-
 
 The `supply-chain` CI job uses the pinned cargo-deny action for license, source, wildcard-dependency, and advisory policy, then runs cargo-audit against the RustSec database with a current toolchain. Both gates read the advisory exceptions in `deny.toml`; the reasons for each exception are recorded there and the control-plane model is in [threat-model.md](threat-model.md). Third-party workflow actions are pinned by commit, and checkout credentials are not persisted.
 
-Release tags additionally produce a CycloneDX SBOM from the locked dependency graph, checksum it, and attach it to the GitHub release. The archive and SBOM receive a GitHub build-provenance attestation, and the archive receives an SBOM attestation; `gh attestation verify` checks those statements without a key to distribute. Detached runtime signatures remain optional and are only enforced when an administrator installs a pinned key.
+Release tags additionally produce a CycloneDX SBOM from the locked dependency graph, checksum it, and attach it to the GitHub release. The archive and SBOM receive a GitHub build-provenance attestation, and the archive receives an SBOM attestation; `gh attestation verify` checks those statements without a key to distribute. Every archive also ships a minisign signature that `runtime install` verifies against the embedded release key; an operator trust file at `<prefix>/trust/release.pub` overrides the key for private mirrors.
+
+## Release process
+
+One version everywhere: the tag, the Rust binary, the seven `@enclave/*` npm packages, and the `enclave-sdk` PyPI package all carry the same version. (The workspace crates keep independent versions and are not published.) To cut a release:
+
+```bash
+tools/release/bump-versions.sh 2.5.0
+git commit -am "release: 2.5.0" && git tag v2.5.0 && git push origin v2.5.0
+```
+
+The release workflow refuses a tag whose tree disagrees with it, then builds and signs the archives, builds the deb and rpm, publishes the GitHub release, and finally publishes npm (needs the `NPM_TOKEN` automation secret) and PyPI (trusted publishing; the `enclave-sdk` project must list this repository as a trusted publisher). The npm tree keeps `file:` workspace links for local development; `tools/release/publish-npm.sh` rewrites them to the released range per package and restores the tree afterwards (`--dry-run` packs without publishing).
 
 ## Node fixtures
 

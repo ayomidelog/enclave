@@ -28,6 +28,16 @@ export interface Paths {
   trustKey: string;
 }
 
+/** The verification key: the operator's trust file first, else the release key. */
+export async function verificationKey(paths: Paths) {
+  try {
+    return parsePublicKey(await fs.readFile(paths.trustKey, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return parsePublicKey(RELEASE_PUBLIC_KEY);
+  }
+}
+
 export function defaultPrefix(): string {
   return (
     process.env["ENCLAVE_RUNTIME_PREFIX"] ??
@@ -209,7 +219,7 @@ export async function install(options: InstallOptions = {}): Promise<Manifest> {
       const sibling = `${options.from}.minisig`;
       try {
         await fs.access(sibling);
-        await verifyFile(archive, sibling, parsePublicKey(RELEASE_PUBLIC_KEY));
+        await verifyFile(archive, sibling, await verificationKey(paths));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
@@ -228,7 +238,7 @@ export async function install(options: InstallOptions = {}): Promise<Manifest> {
       }
       const signature = path.join(staging, `${name}.minisig`);
       await download(`${url}.minisig`, signature);
-      await verifyFile(archive, signature, parsePublicKey(RELEASE_PUBLIC_KEY));
+      await verifyFile(archive, signature, await verificationKey(paths));
       source = url;
     }
     const destination = path.join(paths.versions, version);

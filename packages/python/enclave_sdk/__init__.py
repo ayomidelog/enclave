@@ -1,4 +1,5 @@
 from .client import BoundLease, Enclave
+from .connection_file import ConnectionFile, parse_connection_file, read_connection_file
 from .errors import EnclaveError, EnclaveConnectionError, EnclaveProtocolError, is_retryable, with_retry
 from .exec_stream import ExecStream, ExecStreamResult, StreamChunk
 from .frame_stream import FrameStream, FramedMessage
@@ -21,6 +22,9 @@ from .ssh import SshOptions, SshTunnel, SshUrl, parse_ssh_url, split_host_port, 
 
 __all__ = [
     "BoundLease",
+    "ConnectionFile",
+    "parse_connection_file",
+    "read_connection_file",
     "Enclave",
     "EnclaveError",
     "EnclaveConnectionError",

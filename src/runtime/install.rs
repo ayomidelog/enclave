@@ -39,7 +39,7 @@ fn install_into(
     force: bool,
 ) -> Result<Installed> {
     let mut downloaded = None;
-    let require_signature = paths.trust_key().is_file();
+    let from_github = matches!(source, ReleaseSource::GitHub { .. });
     let (archive, expected, signature_path, version, source_label) = match source {
         ReleaseSource::Local { path, version } => {
             if !path.is_file() {
@@ -69,13 +69,14 @@ fn install_into(
                 None => download::latest_version(&channel)?,
             };
             let destination = staging.join("enclave.tar.gz");
-            let signature_destination =
-                require_signature.then(|| staging.join("enclave.tar.gz.minisig"));
+            // A release download always fetches its signature: releases are
+            // signed in CI, and one without a signature is refused below.
+            let signature_destination = staging.join("enclave.tar.gz.minisig");
             let release = download::download_release(
                 &version,
                 &channel,
                 &destination,
-                signature_destination.as_deref(),
+                Some(&signature_destination),
             )?;
             let expected = parse_checksum(&release.checksum)?;
             let label = release.source.clone();
@@ -96,7 +97,11 @@ fn install_into(
             bail!("runtime archive hash {actual} does not match expected {expected}");
         }
     }
-    signature::verify_if_configured(paths, &archive, signature_path.as_deref())?;
+    if from_github {
+        signature::verify_release(paths, &archive, signature_path.as_deref())?;
+    } else {
+        signature::verify_local_if_signed(paths, &archive, signature_path.as_deref())?;
+    }
 
     let binary = staging.join("enclave");
     if is_tar_gzip(&archive)? {

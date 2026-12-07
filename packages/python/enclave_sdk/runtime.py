@@ -83,6 +83,14 @@ def parse_public_key(text: str) -> tuple[bytes, bytes]:
     return raw[2:10], raw[10:42]
 
 
+def verification_key(paths: Paths) -> tuple[bytes, bytes]:
+    """The verification key: the operator's trust file first, else the release key."""
+    if os.path.exists(paths.trust_key):
+        with open(paths.trust_key, encoding="utf-8") as handle:
+            return parse_public_key(handle.read())
+    return parse_public_key(RELEASE_PUBLIC_KEY)
+
+
 def verify_file(path: str, signature_path: str, key: tuple[bytes, bytes]) -> None:
     key_id, public_key = key
     with open(path, "rb") as handle:
@@ -211,7 +219,7 @@ def install(
             source = from_path
             sibling = f"{from_path}.minisig"
             if os.path.exists(sibling):
-                verify_file(archive, sibling, parse_public_key(RELEASE_PUBLIC_KEY))
+                verify_file(archive, sibling, verification_key(paths))
         else:
             name = archive_name()
             url = f"{RELEASE_BASE}/download/v{resolved}/{name}"
@@ -227,7 +235,7 @@ def install(
                 raise RuntimeError(f"{name} does not match its published checksum")
             signature = os.path.join(staging, f"{name}.minisig")
             _download(f"{url}.minisig", signature)
-            verify_file(archive, signature, parse_public_key(RELEASE_PUBLIC_KEY))
+            verify_file(archive, signature, verification_key(paths))
             source = url
         destination = os.path.join(paths.versions, resolved)
         if os.path.isdir(destination) and not force:

@@ -62,16 +62,18 @@ pub(crate) fn download_release(
     signature_destination: Option<&Path>,
 ) -> Result<Downloaded> {
     let version = normalize_version(version);
-    let url = format!("{RELEASE_BASE}/download/v{version}/{}", archive_name()?);
+    let archive = archive_name()?;
+    let url = format!("{RELEASE_BASE}/download/v{version}/{archive}");
     let checksum_url = format!("{url}.sha256");
     let checksum = String::from_utf8(curl_stdout(&checksum_url)?)
         .context("checksum response is not UTF-8")?
         .trim()
         .to_string();
-    if !checksum.contains(&version) {
-        // The release asset names the version in its checksum line. A mismatch here
-        // would mean the tag and the asset describe different builds.
-        bail!("release checksum for {version} names a different version");
+    // `sha256sum` lines name the file they digest. When the filename is
+    // present it must be the archive being downloaded: a line for another
+    // file would mean the tag and the asset describe different builds.
+    if !checksum_names_archive(&checksum, archive) {
+        bail!("release checksum does not name {archive}");
     }
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)
@@ -139,4 +141,36 @@ fn curl_to_file(url: &str, destination: &Path) -> Result<()> {
 
 pub(crate) fn normalize_version(version: &str) -> String {
     version.trim().trim_start_matches('v').to_string()
+}
+
+/// Whether a checksum line belongs to an archive. A bare hash carries no name
+/// and passes; a `sha256sum` line must name the archive being downloaded.
+fn checksum_names_archive(checksum: &str, archive: &str) -> bool {
+    let mut fields = checksum.split_whitespace();
+    let (Some(_hash), name) = (fields.next(), fields.next()) else {
+        return false;
+    };
+    name.is_none_or(|name| name == archive || name.ends_with(&format!("/{archive}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checksum_lines_must_name_the_archive() {
+        assert!(checksum_names_archive(
+            "1203cb189f027e1babcff14c1cd0bcd4b9cacea2e5bfb4b5d2b45f1e447be508  enclave-linux-x86_64.tar.gz",
+            "enclave-linux-x86_64.tar.gz"
+        ));
+        assert!(checksum_names_archive(
+            "1203cb189f027e1babcff14c1cd0bcd4b9cacea2e5bfb4b5d2b45f1e447be508",
+            "enclave-linux-x86_64.tar.gz"
+        ));
+        assert!(!checksum_names_archive(
+            "1203cb189f027e1babcff14c1cd0bcd4b9cacea2e5bfb4b5d2b45f1e447be508  enclave-linux-aarch64.tar.gz",
+            "enclave-linux-x86_64.tar.gz"
+        ));
+        assert!(!checksum_names_archive("", "enclave-linux-x86_64.tar.gz"));
+    }
 }

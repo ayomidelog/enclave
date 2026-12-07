@@ -1,4 +1,6 @@
 export { Enclave, defaultSocketPath } from "./resources.js";
+export { parseConnectionFile, readConnectionFile } from "./connection-file.js";
+export type { ConnectionFile } from "./connection-file.js";
 export type { ConnectOptions } from "./resources.js";
 export { SpawnedEnclave } from "./spawn.js";
 export type { SpawnOptions } from "./spawn.js";

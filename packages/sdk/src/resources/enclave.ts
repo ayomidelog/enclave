@@ -17,6 +17,7 @@ import type {
   WorkspaceStatusReport,
 } from "../types.js";
 import { errorFromResponse } from "./common.js";
+import { readConnectionFile } from "../connection-file.js";
 import { LeasesResource } from "./leases.js";
 import { NetworkResource } from "./network.js";
 import { OperationsResource } from "./operations.js";
@@ -35,10 +36,49 @@ export interface ConnectOptions {
 export function defaultSocketPath(): string {
   return (
     process.env["ENCLAVE_SOCKET"] ??
+    connectionFileSocket() ??
     (process.env["XDG_RUNTIME_DIR"]
       ? `${process.env["XDG_RUNTIME_DIR"]}/enclave/manager.sock`
       : "/run/enclave/manager.sock")
   );
+}
+
+export function defaultProject(): string | undefined {
+  return readConnectionFile()?.project;
+}
+
+/** The `enclave.toml` socket, honouring `connection.mode` like the CLI. */
+function connectionFileSocket(): string | undefined {
+  const file = readConnectionFile();
+  if (file === undefined) return undefined;
+  const mode = file.mode?.trim();
+  if (mode !== undefined && mode !== "") {
+    if (mode === "system") {
+      // Falls through to socket-or-default below.
+    } else if (mode === "user") {
+      return (
+        file.socket ??
+        (process.env["XDG_RUNTIME_DIR"]
+          ? `${process.env["XDG_RUNTIME_DIR"]}/enclave/manager.sock`
+          : "/run/enclave/manager.sock")
+      );
+    } else if (mode === "ephemeral") {
+      throw new Error(
+        "connection.mode 'ephemeral' is a daemon mode, not a connection: spawn one with SpawnedEnclave",
+      );
+    } else if (mode === "remote") {
+      throw new Error("connection.mode 'remote' needs TLS options: pass remote instead");
+    } else if (mode.startsWith("ssh://")) {
+      throw new Error(
+        "connection.mode is an SSH tunnel, which connect() cannot dial: open the tunnel and pass its socketPath",
+      );
+    } else {
+      throw new Error(
+        `connection.mode must be one of system, user, ephemeral, remote, or ssh://destination, got '${mode}'`,
+      );
+    }
+  }
+  return file.socket;
 }
 
 /** Entry point: connect, top-level resources, daemon reads. */
@@ -48,11 +88,12 @@ export class Enclave {
     if (options.socketPath !== undefined && options.remote !== undefined) {
       throw new Error("connect takes either socketPath or remote, not both");
     }
+    const project = options.project ?? process.env["ENCLAVE_PROJECT"] ?? defaultProject();
     const transport = new Transport({
       socketPath: options.socketPath ?? defaultSocketPath(),
       ...(options.clientName !== undefined ? { clientName: options.clientName } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-      ...(options.project !== undefined ? { project: options.project } : {}),
+      ...(project !== undefined ? { project } : {}),
       ...(options.remote === undefined
         ? {}
         : {

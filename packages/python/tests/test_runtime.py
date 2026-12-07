@@ -16,6 +16,7 @@ from enclave_sdk.runtime import (
     remove,
     resolve_paths,
     use,
+    verification_key,
     verify,
     verify_file,
 )
@@ -134,6 +135,27 @@ class LayoutTest(unittest.TestCase):
         finally:
             shutil.rmtree(prefix, ignore_errors=True)
             shutil.rmtree(work, ignore_errors=True)
+
+
+class VerificationKeyTest(unittest.TestCase):
+    def test_prefers_the_operator_trust_file(self):
+        prefix = tempfile.mkdtemp(prefix="enclave-runtime-key-")
+        try:
+            paths = resolve_paths(prefix)
+            fallback = verification_key(paths)
+            self.assertEqual(len(fallback), 2)
+            os.makedirs(os.path.dirname(paths.trust_key), exist_ok=True)
+            shutil.copy(
+                os.path.join(FIXTURES, "test.pub"), paths.trust_key
+            )
+            pinned = verification_key(paths)
+            verify_file(
+                os.path.join(FIXTURES, "payload.bin"),
+                os.path.join(FIXTURES, "payload.bin.minisig"),
+                pinned,
+            )
+        finally:
+            shutil.rmtree(prefix, ignore_errors=True)
 
 
 if __name__ == "__main__":

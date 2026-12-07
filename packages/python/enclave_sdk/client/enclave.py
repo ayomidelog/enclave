@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import time
 
+from ..connection_file import ConnectionFile, read_connection_file
 from ..errors import EnclaveConnectionError, EnclaveError
 from ..models import Event, PreflightCheck, SandboxInfo
 from ..remote import RemoteOptions
@@ -19,6 +20,42 @@ from .operations import Operations
 from .projects import Projects
 from .sandbox import Sandbox
 from .templates import Templates
+
+def _connection_file_socket(connection_file: ConnectionFile | None) -> str | None:
+    """The ``enclave.toml`` socket, honouring ``connection.mode`` like the CLI."""
+    if connection_file is None:
+        return None
+    import os
+
+    mode = (connection_file.mode or "").strip()
+    if mode and mode != "system":
+        if mode == "user":
+            runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+            if connection_file.socket is not None:
+                return connection_file.socket
+            if runtime_dir:
+                return f"{runtime_dir}/enclave/manager.sock"
+            return "/run/enclave/manager.sock"
+        if mode == "ephemeral":
+            raise ValueError(
+                "connection.mode 'ephemeral' is a daemon mode, not a "
+                "connection: spawn one with SpawnedEnclave"
+            )
+        if mode == "remote":
+            raise ValueError(
+                "connection.mode 'remote' needs TLS options: pass remote instead"
+            )
+        if mode.startswith("ssh://"):
+            raise ValueError(
+                "connection.mode is an SSH tunnel, which connect() cannot "
+                "dial: open the tunnel and pass its socket_path"
+            )
+        raise ValueError(
+            "connection.mode must be one of system, user, ephemeral, "
+            f"remote, or ssh://destination, got {mode!r}"
+        )
+    return connection_file.socket
+
 
 class Enclave:
     """Entry point: connect, top-level resources, daemon reads."""
@@ -44,20 +81,28 @@ class Enclave:
 
         if socket_path is not None and remote is not None:
             raise ValueError("connect takes either socket_path or remote, not both")
+        connection_file = read_connection_file()
+        file_socket = _connection_file_socket(connection_file)
         path = (
             socket_path
             or os.environ.get("ENCLAVE_SOCKET")
+            or file_socket
             or (
                 f"{os.environ['XDG_RUNTIME_DIR']}/enclave/manager.sock"
                 if os.environ.get("XDG_RUNTIME_DIR")
                 else "/run/enclave/manager.sock"
             )
         )
+        resolved_project = (
+            project
+            or os.environ.get("ENCLAVE_PROJECT")
+            or (connection_file.project if connection_file is not None else None)
+        )
         transport = Transport(
             path,
             timeout=timeout,
             client_name=client_name or "enclave-sdk-python/0.1.0",
-            project=project,
+            project=resolved_project,
             tls=remote,
             token=remote.token if remote is not None else None,
         )

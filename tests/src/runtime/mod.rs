@@ -149,7 +149,7 @@ fn sign_archive(archive: &std::path::Path, keypair: &Ed25519KeyPair, key_id: &[u
 }
 
 #[test]
-fn installs_a_signed_local_runtime_and_rejects_a_missing_signature() {
+fn installs_unsigned_local_runtimes_and_verifies_sibling_signatures() {
     let (signed_root, prefix_path) = fixture("signed");
     let archive = signed_root.join("enclave-test.tar.gz");
     let (keypair, key_id) = write_trust_key(&prefix_path);
@@ -164,22 +164,34 @@ fn installs_a_signed_local_runtime_and_rejects_a_missing_signature() {
     .expect("signed install");
     assert!(prefix_path.join("versions/2.0.0/enclave").is_file());
 
+    // A local file is an explicit operator action: without a sibling signature
+    // it installs hash-only even when a trust key is pinned.
     let (root, prefix_path) = fixture("missing-signature");
     let archive = root.join("enclave-test.tar.gz");
     write_trust_key(&prefix_path);
-    let error = run(RuntimeCommands::Install(RuntimeInstallArgs {
+    run(RuntimeCommands::Install(RuntimeInstallArgs {
         version: Some("1.2.3".into()),
+        channel: "stable".into(),
+        prefix: prefix(&prefix_path),
+        from: Some(archive.clone()),
+        force: false,
+    }))
+    .expect("unsigned local install stays hash-only");
+    assert!(prefix_path.join("versions/1.2.3/enclave").is_file());
+
+    // ...but a sibling signature from another key is verified and refused.
+    let other = Ed25519KeyPair::from_seed_unchecked(&[23_u8; 32]).expect("other keypair");
+    sign_archive(&archive, &other, &[23_u8; 8]);
+    let error = run(RuntimeCommands::Install(RuntimeInstallArgs {
+        version: Some("1.2.4".into()),
         channel: "stable".into(),
         prefix: prefix(&prefix_path),
         from: Some(archive),
         force: false,
     }))
-    .expect_err("missing signature must fail");
-    assert!(
-        format!("{error:#}").contains("signature is required"),
-        "{error:#}"
-    );
-    assert!(!prefix_path.join("versions/1.2.3").exists());
+    .expect_err("wrong-key signature must fail");
+    assert!(format!("{error:#}").contains("not valid"), "{error:#}");
+    assert!(!prefix_path.join("versions/1.2.4").exists());
     let _ = fs::remove_dir_all(root);
     let _ = fs::remove_dir_all(signed_root);
 }

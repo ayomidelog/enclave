@@ -12,6 +12,7 @@ export {
   remove,
   resolvePaths,
   use,
+  verificationKey,
   verify,
   RuntimeError,
 } from "./install.js";

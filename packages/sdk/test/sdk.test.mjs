@@ -1254,3 +1254,69 @@ test("reads project usage and history", async () => {
     await daemon.close();
   }
 });
+
+test("reads connection files for zero-config connect", async () => {
+  const { parseConnectionFile, readConnectionFile } = await import("../dist/connection-file.js");
+  const parsed = parseConnectionFile(`
+# a comment
+[connection]
+socket = "/tmp/custom/manager.sock" # trailing comment
+mode = "system"
+
+[project]
+name = "acme"
+
+[defaults]
+sandbox = "demo"
+ignored = 42
+`);
+  assert.equal(parsed.socket, "/tmp/custom/manager.sock");
+  assert.equal(parsed.mode, "system");
+  assert.equal(parsed.project, "acme");
+  assert.throws(() =>
+    parseConnectionFile('[project]\nname = "a"\nid = "b"\n'),
+  );
+  // Nearest file wins walking up.
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-conn-"));
+  try {
+    await fs.writeFile(path.join(directory, "enclave.toml"), '[project]\nname = "outer"\n');
+    const nested = path.join(directory, "a", "b");
+    await fs.mkdir(nested, { recursive: true });
+    await fs.writeFile(
+      path.join(directory, "a", "enclave.toml"),
+      '[connection]\nsocket = "/tmp/inner.sock"\n',
+    );
+    const found = readConnectionFile(nested);
+    assert.equal(found.socket, "/tmp/inner.sock");
+    assert.equal(found.project, undefined);
+    assert.equal(readConnectionFile(path.join(os.tmpdir())), undefined);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("connect uses the connection file socket", async () => {
+  const daemon = await mockDaemon(async (request, response) => {
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: request.url });
+  });
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-conn-"));
+  const previous = process.cwd();
+  try {
+    await fs.writeFile(
+      path.join(directory, "enclave.toml"),
+      `[connection]\nsocket = "${daemon.socketPath}"\n\n[project]\nname = "acme"\n`,
+    );
+    process.chdir(directory);
+    const enc = await Enclave.connect();
+    assert.equal(enc.transport.socketPath, daemon.socketPath);
+    assert.equal(enc.transport.project, "acme");
+  } finally {
+    process.chdir(previous);
+    await daemon.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});

@@ -138,3 +138,23 @@ test("the CLI resolves flags before positionals", async () => {
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
+test("verification prefers the operator trust file over the release key", async () => {
+  const { verificationKey } = await import("../dist/index.js");
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-runtime-key-"));
+  try {
+    const paths = resolvePaths(directory);
+    const fallback = await verificationKey(paths);
+    assert.ok(fallback);
+    await fs.mkdir(path.dirname(paths.trustKey), { recursive: true });
+    await fs.copyFile(path.join(fixtures, "test.pub"), paths.trustKey);
+    const pinned = await verificationKey(paths);
+    await verifyFile(
+      path.join(fixtures, "payload.bin"),
+      path.join(fixtures, "payload.bin.minisig"),
+      pinned,
+    );
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});

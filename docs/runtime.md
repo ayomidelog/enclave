@@ -18,7 +18,7 @@ enclave runtime remove 2.5.0
 
 Release downloads use GitHub Releases and verify the published SHA-256 before extracting only the enclave binary. Installs are staged and renamed into place, and each version keeps a manifest with its hash and source. A local archive may carry a `<archive>.sha256` sidecar; without one, the local file is trusted and its binary hash is recorded for later `verify`.
 
-If `<prefix>/trust/release.pub` exists (a minisign public key), the installer requires a detached `<archive>.minisig` sidecar and verifies it before extraction. A missing signature, wrong key, or tampered archive aborts with `RUNTIME_VERIFICATION_FAILED`. Without a pinned key, installs verify the SHA-256 only.
+Release installs always verify the detached `<archive>.minisig` sidecar before extraction: against `<prefix>/trust/release.pub` when an operator pins a key there (a private mirror pins its own), otherwise against the release key embedded in the binary. A missing signature, wrong key, or tampered archive aborts with `RUNTIME_VERIFICATION_FAILED`. A local file install verifies only when a `.minisig` sits beside the archive; without one the file is trusted as an explicit operator action.
 
 ## Release signing
 
@@ -29,9 +29,9 @@ untrusted comment: minisign public key 86F5C41498C72E9B
 RWSbLseYFMT1htDAIURO6RAKBCfHpe5G5SpcrUzK/bB+qIBG2xkHvHKT
 ```
 
-Verify a download with `minisign -V -m enclave-linux-x86_64.tar.gz -p packaging/release.pub`. To pin the key for `runtime install`, copy that file to `<prefix>/trust/release.pub`; installs then refuse unsigned archives.
+Verify a download with `minisign -V -m enclave-linux-x86_64.tar.gz -p packaging/release.pub`. `runtime install` verifies the same signature automatically against the embedded key; copy that file to `<prefix>/trust/release.pub` only to override it, for example to pin a mirror's key.
 
-The secret key lives only in the `ENCLAVE_MINISIGN_KEY` repository secret, which the release workflow uses to sign. It was generated with `minisign -G -W` (no password, so CI can use it unattended) and must be backed up offline. To rotate: generate a new pair, replace the pinned public key, update the secret, and sign the next release with the new key; installers holding the old key keep verifying old archives and fail closed on new ones until they re-pin.
+The secret key lives only in the `ENCLAVE_MINISIGN_KEY` repository secret, which the release workflow uses to sign. It was generated with `minisign -G -W` (no password, so CI can use it unattended) and must be backed up offline. To rotate: generate a new pair, replace the pinned public key, update the secret, and sign the next release with the new key; released binaries carry the key they were built with, so an older installer fails closed on archives signed by the new key until it is upgraded or re-pinned.
 
 The current version is stored in `<prefix>/current`. Removing the current version requires `--force`.
 

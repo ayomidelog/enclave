@@ -26,28 +26,32 @@ fn layout(key: Option<&str>) -> (std::path::PathBuf, RuntimePaths) {
     (root, paths)
 }
 
+fn code_of(error: &anyhow::Error) -> crate::error::ErrorCode {
+    crate::error::code_of(error)
+}
+
 #[test]
 fn pinned_key_verifies_archive_and_rejects_tampering() {
     let (root, paths) = layout(Some("test.pub"));
     let archive = root.join("enclave.tar.gz");
     let signature = root.join("enclave.tar.gz.minisig");
-    verify_if_configured(&paths, &archive, Some(&signature)).expect("valid signature");
+    verify_release(&paths, &archive, Some(&signature)).expect("valid signature");
 
-    let missing = verify_if_configured(&paths, &archive, None).expect_err("signature required");
+    let missing = verify_release(&paths, &archive, None).expect_err("signature required");
     assert_eq!(
-        crate::error::code_of(&missing),
+        code_of(&missing),
         crate::error::ErrorCode::RuntimeVerificationFailed
     );
     assert!(
-        format!("{missing:#}").contains("signature is required"),
+        format!("{missing:#}").contains("no signature"),
         "{missing:#}"
     );
 
     std::fs::write(&archive, b"tampered payload").expect("tamper archive");
     let tampered =
-        verify_if_configured(&paths, &archive, Some(&signature)).expect_err("tampered archive");
+        verify_release(&paths, &archive, Some(&signature)).expect_err("tampered archive");
     assert_eq!(
-        crate::error::code_of(&tampered),
+        code_of(&tampered),
         crate::error::ErrorCode::RuntimeVerificationFailed
     );
     let _ = std::fs::remove_dir_all(root);
@@ -59,16 +63,52 @@ fn wrong_key_fails_verification() {
     let archive = root.join("enclave.tar.gz");
     let signature = root.join("enclave.tar.gz.minisig");
     assert!(
-        verify_if_configured(&paths, &archive, Some(&signature)).is_err(),
+        verify_release(&paths, &archive, Some(&signature)).is_err(),
         "a signature from another key must fail"
     );
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
-fn no_pinned_key_skips_verification() {
+fn release_without_a_trust_file_uses_the_embedded_key() {
+    // The fixture is signed by the test key, not the embedded release key, so
+    // verification must fail closed rather than skip: reaching the validity
+    // check proves the embedded key was used.
     let (root, paths) = layout(None);
     let archive = root.join("enclave.tar.gz");
-    verify_if_configured(&paths, &archive, None).expect("hash-only install");
+    let signature = root.join("enclave.tar.gz.minisig");
+    let error = verify_release(&paths, &archive, Some(&signature)).expect_err("wrong key");
+    assert_eq!(
+        code_of(&error),
+        crate::error::ErrorCode::RuntimeVerificationFailed
+    );
+    assert!(format!("{error:#}").contains("not valid"), "{error:#}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn embedded_release_key_parses() {
+    let encoded = EMBEDDED_RELEASE_KEY
+        .lines()
+        .nth(1)
+        .unwrap_or_default()
+        .trim();
+    minisign_verify::PublicKey::from_base64(encoded).expect("embedded release key parses");
+}
+
+#[test]
+fn local_install_without_a_signature_stays_hash_only() {
+    let (root, paths) = layout(None);
+    let archive = root.join("enclave.tar.gz");
+    verify_local_if_signed(&paths, &archive, None).expect("hash-only local install");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn local_install_with_a_signature_verifies_it() {
+    let (root, paths) = layout(Some("test.pub"));
+    let archive = root.join("enclave.tar.gz");
+    let signature = root.join("enclave.tar.gz.minisig");
+    verify_local_if_signed(&paths, &archive, Some(&signature)).expect("valid local signature");
     let _ = std::fs::remove_dir_all(root);
 }
