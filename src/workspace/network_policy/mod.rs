@@ -51,5 +51,5 @@ pub(crate) use rules::ApplyTarget;
 pub use rules::{add_netpolicy_rule, remove_netpolicy_rule, set_netpolicy_mode};
 
 #[cfg(test)]
-#[path = "../../../tests/src/workspace/network_policy.rs"]
+#[path = "../../../tests/src/workspace/network_policy/mod.rs"]
 mod tests;
