@@ -3,6 +3,7 @@
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use enclave::auth::{AuthManager, TokenScope};
@@ -13,19 +14,58 @@ use serde_json::json;
 
 use super::support::{prepare_cached_rootfs, root_only, state_dir, TestDaemon};
 
-#[test]
-#[ignore = "requires root privileges and namespace/mount support"]
-fn control_api_ensures_executes_and_replays_idempotently() {
-    if !root_only() {
-        return;
-    }
-
-    let state = state_dir("enclave-int-api");
-    let socket_dir = state_dir("enclave-int-api-socket");
+fn boot(name: &str) -> (PathBuf, PathBuf, TestDaemon, Client) {
+    let state = state_dir(name);
+    let socket_dir = state_dir(&format!("{name}-socket"));
     prepare_cached_rootfs(&state, "bookworm");
     let mut daemon = TestDaemon::new(&state, &socket_dir);
     daemon.start();
     let client = Client::new(socket_dir.join("manager.sock"));
+    (state, socket_dir, daemon, client)
+}
+
+fn ensure_app(client: &Client) {
+    client
+        .put(
+            "/v1/sandboxes/api-test",
+            Some(&json!({
+                "bootstrap_method": "cached_rootfs",
+                "suite": "bookworm"
+            })),
+        )
+        .expect("ensure sandbox");
+    client
+        .put(
+            "/v1/sandboxes/api-test/workspaces/app",
+            Some(&json!({
+                "limits": { "memory_mb": 256, "max_procs": 64 }
+            })),
+        )
+        .expect("ensure workspace");
+}
+
+fn write_api_file(client: &Client) {
+    client
+        .write_file("api-test", "app", "/home/api.txt", b"hello file api", true)
+        .expect("write file");
+}
+
+fn sandbox_id(client: &Client) -> String {
+    client.get("/v1/sandboxes/api-test").expect("sandbox id")["id"]
+        .as_str()
+        .expect("sandbox id string")
+        .to_string()
+}
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_ensures_sandbox_and_workspace() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) =
+        boot("enclave-int-api-ensures_sandbox_and_workspace");
 
     let sandbox = client
         .put(
@@ -37,10 +77,6 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         )
         .expect("ensure sandbox");
     assert_eq!(sandbox["changed"], true);
-    let sandbox_id = sandbox["sandbox"]["id"]
-        .as_str()
-        .expect("sandbox id")
-        .to_string();
     let sandbox_wait = client
         .get("/v1/sandboxes/api-test/wait?condition=running&timeout_ms=1000")
         .expect("wait for sandbox");
@@ -78,7 +114,20 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         restored["workspace"]["limits"]["memory_bytes"],
         256 * 1024 * 1024
     );
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_manages_workspace_network_policy() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) =
+        boot("enclave-int-api-manages_workspace_network_policy");
+    ensure_app(&client);
     let network = client
         .put(
             "/v1/sandboxes/api-test/workspaces/app",
@@ -98,7 +147,20 @@ fn control_api_ensures_executes_and_replays_idempotently() {
             Some(&json!({ "network": { "default": "allow" } })),
         )
         .expect("restore network policy");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_executes_with_io_env_secrets_and_cwd() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) =
+        boot("enclave-int-api-executes_with_io_env_secrets_and_cwd");
+    ensure_app(&client);
     let result = client
         .post(
             "/v1/sandboxes/api-test/workspaces/app/exec",
@@ -258,7 +320,20 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     )
     .expect("decode opt-out output");
     assert_eq!(elsewhere, b"/home\n");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_lists_signals_and_cancels_processes() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) =
+        boot("enclave-int-api-lists_signals_and_cancels_processes");
+    ensure_app(&client);
     let background = client
         .post(
             "/v1/sandboxes/api-test/workspaces/app/exec",
@@ -332,6 +407,62 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         )
         .expect("cancel job");
 
+    let kill_background = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/exec",
+            Some(&json!({
+                "argv": ["/bin/sh", "-lc", "sleep 300"],
+                "background": true
+            })),
+        )
+        .expect("background exec for kill-all");
+    let kill_job = kill_background["job_id"]
+        .as_str()
+        .expect("kill-all job id")
+        .to_string();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let processes = client
+            .get("/v1/sandboxes/api-test/workspaces/app/processes")
+            .expect("process list for kill-all");
+        if processes
+            .as_array()
+            .expect("processes")
+            .iter()
+            .any(|process| process["job_id"] == kill_job.as_str())
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "kill-all background process was not visible"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let kill_all = client
+        .post(
+            "/v1/sandboxes/api-test/workspaces/app/processes/kill-all",
+            Some(&json!({ "grace_ms": 100 })),
+        )
+        .expect("kill all processes");
+    assert!(
+        kill_all["signaled"].as_u64().unwrap_or(0) >= 1,
+        "kill-all should signal at least one process"
+    );
+    assert_eq!(kill_all["remaining"], 0);
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_reads_and_writes_files() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) = boot("enclave-int-api-reads_and_writes_files");
+    ensure_app(&client);
     client
         .write_file("api-test", "app", "/home/api.txt", b"hello file api", true)
         .expect("write file");
@@ -387,7 +518,19 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .expect("directory archive");
     assert!(archive.windows(8).any(|window| window == b"file.txt"));
     assert!(archive.windows(8).any(|window| window == b"archived"));
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_copies_host_paths() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) = boot("enclave-int-api-copies_host_paths");
+    ensure_app(&client);
     client
         .write_file("api-test", "app", "/home/overwrite.txt", b"before", true)
         .expect("write overwrite target");
@@ -455,7 +598,20 @@ fn control_api_ensures_executes_and_replays_idempotently() {
             .code(),
         Some(ErrorCode::InvalidArgument)
     );
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_streams_events_and_port_events() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) =
+        boot("enclave-int-api-streams_events_and_port_events");
+    ensure_app(&client);
     let mut events = UnixStream::connect(socket_dir.join("manager.sock")).expect("connect events");
     events
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -506,7 +662,19 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         )
         .expect("unpublish port");
     read_event(&mut events, &mut stream_text, "port_closed");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_reports_status_and_stats() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) = boot("enclave-int-api-reports_status_and_stats");
+    ensure_app(&client);
     let status = client
         .get("/v1/sandboxes/api-test/workspaces/app/status")
         .expect("status");
@@ -520,7 +688,7 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .as_array()
         .expect("sandbox stats items")
         .iter()
-        .all(|item| item["sandbox_id"] == sandbox_id.as_str()));
+        .all(|item| item["sandbox_id"] == sandbox_id(&client).as_str()));
     let stats = client.get("/v1/stats").expect("daemon stats");
     assert!(stats["count"].as_u64().unwrap_or(0) >= 1);
     assert!(stats["items"].is_array());
@@ -529,7 +697,20 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .expect("stats items")
         .iter()
         .any(|item| item["name"] == "app"));
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_clones_workspaces() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) = boot("enclave-int-api-clones_workspaces");
+    ensure_app(&client);
+    write_api_file(&client);
     let cloned = client
         .post(
             "/v1/sandboxes/api-test/workspaces/app/clone",
@@ -546,7 +727,21 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     client
         .delete("/v1/sandboxes/api-test/workspaces/app-copy")
         .expect("destroy clone");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_builds_and_instantiates_templates() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) =
+        boot("enclave-int-api-builds_and_instantiates_templates");
+    ensure_app(&client);
+    write_api_file(&client);
     let template = client
         .post(
             "/v1/templates",
@@ -592,6 +787,19 @@ fn control_api_ensures_executes_and_replays_idempotently() {
             .is_array(),
         "the user template scope must list"
     );
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_tracks_operations_and_logs() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, daemon, client) = boot("enclave-int-api-tracks_operations_and_logs");
+    ensure_app(&client);
     let operation = client
         .get("/v1/operations?limit=1")
         .expect("operations")
@@ -617,6 +825,30 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         "{}",
         String::from_utf8_lossy(&cli.stderr)
     );
+
+    let operations = client.get("/v1/operations?limit=10").expect("operations");
+    assert!(
+        operations
+            .as_array()
+            .expect("operation list")
+            .iter()
+            .any(|operation| operation["kind"] == "workspace.start"),
+        "the lifecycle journal is visible through the API"
+    );
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
+
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_serves_daemon_info_health_and_log_level() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) =
+        boot("enclave-int-api-serves_daemon_info_health_and_log_level");
+    ensure_app(&client);
     let info = client.get("/v1/daemon").expect("daemon info");
     assert_eq!(info["capabilities"]["health_detailed"], true);
     let level = client
@@ -652,7 +884,19 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         assert!(health["queues"][class].get("oldest_ms").is_some());
         assert!(pool["classes"][class]["depth"].is_u64());
     }
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_enforces_leases() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, daemon, client) = boot("enclave-int-api-enforces_leases");
+    ensure_app(&client);
     let lease = client
         .post(
             "/v1/leases",
@@ -686,7 +930,19 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         .iter()
         .any(|lease| lease["lease_id"] == lease_id));
     daemon.cli_ok(&["--json", "lease", "revoke", lease_id]);
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_verifies_and_exports_audit() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, daemon, client) = boot("enclave-int-api-verifies_and_exports_audit");
+    ensure_app(&client);
     let audit = client.get("/v1/audit/verify").expect("audit verify");
     assert_eq!(audit["ok"], true);
     let export = client
@@ -711,7 +967,19 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     assert!(exported
         .lines()
         .all(|line| { serde_json::from_str::<serde_json::Value>(line).is_ok() }));
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_cli_speaks_json_envelopes() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, daemon, client) = boot("enclave-int-api-cli_speaks_json_envelopes");
+    ensure_app(&client);
     let cli = daemon.cli(&["--json", "workspace", "status", "api-test", "app"]);
     assert!(cli.status.success(), "cli json status failed: {cli:?}");
     let envelope: serde_json::Value =
@@ -724,61 +992,19 @@ fn control_api_ensures_executes_and_replays_idempotently() {
     let envelope: serde_json::Value =
         serde_json::from_slice(&missing.stdout).expect("one JSON envelope");
     assert_eq!(envelope["error"]["code"], "WORKSPACE_NOT_FOUND");
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
-    let operations = client.get("/v1/operations?limit=10").expect("operations");
-    assert!(
-        operations
-            .as_array()
-            .expect("operation list")
-            .iter()
-            .any(|operation| operation["kind"] == "workspace.start"),
-        "the lifecycle journal is visible through the API"
-    );
-
-    let kill_background = client
-        .post(
-            "/v1/sandboxes/api-test/workspaces/app/exec",
-            Some(&json!({
-                "argv": ["/bin/sh", "-lc", "sleep 300"],
-                "background": true
-            })),
-        )
-        .expect("background exec for kill-all");
-    let kill_job = kill_background["job_id"]
-        .as_str()
-        .expect("kill-all job id")
-        .to_string();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let processes = client
-            .get("/v1/sandboxes/api-test/workspaces/app/processes")
-            .expect("process list for kill-all");
-        if processes
-            .as_array()
-            .expect("processes")
-            .iter()
-            .any(|process| process["job_id"] == kill_job.as_str())
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "kill-all background process was not visible"
-        );
-        std::thread::sleep(Duration::from_millis(50));
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_runs_async_operations() {
+    if !root_only() {
+        return;
     }
-    let kill_all = client
-        .post(
-            "/v1/sandboxes/api-test/workspaces/app/processes/kill-all",
-            Some(&json!({ "grace_ms": 100 })),
-        )
-        .expect("kill all processes");
-    assert!(
-        kill_all["signaled"].as_u64().unwrap_or(0) >= 1,
-        "kill-all should signal at least one process"
-    );
-    assert_eq!(kill_all["remaining"], 0);
 
+    let (state, socket_dir, _daemon, client) = boot("enclave-int-api-runs_async_operations");
+    ensure_app(&client);
     let accepted = client
         .post(
             "/v1/sandboxes/api-test/workspaces/app/stop?async=true",
@@ -813,7 +1039,19 @@ fn control_api_ensures_executes_and_replays_idempotently() {
             .code(),
         Some(ErrorCode::InvalidArgument)
     );
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_replays_idempotent_requests() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) = boot("enclave-int-api-replays_idempotent_requests");
+    ensure_app(&client);
     let first = client
         .request(
             Method::Post,
@@ -831,9 +1069,21 @@ fn control_api_ensures_executes_and_replays_idempotently() {
         )
         .expect("replayed start");
     assert_eq!(first, replay);
+    let _ = std::fs::remove_dir_all(state);
+    let _ = std::fs::remove_dir_all(socket_dir);
+}
 
+#[test]
+#[ignore = "requires root privileges and namespace/mount support"]
+fn control_api_destroys_sandboxes() {
+    if !root_only() {
+        return;
+    }
+
+    let (state, socket_dir, _daemon, client) = boot("enclave-int-api-destroys_sandboxes");
+    ensure_app(&client);
     client
-        .delete(&format!("/v1/sandboxes/{sandbox_id}"))
+        .delete(&format!("/v1/sandboxes/{}", sandbox_id(&client)))
         .expect("destroy sandbox");
     let sandbox_absent = client
         .get("/v1/sandboxes/api-test/wait?condition=absent&timeout_ms=1000")
