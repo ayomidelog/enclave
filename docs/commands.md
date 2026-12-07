@@ -142,9 +142,12 @@ enclave template list
 enclave template show NAME [--version V]
 enclave template instantiate <sandbox> NAME [--version V] --as WORKSPACE
 enclave template remove NAME [--version V]
+enclave sandbox-template build SANDBOX --name NAME
+enclave sandbox-template list
+enclave sandbox-template remove NAME
 ```
 
-A file build parses the declarative TOML definition, resolves its `extends` range, runs `setup` in a scratch workspace with the declared env, optionally seeds from another template, and records the resolved definition and provenance. A template stores a workspace's snapshot plus its limits, auth providers, owner, env tokens, tmp policy, and lifecycle policy. Instantiation creates a workspace in any sandbox in the same project and seeds it from the stored snapshot. Host-mounted project directories and published ports are not inherited. The default project stores templates under `<state-dir>/templates/<name>/<version>/`; shared projects store them under `<state-dir>/projects/<project>/templates/<name>/<version>/`, and commands resolve the template in the selected project.
+Sandbox templates capture a whole sandbox rather than one workspace. A file build parses the declarative TOML definition, resolves its `extends` range, runs `setup` in a scratch workspace with the declared env, optionally seeds from another template, and records the resolved definition and provenance. A template stores a workspace's snapshot plus its limits, auth providers, owner, env tokens, tmp policy, and lifecycle policy. Instantiation creates a workspace in any sandbox in the same project and seeds it from the stored snapshot. Host-mounted project directories and published ports are not inherited. The default project stores templates under `<state-dir>/templates/<name>/<version>/`; shared projects store them under `<state-dir>/projects/<project>/templates/<name>/<version>/`, and commands resolve the template in the selected project.
 
 ## Network Policy
 
@@ -256,11 +259,12 @@ enclave inspect [--no-redact]
 enclave trace <operation-id>
 enclave bug-report [--output PATH]
 enclave migrate check [--since SEQ]
+enclave logs --operation <id>
+enclave config show [--effective]
 enclave completions bash|zsh|fish|elvish|powershell
 ```
 
-`inspect` dumps daemon, sandbox, workspace, doctor, and preflight state as one JSON document; paths are redacted unless `--no-redact` is given. `logs
---operation <id>` prints the structured log lines captured for one operation. `trace` joins an operation record with its audit entries. `bug-report` packages inspect data, doctor output, preflight, version, and the daemon log into a tar.gz. `migrate check` scans the audit chain for callers using removed behavior and exits 1 with findings, each naming a caller to upgrade first. Completions are generated from the clap command tree.
+`inspect` dumps daemon, sandbox, workspace, doctor, and preflight state as one JSON document; paths are redacted unless `--no-redact` is given. `logs --operation <id>` prints the structured log lines captured for one operation. `config show` prints the resolved CLI configuration, or the effective merged settings with `--effective`. `trace` joins an operation record with its audit entries. `bug-report` packages inspect data, doctor output, preflight, version, and the daemon log into a tar.gz. `migrate check` scans the audit chain for callers using removed behavior and exits 1 with findings, each naming a caller to upgrade first. Completions are generated from the clap command tree.
 
 ## Audit
 
@@ -276,6 +280,7 @@ The audit log is a SHA-256 hash chain under `<state-dir>/audit.log` for the defa
 
 ```bash
 enclave init
+enclave validate [--file PATH]
 enclave up        [--rebuild]
 enclave dev       [--file PATH] [--templates-dir PATH] [--no-follow]
 enclave down
@@ -288,6 +293,7 @@ enclave rootfs fetch  [--state-dir PATH] (--suite SUITE | --base) [--replace] UR
 | Command | Description |
 |---------|-------------|
 | `init` | Scaffold a blank `Enclavefile` in the current directory. |
+| `validate` | Check the walk-up Enclavefile (or `--file`) and report typed diagnostics with line numbers. |
 | `up` | Read the Enclavefile, create sandbox, run setup, create and start all workspaces, and launch configured `run` commands detached inside each workspace cgroup. |
 | `up --rebuild` | Force sandbox recreation and rerun setup commands. |
 | `dev` | Bring the environment up like `up`, then watch the Enclavefile and the templates directory, reconciling on change and streaming every workspace's logs prefixed `[sandbox/workspace]` until Ctrl-C. `--no-follow` reconciles on change without streaming logs. |

@@ -82,6 +82,22 @@ await using tunnel = await SshTunnel.establish({
 const enc = await Enclave.connect({ socketPath: tunnel.path() });
 ```
 
+## Network policy
+
+Build a workspace policy from rule helpers and push it live; `enc.network` covers lists, learn, profiles, CA, layers, validate/explain, and log/summary/report:
+
+```ts
+import { allowRule, denyRule, workspaceBundle } from "@enclave/sdk";
+
+const bundle = workspaceBundle(
+  [allowRule(["github.com"]), denyRule(["*.tracker.example"])],
+  { mode: "enforce" },
+);
+await ws.setNetwork(bundle);
+console.log(await ws.network());
+console.log(await enc.network.summary({ workspace: "app" }));
+```
+
 ## Troubleshooting
 
 Every failure is an `EnclaveError` with a stable `code`. Look the code up in [docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the `operationId` to `enclave trace` for the phases, logs, and audit entries behind it.

@@ -104,6 +104,8 @@ Since Enclave requires root privileges, the defaults below are the values used w
 | `metrics_enabled` | `false` | Serve the opt-in Prometheus endpoint on `GET /v1/metrics`. See [Metrics](metrics.md). |
 | `audit_max_bytes` | `67108864` | Rotate the audit chain once the active file passes this many bytes. |
 | `audit_retain_files` | `10` | Rotated audit segments kept per chain; older ones are deleted. |
+| `snapshot_high_water_percent` | `90` | State-disk usage percent past which the sweeper keeps one snapshot per workspace; `0` disables the guard. |
+| `allow_host_local` | `false` | Let workspaces reach host-local addresses and the metadata endpoint; otherwise the bridge keeps the protections installed regardless of workspace policy. |
 
 ## Logging
 

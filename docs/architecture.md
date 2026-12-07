@@ -184,6 +184,8 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/commands/workspace/enter.rs` | `workspace enter` frontend, and the `workspace exec` direct path behind `--no-scrub` |
 | `src/commands/internal/` | Hidden internal commands for hardened session loops, runtime namespace entry, and persistent command helpers |
 | `src/client.rs` | Unix socket JSON client |
+| `src/bin/` | Helper binaries: the netd entry point and the schema generators |
+| `src/client_actions/` | The CLI's action vocabulary spoken over the v1 HTTP API |
 | `src/daemon/mod.rs` | Daemon main loop, shutdown, and connection handling |
 | `src/daemon/dispatch/` | Action routing and parameter extraction |
 | `src/daemon/workers/` | Bounded control, transfer, and exec worker pools with per-project fair queues, per-workspace exec admission, and JSON/HTTP request classification |
@@ -196,8 +198,12 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/plugin/` | Manifest discovery, JSON-RPC hooks, Landlock filesystem sandbox, artifact signatures, and long-lived supervision |
 | `src/registry/` | Atomic JSON state persistence, file locking, schema migration, and repair |
 | `src/operation/` | The lifecycle journal: operation ids, records, phases, and retention |
+| `src/audit/` | The hash-chained audit log: append, verify, export, rotation |
+| `src/metrics/` | Prometheus exposition: operation, queue, plugin, lease, and network series |
 | `src/policy/` | Policy engine (allow/deny rules, UID matching) |
 | `src/sandbox/` | Sandbox lifecycle, rootfs bootstrap and cache, and the sandbox cgroup |
+| `src/runtime/` | Self-install and version management: downloads, manifests, signature verification |
+| `src/service/` | Systemd unit generation and service lifecycle |
 | `src/workspace/` | Workspace lifecycle, sessions, storage, snapshots, cleanup certificates, and process status |
 | `src/workspace/activity.rs` | Durable workspace activity timestamps and idle/destroy policy helpers |
 | `src/workspace/activity_service/` | Command leases, live job tracking, TTL reaping, and idle candidates |

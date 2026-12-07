@@ -90,6 +90,19 @@ with SshTunnel.establish(
     enc = Enclave.connect(socket_path=tunnel.path)
 ```
 
+## Network policy
+
+Build a workspace policy from rule helpers and push it live; `enc.network` covers lists, learn, profiles, CA, layers, validate/explain, and log/summary/report:
+
+```python
+from enclave_sdk import allow_rule, deny_rule, workspace_bundle
+
+bundle = workspace_bundle([allow_rule(["github.com"]), deny_rule(["*.tracker.example"])])
+workspace.set_network(bundle)
+print(workspace.network())
+print(enc.network.summary(workspace="app"))
+```
+
 ## Troubleshooting
 
 Every failure is an `EnclaveError` with a stable `code`. Look the code up in [docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the `operation_id` to `enclave trace` for the phases, logs, and audit entries behind it.

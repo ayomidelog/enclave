@@ -106,6 +106,11 @@ Each `[workspace.*]` block defines a workspace. The key after `workspace.` is th
 | `owner` | No | — | The auth namespace this workspace's tokens are read from, e.g. `owner = "alice"`. Omitted means the shared namespace at `<state_dir>/auth`, which is what every workspace used before namespaces existed. |
 | `env_tokens` | No | `[]` | List of environment variables to inject into this workspace. Any well-formed variable name is accepted: uppercase letters, digits, and `_`. `GITHUB_TOKEN` reads the `github` provider's token; any other name reads the store slot it derives (`NETFLIX_PASSWORD` reads `netflix-password`). |
 | `ports` | No | `[]` | Loopback-only published port mappings. Format: `127.0.0.1:HOST_PORT:WORKSPACE_PORT/tcp`. `tcp` is the only supported protocol in v1. |
+| `snapshot_before_destroy` | No | `false` | Snapshot automatically before destroying the workspace. |
+| `snapshot_before_idle_stop` | No | `false` | Snapshot automatically before an idle runtime is stopped. |
+| `snapshot_before_resize_shrink` | No | `false` | Snapshot automatically before a disk resize shrinks the managed image. |
+| `snapshot_auto_interval_secs` | No | — | Take a scheduled snapshot this often, in seconds. |
+| `snapshot_retain_latest` | No | — | Snapshots the sweeper retains; older unpinned ones are collected. |
 
 ### Workspace Auth Providers
 
