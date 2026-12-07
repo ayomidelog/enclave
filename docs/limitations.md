@@ -49,28 +49,11 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 ## Credentials and command output
 
 - **A token namespace scopes workspaces, not host users**: `owner` is a validated name, and Enclave does not check that it corresponds to a host user. The `auth` commands run as root and write whichever namespace they are told to, so the feature decides which credential a workspace is given, not who is allowed to provision one. Treat it as scoping between your own workspaces or agents, not as an isolation boundary between mutually untrusting host users.
-- **Scrubbing covers captured exec output and exec/file/log streams**: the daemon replaces an injected token value in buffered `workspace exec` output and in streamed exec, file, and log bytes, including values split across frames. It does not cover an interactive `workspace enter` session, a command run with
-  `--no-scrub`, a regular non-streaming file read, or anything a command writes
-  somewhere else — its own log, or a network request. Open exec, file, and log
-  streams re-resolve the workspace credentials at most once per second when they
-  produce output, so values from a rotated token are redacted without reopening
-  the stream. Bytes emitted before the refresh are not rewritten retroactively. A workspace holds the
-  token and can always print it; scrubbing keeps it out of the paths that travel
-  further than the workspace does, not out of the workspace.
+- **Scrubbing covers captured exec output and exec/file/log streams**: the daemon replaces an injected token value in buffered `workspace exec` output and in streamed exec, file, and log bytes, including values split across frames. It does not cover an interactive `workspace enter` session, a command run with `--no-scrub`, a regular non-streaming file read, or anything a command writes somewhere else — its own log, or a network request. Open exec, file, and log streams re-resolve the workspace credentials at most once per second when they produce output, so values from a rotated token are redacted without reopening the stream. Bytes emitted before the refresh are not rewritten retroactively. A workspace holds the token and can always print it; scrubbing keeps it out of the paths that travel further than the workspace does, not out of the workspace.
 - **A revoked credential is gone on the next daemon-run command, not everywhere**: the credentials a workspace holds are rewritten from the store at the top of every command the daemon runs, which is what makes `auth logout` immediate. A command run with `--no-scrub` takes the direct path and is not refreshed, and an interactive `workspace enter` session is not either, so both keep seeing the files the workspace was last given. Restart the workspace, or run any scrubbed command, to bring those up to date.
-- **CLI `workspace exec` buffers, and does not forward standard input**: it runs the command through the daemon so the output can be scrubbed, which means output arrives when the command finishes rather than as it is written, and only the first 16 MiB of it is captured. The CLI does not forward standard input in this mode; the HTTP and SDK buffered exec calls accept inline stdin, and the framed stream accepts STDIN frames. Use `--no-scrub` for a CLI command that reads standard input, streams, needs a terminal, or writes more than the capture limit; the trade-off is that the output is then printed exactly as the command wrote it. The SDK and client streaming APIs do forward stdin and stream output, and
-  `pty: true` allocates a controlling terminal with live resize, and framed
-  file, log, and stats streams are available for authenticated workspaces; exec,
-  file, and log streams scrub injected token values as frames are produced. All
-  streams use WINDOW credit with a daemon-side initial window of 256 KiB and a
-  4 MiB cap.
+- **CLI `workspace exec` buffers, and does not forward standard input**: it runs the command through the daemon so the output can be scrubbed, which means output arrives when the command finishes rather than as it is written, and only the first 16 MiB of it is captured. The CLI does not forward standard input in this mode; the HTTP and SDK buffered exec calls accept inline stdin, and the framed stream accepts STDIN frames. Use `--no-scrub` for a CLI command that reads standard input, streams, needs a terminal, or writes more than the capture limit; the trade-off is that the output is then printed exactly as the command wrote it. The SDK and client streaming APIs do forward stdin and stream output, and `pty: true` allocates a controlling terminal with live resize, and framed file, log, and stats streams are available for authenticated workspaces; exec, file, and log streams scrub injected token values as frames are produced. All streams use WINDOW credit with a daemon-side initial window of 256 KiB and a 4 MiB cap.
 - **Provider scoping is per workspace, not per command**: workspace-declared credentials come from its own declaration and its owner's namespace. A buffered exec can add named, per-command secrets with `secrets: [{name, source}]`, but framed exec streams do not yet accept per-command secrets.
-- **Auth-provider plugins source built-in providers only**: an auth plugin must declare one or more of `enclave`, `github`, or `npm` and grant
-  `permissions.secrets_read` for each. It cannot add a new provider name or
-  environment variable. Tokens are cached for the plugin's
-  `expires_in_secs` (default 60, maximum 3600); a plugin failure or denied
-  permission falls back to the stored token, and plugin processes still run with
-  the daemon UID and Landlock rather than a per-plugin UID/cgroup/seccomp.
+- **Auth-provider plugins source built-in providers only**: an auth plugin must declare one or more of `enclave`, `github`, or `npm` and grant `permissions.secrets_read` for each. It cannot add a new provider name or environment variable. Tokens are cached for the plugin's `expires_in_secs` (default 60, maximum 3600); a plugin failure or denied permission falls back to the stored token, and plugin processes still run with the daemon UID and Landlock rather than a per-plugin UID/cgroup/seccomp.
 - **A token is replaced, not rotated**: storing a token again overwrites the file, and a workspace picks it up on its next command. There is no expiry and no overlap window where an old and a new value are both valid. Open streams retain the old value and add the replacement to their scrubber, so output from either value is redacted.
 
 ## Operation cancellation
@@ -83,11 +66,7 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 
 ## Draining
 
-- **Drain is one-way until restart**: `POST /v1/daemon/drain` and
-  `enclave daemon drain` stop accepting new mutations, but there is no un-drain
-  endpoint. In-flight lifecycle operations are allowed to finish until
-  `timeout_ms`, or are asked to cancel first with `cancel: true`; reads and
-  health checks continue throughout.
+- **Drain is one-way until restart**: `POST /v1/daemon/drain` and `enclave daemon drain` stop accepting new mutations, but there is no un-drain endpoint. In-flight lifecycle operations are allowed to finish until `timeout_ms`, or are asked to cancel first with `cancel: true`; reads and health checks continue throughout.
 
 ## Events
 
@@ -99,33 +78,18 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 
 ## Operations and logs
 
-- **Per-operation logs are in memory and bounded**: the daemon keeps the most recent log lines for up to 256 operations (512 lines and 64 KiB per operation, 8 MiB total). They are available through `GET /v1/operations/{id}/logs` and
-  `enclave logs --operation <id>`, and they reset when the daemon restarts. The
-  durable journal remains the source of truth for operation state and phases.
+- **Per-operation logs are in memory and bounded**: the daemon keeps the most recent log lines for up to 256 operations (512 lines and 64 KiB per operation, 8 MiB total). They are available through `GET /v1/operations/{id}/logs` and `enclave logs --operation <id>`, and they reset when the daemon restarts. The durable journal remains the source of truth for operation state and phases.
 - **Metrics are opt-in and in memory**: `GET /v1/metrics` is hidden unless the daemon starts with `--metrics-enabled` or `metrics_enabled = true`. Counters and histograms reset on daemon restart; use the audit log and operation journal for durable history. Dashboards and usage accounting are not shipped.
 
 ## Leases
 
 - **A bound lease holds a socket and a monitor thread**: `"bind": true` keeps the request connection open until the client closes it, so the daemon can release on disconnect or crash without a TTL guess. Bound leases ignore their TTL and last until the connection closes; a client that keeps the socket open while wedged keeps the lease. Each bound lease consumes one monitor thread and one Unix socket.
-- **Expiry follows the sweep interval**: a TTL lease is removed and its
-  `on_release` action starts on the next sweep, not at the exact millisecond the
-  TTL ends. That can be up to `sweep_interval_secs` later.
-- **Disconnect and expiry apply the lease's policy**: if `on_release` names
-  `stop`, `pause`, or `destroy`, losing the connection can stop or remove the
-  target. Use `keep` when only exclusion is wanted.
+- **Expiry follows the sweep interval**: a TTL lease is removed and its `on_release` action starts on the next sweep, not at the exact millisecond the TTL ends. That can be up to `sweep_interval_secs` later.
+- **Disconnect and expiry apply the lease's policy**: if `on_release` names `stop`, `pause`, or `destroy`, losing the connection can stop or remove the target. Use `keep` when only exclusion is wanted.
 
 ## Plugins
 
-- **Policy plugins are out-of-process and host-UID processes**: one-shot and long-lived plugins run in their own process group with a wall-clock timeout,
-  `RLIMIT_AS`, `RLIMIT_NPROC`, and `RLIMIT_NOFILE`, plus `RLIMIT_CPU` for
-  one-shot calls. Network access defaults to off, which uses an empty network
-  namespace. Filesystem access uses Landlock ABI 3 (Linux 6.2+): system runtime
-  paths and the artifact are read-only, the plugin data directory is writable,
-  and declared read/write paths are allowlisted. The plugin still runs as the
-  daemon UID, with no per-plugin UID, cgroup, or seccomp profile. Only the
-  workspace-start policy hook exists; auth/storage/sink/lifecycle hooks,
-  install/enable/disable commands, and configuration schemas are not
-  implemented.
+- **Policy plugins are out-of-process and host-UID processes**: one-shot and long-lived plugins run in their own process group with a wall-clock timeout, `RLIMIT_AS`, `RLIMIT_NPROC`, and `RLIMIT_NOFILE`, plus `RLIMIT_CPU` for one-shot calls. Network access defaults to off, which uses an empty network namespace. Filesystem access uses Landlock ABI 3 (Linux 6.2+): system runtime paths and the artifact are read-only, the plugin data directory is writable, and declared read/write paths are allowlisted. The plugin still runs as the daemon UID, with no per-plugin UID, cgroup, or seccomp profile. Only the workspace-start policy hook exists; auth/storage/sink/lifecycle hooks, install/enable/disable commands, and configuration schemas are not implemented.
 - **Storage plugins are a cache-backed backend**: snapshot and template list operations still read the local state directory. A missing snapshot/template is fetched from the first enabled storage plugin that declares the store, but metadata indexes, snapshot diff/export paths, and template list output remain local. The remote copy is deleted before the local copy; a plugin failure fails the operation rather than claiming the object is stored. Only one storage plugin is selected per store. If the plugin is disabled or removed, local GC and template removal have no backend to delete the remote copy, and workspace or project destruction does not currently enumerate remote snapshot/template keys; disable or uninstall a storage plugin only after draining its objects.
 - **Plugin installation is local and directory-based**: `plugin install` accepts a local artifact directory or manifest, not a remote URL, registry, or archive. It rejects symlinks and special files, and the source tree is limited to 8192 files and 256 MiB. Enable/disable overrides and logs are state-local; logs rotate once at 1 MiB and there is no follow mode.
 - **Signed artifacts are all-or-nothing per trust store**: when a plugin key directory exists, every discovered plugin must carry a valid Ed25519 signature over its whole artifact tree. There is no revocation list, key-rotation history, or permission for a single plugin to remain unsigned.

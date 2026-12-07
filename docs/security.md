@@ -128,13 +128,9 @@ The registry repair command (`enclave registry repair --strict`) can be used for
 
 A provider token is a credential Enclave holds on a user's behalf, so where it lives, who can reach it, and what happens to it when it is used are all part of the security model.
 
-**A token belongs to a namespace.** `<state_dir>/auth/<provider>.token` is the shared namespace, which is what every workspace used before namespaces existed.
-`<state_dir>/auth/users/<user_id>/<provider>.token` is one user's. A workspace
-selects one with `owner`; a workspace with no `owner` reads the shared one. An owner with nothing stored gets nothing rather than falling back to the shared token, because the fallback would hand one user another user's credential.
+**A token belongs to a namespace.** `<state_dir>/auth/<provider>.token` is the shared namespace, which is what every workspace used before namespaces existed. `<state_dir>/auth/users/<user_id>/<provider>.token` is one user's. A workspace selects one with `owner`; a workspace with no `owner` reads the shared one. An owner with nothing stored gets nothing rather than falling back to the shared token, because the fallback would hand one user another user's credential.
 
-**A token name is a file name.** It is a provider name or the slot an environment token derives, so the store holds one credential per name and no name can escape the namespace it is written into. The rule is the set of names that can be built into a path safely: lowercase ASCII letters, digits, `-`, and `_` as the first character only. `_` is a valid first character because the slot for an environment token is its name lowercased with `_` written as `-`, and a leading
-`_` is kept rather than written as `-` so that a slot never begins with `-`. A `_`
-anywhere else would be a second spelling of the same slot, which is a token that is stored and never injected.
+**A token name is a file name.** It is a provider name or the slot an environment token derives, so the store holds one credential per name and no name can escape the namespace it is written into. The rule is the set of names that can be built into a path safely: lowercase ASCII letters, digits, `-`, and `_` as the first character only. `_` is a valid first character because the slot for an environment token is its name lowercased with `_` written as `-`, and a leading `_` is kept rather than written as `-` so that a slot never begins with `-`. A `_` anywhere else would be a second spelling of the same slot, which is a token that is stored and never injected.
 
 **A token is checked before it is read.** The file must be a regular file, not a symlink, owned by the effective uid, mode `0600`, and a user's namespace directory must be `0700`. A symlink is refused rather than followed, because following one would read a file outside the namespace the caller asked for. The checks are the same ones the shared namespace has always had.
 
@@ -142,9 +138,7 @@ anywhere else would be a second spelling of the same slot, which is a token that
 
 **A token is scrubbed out of captured command output.** `workspace exec` returns the output of a command that may print a credential it holds — `env`, a failing request that echoes its headers, a script that logs what it was given. The daemon replaces every occurrence of each injected value with `[REDACTED]` before it returns that output, because the output travels further than the workspace does: into a terminal, a log, a CI job, a bug report. `--no-scrub` turns this off for debugging and is recorded in the daemon log. An interactive `workspace enter` session is not captured by anything that could scrub it, so it is not covered; neither is a command run with `--no-scrub`.
 
-**The workspace's own command log is scrubbed whatever the caller asked for.**
-`workspace exec` appends the command, its exit status, and its output to the
-workspace's runtime log file. That copy is always redacted, including for a command run with `--no-scrub`, because a token written there would outlive the command and sit on disk in a file nothing scrubs later. `--no-scrub` therefore decides only what the caller is shown, not what is written down.
+**The workspace's own command log is scrubbed whatever the caller asked for.** `workspace exec` appends the command, its exit status, and its output to the workspace's runtime log file. That copy is always redacted, including for a command run with `--no-scrub`, because a token written there would outlive the command and sit on disk in a file nothing scrubs later. `--no-scrub` therefore decides only what the caller is shown, not what is written down.
 
 **A workspace's credentials are re-resolved before every command.** The files a workspace holds are rewritten from the store at the top of each daemon-run command, so revoking a token takes effect on the next command instead of the next restart, and a command is run with what the store holds now. A rewrite that fails fails the command rather than running it with a credential the store no longer has. The credentials that were written are also what the scrubber removes and what the audit records, so a command that resolved nothing records nothing.
 
@@ -204,15 +198,10 @@ Enclave is designed for local Linux development isolation. It is not intended to
 
 ## Remote mTLS
 
-The optional TLS listener authenticates clients with X.509 certificates signed by the configured client CA. Only TLS 1.3 is accepted, and a client certificate is mandatory. The certificate common name must be mapped to a UID with
-`--tls-principal CN=UID`; the daemon then applies the same project roles and UID
-policy as for a local Unix-socket caller. There is no token or password fallback and no certificate revocation list yet; rotate the client CA or principal map to retire a certificate.
+The optional TLS listener authenticates clients with X.509 certificates signed by the configured client CA. Only TLS 1.3 is accepted, and a client certificate is mandatory. The certificate common name must be mapped to a UID with `--tls-principal CN=UID`; the daemon then applies the same project roles and UID policy as for a local Unix-socket caller. There is no token or password fallback and no certificate revocation list yet; rotate the client CA or principal map to retire a certificate.
 
 The TLS relay is byte-transparent after the handshake, so frame streams, event streams, and connection-bound leases are available over TLS. Handshakes are accepted serially with a bounded handshake timeout; a stalled TLS client can delay the next TLS connection until that timeout. Interactive `workspace enter` sessions remain Unix-socket only.
 
 ## Socket group access
 
-The daemon socket is owner-only by default. `--socket-group GROUP` makes it
-`root:GROUP` mode `0660`; clients accept a group-writable socket only when the
-caller is a member of that group. Group membership grants connection access, not authorization: non-root callers still need policy grants for non-exempt actions.
-`enclave service setup-access --user NAME` creates the group and adds the user.
+The daemon socket is owner-only by default. `--socket-group GROUP` makes it `root:GROUP` mode `0660`; clients accept a group-writable socket only when the caller is a member of that group. Group membership grants connection access, not authorization: non-root callers still need policy grants for non-exempt actions. `enclave service setup-access --user NAME` creates the group and adds the user.

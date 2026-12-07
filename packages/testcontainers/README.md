@@ -1,8 +1,6 @@
 # @enclave/testcontainers
 
-A Testcontainers-style wrapper over an Enclave workspace: builder options,
-`start`/`stop`, and `exec` with a workspace underneath instead of a Docker
-container.
+A Testcontainers-style wrapper over an Enclave workspace: builder options, `start`/`stop`, and `exec` with a workspace underneath instead of a Docker container.
 
 ```ts
 import { Enclave } from "@enclave/sdk";

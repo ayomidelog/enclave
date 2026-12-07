@@ -72,8 +72,7 @@ sudo dnf install ./enclave-2.4.2-1.x86_64.rpm     # Fedora/RHEL
 
 ### Container image
 
-`ghcr.io/ayomidelog/enclave` carries the daemon plus its host tools. Workspaces
-need host namespaces, so run it privileged with a state volume:
+`ghcr.io/ayomidelog/enclave` carries the daemon plus its host tools. Workspaces need host namespaces, so run it privileged with a state volume:
 
 ```bash
 docker run --privileged -v enclave-state:/var/lib/enclave \
@@ -96,10 +95,7 @@ cd enclave
 ./scripts/install.sh
 ```
 
-The installer builds the release binary with cargo and installs it to
-`/usr/local/bin`. The toolchain is pinned to Rust 1.85.0 in
-`rust-toolchain.toml`; [CONTRIBUTING.md](CONTRIBUTING.md) covers the development
-setup, and [Requirements](#requirements) below covers the kernel side.
+The installer builds the release binary with cargo and installs it to `/usr/local/bin`. The toolchain is pinned to Rust 1.85.0 in `rust-toolchain.toml`; [CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup, and [Requirements](#requirements) below covers the kernel side.
 
 ## Upgrading
 
@@ -119,20 +115,15 @@ sudo cp -a /root/.local/state/enclave /root/.local/state/enclave.1.x.bak
 
 2.0.0 also bounds every lifecycle wait, so a host slower than the defaults can fail a start that used to succeed. The failure names the variable that raises it; the whole table is in [Runtime details](docs/runtime-details.md). [CHANGELOG.md](CHANGELOG.md) lists the rest of what changed.
 
-2.4.2 is a drop-in patch release for concurrent workspace commands. It does not change the registry schema, daemon protocol, or lifecycle policy. The optional
-`ENCLAVE_EXEC_PER_WORKSPACE` setting can cap concurrency per workspace; leaving it
-unset uses the daemon-wide exec pool as the only command capacity bound.
+2.4.2 is a drop-in patch release for concurrent workspace commands. It does not change the registry schema, daemon protocol, or lifecycle policy. The optional `ENCLAVE_EXEC_PER_WORKSPACE` setting can cap concurrency per workspace; leaving it unset uses the daemon-wide exec pool as the only command capacity bound.
 
 2.4.0 adds optional workspace activity and lifecycle fields. The registry schema is unchanged, and no idle-stop, retention, CPU, or process policy changes unless the daemon or workspace configures one, so upgrading does not alter lifecycle behavior by itself. A 2.4.0 registry still loads in 2.3.2, but the older binary ignores the new fields and drops them when it next writes the registry. Reapply idle, retention, and `keep_running` settings after a rollback.
 
-**Rolling back from 2.1.0 loses `owner` bindings.** 2.1.0 adds an optional
-`owner` field to a workspace record, and 2.0.0 ignores a field it does not know
-rather than refusing the record — so a 2.1.0 registry loads in 2.0.0, but the next lifecycle operation rewrites it without `owner`. A workspace that had one then resolves against the shared namespace, which is the behaviour every workspace had before 2.1.0. If you might roll back, keep the token in the shared namespace as well, or re-set the bindings afterwards with `enclave up` from an Enclavefile that declares them.
+**Rolling back from 2.1.0 loses `owner` bindings.** 2.1.0 adds an optional `owner` field to a workspace record, and 2.0.0 ignores a field it does not know rather than refusing the record — so a 2.1.0 registry loads in 2.0.0, but the next lifecycle operation rewrites it without `owner`. A workspace that had one then resolves against the shared namespace, which is the behaviour every workspace had before 2.1.0. If you might roll back, keep the token in the shared namespace as well, or re-set the bindings afterwards with `enclave up` from an Enclavefile that declares them.
 
 ## Control API
 
-The daemon serves a versioned HTTP/1.1 JSON API on its Unix socket. It is the same surface the CLI uses, and every response is a typed envelope with a stable
-`operation_id`:
+The daemon serves a versioned HTTP/1.1 JSON API on its Unix socket. It is the same surface the CLI uses, and every response is a typed envelope with a stable `operation_id`:
 
 ```bash
 SOCK=/run/enclave/manager.sock
@@ -145,11 +136,9 @@ curl --unix-socket $SOCK -X POST http://enclave/v1/sandboxes/devbox/workspaces/a
   -d '{"argv":["/bin/sh","-lc","node --version"]}'
 ```
 
-`GET /v1/events` streams server-sent events, and `GET/PUT .../files?path=/home/...`
-plus `GET .../ls?path=/home` operate on workspace files. The generated OpenAPI document is [schemas/v1/openapi.json](schemas/v1/openapi.json), and the narrative reference is [docs/protocol/index.md](docs/protocol/index.md).
+`GET /v1/events` streams server-sent events, and `GET/PUT .../files?path=/home/...` plus `GET .../ls?path=/home` operate on workspace files. The generated OpenAPI document is [schemas/v1/openapi.json](schemas/v1/openapi.json), and the narrative reference is [docs/protocol/index.md](docs/protocol/index.md).
 
-For automation, every CLI command accepts `--json` (alias `--porcelain`). It prints one envelope on stdout, sends progress and logs to stderr, and uses the protocol exit codes (`4` not found, `5` conflict, `6` permission, `7` timeout,
-`8` declined, `9` cleanup incomplete).
+For automation, every CLI command accepts `--json` (alias `--porcelain`). It prints one envelope on stdout, sends progress and logs to stderr, and uses the protocol exit codes (`4` not found, `5` conflict, `6` permission, `7` timeout, `8` declined, `9` cleanup incomplete).
 
 ## Quickstart
 
@@ -241,15 +230,9 @@ Workspace runtimes are hardened with user-namespace isolation, capability droppi
 
 The daemon also tracks lifecycle activity. Real `start`, `enter`, `exec`, `cp`, and published-port operations update a durable timestamp; `status` and `stats` do not. Idle runtimes are stopped through the normal verified stop path, with their files kept until a separate `destroy_after` window expires. Foreground commands and live published-port connections prevent an idle stop, while background commands are durable jobs with an optional TTL and `keep_running` pin. Sandbox and daemon running-workspace caps reject a start at capacity instead of stopping another workspace, and only an explicit `keep_running` pin protects one from idle stop and destroy-after retention deletion.
 
-Use `enclave workspace jobs <sandbox> <workspace>` to inspect tracked commands and
-`enclave ps --processes` for a per-process view with PID, PPID, PGID, age, CPU,
-RSS, thread count, and detached-job identity. `enclave workspace stats` reports
-`process_count` (PID-namespace processes) separately from `task_count` (cgroup
-threads/tasks). `enclave workspace cancel <sandbox> <workspace>` stops the current command through its verified helper process group.
+Use `enclave workspace jobs <sandbox> <workspace>` to inspect tracked commands and `enclave ps --processes` for a per-process view with PID, PPID, PGID, age, CPU, RSS, thread count, and detached-job identity. `enclave workspace stats` reports `process_count` (PID-namespace processes) separately from `task_count` (cgroup threads/tasks). `enclave workspace cancel <sandbox> <workspace>` stops the current command through its verified helper process group.
 
-Managed workspace disk limits cover more than `/home`: when `disk_mb` is configured, the workspace uses a quota-backed root OverlayFS layer, so writes under `/opt`,
-`/var`, `/etc`, `/root`, `/home`, and workspace-private `/tmp` consume that
-workspace's allocation. The shared sandbox rootfs remains the lower layer and is not modified by those writes.
+Managed workspace disk limits cover more than `/home`: when `disk_mb` is configured, the workspace uses a quota-backed root OverlayFS layer, so writes under `/opt`, `/var`, `/etc`, `/root`, `/home`, and workspace-private `/tmp` consume that workspace's allocation. The shared sandbox rootfs remains the lower layer and is not modified by those writes.
 
 Temporary files normally survive a workspace stop when they are stored on managed disk. To get reset-on-restart behavior, opt in per workspace:
 
@@ -356,13 +339,9 @@ run = "./agent.sh reviewer"
 workspace_dir = "./agents/reviewer"
 ```
 
-That gives you one sandbox rootfs with shared system packages, while each agent gets its own `/home`, process tree, network namespace, logs, and lifecycle controls. When
-`workspace_dir` points at a host project directory, Enclave mounts it through an
-idmapped bind mount rather than a raw host bind.
+That gives you one sandbox rootfs with shared system packages, while each agent gets its own `/home`, process tree, network namespace, logs, and lifecycle controls. When `workspace_dir` points at a host project directory, Enclave mounts it through an idmapped bind mount rather than a raw host bind.
 
-If a workspace needs to serve a dev app back to the host browser, add
-`ports = ["127.0.0.1:3001:3000/tcp"]` in the `Enclavefile` or use
-`sudo enclave workspace port publish ...` after startup.
+If a workspace needs to serve a dev app back to the host browser, add `ports = ["127.0.0.1:3001:3000/tcp"]` in the `Enclavefile` or use `sudo enclave workspace port publish ...` after startup.
 
 ## Cloning a workspace
 
@@ -483,8 +462,7 @@ printf '%s' "$NETFLIX_PASSWORD" | \
   sudo enclave auth store --user alice --provider netflix-password
 ```
 
-`NETFLIX_PASSWORD` is then exported for every command in that workspace, and the
-value is scrubbed out of captured output the same way a provider token is. A name that is one of the providers' variables — `GITHUB_TOKEN` — still reads that provider's token, so declaring one that way keeps working.
+`NETFLIX_PASSWORD` is then exported for every command in that workspace, and the value is scrubbed out of captured output the same way a provider token is. A name that is one of the providers' variables — `GITHUB_TOKEN` — still reads that provider's token, so declaring one that way keeps working.
 
 The variable has to be one the wrapper inside the workspace will export: uppercase letters, digits, and `_`. A name that could never be injected is refused when the workspace is defined rather than stored and silently never used.
 
@@ -492,11 +470,7 @@ Revoking is immediate. Enclave re-resolves the store and rewrites the workspace'
 
 ### Security model
 
-- Tokens are stored only in the Enclave state directory, either at
-  `<state_dir>/auth/<provider>.token` for the shared namespace or at
-  `<state_dir>/auth/users/<user_id>/<provider>.token` for one user's. The file
-  name is a provider name or the slot an environment token derives, so the store
-  holds one credential per name either way.
+- Tokens are stored only in the Enclave state directory, either at `<state_dir>/auth/<provider>.token` for the shared namespace or at `<state_dir>/auth/users/<user_id>/<provider>.token` for one user's. The file name is a provider name or the slot an environment token derives, so the store holds one credential per name either way.
 - Token files are validated for strict ownership and mode (`0600`, root-owned) before use.
 - A token value is only ever read from standard input; no command takes one as an argument, and `auth list` prints providers and dates without values.
 - `workspace exec` replaces every injected token value in the captured output with `[REDACTED]`, so a command that prints a credential does not put it in your terminal. `--no-scrub` turns that off for debugging; the workspace's own command log is redacted either way, because a token written there would outlive the command.
@@ -521,9 +495,7 @@ sudo enclave doctor
 sudo enclave doctor --repair
 ```
 
-`doctor --repair` reconciles stale registry records, workspace namespace references,
-mounts, and safe orphaned files, and resolves an interrupted lifecycle transition rather than only reporting it: an interrupted stop is completed and an interrupted start is rolled back, unless the launch had already written the workspace's own record, in which case the next daemon completes the start because that record names the runtime and its start time. Destructive commands require a running daemon by default; use `sudo enclave daemon start` or opt in for one command with
-`--start-daemon`.
+`doctor --repair` reconciles stale registry records, workspace namespace references, mounts, and safe orphaned files, and resolves an interrupted lifecycle transition rather than only reporting it: an interrupted stop is completed and an interrupted start is rolled back, unless the launch had already written the workspace's own record, in which case the next daemon completes the start because that record names the runtime and its start time. Destructive commands require a running daemon by default; use `sudo enclave daemon start` or opt in for one command with `--start-daemon`.
 
 Every lifecycle operation runs under one operation id. Mutating commands print it, a failure names it, and the id identifies the operation's durable record under the state directory's `operations/` directory, its log lines, and its phase timings. When a command reports a failure, that id is how to find what it did.
 
@@ -547,9 +519,7 @@ On the bounded eight-workspace cached-rootfs benchmark (bootstrap preparation ex
 - warm workspace boot: `1.95s`
 - warm shutdown: `0.75s`
 
-Each release carries a full p50/p95/p99 report taken with the binary it ships, along with the host it was measured on, in [docs/lifecycle-report.md](docs/lifecycle-report.md). Regenerate it with
-`ENCLAVE_LIVE_ITERATIONS=12 ./tools/perf/lifecycle-report.sh`, which needs a
-privileged host and a cached rootfs. The committed report agrees with the medians above: warm boot p50 `1.92s` and warm shutdown p50 `0.73s` over twelve cycles.
+Each release carries a full p50/p95/p99 report taken with the binary it ships, along with the host it was measured on, in [docs/lifecycle-report.md](docs/lifecycle-report.md). Regenerate it with `ENCLAVE_LIVE_ITERATIONS=12 ./tools/perf/lifecycle-report.sh`, which needs a privileged host and a cached rootfs. The committed report agrees with the medians above: warm boot p50 `1.92s` and warm shutdown p50 `0.73s` over twelve cycles.
 
 The validation host is shared with other work, so the spread is wide and the load matters more than the tree does. The report records the load average and the CPU count it was taken under for exactly that reason. On the seven-run measurement the warm boot ranged 1.63–4.13s and warm shutdown 0.70–0.93s; the medians are the number to compare, and the range is what a shared host does to them. Reproduce them with:
 
@@ -578,8 +548,7 @@ Unrelated applications should use separate projects. See the [Command Reference]
 
 ## TypeScript SDK
 
-`packages/sdk` is the TypeScript client for the control API. It has no runtime
-dependencies and supports sandboxes, workspaces, `ensure`, buffered exec, files, operations, and event streams:
+`packages/sdk` is the TypeScript client for the control API. It has no runtime dependencies and supports sandboxes, workspaces, `ensure`, buffered exec, files, operations, and event streams:
 
 ```ts
 import { Enclave } from "@enclave/sdk";
@@ -591,8 +560,7 @@ const result = await ws.exec(["node", "--version"]);
 console.log(result.stdout.toString());
 ```
 
-An MCP stdio server in `packages/mcp` exposes the same workspace operations to agent frameworks. The Python client lives in `packages/python` and exposes the same resources with standard-library transport and typed errors. Run both with
-`make sdk-test`.
+An MCP stdio server in `packages/mcp` exposes the same workspace operations to agent frameworks. The Python client lives in `packages/python` and exposes the same resources with standard-library transport and typed errors. Run both with `make sdk-test`.
 
 ## Development
 

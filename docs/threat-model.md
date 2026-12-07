@@ -55,9 +55,7 @@ The daemon is trusted with host root. A malicious host root or kernel is outside
 ## Supply chain
 
 - CI workflows pin third-party actions by commit, use least-privilege permissions, and disable checkout credential persistence.
-- `cargo-deny` gates licenses, sources, wildcard dependencies, and advisories.
-  `cargo-audit` runs against the RustSec database with the same explicitly
-  documented advisory exceptions as `deny.toml`.
+- `cargo-deny` gates licenses, sources, wildcard dependencies, and advisories. `cargo-audit` runs against the RustSec database with the same explicitly documented advisory exceptions as `deny.toml`.
 - Plugin artifacts can be signed and verified. Runtime artifacts enforce their published SHA-256 and can verify a detached Ed25519 signature when a pinned key is installed.
 - Release tags publish a CycloneDX SBOM and GitHub build-provenance and SBOM attestations. Reproducible builds and signed release artifacts remain release-engineering work.
 

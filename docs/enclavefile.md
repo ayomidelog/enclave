@@ -122,8 +122,7 @@ When `env_tokens` are declared and configured, Enclave injects matching read-onl
 
 ### Credentials that are not providers
 
-`auth` names one of the three providers, because the wrapper inside a workspace is
-generated from that table. A credential Enclave has no provider for is declared as an environment token instead, and named by the variable the workspace asks for:
+`auth` names one of the three providers, because the wrapper inside a workspace is generated from that table. A credential Enclave has no provider for is declared as an environment token instead, and named by the variable the workspace asks for:
 
 ```toml
 [workspace.vault]
@@ -141,17 +140,13 @@ The value comes from the store slot the variable name derives: the name lowercas
 | `_INTERNAL` | `_internal` (a leading `_` is kept) | `enclave auth store --user alice --provider _internal` |
 | `GITHUB_TOKEN` | `github` (the provider) | `enclave auth store --user alice --provider github` |
 
-The mapping is what lets a name the provider table has never heard of be stored and injected at all, and it is one to one: two environment tokens never read the same slot. The name is checked when the workspace is defined, so a name that could never be written into the workspace — `netflix_password`, `NETFLIX-PASSWORD`,
-`1TOKEN` — is refused rather than stored and silently never used. A leading `_` is
-kept in the slot rather than written as `-`, because a token file may not begin with `-`.
+The mapping is what lets a name the provider table has never heard of be stored and injected at all, and it is one to one: two environment tokens never read the same slot. The name is checked when the workspace is defined, so a name that could never be written into the workspace — `netflix_password`, `NETFLIX-PASSWORD`, `1TOKEN` — is refused rather than stored and silently never used. A leading `_` is kept in the slot rather than written as `-`, because a token file may not begin with `-`.
 
-The variable is injected and scrubbed exactly like a provider token: it reaches the workspace only as a `0400` file under `/run/enclave/env/`, it is exported for the command being run, and its value is replaced with `[REDACTED]` in captured
-`workspace exec` output.
+The variable is injected and scrubbed exactly like a provider token: it reaches the workspace only as a `0400` file under `/run/enclave/env/`, it is exported for the command being run, and its value is replaced with `[REDACTED]` in captured `workspace exec` output.
 
 ### Per-user token namespaces
 
-`owner` scopes a workspace's tokens to one namespace, so two workspaces on the
-same sandbox can hold different credentials for the same provider:
+`owner` scopes a workspace's tokens to one namespace, so two workspaces on the same sandbox can hold different credentials for the same provider:
 
 ```toml
 [workspace.api]
@@ -165,17 +160,11 @@ owner = "bob"
 auth = ["github"]
 ```
 
-Each workspace is given the token stored at
-`<state_dir>/auth/users/<owner>/github.token`. Store them with
-`enclave auth store --user alice --provider github`, which reads the value from
-standard input.
+Each workspace is given the token stored at `<state_dir>/auth/users/<owner>/github.token`. Store them with `enclave auth store --user alice --provider github`, which reads the value from standard input.
 
-An owner with nothing stored gets nothing. Enclave does not fall back to the shared token, because the fallback would hand one user another user's credential; the start warns and continues. A workspace with no `owner` reads
-`<state_dir>/auth/github.token` and behaves exactly as it did before namespaces
-existed.
+An owner with nothing stored gets nothing. Enclave does not fall back to the shared token, because the fallback would hand one user another user's credential; the start warns and continues. A workspace with no `owner` reads `<state_dir>/auth/github.token` and behaves exactly as it did before namespaces existed.
 
-`owner` is part of the workspace's definition, so `enclave up` reconciles it the
-way it reconciles `auth`: a declared owner is applied, and removing the line unbinds the workspace, which moves it back to the shared namespace on its next start. Changing a binding on a running workspace takes effect when it restarts.
+`owner` is part of the workspace's definition, so `enclave up` reconciles it the way it reconciles `auth`: a declared owner is applied, and removing the line unbinds the workspace, which moves it back to the shared namespace on its next start. Changing a binding on a running workspace takes effect when it restarts.
 
 When `enclave` is declared and a token exists, Enclave injects:
 
@@ -229,8 +218,7 @@ A workspace can declare a network preset:
 preset = "internet-no-lan"
 ```
 
-Presets are `internet` (default), `none`, `loopback-only`, and
-`internet-no-lan`. A custom egress policy uses `default` and ordered rules:
+Presets are `internet` (default), `none`, `loopback-only`, and `internet-no-lan`. A custom egress policy uses `default` and ordered rules:
 
 ```toml
 [workspace.api.network]
@@ -246,9 +234,7 @@ action = "deny"
 to = ["198.51.100.0/24"]
 ```
 
-`to` accepts IP addresses or CIDRs. `ports` require `protocol = "tcp"` or
-`"udp"`. FQDN targets are not supported. Rules are enforced in the workspace
-network namespace and can be changed while it runs.
+`to` accepts IP addresses or CIDRs. `ports` require `protocol = "tcp"` or `"udp"`. FQDN targets are not supported. Rules are enforced in the workspace network namespace and can be changed while it runs.
 
 ### Workspace Names
 

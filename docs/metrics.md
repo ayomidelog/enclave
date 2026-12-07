@@ -25,9 +25,6 @@ When disabled, the endpoint returns `PATH_NOT_FOUND` with a hint naming the swit
 | `enclave_plugin_calls_total` | counter | `plugin`, `outcome="allow"\|"deny"\|"error"\|"open"\|"cancelled"` | Policy plugin calls. |
 | `enclave_plugin_call_duration_seconds` | summary (`_sum`, `_count`) | `plugin` | Policy plugin call latency. |
 
-Operation labels use the control action, such as `workspace.start`,
-`workspace.ensure`, or `sandbox.destroy`. Histograms use the buckets `0.005`,
-`0.01`, `0.025`, `0.05`, `0.1`, `0.5`, `1`, and `5` seconds plus `+Inf`.
-Idempotent replays are not counted as new operations, and scraping does not count as an operation.
+Operation labels use the control action, such as `workspace.start`, `workspace.ensure`, or `sandbox.destroy`. Histograms use the buckets `0.005`, `0.01`, `0.025`, `0.05`, `0.1`, `0.5`, `1`, and `5` seconds plus `+Inf`. Idempotent replays are not counted as new operations, and scraping does not count as an operation.
 
 Counters are in memory and reset when the daemon restarts. They are not a replacement for the audit log or operation journal.

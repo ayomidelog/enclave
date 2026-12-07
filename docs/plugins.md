@@ -48,11 +48,7 @@ A one-shot plugin receives one JSON-RPC request on stdin and writes one JSON res
 {"result":{"decision":"allow"}}
 ```
 
-A denial returns `{"result":{"decision":"deny","message":"reason"}}` and becomes
-`POLICY_DENIED`. An unknown decision, timeout, crash, malformed JSON, or
-unavailable executable is a plugin failure. `fail_closed` turns that into
-`PLUGIN_UNAVAILABLE`; `fail_open` logs the failure and continues. Cancellation
-always stops the hook.
+A denial returns `{"result":{"decision":"deny","message":"reason"}}` and becomes `POLICY_DENIED`. An unknown decision, timeout, crash, malformed JSON, or unavailable executable is a plugin failure. `fail_closed` turns that into `PLUGIN_UNAVAILABLE`; `fail_open` logs the failure and continues. Cancellation always stops the hook.
 
 An `allow` decision may carry a `patch` with JSON Patch operations that mutate the start's limits, like a mutating admission webhook:
 
@@ -61,9 +57,7 @@ An `allow` decision may carry a `patch` with JSON Patch operations that mutate t
   {"op":"replace","path":"/limits/memory_bytes","value":536870912}]}}
 ```
 
-Only `add` and `replace` onto `/limits/cpu_seconds`, `/limits/cpu_percent`,
-`/limits/max_processes`, `/limits/max_open_files`, and `/limits/memory_bytes`
-are accepted, with correctly typed values. `disk_bytes` is rejected: growing storage needs an image resize, not a metadata edit. Anything else is a plugin failure handled under `on_failure`. Applied patches persist to the workspace metadata, so later limit syncs enforce the values the start applied, and the audit record for the start carries them as `policy_patches`.
+Only `add` and `replace` onto `/limits/cpu_seconds`, `/limits/cpu_percent`, `/limits/max_processes`, `/limits/max_open_files`, and `/limits/memory_bytes` are accepted, with correctly typed values. `disk_bytes` is rejected: growing storage needs an image resize, not a metadata edit. Anything else is a plugin failure handled under `on_failure`. Applied patches persist to the workspace metadata, so later limit syncs enforce the values the start applied, and the audit record for the start carries them as `policy_patches`.
 
 A `long_lived` plugin keeps one process for repeated calls. After spawn the daemon sends:
 
@@ -75,20 +69,14 @@ The plugin must answer `{"id":1,"result":{"protocol":1}}` and then answer every 
 
 ## Permissions
 
-`network = false` runs the plugin in an empty network namespace. A long-lived
-plugin has no cumulative CPU rlimit because it is not a single hook call; its per-call timeout is the bound.
+`network = false` runs the plugin in an empty network namespace. A long-lived plugin has no cumulative CPU rlimit because it is not a single hook call; its per-call timeout is the bound.
 
 Filesystem access is enforced with Landlock ABI 3 or newer (Linux 6.2+). Each plugin can read and execute:
 
-- its own artifact directory and system runtime paths under `/usr`, `/bin`,
-  `/sbin`, `/lib`, and `/lib64`;
-- a small set of runtime files such as `/etc/ld.so.cache`, `/etc/passwd`, and
-  `/dev/null`.
+- its own artifact directory and system runtime paths under `/usr`, `/bin`, `/sbin`, `/lib`, and `/lib64`;
+- a small set of runtime files such as `/etc/ld.so.cache`, `/etc/passwd`, and `/dev/null`.
 
-It can read and write its private data directory at
-`<state-dir>/plugin-data/<name>/`. `filesystem_read` adds read and execute paths;
-`filesystem_write` adds read, write, create, and remove paths. Paths must be
-absolute, normalized, not `/`, and must exist when the plugin starts. Symlinks inside the artifact are rejected so the signed tree and the loaded tree are the same. The plugin still runs with the daemon's UID, so this constrains file access, not every host capability.
+It can read and write its private data directory at `<state-dir>/plugin-data/<name>/`. `filesystem_read` adds read and execute paths; `filesystem_write` adds read, write, create, and remove paths. Paths must be absolute, normalized, not `/`, and must exist when the plugin starts. Symlinks inside the artifact are rejected so the signed tree and the loaded tree are the same. The plugin still runs with the daemon's UID, so this constrains file access, not every host capability.
 
 Other limits are applied before `exec`:
 
@@ -99,8 +87,7 @@ Other limits are applied before `exec`:
 | `max_processes` | `32` | 1–256 | `RLIMIT_NPROC` |
 | `max_open_files` | `64` | 16–4096 | `RLIMIT_NOFILE` |
 
-`RLIMIT_NPROC` counts processes for the real UID, so a low value can block
-helpers on a busy host. The daemon process group is killed on timeout, cancellation, shutdown, or daemon death.
+`RLIMIT_NPROC` counts processes for the real UID, so a low value can block helpers on a busy host. The daemon process group is killed on timeout, cancellation, shutdown, or daemon death.
 
 ## Auth provider plugins
 
@@ -120,10 +107,7 @@ secrets_read = ["github"]
 network = true
 ```
 
-The daemon sends `plugin.hello` with `{"protocol":1,"kind":"auth","providers": ["github"]}` and requires `{"result":{"protocol":1}}`. Credential retrieval uses
-`auth.token` with `{"provider":"github","owner":null}`; the response is
-`{"result":{"token":"...","expires_in_secs":60}}`. `expires_in_secs` defaults to
-60 and is capped at 3600. Tokens are cached per plugin, provider, and owner; an expired entry is fetched again and the new value is injected atomically on the next command or stream refresh.
+The daemon sends `plugin.hello` with `{"protocol":1,"kind":"auth","providers": ["github"]}` and requires `{"result":{"protocol":1}}`. Credential retrieval uses `auth.token` with `{"provider":"github","owner":null}`; the response is `{"result":{"token":"...","expires_in_secs":60}}`. `expires_in_secs` defaults to 60 and is capped at 3600. Tokens are cached per plugin, provider, and owner; an expired entry is fetched again and the new value is injected atomically on the next command or stream refresh.
 
 The daemon checks both `providers` and `permissions.secrets_read` before any call. A provider missing from either list is skipped, logged, and falls back to the stored auth token; a plugin whose manifest lacks `secrets_read` for a provider it declares is additionally refused at the RPC boundary and the denial is written to the auth audit log with the plugin's name. Installing a manifest is the permission grant: review `plugin permissions` output before installing, because the daemon enforces exactly what is declared there.
 
@@ -135,9 +119,7 @@ providers = ["vault-token"]
 vault-token = "VAULT_TOKEN"
 ```
 
-Custom names are lowercase with digits, dashes, and underscores; variables are
-`UPPER_SNAKE` and must not shadow a built-in provider. Resolution exports the
-mapped variable. An auth plugin must declare at least one provider and must grant `secrets_read` for each one.
+Custom names are lowercase with digits, dashes, and underscores; variables are `UPPER_SNAKE` and must not shadow a built-in provider. Resolution exports the mapped variable. An auth plugin must declare at least one provider and must grant `secrets_read` for each one.
 
 Auth plugin tokens follow the same path as stored provider tokens: they are written into the workspace's provider directory, exported by the wrapper, and scrubbed from buffered exec output and exec/file/log streams. Streams re-resolve at most once per second and retain rotated values in their scrubber. A plugin failure is logged and falls back to anything stored for that provider; it does not add a new credential to the workspace.
 
@@ -164,8 +146,7 @@ The handshake includes the declared stores. The daemon calls:
 - `storage.get` with the same shape when a local object is missing. `path` does not exist and the plugin must create it with the stored tree.
 - `storage.delete` with `{store,key}` before a snapshot is garbage-collected or a template is removed. Treat a missing key as success.
 
-Paths are always under `<state-dir>/plugin-data/<plugin>/storage/`. The daemon canonicalizes the path before and after the call and rejects symlinks or special files returned by the plugin, so it never accepts an arbitrary host path. Keys are `sandbox/workspace/snapshot` for snapshots and
-`project/template/version` for templates.
+Paths are always under `<state-dir>/plugin-data/<plugin>/storage/`. The daemon canonicalizes the path before and after the call and rejects symlinks or special files returned by the plugin, so it never accepts an arbitrary host path. Keys are `sandbox/workspace/snapshot` for snapshots and `project/template/version` for templates.
 
 The local snapshot/template tree remains a cache: list operations read it, and a missing object is fetched before restore, clone, instantiate, verify, diff, or export. Fetched data is installed through a same-filesystem staging directory and an atomic rename; snapshots are digest-verified before they are accepted. Creating a snapshot/template or importing a snapshot fails and restores the local tree if the remote put fails. Template removal and snapshot GC delete the remote copy first, so a failed delete leaves the local copy intact. Internal snapshots created for a template build or clone are not mirrored.
 
@@ -188,8 +169,7 @@ timeout_secs = 300
 network = true
 ```
 
-The daemon calls `bootstrap.build` with `{image, path}`. `path` is a staging directory under `<state-dir>/plugin-data/<plugin>/bootstrap/` that does not exist yet; the plugin creates it and fills it with the rootfs tree. After the call the daemon re-resolves the path, rewrites absolute symlinks to equivalent root-relative ones (real images use them, and they would escape the tree under host-side path joins), then rejects trees with more than a million entries, sockets, or symlinks that still resolve outside the tree, and installs the result at the sandbox rootfs. An empty tree or a plugin error fails sandbox creation before the sandbox is recorded. `examples/plugins/bootstrap-oci` pulls a registry image with the standard library and boots it; the pull honors
-`ENCLAVE_OCI_REGISTRY` as a registry mirror override.
+The daemon calls `bootstrap.build` with `{image, path}`. `path` is a staging directory under `<state-dir>/plugin-data/<plugin>/bootstrap/` that does not exist yet; the plugin creates it and fills it with the rootfs tree. After the call the daemon re-resolves the path, rewrites absolute symlinks to equivalent root-relative ones (real images use them, and they would escape the tree under host-side path joins), then rejects trees with more than a million entries, sockets, or symlinks that still resolve outside the tree, and installs the result at the sandbox rootfs. An empty tree or a plugin error fails sandbox creation before the sandbox is recorded. `examples/plugins/bootstrap-oci` pulls a registry image with the standard library and boots it; the pull honors `ENCLAVE_OCI_REGISTRY` as a registry mirror override.
 
 ## Lifecycle plugins
 
@@ -209,8 +189,7 @@ command = "./audit-hooks"
 timeout_secs = 5
 ```
 
-Each call uses the method `hook.<name>` with `{operation_id, project, hook, sandbox:{id,name}, workspace:{id,name}}`. Snapshot and restore calls add
-`snapshot`; clone calls add `target` or `targets`; post-destroy adds `mode`.
+Each call uses the method `hook.<name>` with `{operation_id, project, hook, sandbox:{id,name}, workspace:{id,name}}`. Snapshot and restore calls add `snapshot`; clone calls add `target` or `targets`; post-destroy adds `mode`.
 
 A pre hook must return `{"result":{"decision":"allow"|"deny","message":"..."}}`.
 A denial becomes `POLICY_DENIED` and aborts before the operation changes host state. A missing decision or a failed call follows `on_failure`: `fail_closed` aborts with `PLUGIN_UNAVAILABLE`, while `fail_open` logs and continues. Post hooks run after a successful operation; their failures are logged and never fail the completed operation. Hooks are discovered per call, so enabling or disabling a plugin takes effect on the next hook.
@@ -229,11 +208,7 @@ command = "./configured"
 config_schema = "schema.json"
 ```
 
-The schema file is relative to the plugin artifact and is verified as part of the signed tree. Configuration is stored under
-`<state-dir>/plugin-config/<name>.json` and validated before it is saved or
-passed to the plugin. `GET /v1/plugins/{name}/config` reads it and
-`PUT /v1/plugins/{name}/config` validates and stores it. The loaded value is
-delivered to a long-lived plugin in its `plugin.hello` params as `config`, and to one-shot plugins as a `config` field in each hook call. A plugin without a declared schema accepts any JSON value.
+The schema file is relative to the plugin artifact and is verified as part of the signed tree. Configuration is stored under `<state-dir>/plugin-config/<name>.json` and validated before it is saved or passed to the plugin. `GET /v1/plugins/{name}/config` reads it and `PUT /v1/plugins/{name}/config` validates and stores it. The loaded value is delivered to a long-lived plugin in its `plugin.hello` params as `config`, and to one-shot plugins as a `config` field in each hook call. A plugin without a declared schema accepts any JSON value.
 
 ## Sink plugins
 
@@ -256,9 +231,7 @@ The daemon calls `sink.audit` with `{"entry": {...}}` for every appended audit r
 
 ## Signed artifacts
 
-Put trusted Ed25519 public keys in `<state-dir>/plugin-keys/` or
-`/etc/enclave/plugin-keys.d/`. If either directory exists, every discovered
-plugin must have a valid `plugin.sig`; a missing or invalid signature fails plugin discovery and workspace starts as `PLUGIN_UNAVAILABLE`. An existing but empty key directory therefore rejects all signed-plugin loads.
+Put trusted Ed25519 public keys in `<state-dir>/plugin-keys/` or `/etc/enclave/plugin-keys.d/`. If either directory exists, every discovered plugin must have a valid `plugin.sig`; a missing or invalid signature fails plugin discovery and workspace starts as `PLUGIN_UNAVAILABLE`. An existing but empty key directory therefore rejects all signed-plugin loads.
 
 A key file is either the raw 32-byte public key in base64 or an Ed25519 SubjectPublicKeyInfo PEM:
 
@@ -298,20 +271,13 @@ enclave plugin digest ./my-plugin
 curl --unix-socket /run/enclave/manager.sock http://enclave/v1/plugins
 ```
 
-`plugin install` accepts a local artifact directory, its `plugin.toml`, a
-`.tar`, `.tar.gz`, or `.tgz` archive, or an `https://` URL to one. It copies or
-downloads the artifact into a private staging directory under
-`<state-dir>/plugins/.staging/`, validates the manifest and signature against
-the daemon trust store, and renames it into `<state-dir>/plugins/<name>/`. Archives may contain `plugin.toml` at the root or in exactly one top-level directory; extraction rejects absolute paths, `..`, symlinks, special files, duplicate entries, and artifacts over the install limits. Reinstalling the same name swaps the artifact atomically and preserves its enable/disable state.
+`plugin install` accepts a local artifact directory, its `plugin.toml`, a `.tar`, `.tar.gz`, or `.tgz` archive, or an `https://` URL to one. It copies or downloads the artifact into a private staging directory under `<state-dir>/plugins/.staging/`, validates the manifest and signature against the daemon trust store, and renames it into `<state-dir>/plugins/<name>/`. Archives may contain `plugin.toml` at the root or in exactly one top-level directory; extraction rejects absolute paths, `..`, symlinks, special files, duplicate entries, and artifacts over the install limits. Reinstalling the same name swaps the artifact atomically and preserves its enable/disable state.
 
 Remote URLs must use HTTPS. Plain HTTP is accepted only for loopback hosts. Append `#sha256=<64 hex characters>` to pin the archive digest; a mismatch aborts before extraction. Downloads follow redirects within the same scheme, cap the archive at 256 MiB, and time out after 300 seconds. Without a fragment the transport is the only integrity check, so pin the digest for production installs.
 
-`plugin enable` and `plugin disable` write a state-local override in
-`<state-dir>/plugin-state/<name>`; the override applies to a plugin from any
-discovery root and survives reinstalling the artifact. `plugin list` reports the effective state, and `plugin permissions` shows the verified manifest, limits, and declared paths. `plugin logs` reads the bounded per-plugin stderr/lifecycle log at `<state-dir>/plugin-logs/<name>.log`; old logs rotate once at 1 MiB.
+`plugin enable` and `plugin disable` write a state-local override in `<state-dir>/plugin-state/<name>`; the override applies to a plugin from any discovery root and survives reinstalling the artifact. `plugin list` reports the effective state, and `plugin permissions` shows the verified manifest, limits, and declared paths. `plugin logs` reads the bounded per-plugin stderr/lifecycle log at `<state-dir>/plugin-logs/<name>.log`; old logs rotate once at 1 MiB.
 
-`plugin validate` checks the manifest and permissions but does not verify a
-signature, because it has no daemon trust store. `plugin list` returns the daemon-verified `signed` flag. Installation, enable/disable, logs, and permissions require the default project and a daemon connection.
+`plugin validate` checks the manifest and permissions but does not verify a signature, because it has no daemon trust store. `plugin list` returns the daemon-verified `signed` flag. Installation, enable/disable, logs, and permissions require the default project and a daemon connection.
 
 ## CLI commands
 
@@ -328,7 +294,4 @@ The executable must live inside the artifact (`commands/<name>` by default); it 
 
 ## MCP adapter
 
-`packages/mcp` exposes workspaces as MCP tools over stdio:
-`workspace_create`, `workspace_destroy`, `exec`, `read_file`, `write_file`, and
-`list_files`. See `packages/mcp/README.md` for the client configuration. It is
-an SDK-level adapter, not a daemon plugin.
+`packages/mcp` exposes workspaces as MCP tools over stdio: `workspace_create`, `workspace_destroy`, `exec`, `read_file`, `write_file`, and `list_files`. See `packages/mcp/README.md` for the client configuration. It is an SDK-level adapter, not a daemon plugin.

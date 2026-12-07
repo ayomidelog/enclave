@@ -10,11 +10,7 @@ Integrators drove Enclave by shelling out to the CLI and parsing human text, whi
 
 ## Decision
 
-The daemon speaks HTTP/1.1 with JSON bodies over its Unix socket, under
-`/v1/`. Every response — and every `--json` CLI output — uses one envelope
-with `schema_version`, `ok`, `operation_id`, and either `data` or a typed
-`error` from a closed, versioned code set. Long-lived work streams over
-one framed binary upgrade; simple subscribers use server-sent events.
+The daemon speaks HTTP/1.1 with JSON bodies over its Unix socket, under `/v1/`. Every response — and every `--json` CLI output — uses one envelope with `schema_version`, `ok`, `operation_id`, and either `data` or a typed `error` from a closed, versioned code set. Long-lived work streams over one framed binary upgrade; simple subscribers use server-sent events.
 
 ## Consequences
 

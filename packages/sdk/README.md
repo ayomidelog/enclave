@@ -48,12 +48,7 @@ const exit = await stream.result;
 console.log(exit.exitCode);
 ```
 
-`execStream` keeps the connection open, streams stdout and stderr while the
-command runs, accepts `stream.writeStdin(...)` / `stream.endStdin()`, and supports `stream.cancel()`. Pass `{ pty: true }` for an interactive shell or a command that needs a terminal; `stream.resize(cols, rows)` updates its window.
-`streamFile(path, { follow })`, `streamLogs({ follow, tail })`, and
-`streamStats({ intervalMs })` return framed streams with `meta`, `stdout`,
-`event`, and `exit` messages; data windows are replenished automatically as
-messages are consumed. Use `exec` for a buffered, scrubbed result.
+`execStream` keeps the connection open, streams stdout and stderr while the command runs, accepts `stream.writeStdin(...)` / `stream.endStdin()`, and supports `stream.cancel()`. Pass `{ pty: true }` for an interactive shell or a command that needs a terminal; `stream.resize(cols, rows)` updates its window. `streamFile(path, { follow })`, `streamLogs({ follow, tail })`, and `streamStats({ intervalMs })` return framed streams with `meta`, `stdout`, `event`, and `exit` messages; data windows are replenished automatically as messages are consumed. Use `exec` for a buffered, scrubbed result.
 
 Requirements: Node 18+, a running Enclave daemon, and access to its Unix socket. The SDK has no runtime dependencies.
 
@@ -89,6 +84,4 @@ const enc = await Enclave.connect({ socketPath: tunnel.path() });
 
 ## Troubleshooting
 
-Every failure is an `EnclaveError` with a stable `code`. Look the code up in [docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the
-`operationId` to `enclave trace` for the phases, logs, and audit entries
-behind it.
+Every failure is an `EnclaveError` with a stable `code`. Look the code up in [docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the `operationId` to `enclave trace` for the phases, logs, and audit entries behind it.

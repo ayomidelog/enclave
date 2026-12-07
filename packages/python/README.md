@@ -14,8 +14,7 @@ with SpawnedEnclave.spawn() as spawned:
 
 ## Runtime installer
 
-`python -m enclave.runtime` downloads, verifies, and manages side-by-side
-binaries in the same prefix layout the CLI uses:
+`python -m enclave.runtime` downloads, verifies, and manages side-by-side binaries in the same prefix layout the CLI uses:
 
 ```bash
 python -m enclave.runtime install --version 2.4.2
@@ -61,14 +60,7 @@ for chunk in stream:
 print(stream.result.exit_code)
 ```
 
-`exec_stream` streams output while the command runs, accepts
-`stream.write_stdin(...)` and `stream.close_stdin()`, and supports
-`stream.cancel()`. Pass `pty=True` for an interactive shell or a command that
-needs a terminal; `stream.resize(cols, rows)` updates its window.
-`stream_file(path, follow=True)`, `stream_logs(follow=True)`, and
-`stream_stats(interval_ms=1000)` return framed streams with `meta`, `stdout`,
-`event`, and `exit` messages; data windows are replenished automatically as
-messages are consumed. Use `exec` for a buffered, scrubbed result.
+`exec_stream` streams output while the command runs, accepts `stream.write_stdin(...)` and `stream.close_stdin()`, and supports `stream.cancel()`. Pass `pty=True` for an interactive shell or a command that needs a terminal; `stream.resize(cols, rows)` updates its window. `stream_file(path, follow=True)`, `stream_logs(follow=True)`, and `stream_stats(interval_ms=1000)` return framed streams with `meta`, `stdout`, `event`, and `exit` messages; data windows are replenished automatically as messages are consumed. Use `exec` for a buffered, scrubbed result.
 
 Requires Python 3.10+ and a running Enclave daemon. The client uses only the standard library and has no runtime dependencies.
 
@@ -100,6 +92,4 @@ with SshTunnel.establish(
 
 ## Troubleshooting
 
-Every failure is an `EnclaveError` with a stable `code`. Look the code up in [docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the
-`operation_id` to `enclave trace` for the phases, logs, and audit entries
-behind it.
+Every failure is an `EnclaveError` with a stable `code`. Look the code up in [docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the `operation_id` to `enclave trace` for the phases, logs, and audit entries behind it.

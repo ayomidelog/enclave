@@ -17,9 +17,7 @@ A start runs two `ip` processes for the whole of workspace networking at a spawn
 Two shape choices carry most of the remaining time and stay:
 
 - The peer is created directly inside the workspace's network namespace (`peer name eth0 netns <pid>`) rather than created here and moved. Moving an interface between namespaces is the expensive half of building a pair: 64.5 ms created-here-and-moved against 24.1 ms with the peer already in place, both including the deletion that follows. Naming the peer by its final name makes this possible: it is `eth0` inside a namespace the session created, where nothing else exists, so there is no collision and no rename afterwards.
-- Port isolation goes through `ip`'s `bridge_slave` type rather than the separate `bridge` utility, so the host side stays one process. The
-  `bridge` subcommand cannot be reached from an `ip` batch, and that second
-  spawn cost as much as everything else on this side put together.
+- Port isolation goes through `ip`'s `bridge_slave` type rather than the separate `bridge` utility, so the host side stays one process. The `bridge` subcommand cannot be reached from an `ip` batch, and that second spawn cost as much as everything else on this side put together.
 
 ## Consequences
 

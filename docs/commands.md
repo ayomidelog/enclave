@@ -2,9 +2,7 @@
 
 ## Lifecycle responses
 
-Every command that changes lifecycle state (`create`, `start`, `stop`, `pause`,
-`resume`, `destroy`, `remove`, and the `workspace` equivalents) prints two things
-beyond its own result: the operation id the daemon ran the request as, and the state change it made.
+Every command that changes lifecycle state (`create`, `start`, `stop`, `pause`, `resume`, `destroy`, `remove`, and the `workspace` equivalents) prints two things beyond its own result: the operation id the daemon ran the request as, and the state change it made.
 
 ```
 $ enclave workspace stop mybox dev
@@ -14,9 +12,7 @@ operation 8bd51a0a-cb7d-4ee2-b006-af17108dc01a
 cleanup verified: runtime exited, cgroup removed, mounts released, loop device detached, runtime files removed, network and ports released
 ```
 
-The operation id ties the command to its journal record under
-`<state-dir>/operations/` (or `<state-dir>/projects/<project>/operations/` for a
-shared project), to its log lines, and to its phase timings, so a single run can be traced end to end. The transition is the daemon's own answer to "what did this change": a stop that found the workspace already stopped prints no transition line, because it changed nothing.
+The operation id ties the command to its journal record under `<state-dir>/operations/` (or `<state-dir>/projects/<project>/operations/` for a shared project), to its log lines, and to its phase timings, so a single run can be traced end to end. The transition is the daemon's own answer to "what did this change": a stop that found the workspace already stopped prints no transition line, because it changed nothing.
 
 
 ## Daemon
@@ -92,10 +88,7 @@ enclave --tls-address host:7443 \
   --project alpha list
 ```
 
-`--tls-token-file` reads the bearer token from a file; the value is never an
-argument, so it stays out of the shell history and the process list. The equivalent environment variables are `ENCLAVE_TLS_ADDRESS`, `ENCLAVE_TLS_CA`,
-`ENCLAVE_TLS_CERT`, `ENCLAVE_TLS_KEY`, `ENCLAVE_TLS_SERVER_NAME`, and
-`ENCLAVE_TOKEN`. `--tls-server-name` defaults to the host part of the address.
+`--tls-token-file` reads the bearer token from a file; the value is never an argument, so it stays out of the shell history and the process list. The equivalent environment variables are `ENCLAVE_TLS_ADDRESS`, `ENCLAVE_TLS_CA`, `ENCLAVE_TLS_CERT`, `ENCLAVE_TLS_KEY`, `ENCLAVE_TLS_SERVER_NAME`, and `ENCLAVE_TOKEN`. `--tls-server-name` defaults to the host part of the address.
 
 Mint tokens locally with `auth token create` (see [Auth](#auth)); only the hash is stored, so the value is shown once. After authentication the TLS relay is byte-transparent, so frame streams, server-sent events, and connection-bound leases work over TLS as they do on the Unix socket.
 
@@ -113,9 +106,7 @@ enclave --ssh build-01:2222 \
   workspace exec mybox agent1 -- date
 ```
 
-The destination passes to `ssh` as is, with an optional `:port`; keys, agents, and host keys come from the SSH setup. `--ssh-socket` defaults to the standard daemon socket path. The equivalent environment variables are `ENCLAVE_SSH`,
-`ENCLAVE_SSH_SOCKET`, and `ENCLAVE_SSH_IDENTITY`. A project can pin the mode in
-`enclave.toml` (see [configuration.md](configuration.md)):
+The destination passes to `ssh` as is, with an optional `:port`; keys, agents, and host keys come from the SSH setup. `--ssh-socket` defaults to the standard daemon socket path. The equivalent environment variables are `ENCLAVE_SSH`, `ENCLAVE_SSH_SOCKET`, and `ENCLAVE_SSH_IDENTITY`. A project can pin the mode in `enclave.toml` (see [configuration.md](configuration.md)):
 
 ```toml
 [connection]
@@ -153,9 +144,7 @@ enclave template instantiate <sandbox> NAME [--version V] --as WORKSPACE
 enclave template remove NAME [--version V]
 ```
 
-A file build parses the declarative TOML definition, resolves its `extends` range, runs `setup` in a scratch workspace with the declared env, optionally seeds from another template, and records the resolved definition and provenance. A template stores a workspace's snapshot plus its limits, auth providers, owner, env tokens, tmp policy, and lifecycle policy. Instantiation creates a workspace in any sandbox in the same project and seeds it from the stored snapshot. Host-mounted project directories and published ports are not inherited. The default project stores templates under `<state-dir>/templates/<name>/<version>/`; shared projects store them under
-`<state-dir>/projects/<project>/templates/<name>/<version>/`, and commands
-resolve the template in the selected project.
+A file build parses the declarative TOML definition, resolves its `extends` range, runs `setup` in a scratch workspace with the declared env, optionally seeds from another template, and records the resolved definition and provenance. A template stores a workspace's snapshot plus its limits, auth providers, owner, env tokens, tmp policy, and lifecycle policy. Instantiation creates a workspace in any sandbox in the same project and seeds it from the stored snapshot. Host-mounted project directories and published ports are not inherited. The default project stores templates under `<state-dir>/templates/<name>/<version>/`; shared projects store them under `<state-dir>/projects/<project>/templates/<name>/<version>/`, and commands resolve the template in the selected project.
 
 ## Network Policy
 
@@ -168,10 +157,7 @@ enclave network log [workspace] [--sandbox S] [--verdict allow|deny|would_deny] 
 enclave network summary [workspace] [--sandbox S] [--top N]
 ```
 
-`validate` and `explain` work offline against a policy file: no daemon, no
-privileges. `monitor on` points one workspace's resolver at the monitor DNS forwarder, which relays every query untouched and logs the names it sees;
-`monitor off` restores the plain resolver. Nothing is ever blocked in monitor
-mode. `log` and `summary` read the decision log the forwarder feeds.
+`validate` and `explain` work offline against a policy file: no daemon, no privileges. `monitor on` points one workspace's resolver at the monitor DNS forwarder, which relays every query untouched and logs the names it sees; `monitor off` restores the plain resolver. Nothing is ever blocked in monitor mode. `log` and `summary` read the decision log the forwarder feeds.
 
 ## Workspace Network Policy
 
@@ -182,10 +168,7 @@ enclave workspace network set <sandbox> <workspace> --preset internet-no-lan
 enclave workspace network set <sandbox> <workspace> --policy-file policy.json
 ```
 
-Presets are `internet` (default), `none`, `loopback-only`, and
-`internet-no-lan`. A custom policy is a JSON object with `default` (`allow` or
-`deny`), `egress` rules containing `action` (`allow` or `deny`), `to` (IP/CIDR
-or FQDN list, wildcards included), and optional `ports` with `protocol` (`tcp` or `udp`), and `ingress` allow rules with `from` IP/CIDR sources and optional ports/protocol. Rules are enforced with nftables inside the workspace network namespace (iptables where nft is unavailable) and apply live. Allowed names resolve through the gateway DNS proxy, which installs the answers as TTL-bounded rules; without the proxy, FQDNs resolve through the host resolver when the policy is applied and refresh on the sweep.
+Presets are `internet` (default), `none`, `loopback-only`, and `internet-no-lan`. A custom policy is a JSON object with `default` (`allow` or `deny`), `egress` rules containing `action` (`allow` or `deny`), `to` (IP/CIDR or FQDN list, wildcards included), and optional `ports` with `protocol` (`tcp` or `udp`), and `ingress` allow rules with `from` IP/CIDR sources and optional ports/protocol. Rules are enforced with nftables inside the workspace network namespace (iptables where nft is unavailable) and apply live. Allowed names resolve through the gateway DNS proxy, which installs the answers as TTL-bounded rules; without the proxy, FQDNs resolve through the host resolver when the policy is applied and refresh on the sweep.
 
 ## Operations
 
@@ -196,10 +179,7 @@ enclave operation wait OPERATION_ID [--timeout-ms N]
 enclave operation cancel OPERATION_ID
 ```
 
-`cancel` asks a running lifecycle operation to stop at its next cancellation
-point and returns the current record; use `wait` to observe the terminal
-`cancelled` state. Cancellation is cooperative: a start can be cancelled before
-launch or while a policy plugin is running; start/stop/destroy check before their first host-side step; snapshot, clone, template, resize, update, and network operations check before their first mutation and during snapshot-style copies. Once an operation has passed its last checkpoint, the cancel request is too late and the operation finishes normally. The journal remains the durable record of the outcome.
+`cancel` asks a running lifecycle operation to stop at its next cancellation point and returns the current record; use `wait` to observe the terminal `cancelled` state. Cancellation is cooperative: a start can be cancelled before launch or while a policy plugin is running; start/stop/destroy check before their first host-side step; snapshot, clone, template, resize, update, and network operations check before their first mutation and during snapshot-style copies. Once an operation has passed its last checkpoint, the cancel request is too late and the operation finishes normally. The journal remains the durable record of the outcome.
 
 ## Projects
 
@@ -216,9 +196,7 @@ enclave project shutdown alpha
 enclave project destroy alpha
 ```
 
-Projects can also share one daemon and socket. This is the multi-tenant mode: the daemon keeps one registry and filters every project-scoped read. Each shared project stores sandboxes, operations, templates, and its audit chain under
-`<state-dir>/projects/<name>/`; the default project keeps the top-level layout
-and all projects share the rootfs cache.
+Projects can also share one daemon and socket. This is the multi-tenant mode: the daemon keeps one registry and filters every project-scoped read. Each shared project stores sandboxes, operations, templates, and its audit chain under `<state-dir>/projects/<name>/`; the default project keeps the top-level layout and all projects share the rootfs cache.
 
 ```bash
 enclave project shared create alpha --max-workspaces 4 --max-running-workspaces 2 \
@@ -236,10 +214,7 @@ ENCLAVE_PROJECT=alpha enclave create devbox
 enclave --project alpha list
 ```
 
-`--project NAME` selects the dedicated daemon socket when a dedicated project
-with that name exists; otherwise it selects the shared-daemon namespace.
-`ENCLAVE_PROJECT` has the same effect for clients that do not take the flag.
-The default project starts as the legacy namespace, where any UID with socket access is an admin. Creating the first shared project turns tenancy on: after that, the default project is available to root and explicit members only. Add a UID with `enclave project shared set-role default UID ROLE`.
+`--project NAME` selects the dedicated daemon socket when a dedicated project with that name exists; otherwise it selects the shared-daemon namespace. `ENCLAVE_PROJECT` has the same effect for clients that do not take the flag. The default project starts as the legacy namespace, where any UID with socket access is an admin. Creating the first shared project turns tenancy on: after that, the default project is available to root and explicit members only. Add a UID with `enclave project shared set-role default UID ROLE`.
 
 | Role | Allows |
 |---|---|
@@ -249,17 +224,9 @@ The default project starts as the legacy namespace, where any UID with socket ac
 
 Host-wide actions (policy, auth, registry repair, daemon repair, shutdown, sandboxes with `wipe`, plugins, and the metrics endpoint) stay in the default project.
 
-Workspace counts, running-workspace counts, request rates, and declared resource limits are enforced per project. `max_memory_mb`, `max_disk_mb`,
-`max_cpu_percent`, and `max_processes` cap the sum of running workspace memory,
-allocated workspace disk, running CPU shares, and running process limits.
-`max_snapshots` and `max_templates` cap the number of stored snapshots across
-the project's workspaces and the number of project templates. For the resource caps, a workspace must declare the matching `memory_mb`, `disk_mb`,
-`cpu_percent`, or `max_procs`; an omitted limit is refused rather than counted
-as unlimited. Disk is charged while a workspace is stopped because its image still exists; the other resources are charged while it runs.
-`project shared usage` reports the current totals.
+Workspace counts, running-workspace counts, request rates, and declared resource limits are enforced per project. `max_memory_mb`, `max_disk_mb`, `max_cpu_percent`, and `max_processes` cap the sum of running workspace memory, allocated workspace disk, running CPU shares, and running process limits. `max_snapshots` and `max_templates` cap the number of stored snapshots across the project's workspaces and the number of project templates. For the resource caps, a workspace must declare the matching `memory_mb`, `disk_mb`, `cpu_percent`, or `max_procs`; an omitted limit is refused rather than counted as unlimited. Disk is charged while a workspace is stopped because its image still exists; the other resources are charged while it runs. `project shared usage` reports the current totals.
 
-Each worker pool reserves half of its workers for other projects: one project can have at most half of the control, transfer, or exec workers in flight, and ready work rotates between projects. A busy project therefore cannot occupy the whole pool while another project is waiting. The default project home for dedicated projects is `$ENCLAVE_PROJECT_HOME`,
-`$XDG_DATA_HOME/enclave/projects`, or `~/.local/share/enclave/projects`.
+Each worker pool reserves half of its workers for other projects: one project can have at most half of the control, transfer, or exec workers in flight, and ready work rotates between projects. A busy project therefore cannot occupy the whole pool while another project is waiting. The default project home for dedicated projects is `$ENCLAVE_PROJECT_HOME`, `$XDG_DATA_HOME/enclave/projects`, or `~/.local/share/enclave/projects`.
 
 ## Plugins
 
@@ -292,13 +259,8 @@ enclave migrate check [--since SEQ]
 enclave completions bash|zsh|fish|elvish|powershell
 ```
 
-`inspect` dumps daemon, sandbox, workspace, doctor, and preflight state as one
-JSON document; paths are redacted unless `--no-redact` is given. `logs
---operation <id>` prints the structured log lines captured for one operation.
-`trace` joins an operation record with its audit entries. `bug-report` packages inspect data,
-doctor output, preflight, version, and the daemon log into a tar.gz.
-`migrate check` scans the audit chain for callers using removed behavior and
-exits 1 with findings, each naming a caller to upgrade first. Completions are generated from the clap command tree.
+`inspect` dumps daemon, sandbox, workspace, doctor, and preflight state as one JSON document; paths are redacted unless `--no-redact` is given. `logs
+--operation <id>` prints the structured log lines captured for one operation. `trace` joins an operation record with its audit entries. `bug-report` packages inspect data, doctor output, preflight, version, and the daemon log into a tar.gz. `migrate check` scans the audit chain for callers using removed behavior and exits 1 with findings, each naming a caller to upgrade first. Completions are generated from the clap command tree.
 
 ## Audit
 
@@ -402,8 +364,7 @@ The lifecycle commands are not interchangeable, and their costs differ by an ord
 | `down` / `up` | rebuilt | rebuilt | lost | restored | sandbox plus every workspace |
 | `up --rebuild` | rebuilt | rebuilt | lost | restored | rootfs bootstrap plus setup |
 
-`pause` is the fast path: it freezes the sandbox cgroup in place, so nothing is
-torn down or recreated. `stop` releases every host resource the workspace owned and reports a verified cleanup certificate, so it is the right choice when a workspace must not keep holding memory, mounts, or a loop device.
+`pause` is the fast path: it freezes the sandbox cgroup in place, so nothing is torn down or recreated. `stop` releases every host resource the workspace owned and reports a verified cleanup certificate, so it is the right choice when a workspace must not keep holding memory, mounts, or a loop device.
 
 ### Measured latencies
 
@@ -442,9 +403,7 @@ $ enclave workspace start mybox missing
 error: workspace 'missing' not found in sandbox 'mybox-1a2b3c4d5e6f' (operation 7c6b...)
 ```
 
-The same id names the lifecycle journal record under `<state_dir>/operations/` (or the selected project's `operations/` directory), the `lifecycle operation started` and `request failed` log lines, and the phase timings emitted with
-`--verbose` or `ENCLAVE_PERF=1`. `enclave daemon status`
-prints the operation running now and the last one that ran.
+The same id names the lifecycle journal record under `<state_dir>/operations/` (or the selected project's `operations/` directory), the `lifecycle operation started` and `request failed` log lines, and the phase timings emitted with `--verbose` or `ENCLAVE_PERF=1`. `enclave daemon status` prints the operation running now and the last one that ran.
 
 Read-only requests such as `workspace status` are not journaled and print no id.
 
@@ -504,25 +463,17 @@ enclave workspace stats   <workspace>
 | `logs` | Show workspace session logs. `--follow` continuously streams appended log output. |
 | `stats` | Show workspace resource metrics including CPU, memory usage and limit, network I/O, block I/O, `process_count` (processes in the workspace PID namespace), and `task_count` (cgroup tasks, including threads). Without cgroup v2, `task_count` reports the PID-namespace process count as its fallback value. |
 
-`workspace exec` creates a job for every command. Commands in one workspace can run
-concurrently, each on its own persistent helper, up to the daemon-wide exec worker capacity. `ENCLAVE_EXEC_PER_WORKSPACE` can impose a smaller per-workspace limit; requests over that limit wait in the workspace's queue. A foreground job holds a command lease for the whole request, so the idle sweeper cannot stop its workspace. A background job is returned immediately and remains tracked after the CLI exits: use `--background`, and optionally `--ttl-secs N` to stop it after a deadline or
-`--keep-running` to keep the workspace alive while it runs.
-An ordinary background job remains tracked but does not pin the workspace; only
-`--keep-running` does. It is stopped by the idle policy unless the workspace is
-otherwise active or the job has an explicit TTL.
+`workspace exec` creates a job for every command. Commands in one workspace can run concurrently, each on its own persistent helper, up to the daemon-wide exec worker capacity. `ENCLAVE_EXEC_PER_WORKSPACE` can impose a smaller per-workspace limit; requests over that limit wait in the workspace's queue. A foreground job holds a command lease for the whole request, so the idle sweeper cannot stop its workspace. A background job is returned immediately and remains tracked after the CLI exits: use `--background`, and optionally `--ttl-secs N` to stop it after a deadline or `--keep-running` to keep the workspace alive while it runs. An ordinary background job remains tracked but does not pin the workspace; only `--keep-running` does. It is stopped by the idle policy unless the workspace is otherwise active or the job has an explicit TTL.
 
-`workspace jobs` reports both durable records and their terminal outcomes. The
-job identity is the host helper process's pid and start time; a detached helper is also the leader of its own process group, which is what the TTL reaper signals.
+`workspace jobs` reports both durable records and their terminal outcomes. The job identity is the host helper process's pid and start time; a detached helper is also the leader of its own process group, which is what the TTL reaper signals.
 
 A foreground command terminates descendants that remain in the helper's process group when the direct child exits. Use `--background` to keep work after the request returns. `workspace cancel` is the recovery path for foreground commands that are still running; it verifies every helper identity before sending `SIGKILL` to each active group.
 
-`enclave ps --processes` adds one row per process in each workspace, including
-its PID, PPID, PGID, age, CPU sample, RSS, thread count, detached state, job id, and command. A detached row means the process belongs to a tracked background job; ordinary service children are not mislabeled as detached.
+`enclave ps --processes` adds one row per process in each workspace, including its PID, PPID, PGID, age, CPU sample, RSS, thread count, detached state, job id, and command. A detached row means the process belongs to a tracked background job; ordinary service children are not mislabeled as detached.
 
 ### Resize a workspace
 
-`workspace resize` takes an absolute target size in MiB rather than a size delta, and
-either limit on its own:
+`workspace resize` takes an absolute target size in MiB rather than a size delta, and either limit on its own:
 
 ```bash
 # Memory is a cgroup value, so the running workspace is not interrupted.
@@ -558,8 +509,7 @@ Memory and process limits are cgroup values and are applied to a running sandbox
 
 ### Copy files with a workspace
 
-`workspace cp` requires exactly one `ws:/` path. Host paths are resolved from
-the current directory; workspace paths are absolute paths inside the workspace. The workspace must already be running. Enclave stages each transfer and only commits it after both sides succeed, so an existing destination entry is rejected rather than partially merged or overwritten.
+`workspace cp` requires exactly one `ws:/` path. Host paths are resolved from the current directory; workspace paths are absolute paths inside the workspace. The workspace must already be running. Enclave stages each transfer and only commits it after both sides succeed, so an existing destination entry is rejected rather than partially merged or overwritten.
 
 ```bash
 enclave workspace cp mybox agent1 ./myfile.py ws:/home/myfile.py
@@ -569,8 +519,7 @@ enclave workspace cp mybox agent1 ./project/ ws:/home/project/
 
 Transfers stream `tar` directly across the workspace namespace boundary. It supports regular files and recursive directories. Permissions and timestamps are preserved; archive ownership is not restored. Existing symlinked destination components are rejected. The reported byte count is the logical source/destination payload size, not a byte-for-byte pipe counter.
 
-`--gzip` compresses a directory transfer, and `--progress` reports progress on
-stderr. The JSON control response and normal stdout are unchanged by either.
+`--gzip` compresses a directory transfer, and `--progress` reports progress on stderr. The JSON control response and normal stdout are unchanged by either.
 
 For directories, the destination follows standard `cp`-style behavior: an existing destination directory receives an entry named after the source, while a missing trailing-slash destination receives the source directory's contents.
 
@@ -598,9 +547,7 @@ enclave auth token revoke [--state-dir PATH] --user <user_id> <id>
 | `auth token list` | List a UID's remote tokens. Never the values. |
 | `auth token revoke` | Revoke one remote token by id. |
 
-These commands act on a state directory rather than on a running daemon, so
-`--state-dir` names the one to use and defaults to the invoking user's. They
-require root, like every command that touches host state.
+These commands act on a state directory rather than on a running daemon, so `--state-dir` names the one to use and defaults to the invoking user's. They require root, like every command that touches host state.
 
 ### Token namespaces
 
@@ -611,16 +558,11 @@ A token belongs to a namespace. A workspace selects one with `owner`, and a work
 <state_dir>/auth/users/<user_id>/<name>.token   one user's namespace
 ```
 
-`--user` selects a namespace on `login`, `store`, `list`, and `logout`. Without
-it they act on the shared one. A user id may contain ASCII letters, digits, and
-`+`, `-`, `_`, `.`, because it becomes a single directory name; anything else is
-rejected.
+`--user` selects a namespace on `login`, `store`, `list`, and `logout`. Without it they act on the shared one. A user id may contain ASCII letters, digits, and `+`, `-`, `_`, `.`, because it becomes a single directory name; anything else is rejected.
 
 ### Token names
 
-The name a token is stored under is either one of the providers (`enclave`,
-`github`, `npm`) or the slot an environment token reads from. A workspace reaches
-the second kind by declaring the variable it wants, and the slot is that variable lowercased with `_` written as `-`:
+The name a token is stored under is either one of the providers (`enclave`, `github`, `npm`) or the slot an environment token reads from. A workspace reaches the second kind by declaring the variable it wants, and the slot is that variable lowercased with `_` written as `-`:
 
 ```bash
 printf '%s' "$NETFLIX_PASSWORD" | \
@@ -664,9 +606,7 @@ enclave auth logout <provider>          # removes the shared copy
 
 ### The audit log
 
-Every store, revoke, and inject appends one JSON line to
-`<state_dir>/auth/audit.log` (mode `0600`). The event names the action, the
-namespace, the provider, and the workspace; it never contains the token value, so the log is safe to read and safe to ship somewhere else.
+Every store, revoke, and inject appends one JSON line to `<state_dir>/auth/audit.log` (mode `0600`). The event names the action, the namespace, the provider, and the workspace; it never contains the token value, so the log is safe to read and safe to ship somewhere else.
 
 ```json
 {"ts":"2026-09-29T13:10:00Z","action":"inject","user":"alice","provider":"github","sandbox":"devbox-1a2b","workspace":"api-9c8d"}
@@ -715,9 +655,7 @@ enclave lease list
 enclave lease revoke <lease-id>
 ```
 
-`lease list` shows live leases visible to the current project, including the
-holder, target, and expiry. `lease revoke` releases one lease and applies its
-`on_release` policy immediately.
+`lease list` shows live leases visible to the current project, including the holder, target, and expiry. `lease revoke` releases one lease and applies its `on_release` policy immediately.
 
 ## Snapshots
 

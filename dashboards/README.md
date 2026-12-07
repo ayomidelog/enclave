@@ -14,9 +14,7 @@ rule_files:
   - /etc/prometheus/enclave-alerts.yml
 ```
 
-The metrics endpoint lives on the daemon Unix socket, not TCP, so scrape it through a small exporter or `socat` bridge that forwards
-`GET /v1/metrics`. Import `enclave-overview.json` into Grafana and load
-`alerts.yml` with `rule_files`.
+The metrics endpoint lives on the daemon Unix socket, not TCP, so scrape it through a small exporter or `socat` bridge that forwards `GET /v1/metrics`. Import `enclave-overview.json` into Grafana and load `alerts.yml` with `rule_files`.
 
 ## Alerts
 
