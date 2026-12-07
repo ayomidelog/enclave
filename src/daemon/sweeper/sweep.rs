@@ -37,10 +37,26 @@ pub(crate) fn sweep_at(
 ) -> Result<()> {
     expire_leases(config, services);
     refresh_fqdn_policies(config, services);
-    refresh_jobs(config, services)?;
-    reap_jobs(config, services, now)?;
-    stop_idle(config, services, now)?;
-    destroy_expired(config, services, now)?;
+    // The phases are independent: one failing must not skip the rest.
+    // Failures accumulate and report together.
+    let mut failed = Vec::new();
+    for (name, result) in [
+        ("refresh jobs", refresh_jobs(config, services)),
+        ("reap jobs", reap_jobs(config, services, now)),
+        ("stop idle", stop_idle(config, services, now)),
+        ("destroy expired", destroy_expired(config, services, now)),
+    ] {
+        if let Err(error) = result {
+            failed.push(format!("{name}: {error:#}"));
+        }
+    }
     retain_snapshots(config, services, now);
-    Ok(())
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!(
+            "idle sweep phases failed: {}",
+            failed.join("; ")
+        ))
+    }
 }

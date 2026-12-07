@@ -422,3 +422,16 @@ fn disk_pressure_guards_its_inputs() {
         50
     ));
 }
+
+#[test]
+fn project_lookup_failure_falls_back_to_default() {
+    let dir = std::env::temp_dir().join(format!("enclave-sweep-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("not-a-dir");
+    std::fs::write(&file, "x").expect("write file");
+    assert_eq!(
+        sweep_project(&file, "sb", "ws"),
+        crate::project::DEFAULT_PROJECT
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

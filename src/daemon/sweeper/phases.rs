@@ -1,5 +1,20 @@
 use super::*;
 
+/// The project label for sweep events. A failed lookup must never skip
+/// lifecycle work: warn once and attribute to the default project.
+pub(crate) fn sweep_project(state_dir: &std::path::Path, sandbox_id: &str, workspace_id: &str) -> String {
+    match crate::project::sandbox_project_for_id(state_dir, sandbox_id) {
+        Ok(name) => name.unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string()),
+        Err(error) => {
+            tracing::warn!(
+                workspace = %workspace_id,
+                "project lookup failed during sweep, attributing to the default project: {error:#}"
+            );
+            crate::project::DEFAULT_PROJECT.to_string()
+        }
+    }
+}
+
 pub(crate) fn expire_leases(config: &DaemonConfig, services: &DaemonServices) {
     for lease in services.lease_manager.expire() {
         tracing::info!(
@@ -59,9 +74,7 @@ pub(crate) fn refresh_jobs(config: &DaemonConfig, services: &DaemonServices) -> 
                 "failed to refresh durable jobs before sweep: {error:#}"
             );
         }
-        let project =
-            crate::project::sandbox_project_for_id(&config.state_dir, &workspace.sandbox_id)?
-                .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string());
+        let project = sweep_project(&config.state_dir, &workspace.sandbox_id, &workspace.id);
         services
             .resource_limits
             .observe(&services.events, &project, &workspace);
@@ -141,9 +154,7 @@ pub(crate) fn stop_idle(
             Ok(workspace) => workspace,
             Err(_) => continue,
         };
-        let project =
-            crate::project::sandbox_project_for_id(&config.state_dir, &current.sandbox_id)?
-                .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string());
+        let project = sweep_project(&config.state_dir, &current.sandbox_id, &current.id);
         if services
             .lease_manager
             .blocking_workspace_name_in(&project, &current.name)
@@ -299,9 +310,7 @@ pub(crate) fn destroy_expired(
             Ok(current) => current,
             Err(_) => continue,
         };
-        let project =
-            crate::project::sandbox_project_for_id(&config.state_dir, &current.sandbox_id)?
-                .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string());
+        let project = sweep_project(&config.state_dir, &current.sandbox_id, &current.id);
         let _project = crate::project::ProjectScope::enter(Some(&project));
         if current.status != WorkspaceStatus::Stopped
             || current.keep_running

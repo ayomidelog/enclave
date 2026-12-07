@@ -51,6 +51,8 @@ mod sweep;
 
 pub(super) use fqdn::refresh_fqdn_policies;
 pub(super) use phases::{destroy_expired, expire_leases, reap_jobs, refresh_jobs, stop_idle};
+#[cfg(test)]
+pub(super) use phases::sweep_project;
 pub(super) use snapshots::retain_snapshots;
 #[cfg(test)]
 pub(super) use snapshots::{auto_snapshot_due, disk_pressured};
