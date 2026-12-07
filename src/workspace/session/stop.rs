@@ -82,7 +82,7 @@ where
             .transpose()?
             .unwrap_or(false);
         if !cgroup_killed {
-            process::send_signal(*pid, libc::SIGKILL)?;
+            process::kill_process_tree(*pid)?;
         }
     }
     wait_for_targets_to_exit(&remaining, crate::deadlines::runtime_kill_grace().get());

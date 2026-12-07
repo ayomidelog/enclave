@@ -6,7 +6,7 @@ use anyhow::{anyhow, bail, Context, Result};
 
 mod signal;
 
-pub(super) use signal::{send_signal, verify_signal_target, SignalTarget};
+pub(super) use signal::{kill_process_tree, send_signal, verify_signal_target, SignalTarget};
 
 pub fn process_alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
