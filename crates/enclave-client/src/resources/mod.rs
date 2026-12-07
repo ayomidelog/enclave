@@ -27,9 +27,9 @@ pub use events::EventStream;
 pub use files::WorkspaceFiles;
 pub use leases::Leases;
 pub use operations::Operations;
-pub use retry::with_retry;
 #[cfg(test)]
 pub(super) use retry::backoff_ms;
+pub use retry::with_retry;
 pub use sandbox::Sandbox;
 pub use snapshots::Snapshots;
 pub use templates::Templates;
