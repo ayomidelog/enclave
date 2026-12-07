@@ -20,12 +20,14 @@ import { FilesResource } from "./files.js";
 import { PortsResource } from "./ports.js";
 import { SnapshotsResource } from "./snapshots.js";
 
+/** Workspace collection: list and create. */
 export class WorkspacesResource {
   constructor(
     private readonly transport: Transport,
     private readonly sandboxName: string,
   ) {}
 
+  /** List workspaces. */
   async list(): Promise<WorkspaceListItem[]> {
     return this.transport.request<WorkspaceListItem[]>(
       "GET",
@@ -33,10 +35,12 @@ export class WorkspacesResource {
     );
   }
 
+  /** A handle for one workspace. */
   workspace(name: string): WorkspaceResource {
     return new WorkspaceResource(this.transport, this.sandboxName, name);
   }
 
+  /** Create the named workspace from `spec` or converge it to match. */
   ensure(
     name: string,
     spec: WorkspaceSpec = {},
@@ -45,6 +49,7 @@ export class WorkspacesResource {
   }
 }
 
+/** One workspace: lifecycle, exec, files, network, processes, jobs. */
 export class WorkspaceResource {
   readonly files: FilesResource;
   readonly ports: PortsResource;
@@ -64,18 +69,22 @@ export class WorkspaceResource {
     return `/v1/sandboxes/${segment(this.sandboxName)}/workspaces/${segment(this.name)}`;
   }
 
+  /** Read the workspace record. */
   async get(): Promise<WorkspaceStatusReport> {
     return this.transport.request<WorkspaceStatusReport>("GET", this.base);
   }
 
+  /** Lifecycle status and runtime detail. */
   async status(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", `${this.base}/status`);
   }
 
+  /** CPU, memory, process, network, and I/O counters. */
   async stats(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", `${this.base}/stats`);
   }
 
+  /** Recent daemon-side log lines, optionally tailed. */
   async logs(options: { tail?: number } = {}): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -84,6 +93,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Create this workspace from `spec` or converge it to match. */
   async ensure(spec: WorkspaceSpec = {}): Promise<EnsureResult<WorkspaceStatusReport>> {
     const body: Record<string, unknown> = {
       ...limitsBody(spec.limits),
@@ -112,6 +122,7 @@ export class WorkspaceResource {
     return { value: data.workspace, changed: data.changed, changes: data.changes };
   }
 
+  /** Delete the workspace, optionally waiting for leases. */
   async delete(options: { waitForLeasesMs?: number } = {}): Promise<unknown> {
     const body =
       options.waitForLeasesMs === undefined
@@ -125,22 +136,27 @@ export class WorkspaceResource {
     );
   }
 
+  /** Start a stopped workspace. */
   async start(): Promise<unknown> {
     return this.action("start");
   }
 
+  /** Stop a running workspace. */
   async stop(): Promise<unknown> {
     return this.action("stop");
   }
 
+  /** Change limits; `allowRestart` permits a restart when needed. */
   async resize(limits: Limits, allowRestart = false): Promise<unknown> {
     return this.action("resize", { ...limitsBody(limits), allow_restart: allowRestart });
   }
 
+  /** Pin lifecycle behavior (idle windows, retention, keep-running). */
   async keep(lifecycle: Lifecycle): Promise<unknown> {
     return this.action("keep", lifecycleBody(lifecycle));
   }
 
+  /** Read the workspace network policy. */
   async network(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -148,6 +164,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Replace the workspace network policy live. */
   async setNetwork(policy: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "PUT",
@@ -157,6 +174,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Replace the policy document from a bundle. */
   async setNetworkPolicy(
     policy: Record<string, unknown>,
     presetRef?: { name: string; version: number },
@@ -172,6 +190,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Append one rule to the live document. */
   async addNetworkRule(rule: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -181,6 +200,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Remove one rule by id. */
   async removeNetworkRule(ruleId: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "DELETE",
@@ -190,6 +210,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Switch enforce, monitor, or learn mode. */
   async setNetworkMode(mode: "enforce" | "monitor" | "learn"): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -199,6 +220,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Check a candidate policy without storing it. */
   async validateNetwork(policy: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -208,6 +230,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Explain one request against a policy. */
   async explainNetwork(spec: {
     target: string;
     method?: string;
@@ -229,6 +252,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Save the current bundle as a named profile. */
   async saveNetworkProfile(name: string, policy?: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "PUT",
@@ -238,6 +262,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Apply a named profile to the workspace. */
   async useNetworkProfile(name: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -247,6 +272,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Copy the workspace to a new name. */
   async clone(
     newName: string,
     options: {
@@ -268,6 +294,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Copy to every name with shared options. */
   async cloneMany(
     names: string[],
     options: {
@@ -291,6 +318,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Aggregate network decision counts. */
   async networkSummary(top?: number): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -298,6 +326,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Decision log entries with filters. */
   async networkLog(
     options: {
       verdict?: "allow" | "deny" | "would_deny";
@@ -313,6 +342,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Resolve once `condition` holds or the timeout passes. */
   async wait(condition = "running", timeoutMs = 30_000): Promise<unknown> {
     return this.transport.request(
       "GET",
@@ -320,6 +350,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Stream one file's bytes with optional follow. */
   streamFile(
     path: string,
     options: { follow?: boolean; offset?: number; signal?: AbortSignal } = {},
@@ -340,6 +371,7 @@ export class WorkspaceResource {
     });
   }
 
+  /** Stream workspace log lines. */
   streamLogs(
     options: { follow?: boolean; tail?: number; signal?: AbortSignal } = {},
   ): Promise<FrameStream> {
@@ -355,6 +387,7 @@ export class WorkspaceResource {
     });
   }
 
+  /** Stream stat samples on an interval. */
   streamStats(
     options: { intervalMs?: number; signal?: AbortSignal } = {},
   ): Promise<FrameStream> {
@@ -370,6 +403,7 @@ export class WorkspaceResource {
     });
   }
 
+  /** Run a command with streaming output, stdin, and cancel. */
   execStream(argv: string[], options: ExecStreamOptions = {}): Promise<ExecStream> {
     return openExecStream({
       socketPath: this.transport.socketPath,
@@ -388,6 +422,7 @@ export class WorkspaceResource {
     });
   }
 
+  /** Run a command buffered and return the scrubbed result. */
   async exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
     const body: Record<string, unknown> = { argv };
     if (options.cwd !== undefined) body["cwd"] = options.cwd;
@@ -406,6 +441,7 @@ export class WorkspaceResource {
     return decodeExec(data);
   }
 
+  /** List processes, optionally detached-only or as a tree. */
   async processes(filters: { detached?: boolean; tree?: boolean } = {}): Promise<Record<string, unknown>[]> {
     return this.transport.request<Record<string, unknown>[]>(
       "GET",
@@ -413,6 +449,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Read one process by pid. */
   async process(pid: number): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -420,6 +457,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Deliver a whitelisted signal to one process. */
   async signalProcess(pid: number, signal: string): Promise<unknown> {
     return this.transport.request(
       "POST",
@@ -429,6 +467,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Kill one process. */
   async killProcess(pid: number): Promise<unknown> {
     return this.transport.request(
       "POST",
@@ -438,6 +477,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Kill every workspace process after a grace window. */
   async killAllProcesses(graceMs = 3000): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -447,6 +487,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** List durable jobs. */
   async jobs(): Promise<Record<string, unknown>[]> {
     return this.transport.request<Record<string, unknown>[]>(
       "GET",
@@ -454,6 +495,7 @@ export class WorkspaceResource {
     );
   }
 
+  /** Cancel one job. */
   async cancelJob(jobId: string): Promise<unknown> {
     return this.transport.request(
       "POST",

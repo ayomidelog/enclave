@@ -2,6 +2,7 @@ import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
 import type { FileEntry } from "../types.js";
 import { errorFromResponse } from "./common.js";
 
+/** File reads, writes, and listings inside one workspace. */
 export class FilesResource {
   constructor(
     private readonly transport: Transport,
@@ -13,6 +14,7 @@ export class FilesResource {
     return `/v1/sandboxes/${segment(this.sandboxName)}/workspaces/${segment(this.workspaceName)}`;
   }
 
+  /** Read `path` as a Buffer. */
   async read(path: string): Promise<Buffer> {
     const response = await this.transport.raw(
       "GET",
@@ -24,6 +26,7 @@ export class FilesResource {
     return response.body;
   }
 
+  /** Write bytes to `path`, overwriting unless told otherwise. */
   async write(path: string, bytes: Uint8Array, overwrite = true): Promise<unknown> {
     const response = await this.transport.raw(
       "PUT",
@@ -38,6 +41,7 @@ export class FilesResource {
     return envelope.data;
   }
 
+  /** List `path`, descending when recursive. */
   async list(path: string, recursive = false): Promise<FileEntry[]> {
     return this.transport.request<FileEntry[]>(
       "GET",

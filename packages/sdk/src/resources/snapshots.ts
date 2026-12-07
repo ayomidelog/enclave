@@ -2,6 +2,7 @@ import { openFrameStream } from "../frame-stream.js";
 import type { FrameStream } from "../frame-stream.js";
 import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
 
+/** Snapshot list, create, restore, delete, verify, diff, archives. */
 export class SnapshotsResource {
   constructor(
     private readonly transport: Transport,
@@ -13,14 +14,17 @@ export class SnapshotsResource {
     return `/v1/sandboxes/${segment(this.sandboxName)}/workspaces/${segment(this.workspaceName)}/snapshots`;
   }
 
+  /** List snapshots. */
   async list(): Promise<unknown[]> {
     return this.transport.request<unknown[]>("GET", this.base);
   }
 
+  /** Snapshot the workspace, named or auto-named. */
   async create(name?: string): Promise<unknown> {
     return this.transport.request("POST", this.base, { name }, newIdempotencyKey());
   }
 
+  /** Restore the workspace from `name`. */
   async restore(name: string): Promise<unknown> {
     return this.transport.request(
       "POST",
@@ -30,6 +34,7 @@ export class SnapshotsResource {
     );
   }
 
+  /** Delete `name`. */
   async delete(name: string): Promise<unknown> {
     return this.transport.request(
       "DELETE",
@@ -39,6 +44,7 @@ export class SnapshotsResource {
     );
   }
 
+  /** Recompute the tree digest and compare. */
   async verify(name: string): Promise<unknown> {
     return this.transport.request(
       "GET",
@@ -46,10 +52,12 @@ export class SnapshotsResource {
     );
   }
 
+  /** List paths changed between `a` and `b`. */
   async diff(a: string, b: string): Promise<unknown> {
     return this.transport.request("GET", `${this.base}/diff${query({ a, b })}`);
   }
 
+  /** Stream a snapshot archive from an offset. */
   downloadArchive(
     name: string,
     options: { offset?: number; signal?: AbortSignal } = {},
@@ -66,6 +74,7 @@ export class SnapshotsResource {
     });
   }
 
+  /** Upload one archive chunk for import. */
   async uploadChunk(options: {
     session: string;
     offset: number;

@@ -9,9 +9,11 @@ import type {
   TemplateInstantiateSpec,
 } from "../types.js";
 
+/** Workspace template build, lookup, instantiate, and removal. */
 export class TemplatesResource {
   constructor(private readonly transport: Transport) {}
 
+  /** List templates, optionally scoped. */
   async list(scope?: string): Promise<Template[]> {
     return this.transport.request<Template[]>(
       "GET",
@@ -19,6 +21,7 @@ export class TemplatesResource {
     );
   }
 
+  /** Read one template version. */
   async get(name: string, version: string, scope?: string): Promise<Template> {
     return this.transport.request<Template>(
       "GET",
@@ -26,6 +29,7 @@ export class TemplatesResource {
     );
   }
 
+  /** Build a template from `spec`. */
   async build(spec: TemplateBuildSpec): Promise<Template> {
     return this.transport.request<Template>(
       "POST",
@@ -41,6 +45,7 @@ export class TemplatesResource {
     );
   }
 
+  /** Build a template from a declarative TOML definition. */
   async buildFile(spec: TemplateBuildFileSpec): Promise<Template> {
     return this.transport.request<Template>(
       "POST",
@@ -55,6 +60,7 @@ export class TemplatesResource {
     );
   }
 
+  /** Create a workspace from a template version. */
   async instantiate(
     name: string,
     version: string,
@@ -72,6 +78,7 @@ export class TemplatesResource {
     );
   }
 
+  /** Remove a template version. */
   async remove(name: string, version: string, scope?: string): Promise<unknown> {
     return this.transport.request(
       "DELETE",
@@ -81,6 +88,7 @@ export class TemplatesResource {
     );
   }
 
+  /** Export a template version to an archive. */
   async exportTemplate(
     name: string,
     version: string,
@@ -97,6 +105,7 @@ export class TemplatesResource {
     );
   }
 
+  /** Import a template from an archive. */
   async importTemplate(spec: TemplateImportSpec): Promise<Template> {
     return this.transport.request<Template>(
       "POST",
@@ -109,6 +118,7 @@ export class TemplatesResource {
     );
   }
 
+  /** Fetch a template from a URL or git source. */
   async fetch(spec: TemplateFetchSpec): Promise<Template> {
     return this.transport.request<Template>(
       "POST",

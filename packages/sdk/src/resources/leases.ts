@@ -1,17 +1,21 @@
 import { newIdempotencyKey, segment, Transport } from "../transport.js";
 import type { Lease, LeaseSpec } from "../types.js";
 
+/** TTL lease acquire, renew, release, and inspection. */
 export class LeasesResource {
   constructor(private readonly transport: Transport) {}
 
+  /** List live leases. */
   async list(): Promise<Lease[]> {
     return this.transport.request<Lease[]>("GET", "/v1/leases");
   }
 
+  /** Read one lease by id. */
   async get(id: string): Promise<Lease> {
     return this.transport.request<Lease>("GET", `/v1/leases/${segment(id)}`);
   }
 
+  /** Acquire a lease from `spec` (target, holder, TTL, `on_release`). */
   async acquire(spec: LeaseSpec = {}): Promise<Lease> {
     const body: Record<string, unknown> = {};
     if (spec.target !== undefined) body["target"] = spec.target;
@@ -26,6 +30,7 @@ export class LeasesResource {
     );
   }
 
+  /** Extend a lease's TTL. */
   async renew(id: string, ttlMs = 60_000): Promise<Lease> {
     return this.transport.request<Lease>(
       "POST",
@@ -35,6 +40,7 @@ export class LeasesResource {
     );
   }
 
+  /** Release a lease, applying its `on_release` policy. */
   async release(id: string): Promise<Lease> {
     return this.transport.request<Lease>(
       "DELETE",
@@ -44,6 +50,7 @@ export class LeasesResource {
     );
   }
 
+  /** Acquire a lease bound to this connection; it drops on disconnect. */
   async acquireBound(spec: LeaseSpec = {}): Promise<BoundLease> {
     const body: Record<string, unknown> = { bind: true };
     if (spec.target !== undefined) body["target"] = spec.target;
@@ -55,6 +62,7 @@ export class LeasesResource {
   }
 }
 
+/** A connection-bound lease; dropping it releases the lease. */
 export class BoundLease {
   readonly lease: Lease;
   private readonly transport: Transport;
@@ -71,6 +79,7 @@ export class BoundLease {
     return this.lease.lease_id;
   }
 
+  /** Release the bound lease explicitly. */
   async release(): Promise<Lease> {
     if (this.released) return this.lease;
     this.released = true;

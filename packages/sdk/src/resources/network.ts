@@ -1,13 +1,16 @@
 import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
 import type { Template } from "../types.js";
 
+/** Global network surface: lists, learn, profiles, CA, layers, reports. */
 export class NetworkResource {
   constructor(private readonly transport: Transport) {}
 
+  /** List known lists. */
   async listCatalog(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/network/lists");
   }
 
+  /** Read one list with its versions and channels. */
   async listShow(name: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -15,6 +18,7 @@ export class NetworkResource {
     );
   }
 
+  /** Create a list from inline text or a file. */
   async listCreate(spec: {
     name: string;
     format?: string;
@@ -36,6 +40,7 @@ export class NetworkResource {
     );
   }
 
+  /** Append or remove entries, creating a version. */
   async listUpdate(
     name: string,
     spec: { format?: string; text: string; strict?: boolean },
@@ -52,6 +57,7 @@ export class NetworkResource {
     );
   }
 
+  /** Read entries of one version. */
   async listEntries(
     name: string,
     spec: { add?: string[]; remove?: string[]; strict?: boolean },
@@ -68,6 +74,7 @@ export class NetworkResource {
     );
   }
 
+  /** Point a channel at a version. */
   async listChannel(name: string, spec: { channel: string; version: string }): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -77,6 +84,7 @@ export class NetworkResource {
     );
   }
 
+  /** Refresh feed-backed lists now. */
   async listRefresh(name?: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -86,6 +94,7 @@ export class NetworkResource {
     );
   }
 
+  /** Delete a list or one version. */
   async listDelete(name: string, version?: string): Promise<Record<string, unknown>> {
     const path =
       version === undefined
@@ -99,6 +108,7 @@ export class NetworkResource {
     );
   }
 
+  /** Show what one workspace was observed using. */
   async learnShow(spec: {
     workspace: string;
     sandbox?: string;
@@ -111,6 +121,7 @@ export class NetworkResource {
     );
   }
 
+  /** Generate candidate rules from observations. */
   async learnGenerate(spec: {
     workspace: string;
     sandbox?: string;
@@ -128,10 +139,12 @@ export class NetworkResource {
     );
   }
 
+  /** List saved profiles. */
   async profileCatalog(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/network/profiles");
   }
 
+  /** Read one profile. */
   async profileShow(name: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -139,6 +152,7 @@ export class NetworkResource {
     );
   }
 
+  /** Save a profile under `name`. */
   async profileSet(
     name: string,
     spec: { description?: string; lists: Record<string, unknown>[] },
@@ -154,6 +168,7 @@ export class NetworkResource {
     );
   }
 
+  /** Delete a profile. */
   async profileDelete(name: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "DELETE",
@@ -163,6 +178,7 @@ export class NetworkResource {
     );
   }
 
+  /** Read the interception CA bundle and fingerprint. */
   async caShow(project = "default"): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -170,10 +186,12 @@ export class NetworkResource {
     );
   }
 
+  /** Daemon-wide network counters. */
   async stats(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/network/stats");
   }
 
+  /** Read the system governance layer. */
   async systemLayerShow(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -181,6 +199,7 @@ export class NetworkResource {
     );
   }
 
+  /** Replace the system governance layer. */
   async systemLayerSet(
     layer: Record<string, unknown>,
     options: { reason?: string; approvedBy?: number } = {},
@@ -197,6 +216,7 @@ export class NetworkResource {
     );
   }
 
+  /** Clear the system governance layer. */
   async systemLayerClear(options: { reason?: string; approvedBy?: number } = {}): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "DELETE",
@@ -209,6 +229,7 @@ export class NetworkResource {
     );
   }
 
+  /** Check a policy without storing it. */
   async validate(policy: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -218,6 +239,7 @@ export class NetworkResource {
     );
   }
 
+  /** Explain one request against a policy. */
   async explain(spec: {
     policy: Record<string, unknown>;
     target: string;
@@ -241,6 +263,7 @@ export class NetworkResource {
     );
   }
 
+  /** Decision log entries with filters. */
   async log(
     options: {
       sandbox?: string;
@@ -258,6 +281,7 @@ export class NetworkResource {
     );
   }
 
+  /** Aggregate decision counts. */
   async summary(options: { sandbox?: string; workspace?: string; top?: number } = {}): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -265,6 +289,7 @@ export class NetworkResource {
     );
   }
 
+  /** Aggregate report, JSON or CSV. */
   async report(options: {
     sandbox?: string;
     workspace?: string;
@@ -277,6 +302,7 @@ export class NetworkResource {
     );
   }
 
+  /** Diff two refs of one list. */
   async listDiff(name: string, from = "stable", to = "stable"): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -284,6 +310,7 @@ export class NetworkResource {
     );
   }
 
+  /** Point a channel back at an older version. */
   async listRollback(name: string, version: string, channel?: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -296,10 +323,12 @@ export class NetworkResource {
     );
   }
 
+  /** List shipped policy presets. */
   async presets(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/network/presets");
   }
 
+  /** Read one preset bundle. */
   async presetShow(name: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -307,6 +336,7 @@ export class NetworkResource {
     );
   }
 
+  /** Deny a target now with an audit reason. */
   async block(target: string, options: { reason?: string; approvedBy?: number } = {}): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -320,10 +350,12 @@ export class NetworkResource {
     );
   }
 
+  /** List configured feeds and their state. */
   async feeds(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/network/feeds");
   }
 
+  /** Attach a feed config to a list. */
   async feedSet(list: string, feed: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -333,6 +365,7 @@ export class NetworkResource {
     );
   }
 
+  /** Provision the interception CA. */
   async caInit(project = "default"): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -342,6 +375,7 @@ export class NetworkResource {
     );
   }
 
+  /** Rotate the interception CA. */
   async caRotate(project = "default"): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -351,6 +385,7 @@ export class NetworkResource {
     );
   }
 
+  /** CA validity, issuer, and attachment state. */
   async caStatus(project = "default"): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -358,6 +393,7 @@ export class NetworkResource {
     );
   }
 
+  /** Attach a workspace to the CA trust. */
   async caAttach(sandbox: string, workspace: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -367,6 +403,7 @@ export class NetworkResource {
     );
   }
 
+  /** Detach a workspace from the CA trust. */
   async caDetach(sandbox: string, workspace: string): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "POST",
@@ -376,6 +413,7 @@ export class NetworkResource {
     );
   }
 
+  /** Read a project's allow ceiling. */
   async ceilingGet(project = "default"): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -383,6 +421,7 @@ export class NetworkResource {
     );
   }
 
+  /** Set a project's allow ceiling. */
   async ceilingSet(
     project: string,
     ceiling: {
@@ -400,6 +439,7 @@ export class NetworkResource {
     );
   }
 
+  /** Read one project's governance layer. */
   async projectLayerShow(project = "default"): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",
@@ -407,6 +447,7 @@ export class NetworkResource {
     );
   }
 
+  /** Replace one project's governance layer. */
   async projectLayerSet(project: string, layer: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "PUT",
@@ -416,6 +457,7 @@ export class NetworkResource {
     );
   }
 
+  /** Clear one project's governance layer. */
   async projectLayerClear(project = "default"): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "DELETE",

@@ -2,9 +2,11 @@ import { EnclaveError } from "../errors.js";
 import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
 import type { Operation } from "../types.js";
 
+/** Lifecycle operation inspection, waits, and cancellation. */
 export class OperationsResource {
   constructor(private readonly transport: Transport) {}
 
+  /** List recent operations with optional filters. */
   async list(filters: { limit?: number; kind?: string; state?: string; target?: string } = {}): Promise<Operation[]> {
     return this.transport.request<Operation[]>(
       "GET",
@@ -12,6 +14,7 @@ export class OperationsResource {
     );
   }
 
+  /** Read one operation with its phases and result. */
   async get(id: string): Promise<Operation> {
     return this.transport.request<Operation>(
       "GET",
@@ -19,6 +22,7 @@ export class OperationsResource {
     );
   }
 
+  /** Block until the operation leaves queued/running, or the timeout passes. */
   async wait(id: string, timeoutMs = 30_000): Promise<Operation> {
     return this.transport.request<Operation>(
       "GET",
@@ -26,6 +30,7 @@ export class OperationsResource {
     );
   }
 
+  /** Request cooperative cancellation at the next checkpoint. */
   async cancel(id: string): Promise<Operation> {
     return this.transport.request<Operation>(
       "POST",
@@ -35,6 +40,7 @@ export class OperationsResource {
     );
   }
 
+  /** Poll until terminal, reporting progress on each new phase. */
   async waitFor(
     id: string,
     options: {

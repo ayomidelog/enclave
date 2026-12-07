@@ -3,17 +3,21 @@ import type { Change, EnsureResult, Limits, SandboxListItem, SandboxSpec, Sandbo
 import { limitsBody, SandboxEnsureData } from "./common.js";
 import { WorkspaceResource, WorkspacesResource } from "./workspaces.js";
 
+/** Sandbox collection: list and create. */
 export class SandboxesResource {
   constructor(private readonly transport: Transport) {}
 
+  /** List every sandbox on the daemon. */
   async list(): Promise<SandboxListItem[]> {
     return this.transport.request<SandboxListItem[]>("GET", "/v1/sandboxes");
   }
 
+  /** A handle for the named sandbox. */
   sandbox(name: string): SandboxResource {
     return new SandboxResource(this.transport, name);
   }
 
+  /** Create the named sandbox from `spec` or converge it to match. */
   async ensure(
     name: string,
     spec: SandboxSpec = {},
@@ -22,12 +26,14 @@ export class SandboxesResource {
   }
 }
 
+/** One sandbox: lifecycle plus its workspaces. */
 export class SandboxResource {
   constructor(
     private readonly transport: Transport,
     readonly name: string,
   ) {}
 
+  /** Read the sandbox record. */
   async get(): Promise<SandboxStatusReport> {
     return this.transport.request<SandboxStatusReport>(
       "GET",
@@ -35,6 +41,7 @@ export class SandboxResource {
     );
   }
 
+  /** Create this sandbox from `spec` or converge it to match. */
   async ensure(spec: SandboxSpec = {}): Promise<EnsureResult<SandboxStatusReport>> {
     const body: Record<string, unknown> = {
       ...limitsBody(spec.limits),
@@ -56,6 +63,7 @@ export class SandboxResource {
     return { value: data.sandbox, changed: data.changed, changes: data.changes };
   }
 
+  /** Delete the sandbox and its workspaces. */
   async delete(options: { waitForLeasesMs?: number } = {}): Promise<{ changed: boolean }> {
     const body =
       options.waitForLeasesMs === undefined
@@ -70,30 +78,37 @@ export class SandboxResource {
     return { changed: Boolean(data["changed"] ?? true) };
   }
 
+  /** Start a stopped sandbox. */
   async start(): Promise<unknown> {
     return this.action("start");
   }
 
+  /** Stop a running sandbox. */
   async stop(): Promise<unknown> {
     return this.action("stop");
   }
 
+  /** Freeze the sandbox cgroup in place. */
   async pause(): Promise<unknown> {
     return this.action("pause");
   }
 
+  /** Thaw a paused sandbox. */
   async resume(): Promise<unknown> {
     return this.action("resume");
   }
 
+  /** Change sandbox limits. */
   async resize(limits: Limits): Promise<unknown> {
     return this.action("resize", limitsBody(limits));
   }
 
+  /** A handle for one workspace in this sandbox. */
   workspace(name: string): WorkspaceResource {
     return new WorkspaceResource(this.transport, this.name, name);
   }
 
+  /** The workspace collection of this sandbox. */
   workspaces(): WorkspacesResource {
     return new WorkspacesResource(this.transport, this.name);
   }

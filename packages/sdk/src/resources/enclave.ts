@@ -40,7 +40,9 @@ export function defaultSocketPath(): string {
   );
 }
 
+/** Entry point: connect, top-level resources, daemon reads. */
 export class Enclave {
+  /** Connect over a socket, TLS, or spawned ephemeral daemon. */
   static async connect(options: ConnectOptions = {}): Promise<Enclave> {
     if (options.socketPath !== undefined && options.remote !== undefined) {
       throw new Error("connect takes either socketPath or remote, not both");
@@ -86,14 +88,17 @@ export class Enclave {
     this.network = new NetworkResource(transport);
   }
 
+  /** A handle for the named sandbox. */
   sandbox(name: string): SandboxResource {
     return this.sandboxes.sandbox(name);
   }
 
+  /** Daemon version, protocol range, and capabilities. */
   async info(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/daemon");
   }
 
+  /** Resolve once the daemon answers, or reject on timeout. */
   async waitReady(timeoutMs = 30_000): Promise<void> {
     const started = Date.now();
     for (;;) {
@@ -114,10 +119,12 @@ export class Enclave {
     }
   }
 
+  /** Daemon health checks and active-operation detail. */
   async health(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/daemon/health");
   }
 
+  /** Shut a project down to the requested scope. */
   async shutdownProject(
     options: {
       mode?: "stop" | "down" | "pause" | "keep";
@@ -143,10 +150,12 @@ export class Enclave {
     );
   }
 
+  /** Aggregate snapshot of visible running workspaces. */
   async stats(): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>("GET", "/v1/stats");
   }
 
+  /** Host capability checks with an overall verdict. */
   async preflight(): Promise<{ ok: boolean; checks: PreflightCheck[] }> {
     return this.transport.request("GET", "/v1/host/preflight");
   }
