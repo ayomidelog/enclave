@@ -1,156 +1,7 @@
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
+//! OpenAPI path tables: (path, operationId) pairs by method.
 
-use enclave_protocol::capabilities::DaemonInfo;
-use enclave_protocol::envelope::{ApiError, Envelope};
-use enclave_protocol::{Capabilities, Change, Event, ExecOutput, FileEntry, Operation};
-use schemars::schema_for;
-use serde_json::{json, Value};
-
-fn main() {
-    let output = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "schemas/v1".to_string());
-    let output = Path::new(&output);
-    fs::create_dir_all(output).expect("create schema directory");
-
-    let mut schemas = BTreeMap::new();
-    schemas.insert("envelope", schema_for!(Envelope<Value>));
-    schemas.insert("error", schema_for!(ApiError));
-    schemas.insert("capabilities", schema_for!(Capabilities));
-    schemas.insert("event", schema_for!(Event));
-    schemas.insert("operation", schema_for!(Operation));
-    schemas.insert("daemon", schema_for!(DaemonInfo));
-    schemas.insert("change", schema_for!(Change));
-    schemas.insert("file-entry", schema_for!(FileEntry));
-    schemas.insert("exec-output", schema_for!(ExecOutput));
-    schemas.insert(
-        "sandbox-list",
-        schema_for!(Vec<enclave::sandbox::SandboxListItem>),
-    );
-    schemas.insert(
-        "sandbox-status",
-        schema_for!(enclave::sandbox::SandboxStatusReport),
-    );
-    schemas.insert(
-        "workspace-list",
-        schema_for!(Vec<enclave::workspace::WorkspaceListItem>),
-    );
-    schemas.insert(
-        "workspace-status",
-        schema_for!(enclave::workspace::WorkspaceStatusReport),
-    );
-    schemas.insert("lease", schema_for!(enclave::wire::LeaseView));
-    schemas.insert(
-        "template",
-        schema_for!(enclave::workspace::TemplateManifest),
-    );
-    schemas.insert("preflight", schema_for!(enclave::wire::PreflightCheck));
-
-    let mut components = serde_json::Map::new();
-    for (name, schema) in &schemas {
-        let file = output.join(format!("{name}.schema.json"));
-        write_json(&file, &serde_json::to_value(schema).expect("schema value"));
-        let (root, definitions) =
-            split_definitions(serde_json::to_value(schema).expect("schema value"));
-        for (definition, value) in definitions {
-            components.entry(definition).or_insert(value);
-        }
-        components.insert(display_name(name).to_string(), root);
-    }
-
-    let openapi = json!({
-        "openapi": "3.1.0",
-        "info": {
-            "title": "Enclave Control API",
-            "version": "1.0.0",
-            "description": "HTTP/JSON control API served over the daemon Unix socket."
-        },
-        "paths": paths(),
-        "components": { "schemas": components }
-    });
-    write_json(&output.join("openapi.json"), &openapi);
-}
-
-fn display_name(file: &str) -> &'static str {
-    match file {
-        "envelope" => "Envelope",
-        "error" => "ApiError",
-        "capabilities" => "Capabilities",
-        "event" => "Event",
-        "operation" => "Operation",
-        "daemon" => "DaemonInfo",
-        "change" => "Change",
-        "file-entry" => "FileEntry",
-        "exec-output" => "ExecOutput",
-        "sandbox-list" => "SandboxList",
-        "sandbox-status" => "SandboxStatusReport",
-        "workspace-list" => "WorkspaceList",
-        "workspace-status" => "WorkspaceStatusReport",
-        "lease" => "LeaseView",
-        "template" => "TemplateManifest",
-        "preflight" => "PreflightCheck",
-        _ => unreachable!(),
-    }
-}
-
-fn split_definitions(mut schema: Value) -> (Value, Vec<(String, Value)>) {
-    let definitions = schema
-        .as_object_mut()
-        .and_then(|object| object.remove("definitions"));
-    let mut collected = Vec::new();
-    if let Some(Value::Object(definitions)) = definitions {
-        for (name, mut value) in definitions {
-            rewrite_refs(&mut value);
-            collected.push((name, value));
-        }
-    }
-    rewrite_refs(&mut schema);
-    (schema, collected)
-}
-
-fn rewrite_refs(value: &mut Value) {
-    match value {
-        Value::Object(object) => {
-            if let Some(Value::String(reference)) = object.get_mut("$ref") {
-                if let Some(name) = reference.strip_prefix("#/definitions/") {
-                    *reference = format!("#/components/schemas/{name}");
-                }
-            }
-            for child in object.values_mut() {
-                rewrite_refs(child);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                rewrite_refs(item);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn write_json(path: &Path, value: &Value) {
-    let mut text = serde_json::to_string_pretty(value).expect("serialize schema");
-    text.push('\n');
-    fs::write(path, text).expect("write schema");
-}
-
-fn envelope_response(description: &str) -> Value {
-    json!({
-        "description": description,
-        "content": {
-            "application/json": {
-                "schema": { "$ref": "#/components/schemas/Envelope" }
-            }
-        }
-    })
-}
-
-fn paths() -> Value {
-    let mut paths = serde_json::Map::new();
-    let gets = [
+pub(crate) fn gets() -> Vec<(&'static str, &'static str)> {
+    vec![
         ("/v1/daemon", "getDaemon"),
         ("/v1/daemon/health", "getDaemonHealth"),
         ("/v1/daemon/startup-report", "getDaemonStartupReport"),
@@ -268,29 +119,11 @@ fn paths() -> Value {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/summary",
             "getWorkspaceNetworkSummary",
         ),
-    ];
-    for (path, operation_id) in gets {
-        let parameters = path_parameters(path);
-        paths.insert(
-            path.to_string(),
-            json!({
-                "get": {
-                    "operationId": operation_id,
-                    "parameters": parameters,
-                    "responses": { "200": envelope_response("Successful response") }
-                }
-            }),
-        );
-    }
+    ]
+}
 
-    let mut daemon = paths
-        .get("/v1/daemon")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    daemon["get"]["description"] = json!("Daemon version, protocol range, and capabilities.");
-    paths.insert("/v1/daemon".to_string(), daemon);
-
-    let puts = [
+pub(crate) fn puts() -> Vec<(&'static str, &'static str)> {
+    vec![
         ("/v1/projects/{name}/members/{uid}", "setProjectRole"),
         ("/v1/sandboxes/{sandbox}", "ensureSandbox"),
         (
@@ -311,21 +144,11 @@ fn paths() -> Value {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/profile/{name}",
             "saveWorkspaceNetworkProfile",
         ),
-    ];
-    for (path, operation_id) in puts {
-        let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
-        entry["put"] = json!({
-            "operationId": operation_id,
-            "parameters": path_parameters(path),
-            "requestBody": {
-                "required": true,
-                "content": { "application/json": { "schema": { "type": "object" } } }
-            },
-            "responses": { "200": envelope_response("Converged resource") }
-        });
-    }
+    ]
+}
 
-    let deletes = [
+pub(crate) fn deletes() -> Vec<(&'static str, &'static str)> {
+    vec![
         ("/v1/projects/{name}", "removeProject"),
         ("/v1/projects/{name}/members/{uid}", "removeProjectRole"),
         ("/v1/sandboxes/{sandbox}", "deleteSandbox"),
@@ -357,17 +180,11 @@ fn paths() -> Value {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/rules/{id}",
             "removeWorkspaceNetworkRule",
         ),
-    ];
-    for (path, operation_id) in deletes {
-        let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
-        entry["delete"] = json!({
-            "operationId": operation_id,
-            "parameters": path_parameters(path),
-            "responses": { "200": envelope_response("Successful response") }
-        });
-    }
+    ]
+}
 
-    let posts = [
+pub(crate) fn posts() -> Vec<(&'static str, &'static str)> {
+    vec![
         ("/v1/projects", "createProject"),
         ("/v1/project/shutdown", "shutdownProject"),
         ("/v1/plugins/install", "installPlugin"),
@@ -556,94 +373,11 @@ fn paths() -> Value {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/validate",
             "validateWorkspaceNetwork",
         ),
-    ];
-    for (path, operation_id) in posts {
-        let entry = paths.entry(path.to_string()).or_insert_with(|| json!({}));
-        entry["post"] = json!({
-            "operationId": operation_id,
-            "parameters": path_parameters(path),
-            "requestBody": {
-                "required": false,
-                "content": { "application/json": { "schema": { "type": "object" } } }
-            },
-            "responses": { "200": envelope_response("Successful response") }
-        });
-        if operation_id == "streamWorkspaceExec" {
-            entry["post"]["requestBody"] = json!({
-                "required": true,
-                "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "object",
-                            "required": ["argv"],
-                            "properties": {
-                                "argv": {
-                                    "type": "array",
-                                    "items": { "type": "string" },
-                                    "minItems": 1
-                                },
-                                "cwd": { "type": "string", "default": "/home" },
-                                "pty": { "type": "boolean", "default": false },
-                                "rows": {
-                                    "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 1000,
-                                    "default": 24
-                                },
-                                "cols": {
-                                    "type": "integer",
-                                    "minimum": 1,
-                                    "maximum": 1000,
-                                    "default": 80
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-            entry["post"]["responses"]["101"] = json!({
-                "description": "Switched to enclave-stream/1 frames",
-                "headers": {
-                    "Upgrade": { "schema": { "type": "string" } },
-                    "Enclave-Job-Id": { "schema": { "type": "string" } },
-                    "Enclave-Operation-Id": { "schema": { "type": "string" } }
-                }
-            });
-        }
-    }
+    ]
+}
 
-    let workspace_path = "/v1/sandboxes/{sandbox}/workspaces/{workspace}";
-    paths.insert(
-        format!("{workspace_path}/files"),
-        json!({
-            "get": {
-                "operationId": "readFile",
-                "parameters": path_parameters(&format!("{workspace_path}/files")),
-                "responses": { "200": envelope_response("Successful response") }
-            },
-            "put": {
-                "operationId": "writeFile",
-                "parameters": path_parameters(&format!("{workspace_path}/files")),
-                "requestBody": {
-                    "required": true,
-                    "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
-                },
-                "responses": { "200": envelope_response("Successful response") }
-            }
-        }),
-    );
-    paths.insert(
-        format!("{workspace_path}/ls"),
-        json!({
-            "get": {
-                "operationId": "listFiles",
-                "parameters": path_parameters(&format!("{workspace_path}/ls")),
-                "responses": { "200": envelope_response("Successful response") }
-            }
-        }),
-    );
-
-    for (path, operation_id) in [
+pub(crate) fn streams() -> Vec<(&'static str, &'static str)> {
+    vec![
         (
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/files/stream",
             "streamFile",
@@ -665,67 +399,5 @@ fn paths() -> Value {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/{name}/archive",
             "streamSnapshotArchive",
         ),
-    ] {
-        paths.insert(
-            path.to_string(),
-            json!({
-                "get": {
-                    "operationId": operation_id,
-                    "parameters": path_parameters(path),
-                    "responses": {
-                        "101": {
-                            "description": "Switched to enclave-stream/1 frames",
-                            "headers": {
-                                "Upgrade": { "schema": { "type": "string" } },
-                                "Enclave-Operation-Id": { "schema": { "type": "string" } }
-                            }
-                        },
-                        "200": envelope_response("An error before the upgrade")
-                    }
-                }
-            }),
-        );
-    }
-    paths.insert(
-        "/v1/metrics".to_string(),
-        json!({
-            "get": {
-                "operationId": "scrapeMetrics",
-                "responses": {
-                    "200": {
-                        "description": "Prometheus text exposition",
-                        "content": {
-                            "text/plain": { "schema": { "type": "string" } }
-                        }
-                    },
-                    "404": envelope_response("Metrics are disabled")
-                }
-            }
-        }),
-    );
-    Value::Object(paths)
-}
-
-fn path_parameters(path: &str) -> Vec<Value> {
-    let mut parameters = Vec::new();
-    for name in [
-        "sandbox",
-        "workspace",
-        "id",
-        "name",
-        "version",
-        "pid",
-        "job",
-    ] {
-        let marker = format!("{{{name}}}");
-        if path.contains(&marker) {
-            parameters.push(json!({
-                "name": name,
-                "in": "path",
-                "required": true,
-                "schema": { "type": "string" }
-            }));
-        }
-    }
-    parameters
+    ]
 }
