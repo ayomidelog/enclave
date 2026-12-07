@@ -79,17 +79,36 @@ pub(crate) fn apply_session_restrictions() -> Result<()> {
 fn apply_capability_policy(keep_caps: &[u32]) -> Result<()> {
     let keep: BTreeSet<u32> = keep_caps.iter().copied().collect();
     let last_cap = read_cap_last_cap().unwrap_or(40);
-    for cap in 0..=last_cap {
+    drop_bounding_through(last_cap, &keep)
+        .with_context(|| "failed to drop capabilities from bounding set")?;
+    capset_keep(&keep).context("capset failed")?;
+    Ok(())
+}
+
+/// Zero every capability set and the bounding set up to `last`, without
+/// reading or allocating: safe to call after `fork` in a `pre_exec` hook.
+///
+/// Callers that already dropped privileges (a `setuid` plugin) skip this: a
+/// non-root process holds no capabilities and may not drop from the set.
+pub(crate) fn clear_capabilities_through(last: u32) -> std::io::Result<()> {
+    drop_bounding_through(last, &BTreeSet::new())?;
+    capset_keep(&BTreeSet::new())
+}
+
+fn drop_bounding_through(last: u32, keep: &BTreeSet<u32>) -> std::io::Result<()> {
+    for cap in 0..=last {
         if keep.contains(&cap) {
             continue;
         }
         let rc = unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap as libc::c_ulong, 0, 0, 0) };
         if rc != 0 {
-            return Err(std::io::Error::last_os_error())
-                .with_context(|| format!("failed to drop capability {} from bounding set", cap));
+            return Err(std::io::Error::last_os_error());
         }
     }
+    Ok(())
+}
 
+fn capset_keep(keep: &BTreeSet<u32>) -> std::io::Result<()> {
     // `capset` takes the two 32-bit words that cover capabilities 0 through 63.
     let mut data = [
         CapUserData {
@@ -122,9 +141,8 @@ fn apply_capability_policy(keep_caps: &[u32]) -> Result<()> {
         )
     };
     if rc != 0 {
-        return Err(std::io::Error::last_os_error()).context("capset failed");
+        return Err(std::io::Error::last_os_error());
     }
-
     Ok(())
 }
 
@@ -145,6 +163,14 @@ fn set_no_new_privs() -> Result<()> {
 /// syscall number against the denied list, return `EPERM` for a match, and allow
 /// everything else.
 fn install_seccomp_filter(allow_clone3: bool) -> Result<()> {
+    let mut filter = build_deny_filter(allow_clone3);
+    install_raw_filter(&mut filter).context("failed to install seccomp filter")?;
+    Ok(())
+}
+
+/// Build the deny-list filter without installing it, so callers that must not
+/// allocate after `fork` (a plugin `pre_exec` hook) can build it beforehand.
+pub(crate) fn build_deny_filter(allow_clone3: bool) -> Vec<libc::sock_filter> {
     let deny_action = SECCOMP_RET_ERRNO | libc::EPERM as u32;
     let mut filter = vec![
         stmt((libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16, 4),
@@ -175,11 +201,16 @@ fn install_seccomp_filter(allow_clone3: bool) -> Result<()> {
         (libc::BPF_RET | libc::BPF_K) as u16,
         SECCOMP_RET_ALLOW,
     ));
+    filter
+}
+
+/// Install a prebuilt filter with raw syscalls only: safe after `fork`.
+/// Requires `no_new_privs`, which the caller sets first.
+pub(crate) fn install_raw_filter(filter: &mut [libc::sock_filter]) -> std::io::Result<()> {
     let prog = libc::sock_fprog {
         len: filter.len() as u16,
         filter: filter.as_mut_ptr(),
     };
-
     let rc = unsafe {
         libc::prctl(
             libc::PR_SET_SECCOMP,
@@ -188,7 +219,7 @@ fn install_seccomp_filter(allow_clone3: bool) -> Result<()> {
         )
     };
     if rc != 0 {
-        return Err(std::io::Error::last_os_error()).context("failed to install seccomp filter");
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }

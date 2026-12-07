@@ -17,7 +17,10 @@ mod capabilities;
 mod masking;
 mod readonly;
 
-pub(crate) use capabilities::{apply_exec_restrictions, apply_session_restrictions};
+pub(crate) use capabilities::{
+    apply_exec_restrictions, apply_session_restrictions, build_deny_filter,
+    clear_capabilities_through, install_raw_filter,
+};
 pub(crate) use masking::mask_runtime_paths;
 pub(crate) use readonly::{detach_old_root, tighten_namespace_mounts};
 

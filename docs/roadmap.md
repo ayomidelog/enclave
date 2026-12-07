@@ -7,7 +7,7 @@ This roadmap focuses on the next practical steps for making Enclave more useful 
 Still open from the target design:
 
 - Template inheritance, semver ranges, TOML builds, published-port source filtering, the gateway DNS proxy, wildcard FQDN rules, auto-snapshot policies, reflink clone copies with cgroup-freeze snapshots, and the chaos/soak/fuzz suites are implemented. Cross-version matrices are out: this tree keeps no backward-compatibility window, so N/N-1 testing would assert promises the project refuses to make.
-- Per-plugin UID/cgroup/seccomp isolation (Landlock filesystem isolation is implemented) and configurable weighted fair shares. Plugin key removal, remote/archive installation, and the sink/lifecycle hook families are implemented, as are remote token and SSH-tunnel modes; the rootless profile verdict is no-go (see Limitations).
+- Plugin key removal, remote/archive installation, the sink/lifecycle hook families, per-plugin UID/cgroup/seccomp isolation, and configurable weighted fair shares are implemented, as are remote token and SSH-tunnel modes; the rootless profile verdict is no-go (see Limitations).
 
 ## Near term
 

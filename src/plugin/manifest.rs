@@ -30,6 +30,19 @@ pub struct PluginPermissions {
     pub max_processes: u64,
     #[serde(default = "default_open_files")]
     pub max_open_files: u64,
+    /// Run the plugin as this UID/GID instead of the daemon's. The data
+    /// directory is chowned to it and the artifact tree is made readable.
+    #[serde(default)]
+    pub run_as_uid: Option<u32>,
+    #[serde(default)]
+    pub run_as_gid: Option<u32>,
+    /// Install the host-escape seccomp deny filter. On unless disabled.
+    #[serde(default = "default_seccomp")]
+    pub seccomp: bool,
+    /// CPU weight of the plugin's cgroup: a plugin's share of contended
+    /// cores relative to its siblings.
+    #[serde(default = "default_cpu_shares")]
+    pub cpu_shares: u64,
 }
 
 impl Default for PluginPermissions {
@@ -43,6 +56,10 @@ impl Default for PluginPermissions {
             max_cpu_seconds: default_cpu_seconds(),
             max_processes: default_processes(),
             max_open_files: default_open_files(),
+            run_as_uid: None,
+            run_as_gid: None,
+            seccomp: default_seccomp(),
+            cpu_shares: default_cpu_shares(),
         }
     }
 }
@@ -58,6 +75,12 @@ fn default_processes() -> u64 {
 }
 fn default_open_files() -> u64 {
     64
+}
+fn default_seccomp() -> bool {
+    true
+}
+fn default_cpu_shares() -> u64 {
+    100
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -446,6 +469,15 @@ fn validate_permissions(info: &PluginInfo) -> Result<()> {
     }
     if !(16..=4096).contains(&permissions.max_open_files) {
         bail!("plugin permissions.max_open_files must be between 16 and 4096");
+    }
+    if !(1..=10000).contains(&permissions.cpu_shares) {
+        bail!("plugin permissions.cpu_shares must be between 1 and 10000");
+    }
+    if permissions.run_as_uid == Some(0) || permissions.run_as_gid == Some(0) {
+        bail!("plugin permissions.run_as_uid/run_as_gid must not be 0; omit them to run as the daemon");
+    }
+    if permissions.run_as_uid.is_none() && permissions.run_as_gid.is_some() {
+        bail!("plugin permissions.run_as_gid needs run_as_uid");
     }
     validate_filesystem_paths("filesystem_read", &permissions.filesystem_read)?;
     validate_filesystem_paths("filesystem_write", &permissions.filesystem_write)?;

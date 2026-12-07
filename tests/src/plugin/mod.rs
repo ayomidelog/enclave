@@ -518,3 +518,169 @@ fn decision_patches_only_touch_declared_limit_fields() {
         );
     }
 }
+
+fn probe_plugin(state: &Path, name: &str, permissions_toml: &str, script_body: &str) -> PluginView {
+    let plugin_dir = state.join(format!("plugins/{name}"));
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    let script = plugin_dir.join("probe.py");
+    write_script(&script, script_body);
+    let data_dir = process::plugin_data_dir(state, name);
+    write_manifest(
+        &plugin_dir.join("plugin.toml"),
+        &format!(
+            "[plugin]\nname = \"{name}\"\nkind = \"policy\"\ncommand = \"/usr/bin/python3\"\nargs = [\"-B\", \"{}\", \"{}\"]\ntimeout_secs = 10\n\n[plugin.permissions]\nnetwork = true\n{permissions_toml}\n",
+            script.display(),
+            data_dir.display()
+        ),
+    );
+    validate_path(&plugin_dir).expect("valid probe plugin")
+}
+
+const SECCOMP_PROBE: &str = r#"import json, os, sys
+
+data = sys.argv[1]
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    request = json.loads(line)
+    try:
+        os.mkfifo(os.path.join(data, "probe-fifo"))
+        verdict = "allowed"
+    except OSError:
+        verdict = "denied"
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {"mkfifo": verdict}}), flush=True)
+"#;
+
+#[test]
+fn seccomp_filter_denies_host_escape_syscalls_by_default() {
+    // mkfifo succeeds for an unprivileged process and Landlock grants FIFO
+    // creation in the data dir, so only the seccomp filter can deny it.
+    let state = temp_state("seccomp-on");
+    let plugin = probe_plugin(&state, "seccomp-on", "", SECCOMP_PROBE);
+    assert!(plugin.permissions.seccomp);
+    let response = process::call_oneshot(&state, &plugin, "policy.decide", &serde_json::json!({}))
+        .expect("oneshot call");
+    assert_eq!(
+        response.pointer("/result/mkfifo"),
+        Some(&serde_json::json!("denied")),
+        "{response}"
+    );
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn seccomp_opt_out_leaves_syscalls_available() {
+    let state = temp_state("seccomp-off");
+    let plugin = probe_plugin(&state, "seccomp-off", "seccomp = false\n", SECCOMP_PROBE);
+    assert!(!plugin.permissions.seccomp);
+    let response = process::call_oneshot(&state, &plugin, "policy.decide", &serde_json::json!({}))
+        .expect("oneshot call");
+    assert_eq!(
+        response.pointer("/result/mkfifo"),
+        Some(&serde_json::json!("allowed")),
+        "{response}"
+    );
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn run_as_drops_to_the_configured_uid() {
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let state = temp_state("run-as");
+    let plugin = probe_plugin(
+        &state,
+        "run-as",
+        "run_as_uid = 65534\n",
+        r#"import json, os, sys
+
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    request = json.loads(line)
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {"uid": os.getuid(), "gid": os.getgid()}}), flush=True)
+"#,
+    );
+    let response = process::call_oneshot(&state, &plugin, "policy.decide", &serde_json::json!({}))
+        .expect("oneshot call");
+    assert_eq!(
+        response.pointer("/result/uid"),
+        Some(&serde_json::json!(65534)),
+        "{response}"
+    );
+    assert_eq!(
+        response.pointer("/result/gid"),
+        Some(&serde_json::json!(65534)),
+        "{response}"
+    );
+    let _ = fs::remove_dir_all(state);
+}
+
+#[test]
+fn plugin_cgroup_carries_limits_and_shares() {
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    if !Path::new("/sys/fs/cgroup/cgroup.controllers").exists() {
+        return;
+    }
+    let cgroup = cgroup::ensure_plugin_cgroup("cgroup-test", 64, 8, 500)
+        .expect("prepare")
+        .expect("cgroup available");
+    assert_eq!(
+        fs::read_to_string(cgroup.join("memory.max"))
+            .expect("memory.max")
+            .trim(),
+        (64 * 1024 * 1024).to_string()
+    );
+    assert_eq!(
+        fs::read_to_string(cgroup.join("pids.max"))
+            .expect("pids.max")
+            .trim(),
+        "8"
+    );
+    assert_eq!(
+        fs::read_to_string(cgroup.join("cpu.weight"))
+            .expect("cpu.weight")
+            .trim(),
+        "500"
+    );
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("sleep");
+    cgroup::place_in_cgroup(&cgroup, child.id()).expect("place");
+    let procs = fs::read_to_string(cgroup.join("cgroup.procs")).expect("procs");
+    assert!(procs
+        .lines()
+        .any(|line| line.trim() == child.id().to_string()));
+    child.kill().expect("kill sleep");
+    let _ = child.wait();
+}
+
+#[test]
+fn isolation_permissions_are_validated() {
+    let state = temp_state("isolation-manifest");
+    let plugin_dir = state.join("plugins/isolated");
+    fs::create_dir_all(&plugin_dir).expect("plugin dir");
+    let script = plugin_dir.join("check.sh");
+    write_script(&script, "#!/bin/sh\nexit 0\n");
+    for (label, permissions, message) in [
+        ("shares-zero", "cpu_shares = 0\n", "cpu_shares"),
+        ("shares-huge", "cpu_shares = 10001\n", "cpu_shares"),
+        ("uid-zero", "run_as_uid = 0\n", "must not be 0"),
+        ("gid-without-uid", "run_as_gid = 1000\n", "needs run_as_uid"),
+    ] {
+        write_manifest(
+            &plugin_dir.join("plugin.toml"),
+            &format!(
+                "[plugin]\nname = \"isolated\"\nkind = \"policy\"\ncommand = \"{}\"\n\n[plugin.permissions]\n{permissions}\n",
+                script.display()
+            ),
+        );
+        let error = validate_path(&plugin_dir).expect_err(label);
+        assert!(format!("{error:#}").contains(message), "{label}: {error:#}");
+    }
+    let _ = fs::remove_dir_all(state);
+}

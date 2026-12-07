@@ -81,8 +81,15 @@ pub(crate) fn call_oneshot(
 ) -> Result<serde_json::Value> {
     let data_dir = ensure_data_dir(state_dir, &plugin.name)?;
     let root = plugin_root(plugin);
-    let sandbox = PluginSandbox::prepare(&root, &data_dir, &plugin.permissions, plugin.mode)
-        .with_context(|| format!("failed to prepare plugin {}", plugin.name))?;
+    let mut sandbox = PluginSandbox::prepare(
+        &plugin.name,
+        &root,
+        &data_dir,
+        &plugin.permissions,
+        plugin.mode,
+    )
+    .with_context(|| format!("failed to prepare plugin {}", plugin.name))?;
+    let cgroup = sandbox.cgroup().map(Path::to_path_buf);
     let timeout = Duration::from_secs(plugin.timeout_secs.unwrap_or(10));
     let deadline = Instant::now() + timeout;
     let mut command = Command::new(&plugin.command);
@@ -98,6 +105,12 @@ pub(crate) fn call_oneshot(
     let mut child = command
         .spawn()
         .with_context(|| format!("failed to start plugin {}", plugin.name))?;
+    if let Some(cgroup) = cgroup.as_deref() {
+        if let Err(error) = super::cgroup::place_in_cgroup(cgroup, child.id()) {
+            kill_group(&mut child);
+            return Err(error);
+        }
+    }
     let pipes = (|| -> Result<_> {
         let stdin = child
             .stdin
@@ -206,8 +219,15 @@ impl LongLivedProcess {
     pub(crate) fn spawn(state_dir: &Path, plugin: &PluginView) -> Result<Self> {
         let data_dir = ensure_data_dir(state_dir, &plugin.name)?;
         let root = plugin_root(plugin);
-        let sandbox = PluginSandbox::prepare(&root, &data_dir, &plugin.permissions, plugin.mode)
-            .with_context(|| format!("failed to prepare plugin {}", plugin.name))?;
+        let mut sandbox = PluginSandbox::prepare(
+            &plugin.name,
+            &root,
+            &data_dir,
+            &plugin.permissions,
+            plugin.mode,
+        )
+        .with_context(|| format!("failed to prepare plugin {}", plugin.name))?;
+        let cgroup = sandbox.cgroup().map(Path::to_path_buf);
         let mut command = Command::new(&plugin.command);
         command
             .args(&plugin.args)
@@ -221,6 +241,12 @@ impl LongLivedProcess {
         let mut child = command
             .spawn()
             .with_context(|| format!("failed to start plugin {}", plugin.name))?;
+        if let Some(cgroup) = cgroup.as_deref() {
+            if let Err(error) = super::cgroup::place_in_cgroup(cgroup, child.id()) {
+                kill_group(&mut child);
+                return Err(error);
+            }
+        }
         let pipes =
             (|| -> Result<_> {
                 let stdin = child.stdin.take().ok_or_else(|| {

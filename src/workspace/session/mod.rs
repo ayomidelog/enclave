@@ -31,7 +31,8 @@ pub use process::{
     process_resource_usage, process_starttime_ticks, read_namespace_refs, signal_process_group,
 };
 pub(crate) use security::{
-    apply_exec_restrictions, apply_session_restrictions, detach_old_root, mask_runtime_paths,
+    apply_exec_restrictions, apply_session_restrictions, build_deny_filter,
+    clear_capabilities_through, detach_old_root, install_raw_filter, mask_runtime_paths,
     tighten_namespace_mounts,
 };
 pub(crate) use userns::{detect_user_namespace_mode, UserNamespaceMode};

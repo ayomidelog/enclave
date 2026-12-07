@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 mod archive;
 pub(crate) mod auth;
 pub mod bootstrap;
+mod cgroup;
 pub(crate) mod config;
 mod download;
 mod install;

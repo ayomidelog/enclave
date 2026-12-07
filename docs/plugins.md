@@ -76,16 +76,21 @@ Filesystem access is enforced with Landlock ABI 3 or newer (Linux 6.2+). Each pl
 - its own artifact directory and system runtime paths under `/usr`, `/bin`, `/sbin`, `/lib`, and `/lib64`;
 - a small set of runtime files such as `/etc/ld.so.cache`, `/etc/passwd`, and `/dev/null`.
 
-It can read and write its private data directory at `<state-dir>/plugin-data/<name>/`. `filesystem_read` adds read and execute paths; `filesystem_write` adds read, write, create, and remove paths. Paths must be absolute, normalized, not `/`, and must exist when the plugin starts. Symlinks inside the artifact are rejected so the signed tree and the loaded tree are the same. The plugin still runs with the daemon's UID, so this constrains file access, not every host capability.
+It can read and write its private data directory at `<state-dir>/plugin-data/<name>/`. `filesystem_read` adds read and execute paths; `filesystem_write` adds read, write, create, and remove paths. Paths must be absolute, normalized, not `/`, and must exist when the plugin starts. Symlinks inside the artifact are rejected so the signed tree and the loaded tree are the same.
+
+Every plugin also runs under a seccomp deny filter (the same host-escape list as workspace commands), with no capabilities and `no_new_privs`. Each plugin gets its own cgroup carrying hard `memory.max`/`pids.max` limits for the whole process tree plus a `cpu_shares` weight, so a busy plugin takes a configured share of contended cores. Set `run_as_uid` (and optionally `run_as_gid`, defaulting to the UID) to run the plugin as another user: the data directory is chowned to it and the artifact tree is made readable. Neither may be `0`; changing the UID of an existing data tree needs a reinstall.
 
 Other limits are applied before `exec`:
 
 | Field | Default | Range | Enforcement |
 |-------|---------|-------|-------------|
-| `max_memory_mb` | `128` | 16–1024 | `RLIMIT_AS` |
+| `max_memory_mb` | `128` | 16–1024 | `RLIMIT_AS` plus cgroup `memory.max` |
 | `max_cpu_seconds` | `30` | 1–300 | `RLIMIT_CPU` for one-shot plugins |
-| `max_processes` | `32` | 1–256 | `RLIMIT_NPROC` |
+| `max_processes` | `32` | 1–256 | `RLIMIT_NPROC` plus cgroup `pids.max` |
 | `max_open_files` | `64` | 16–4096 | `RLIMIT_NOFILE` |
+| `run_as_uid` / `run_as_gid` | daemon's | non-zero UID | `setuid`/`setgid` before `exec` |
+| `seccomp` | `true` | boolean | seccomp host-escape deny filter |
+| `cpu_shares` | `100` | 1–10000 | cgroup `cpu.weight` |
 
 `RLIMIT_NPROC` counts processes for the real UID, so a low value can block helpers on a busy host. The daemon process group is killed on timeout, cancellation, shutdown, or daemon death.
 
