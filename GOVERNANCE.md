@@ -12,5 +12,4 @@ Anything else — a semantic change to an existing field, a new required field, 
 
 ## Maintenance
 
-Only the latest release line is maintained. Issues are fixed forward; there are no backports and no compatibility shims. The upgrade path between releases is the migration guides under `docs/` plus
-`enclave migrate check`.
+Only the latest release line is maintained. Issues are fixed forward; there are no backports and no compatibility shims. The upgrade path between releases is `enclave migrate check` plus the breaking-change notes in the changelog.
