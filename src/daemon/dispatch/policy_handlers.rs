@@ -45,12 +45,35 @@ pub(super) fn dispatch_policy_rule(
 ) -> Result<Value> {
     let uid = parse_uid(params)?;
     let action = require_param_str(params, &["action"])?;
+    let sandboxes = parse_scope_list(params, "sandboxes")?;
+    let workspaces = parse_scope_list(params, "workspaces")?;
     let updated = if is_allow {
-        policy::add_allow_rule(&config.state_dir, uid, action)?
+        policy::add_allow_rule(&config.state_dir, uid, action, sandboxes, workspaces)?
     } else {
-        policy::add_deny_rule(&config.state_dir, uid, action)?
+        policy::add_deny_rule(&config.state_dir, uid, action, sandboxes, workspaces)?
     };
     Ok(serde_json::to_value(updated)?)
+}
+
+/// One scope list from a policy request: absent or null means unscoped.
+fn parse_scope_list(params: &Value, name: &str) -> Result<Vec<String>> {
+    let Some(value) = params.get(name) else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("'{name}' must be an array of strings"))?;
+    items
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| anyhow::anyhow!("'{name}' must be an array of strings"))
+        })
+        .collect()
 }
 
 /// The uid a policy request names, when it names one.

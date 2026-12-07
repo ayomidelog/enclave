@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::{bail, Result};
 
-use super::decision::evaluate_policy_decision;
+use super::decision::{evaluate_policy_decision, RequestScope, ScopeIdentity};
 use super::store::load_policy;
 
 /// The actions that are not authorized.
@@ -48,6 +48,20 @@ pub(super) fn is_root_only(action: &str) -> bool {
 }
 
 pub fn authorize(state_dir: &Path, uid: u32, action: &str) -> Result<()> {
+    authorize_scoped(state_dir, uid, action, None, None)
+}
+
+/// Authorize one request against the policy, honouring sandbox/workspace
+/// scopes. The selectors are resolved to canonical ids and names so a rule
+/// for `devbox` also matches a caller spelling its id: matching the raw
+/// selector alone would let callers dodge deny rules by spelling alone.
+pub fn authorize_scoped(
+    state_dir: &Path,
+    uid: u32,
+    action: &str,
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+) -> Result<()> {
     if uid == 0 {
         tracing::info!("policy audit: allowing action '{}' for root uid 0", action);
         return Ok(());
@@ -66,7 +80,8 @@ pub fn authorize(state_dir: &Path, uid: u32, action: &str) -> Result<()> {
     }
 
     let policy = load_policy(state_dir)?;
-    match evaluate_policy_decision(&policy, uid, action) {
+    let scope = resolve_scope(state_dir, &policy, sandbox, workspace);
+    match evaluate_policy_decision(&policy, uid, action, &scope) {
         Some(true) => Ok(()),
         Some(false) => bail!("policy denied action '{}' for uid {}", action, uid),
         None if policy.default_allow => Ok(()),
@@ -76,4 +91,89 @@ pub fn authorize(state_dir: &Path, uid: u32, action: &str) -> Result<()> {
             uid
         ),
     }
+}
+
+/// Resolve the request's selectors to canonical identities, but only when a
+/// rule actually carries scopes: unscoped policies pay no registry read.
+///
+/// An unresolvable selector resolves to itself, so rules can still name it
+/// and the request fails later with not-found rather than here with denied.
+fn resolve_scope(
+    state_dir: &Path,
+    policy: &super::super::types::Policy,
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+) -> RequestScope {
+    let needs_scopes = policy
+        .rules
+        .iter()
+        .any(|rule| !rule.sandboxes.is_empty() || !rule.workspaces.is_empty());
+    if !needs_scopes {
+        return RequestScope::default();
+    }
+    let Some(sandbox_selector) = sandbox else {
+        return RequestScope::default();
+    };
+    let resolved: Result<Option<(ScopeIdentity, Option<ScopeIdentity>)>> =
+        crate::registry::with_registry(state_dir, |registry| {
+            let (sandbox_id, sandbox_name, sandbox_record) =
+                match resolve_sandbox(registry, sandbox_selector) {
+                    Some(found) => found,
+                    None => return Ok(None),
+                };
+            let workspace_identity = workspace
+                .and_then(|selector| resolve_workspace(sandbox_record, selector))
+                .map(|(id, name)| ScopeIdentity { id, name });
+            Ok(Some((
+                ScopeIdentity {
+                    id: sandbox_id,
+                    name: sandbox_name,
+                },
+                workspace_identity,
+            )))
+        });
+    match resolved {
+        Ok(Some((sandbox_identity, workspace_identity))) => RequestScope {
+            sandbox: Some(sandbox_identity),
+            workspace: workspace_identity,
+        },
+        _ => RequestScope {
+            sandbox: Some(ScopeIdentity {
+                id: sandbox_selector.to_string(),
+                name: sandbox_selector.to_string(),
+            }),
+            workspace: workspace.map(|selector| ScopeIdentity {
+                id: selector.to_string(),
+                name: selector.to_string(),
+            }),
+        },
+    }
+}
+
+fn resolve_sandbox<'r>(
+    registry: &'r crate::registry::Registry,
+    selector: &str,
+) -> Option<(String, String, &'r crate::registry::RegistrySandbox)> {
+    if let Some(record) = registry.sandboxes.get(selector) {
+        return Some((selector.to_string(), record.metadata.name.clone(), record));
+    }
+    registry
+        .sandboxes
+        .iter()
+        .find(|(_, record)| record.metadata.name == selector)
+        .map(|(id, record)| (id.clone(), record.metadata.name.clone(), record))
+}
+
+fn resolve_workspace(
+    sandbox: &crate::registry::RegistrySandbox,
+    selector: &str,
+) -> Option<(String, String)> {
+    if let Some(record) = sandbox.workspaces.get(selector) {
+        return Some((selector.to_string(), record.name.clone()));
+    }
+    sandbox
+        .workspaces
+        .iter()
+        .find(|(_, record)| record.name == selector)
+        .map(|(id, record)| (id.clone(), record.name.clone()))
 }

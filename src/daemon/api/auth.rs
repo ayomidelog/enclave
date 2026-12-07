@@ -102,8 +102,13 @@ pub(super) fn authorize(auth: &AuthContext<'_>) -> Result<u32, HttpResponse> {
         }
         return Err(failure(operation_id.to_string(), api));
     }
-    if let Err(error) = crate::policy::authorize(&config.state_dir, peer_uid, route.policy_action())
-    {
+    if let Err(error) = crate::policy::authorize_scoped(
+        &config.state_dir,
+        peer_uid,
+        route.policy_action(),
+        route.sandbox(),
+        route.workspace(),
+    ) {
         let api = ApiError::new(ErrorCode::PolicyDenied, error.to_string()).with_details(
             serde_json::json!({ "required_capability": route.policy_action(), "uid": peer_uid }),
         );

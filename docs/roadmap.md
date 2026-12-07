@@ -11,17 +11,13 @@ Still open from the target design:
 
 ## Near term
 
-1. **Per-workspace and per-sandbox access control**
-   - Extend the current UID-based policy engine with finer-grained ACLs.
-   - Allow one UID to manage a specific sandbox or workspace without granting broad access.
-
-2. **Better multi-workspace service discovery**
+1. **Better multi-workspace service discovery**
    - Add first-class naming or registration for workspace-to-workspace communication.
    - Reduce the need to manually track bridge IP addresses when several services run together.
 
 ## After that
 
-3. **More efficient snapshot storage**
+2. **More efficient snapshot storage**
    - Improve on the current full-copy snapshot model to reduce disk usage and restore time.
    - Keep the existing snapshot commands and retention workflow simple.
 

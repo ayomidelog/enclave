@@ -61,6 +61,12 @@ pub struct PolicyRuleArgs {
     pub action: String,
     #[arg(long)]
     pub uid: Option<u32>,
+    /// Restrict the rule to sandboxes (repeatable, id or name).
+    #[arg(long = "sandbox")]
+    pub sandboxes: Vec<String>,
+    /// Restrict the rule to workspaces (repeatable, id, name, or sandbox/workspace).
+    #[arg(long = "workspace")]
+    pub workspaces: Vec<String>,
 }
 
 #[derive(Args, Debug)]

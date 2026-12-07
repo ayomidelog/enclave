@@ -46,6 +46,7 @@ The policy engine evaluates authorization rules before every daemon action.
 - UID-specific rules override wildcard rules.
 - **Deny always wins** within a rule group — if both an allow and deny rule match, the action is denied.
 - The default policy (allow or deny) applies when no rules match.
+- Rules can be **scoped** to sandboxes (`--sandbox`, repeatable, id or name) and workspaces (`--workspace`, repeatable, id, name, or `sandbox/workspace`). A scoped rule matches only requests for those resources, so one UID can manage one sandbox without broad access; scoped rules never match requests that name no sandbox.
 
 **The policy is edited only by root.** `policy allow`, `policy deny`, `policy clear`, and `policy default` are restricted to uid 0 whatever the rules say, because authorizing them against the policy they edit is circular: a rule that allowed `policy.allow` would let its holder grant itself every other action. Reading the policy (`policy show`) is not restricted. The socket is the outer boundary — it is created `0600` and owned by root, so a non-root process cannot connect at all — and this is the check that keeps the policy file from being the way around itself if that ever changes.
 
@@ -58,6 +59,10 @@ enclave policy allow --uid 1000 "sandbox.create"
 
 # Deny all users from destroying sandboxes
 enclave policy deny "sandbox.destroy"
+
+# Let one UID run anything inside one sandbox, and one workspace elsewhere
+enclave policy allow --uid 1000 "workspace.*" --sandbox devbox
+enclave policy allow --uid 1000 "workspace.exec" --workspace prod/deployer
 
 # View current rules
 enclave policy show

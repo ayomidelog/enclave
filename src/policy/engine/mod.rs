@@ -17,7 +17,7 @@ mod decision;
 mod rules;
 mod store;
 
-pub use authorize::authorize;
+pub use authorize::{authorize, authorize_scoped};
 pub use rules::{add_allow_rule, add_deny_rule, clear_rules, set_default_allow};
 pub use store::{ensure_policy, load_policy};
 
