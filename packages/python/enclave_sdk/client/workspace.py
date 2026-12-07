@@ -1,3 +1,6 @@
+"""Workspace handle: lifecycle, exec, files, network, processes, jobs."""
+
+
 from __future__ import annotations
 
 import base64
@@ -13,6 +16,7 @@ from ._helpers import _changes, _error_from, _idempotency_key, _without_none, _w
 from .files import Files
 
 class Workspace:
+    """One workspace: lifecycle, exec, files, network, processes, jobs."""
     def __init__(self, transport: Transport, sandbox: str, name: str):
         self.transport = transport
         self.sandbox = sandbox
@@ -21,17 +25,21 @@ class Workspace:
 
     @property
     def base(self) -> str:
+        """This workspace's API path prefix."""
         return (
             f"/v1/sandboxes/{segment(self.sandbox)}/workspaces/{segment(self.name)}"
         )
 
     def get(self) -> WorkspaceInfo:
+        """Read the workspace record."""
         return _workspace(self.transport.request_json("GET", self.base))
 
     def status(self) -> dict[str, Any]:
+        """Lifecycle status and runtime detail."""
         return self.transport.request_json("GET", f"{self.base}/status")
 
     def stats(self) -> dict[str, Any]:
+        """CPU, memory, process, network, and I/O counters."""
         return self.transport.request_json("GET", f"{self.base}/stats")
 
     def ensure(
@@ -54,6 +62,7 @@ class Workspace:
         timeout_ms: int = 30_000,
         idempotency_key: str | None = None,
     ) -> EnsureResult:
+        """Create from keyword spec or converge it to match."""
         limits = _without_none(
             {
                 "memory_mb": memory_mb,
@@ -90,6 +99,7 @@ class Workspace:
         )
 
     def delete(self, wait_for_leases_ms: int | None = None) -> dict[str, Any]:
+        """Delete the workspace, optionally waiting for leases."""
         body = (
             None
             if wait_for_leases_ms is None
@@ -100,14 +110,17 @@ class Workspace:
         )
 
     def start(self) -> dict[str, Any]:
+        """Start a stopped workspace."""
         return self.transport.request_json("POST", f"{self.base}/start", {}, _idempotency_key())
 
     def stop(self) -> dict[str, Any]:
+        """Stop a running workspace."""
         return self.transport.request_json("POST", f"{self.base}/stop", {}, _idempotency_key())
 
     def stream_file(
         self, path: str, follow: bool = False, offset: int = 0
     ) -> FrameStream:
+        """Stream one file's bytes with optional follow."""
         sock, head, _ = self.transport.upgrade(
             f"{self.base}/files/stream"
             + query({"path": path, "follow": str(follow).lower(), "offset": offset}),
@@ -118,6 +131,7 @@ class Workspace:
     def stream_logs(
         self, follow: bool = False, tail: int | None = None
     ) -> FrameStream:
+        """Stream workspace log lines."""
         sock, head, _ = self.transport.upgrade(
             f"{self.base}/logs/stream"
             + query({"follow": str(follow).lower(), "tail": tail}),
@@ -126,6 +140,7 @@ class Workspace:
         return FrameStream(sock, head, self.transport.peer)
 
     def stream_stats(self, interval_ms: int = 1000) -> FrameStream:
+        """Stream stat samples on an interval."""
         sock, head, _ = self.transport.upgrade(
             f"{self.base}/stats/stream" + query({"interval_ms": interval_ms}),
             method="GET",
@@ -140,6 +155,7 @@ class Workspace:
         rows: int = 24,
         cols: int = 80,
     ) -> ExecStream:
+        """Run a command with streaming output, stdin, and cancel."""
         if not argv:
             raise ValueError("streaming exec requires a command")
         path = f"{self.base}/exec/stream"
@@ -168,6 +184,7 @@ class Workspace:
         scrub: bool = True,
         idempotency_key: str | None = None,
     ) -> ExecResult:
+        """Run a command buffered and return the scrubbed result."""
         body = {
             "argv": argv,
             "cwd": cwd,
@@ -195,9 +212,11 @@ class Workspace:
         )
 
     def snapshots(self) -> list[dict[str, Any]]:
+        """List snapshots."""
         return self.transport.request_json("GET", f"{self.base}/snapshots")
 
     def create_snapshot(self, name: str | None = None) -> dict[str, Any]:
+        """Snapshot the workspace, named or auto-named."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/snapshots",
@@ -206,6 +225,7 @@ class Workspace:
         )
 
     def restore_snapshot(self, name: str) -> dict[str, Any]:
+        """Restore the workspace from a snapshot."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/snapshots/{segment(name)}/restore",
@@ -214,6 +234,7 @@ class Workspace:
         )
 
     def delete_snapshot(self, name: str) -> dict[str, Any]:
+        """Delete a snapshot."""
         return self.transport.request_json(
             "DELETE",
             f"{self.base}/snapshots/{segment(name)}",
@@ -222,11 +243,13 @@ class Workspace:
         )
 
     def verify_snapshot(self, name: str) -> dict[str, Any]:
+        """Recompute the tree digest and compare."""
         return self.transport.request_json(
             "GET", f"{self.base}/snapshots/{segment(name)}/verify"
         )
 
     def diff_snapshots(self, before: str, after: str) -> dict[str, Any]:
+        """List paths changed between two snapshots."""
         return self.transport.request_json(
             "GET",
             f"{self.base}/snapshots/diff"
@@ -234,6 +257,7 @@ class Workspace:
         )
 
     def download_archive(self, name: str, offset: int = 0) -> FrameStream:
+        """Stream a snapshot archive from an offset."""
         sock, head, _ = self.transport.upgrade(
             f"{self.base}/snapshots/{segment(name)}/archive"
             + query({"offset": offset}),
@@ -250,6 +274,7 @@ class Workspace:
         name: str | None = None,
         replace: bool = False,
     ) -> dict[str, Any]:
+        """Upload one archive chunk for import."""
         status, payload = self.transport.raw(
             "POST",
             f"{self.base}/snapshots/import-stream"
@@ -272,6 +297,7 @@ class Workspace:
     def processes(
         self, detached: bool | None = None, tree: bool | None = None
     ) -> list[dict[str, Any]]:
+        """List processes, optionally detached-only or as a tree."""
         return self.transport.request_json(
             "GET",
             f"{self.base}/processes"
@@ -279,11 +305,13 @@ class Workspace:
         )
 
     def process(self, pid: int) -> dict[str, Any]:
+        """Read one process by pid."""
         return self.transport.request_json(
             "GET", f"{self.base}/processes/{pid}"
         )
 
     def kill(self, pid: int) -> dict[str, Any]:
+        """Kill one process."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/processes/{pid}/kill",
@@ -292,6 +320,7 @@ class Workspace:
         )
 
     def kill_all(self, grace_ms: int = 3000) -> dict[str, Any]:
+        """Kill every workspace process after a grace window."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/processes/kill-all",
@@ -300,9 +329,11 @@ class Workspace:
         )
 
     def jobs(self) -> list[dict[str, Any]]:
+        """List durable jobs."""
         return self.transport.request_json("GET", f"{self.base}/jobs")
 
     def cancel_job(self, job_id: str) -> dict[str, Any]:
+        """Cancel one job."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/jobs/{segment(job_id)}/cancel",
@@ -311,6 +342,7 @@ class Workspace:
         )
 
     def signal(self, pid: int, signal: str) -> dict[str, Any]:
+        """Deliver a whitelisted signal to one process."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/processes/{pid}/signal",
@@ -319,9 +351,11 @@ class Workspace:
         )
 
     def network(self) -> dict[str, Any]:
+        """Read the workspace network policy."""
         return self.transport.request_json("GET", f"{self.base}/network")
 
     def set_network(self, policy: dict[str, Any]) -> dict[str, Any]:
+        """Replace the workspace network policy live."""
         return self.transport.request_json(
             "PUT", f"{self.base}/network", {"network": policy}, _idempotency_key()
         )
@@ -329,6 +363,7 @@ class Workspace:
     def set_network_policy(
         self, policy: dict[str, Any], preset_ref: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        """Replace the policy document, optionally from a preset."""
         return self.transport.request_json(
             "PUT",
             f"{self.base}/network",
@@ -337,11 +372,13 @@ class Workspace:
         )
 
     def add_network_rule(self, rule: dict[str, Any]) -> dict[str, Any]:
+        """Append one rule to the live document."""
         return self.transport.request_json(
             "POST", f"{self.base}/network/rules", {"rule": rule}, _idempotency_key()
         )
 
     def remove_network_rule(self, rule_id: str) -> dict[str, Any]:
+        """Remove one rule by id."""
         return self.transport.request_json(
             "DELETE",
             f"{self.base}/network/rules/{segment(rule_id)}",
@@ -350,6 +387,7 @@ class Workspace:
         )
 
     def set_network_mode(self, mode: str) -> dict[str, Any]:
+        """Switch enforce, monitor, or learn mode."""
         if mode not in ("enforce", "monitor", "learn"):
             raise ValueError(f"mode must be enforce, monitor, or learn, got {mode!r}")
         return self.transport.request_json(
@@ -357,6 +395,7 @@ class Workspace:
         )
 
     def validate_network(self, policy: dict[str, Any]) -> dict[str, Any]:
+        """Check a candidate policy without storing it."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/network/validate",
@@ -372,6 +411,7 @@ class Workspace:
         ip: str | None = None,
         tier: str | None = None,
     ) -> dict[str, Any]:
+        """Explain one request against a policy."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/network/explain",
@@ -384,6 +424,7 @@ class Workspace:
     def save_network_profile(
         self, name: str, policy: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        """Save the current bundle as a named profile."""
         return self.transport.request_json(
             "PUT",
             f"{self.base}/network/profile/{segment(name)}",
@@ -392,6 +433,7 @@ class Workspace:
         )
 
     def use_network_profile(self, name: str) -> dict[str, Any]:
+        """Apply a named profile to the workspace."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/network/profile/{segment(name)}/use",
@@ -400,6 +442,7 @@ class Workspace:
         )
 
     def network_summary(self, top: int | None = None) -> dict[str, Any]:
+        """Aggregate network decision counts."""
         return self.transport.request_json(
             "GET", f"{self.base}/network/summary" + query({"top": top})
         )
@@ -412,6 +455,7 @@ class Workspace:
         since_seq: int = 0,
         limit: int = 100,
     ) -> dict[str, Any]:
+        """Decision log entries with filters."""
         if verdict is not None and verdict not in ("allow", "deny", "would_deny"):
             raise ValueError(
                 f"verdict must be 'allow', 'deny', or 'would_deny', got {verdict!r}"
@@ -437,6 +481,7 @@ class Workspace:
         quiesce: bool = False,
         limits: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Copy the workspace to a new name."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/clone",
@@ -459,6 +504,7 @@ class Workspace:
         keep_partial: bool = False,
         limits: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Copy to every name with shared options."""
         return self.transport.request_json(
             "POST",
             f"{self.base}/clone",

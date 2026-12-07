@@ -1,3 +1,6 @@
+"""TTL leases plus connection-bound leases."""
+
+
 from __future__ import annotations
 
 from ..models import Lease
@@ -7,15 +10,18 @@ from typing import Any
 from ._helpers import _idempotency_key, _lease, _without_none
 
 class Leases:
+    """TTL lease acquire, renew, release, and inspection."""
     def __init__(self, transport: Transport):
         self.transport = transport
 
     def list(self) -> list[Lease]:
+        """List live leases."""
         return [
             _lease(item) for item in self.transport.request_json("GET", "/v1/leases")
         ]
 
     def get(self, lease_id: str) -> Lease:
+        """Read one lease by id."""
         return _lease(
             self.transport.request_json(
                 "GET", f"/v1/leases/{segment(lease_id)}"
@@ -30,6 +36,7 @@ class Leases:
         on_release: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
     ) -> Lease:
+        """Acquire a lease for a target with TTL and `on_release`."""
         body = {
             "target": target,
             "holder": holder,
@@ -46,6 +53,7 @@ class Leases:
         )
 
     def renew(self, lease_id: str, ttl_ms: int = 60_000) -> Lease:
+        """Extend a lease's TTL."""
         return _lease(
             self.transport.request_json(
                 "POST",
@@ -56,6 +64,7 @@ class Leases:
         )
 
     def release(self, lease_id: str) -> Lease:
+        """Release a lease, applying its `on_release` policy."""
         return _lease(
             self.transport.request_json(
                 "DELETE",
@@ -72,6 +81,7 @@ class Leases:
         ttl_ms: int | None = None,
         on_release: dict[str, Any] | None = None,
     ) -> "BoundLease":
+        """Acquire a lease bound to this connection; it drops on disconnect."""
         body = _without_none(
             {
                 "target": target,
@@ -96,9 +106,11 @@ class BoundLease:
 
     @property
     def lease_id(self) -> str:
+        """This lease's id."""
         return self.lease.lease_id
 
     def release(self) -> Lease:
+        """Release the bound lease explicitly."""
         if self._released:
             return self.lease
         self._released = True
@@ -115,6 +127,7 @@ class BoundLease:
             self._connection.close()
 
     def close(self) -> None:
+        """Close the connection, releasing the lease."""
         if not self._released:
             self._released = True
             self._connection.close()

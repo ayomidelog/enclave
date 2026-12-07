@@ -1,3 +1,6 @@
+"""File reads, writes, and listings inside one workspace."""
+
+
 from __future__ import annotations
 
 import json
@@ -9,6 +12,7 @@ from typing import Any
 from ._helpers import _error_from, _idempotency_key
 
 class Files:
+    """File reads, writes, and listings inside one workspace."""
     def __init__(self, transport: Transport, sandbox: str, workspace: str):
         self.transport = transport
         self.sandbox = sandbox
@@ -16,12 +20,14 @@ class Files:
 
     @property
     def base(self) -> str:
+        """This file tree's API path prefix."""
         return (
             f"/v1/sandboxes/{segment(self.sandbox)}/workspaces/"
             f"{segment(self.workspace)}"
         )
 
     def read(self, path: str) -> bytes:
+        """Read `path` as bytes."""
         status, payload = self.transport.raw(
             "GET", f"{self.base}/files{query({'path': path})}"
         )
@@ -30,6 +36,7 @@ class Files:
         return payload
 
     def write(self, path: str, data: bytes, overwrite: bool = True) -> dict[str, Any]:
+        """Write `data` to `path`, overwriting unless told otherwise."""
         status, payload = self.transport.raw(
             "PUT",
             f"{self.base}/files{query({'path': path, 'overwrite': str(overwrite).lower()})}",
@@ -42,6 +49,7 @@ class Files:
         return json.loads(payload).get("data")
 
     def list(self, path: str, recursive: bool = False) -> list[FileEntry]:
+        """List `path`, descending when recursive."""
         entries = self.transport.request_json(
             "GET", f"{self.base}/ls{query({'path': path, 'recursive': str(recursive).lower()})}"
         )

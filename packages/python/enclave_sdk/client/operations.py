@@ -1,3 +1,6 @@
+"""Lifecycle operation inspection, waits, and cancellation."""
+
+
 from __future__ import annotations
 
 import time
@@ -9,6 +12,7 @@ from ..transport import Transport, query, segment
 from ._helpers import _operation
 
 class Operations:
+    """Lifecycle operation inspection, waits, and cancellation."""
     def __init__(self, transport: Transport):
         self.transport = transport
 
@@ -18,6 +22,7 @@ class Operations:
         kind: str | None = None,
         state: str | None = None,
     ) -> list[Operation]:
+        """List recent operations with optional filters."""
         data = self.transport.request_json(
             "GET",
             "/v1/operations"
@@ -26,6 +31,7 @@ class Operations:
         return [_operation(item) for item in data]
 
     def get(self, operation_id: str) -> Operation:
+        """Read one operation with its phases and result."""
         return _operation(
             self.transport.request_json(
                 "GET", f"/v1/operations/{segment(operation_id)}"
@@ -33,6 +39,7 @@ class Operations:
         )
 
     def cancel(self, operation_id: str) -> Operation:
+        """Request cooperative cancellation at the next checkpoint."""
         return _operation(
             self.transport.request_json(
                 "POST", f"/v1/operations/{segment(operation_id)}/cancel"
@@ -46,6 +53,7 @@ class Operations:
         poll_interval: float = 0.25,
         on_progress=None,
     ) -> Operation:
+        """Poll until terminal, calling `on_progress` on each new phase."""
         started = time.monotonic()
         seen = -1
         while True:
@@ -68,6 +76,7 @@ class Operations:
             time.sleep(poll_interval)
 
     def wait(self, operation_id: str, timeout_ms: int = 30_000) -> Operation:
+        """Block until the operation leaves queued/running, or the timeout passes."""
         return _operation(
             self.transport.request_json(
                 "GET",

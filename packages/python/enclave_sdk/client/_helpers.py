@@ -1,3 +1,5 @@
+"""Response mapping, error translation, and idempotency helpers."""
+
 from __future__ import annotations
 
 import json

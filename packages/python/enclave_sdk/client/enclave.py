@@ -1,3 +1,6 @@
+"""Top-level client: connect, daemon reads, and resource handles."""
+
+
 from __future__ import annotations
 
 import json
@@ -17,6 +20,7 @@ from .sandbox import Sandbox
 from .templates import Templates
 
 class Enclave:
+    """Entry point: connect, top-level resources, daemon reads."""
     def __init__(self, transport: Transport):
         self.transport = transport
         self.operations = Operations(transport)
@@ -33,6 +37,7 @@ class Enclave:
         project: str | None = None,
         remote: RemoteOptions | None = None,
     ) -> "Enclave":
+        """Connect over a socket path, TLS address, or spawned ephemeral daemon."""
         import os
 
         if socket_path is not None and remote is not None:
@@ -59,9 +64,11 @@ class Enclave:
         return enclave
 
     def info(self) -> dict[str, Any]:
+        """Daemon version, protocol range, and capabilities."""
         return self.transport.request_json("GET", "/v1/daemon")
 
     def wait_ready(self, timeout: float = 30.0) -> None:
+        """Block until the daemon answers, or raise on timeout."""
         import time
 
         started = time.monotonic()
@@ -80,9 +87,11 @@ class Enclave:
             time.sleep(0.1)
 
     def health(self) -> dict[str, Any]:
+        """Daemon health checks and active-operation detail."""
         return self.transport.request_json("GET", "/v1/daemon/health")
 
     def stats(self) -> dict[str, Any]:
+        """Aggregate snapshot of visible running workspaces."""
         return self.transport.request_json("GET", "/v1/stats")
 
     def shutdown_project(
@@ -93,6 +102,7 @@ class Enclave:
         wait_for_leases_ms: int | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
+        """Shut a project down to the requested scope."""
         body: dict[str, Any] = {
             "mode": mode,
             "timeout_ms": timeout_ms,
@@ -108,6 +118,7 @@ class Enclave:
         )
 
     def preflight(self) -> tuple[bool, list[PreflightCheck]]:
+        """Host capability checks with an overall verdict."""
         data = self.transport.request_json("GET", "/v1/host/preflight")
         return bool(data.get("ok")), [
             PreflightCheck(
@@ -121,12 +132,14 @@ class Enclave:
         ]
 
     def sandboxes(self) -> list[SandboxInfo]:
+        """List every sandbox on the daemon."""
         return [
             _sandbox(item)
             for item in self.transport.request_json("GET", "/v1/sandboxes")
         ]
 
     def sandbox(self, name: str) -> "Sandbox":
+        """A handle for the named sandbox."""
         return Sandbox(self.transport, name)
 
     def events(
@@ -136,6 +149,7 @@ class Enclave:
         workspace: str | None = None,
         event_type: str | None = None,
     ) -> Iterator[Event]:
+        """Iterate server-sent events, optionally filtered and resumed."""
         path = (
             "/v1/events"
             + query(

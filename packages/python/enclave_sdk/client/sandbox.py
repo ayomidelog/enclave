@@ -1,3 +1,6 @@
+"""Sandbox collection and sandbox lifecycle handle."""
+
+
 from __future__ import annotations
 
 from ..models import EnsureResult, SandboxInfo, WorkspaceInfo
@@ -8,15 +11,18 @@ from ._helpers import _changes, _idempotency_key, _sandbox, _without_none, _work
 from .workspace import Workspace
 
 class Sandbox:
+    """One sandbox: lifecycle plus its workspaces."""
     def __init__(self, transport: Transport, name: str):
         self.transport = transport
         self.name = name
 
     @property
     def base(self) -> str:
+        """This sandbox's API path prefix."""
         return f"/v1/sandboxes/{segment(self.name)}"
 
     def get(self) -> SandboxInfo:
+        """Read the sandbox record."""
         return _sandbox(self.transport.request_json("GET", self.base))
 
     def ensure(
@@ -33,6 +39,7 @@ class Sandbox:
         start: bool = True,
         idempotency_key: str | None = None,
     ) -> EnsureResult:
+        """Create from keyword spec or converge it to match."""
         body = {
             "suite": suite,
             "bootstrap_method": bootstrap_method,
@@ -55,6 +62,7 @@ class Sandbox:
         )
 
     def delete(self, wait_for_leases_ms: int | None = None) -> dict[str, Any]:
+        """Delete the sandbox and its workspaces."""
         body = (
             None
             if wait_for_leases_ms is None
@@ -65,21 +73,27 @@ class Sandbox:
         )
 
     def start(self) -> dict[str, Any]:
+        """Start a stopped sandbox."""
         return self.transport.request_json("POST", f"{self.base}/start", {}, _idempotency_key())
 
     def stop(self) -> dict[str, Any]:
+        """Stop a running sandbox."""
         return self.transport.request_json("POST", f"{self.base}/stop", {}, _idempotency_key())
 
     def pause(self) -> dict[str, Any]:
+        """Freeze the sandbox cgroup in place."""
         return self.transport.request_json("POST", f"{self.base}/pause", {}, _idempotency_key())
 
     def resume(self) -> dict[str, Any]:
+        """Thaw a paused sandbox."""
         return self.transport.request_json("POST", f"{self.base}/resume", {}, _idempotency_key())
 
     def workspace(self, name: str) -> "Workspace":
+        """A handle for one workspace in this sandbox."""
         return Workspace(self.transport, self.name, name)
 
     def workspaces(self) -> list[WorkspaceInfo]:
+        """List this sandbox's workspaces."""
         return [
             _workspace(item)
             for item in self.transport.request_json("GET", f"{self.base}/workspaces")
