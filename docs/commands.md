@@ -363,7 +363,7 @@ JSON document; paths are redacted unless `--no-redact` is given. `logs
 `trace` joins an operation record with its audit entries. `bug-report` packages inspect data,
 doctor output, preflight, version, and the daemon log into a tar.gz.
 `migrate check` scans the audit chain for callers using removed behavior and
-exits 1 with findings; see the 3.0 migration guide. Completions
+exits 1 with findings, each naming a caller to upgrade first. Completions
 are generated from the clap command tree.
 
 ## Audit
