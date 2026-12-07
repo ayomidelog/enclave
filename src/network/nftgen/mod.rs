@@ -98,5 +98,5 @@ pub(crate) struct RuleFootprint {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/src/network/nftgen.rs"]
+#[path = "../../../tests/src/network/nftgen/mod.rs"]
 mod tests;
