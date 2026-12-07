@@ -98,7 +98,7 @@ fn run(
     operation::set_actor(Some(request.peer_uid));
     operation::set_peer(request.peer);
     operation::set_connection(request.connection);
-    let _clear = super::ClearOperationOnDrop;
+    let _clear = super::response::ClearOperationOnDrop;
     let _cancellation = operation::CancellationScope::enter(Some(cancellation));
     let started = Instant::now();
 
@@ -136,7 +136,7 @@ fn run(
     });
 
     let (summary, error) = match &executed {
-        Ok(data) => (Some(super::operation_result(data)), None),
+        Ok(data) => (Some(super::response::operation_result(data)), None),
         Err(error) => (None, Some((error.code.as_str(), error.message.as_str()))),
     };
     if let Err(error) = operation::finish_record(
@@ -169,7 +169,7 @@ fn run(
             false,
         )),
     };
-    super::publish_outcome(
+    super::response::publish_outcome(
         &request.route,
         &request.operation_id,
         &services.events,
