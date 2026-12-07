@@ -79,7 +79,7 @@ pub(crate) fn layered_policy(
     .unwrap()
 }
 
-pub(crate) fn admin() -> AdminFlags {
+fn admin() -> AdminFlags {
     AdminFlags {
         allow_suffix_wildcards: false,
     }

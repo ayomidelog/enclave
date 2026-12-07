@@ -21,4 +21,4 @@ mod gate;
 mod support;
 mod t4;
 
-use support::{admin, cidr_rule, ctx, layered_policy, raw_rule, workspace_policy};
+use support::{cidr_rule, ctx, layered_policy, raw_rule, workspace_policy};
