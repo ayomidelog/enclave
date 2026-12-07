@@ -1,157 +1,13 @@
-//! The background activity sweep.
-//!
-//! The sweep is deliberately a daemon loop rather than a request path. It wakes
-//! on a bounded interval, asks the activity service for work that is genuinely
-//! idle, and uses the same lifecycle functions a CLI stop or destroy would use.
-//! A lease held by an in-flight request is checked immediately before each
-//! action, so a request that arrives during a sweep wins over an idle decision.
+use super::*;
 
-use std::collections::BTreeMap;
-use std::os::unix::ffi::OsStrExt;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
-
-use anyhow::Result;
-use chrono::Utc;
-use enclave_protocol::EventType;
-
-use crate::workspace::activity_service;
-use crate::workspace::WorkspaceStatus;
-
-use super::leases::LeaseScope;
-use super::services::DaemonServices;
-use super::DaemonConfig;
-
-/// Spawn the sweeper. The returned handle is joined during daemon shutdown.
-pub(super) fn spawn(
-    config: DaemonConfig,
-    services: DaemonServices,
-    shutdown: Arc<AtomicBool>,
-) -> Result<thread::JoinHandle<()>> {
-    thread::Builder::new()
-        .name("enclave-idle-sweeper".to_string())
-        .spawn(move || {
-            let interval = services.policy.sweep_interval;
-            while !shutdown.load(Ordering::SeqCst) {
-                if let Err(error) = sweep(&config, &services) {
-                    tracing::warn!("idle sweep failed: {error:#}");
-                }
-                wait_or_shutdown(interval, &shutdown);
-            }
-        })
-        .map_err(|error| anyhow::anyhow!("failed to spawn the idle sweeper: {error}"))
-}
-
-fn refresh_fqdn_policies(config: &DaemonConfig, services: &DaemonServices) {
-    let workspaces = match activity_service::running_workspaces(&config.state_dir, None) {
-        Ok(workspaces) => workspaces,
-        Err(error) => {
-            tracing::warn!("failed to list running workspaces for FQDN refresh: {error:#}");
-            return;
-        }
-    };
-    for workspace in workspaces {
-        let policy = match crate::network::policy::WorkspaceNetworkPolicy::read(
-            std::path::Path::new(&workspace.workspace_path),
-        ) {
-            Ok(policy) => policy,
-            Err(error) => {
-                tracing::warn!(
-                    workspace = %workspace.id,
-                    "failed to read network policy for FQDN refresh: {error:#}"
-                );
-                continue;
-            }
-        };
-        if !policy.has_fqdn() {
-            continue;
-        }
-        // The DNS proxy owns the timeout sets on the nft backend, and a table
-        // replace would flush them. Re-resolution only serves the static paths.
-        if crate::network::nft::available() && crate::network::nft::requires_proxy(&policy) {
-            continue;
-        }
-        let resolved = match policy.resolved() {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                tracing::warn!(
-                    workspace = %workspace.id,
-                    "failed to resolve FQDN network policy; keeping the previous rules: {error:#}"
-                );
-                continue;
-            }
-        };
-        let fingerprint = match serde_json::to_string(&resolved) {
-            Ok(fingerprint) => fingerprint,
-            Err(error) => {
-                tracing::warn!(workspace = %workspace.id, "failed to fingerprint FQDN policy: {error:#}");
-                continue;
-            }
-        };
-        if !services
-            .fqdn_cache
-            .needs_refresh(&workspace.id, &fingerprint)
-        {
-            continue;
-        }
-        let Some(pid) = workspace.runtime_pid else {
-            continue;
-        };
-        match policy.apply_resolved_replacing(pid, &resolved) {
-            Ok(()) => services.fqdn_cache.record(&workspace.id, &fingerprint),
-            Err(error) => tracing::warn!(
-                workspace = %workspace.id,
-                "failed to refresh FQDN network policy; keeping the previous rules: {error:#}"
-            ),
-        }
-    }
-}
-
-fn wait_or_shutdown(interval: Duration, shutdown: &AtomicBool) {
-    let deadline = std::time::Instant::now() + interval;
-    while !shutdown.load(Ordering::SeqCst) {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            return;
-        }
-        thread::sleep(remaining.min(Duration::from_millis(250)));
-    }
-}
-
-/// Run one sweep. This is public within the daemon so tests can drive it
-/// without waiting for the background interval.
-pub(crate) fn sweep(config: &DaemonConfig, services: &DaemonServices) -> Result<()> {
-    sweep_at(config, services, chrono::Utc::now())?;
-    if services
-        .reconciler
-        .due(crate::deadlines::reconcile_interval().get())
-    {
-        if let Err(error) = super::reconciler::reconcile_once(config, services) {
-            tracing::warn!("periodic reconciliation failed: {error:#}");
-        }
-    }
-    Ok(())
-}
-
-/// Run one sweep against an explicit clock.
-///
-/// Tests use this to make a workspace idle without sleeping for its configured
-/// threshold. Production always reaches it through [`sweep`].
-pub(crate) fn sweep_at(
-    config: &DaemonConfig,
-    services: &DaemonServices,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<()> {
-    let policy = &services.policy;
+pub(crate) fn expire_leases(config: &DaemonConfig, services: &DaemonServices) {
     for lease in services.lease_manager.expire() {
         tracing::info!(
             lease = %lease.lease_id,
             holder = %lease.holder,
             "lease expired"
         );
-        let release = super::lease_release::release(config, services, &lease);
+        let release = crate::daemon::lease_release::release(config, services, &lease);
         services.events.publish_in(
             &lease.project,
             enclave_protocol::EventType::LeaseExpired,
@@ -172,7 +28,7 @@ pub(crate) fn sweep_at(
             holder = %lease.holder,
             "lease handoff timed out after restart"
         );
-        let release = super::lease_release::release(config, services, &lease);
+        let release = crate::daemon::lease_release::release(config, services, &lease);
         services.events.publish_in(
             &lease.project,
             enclave_protocol::EventType::LeaseExpired,
@@ -187,7 +43,9 @@ pub(crate) fn sweep_at(
             }),
         );
     }
-    refresh_fqdn_policies(config, services);
+}
+
+pub(crate) fn refresh_jobs(config: &DaemonConfig, services: &DaemonServices) -> Result<()> {
     let mut draws = Vec::new();
     for workspace in activity_service::running_workspaces(&config.state_dir, None)? {
         if let Err(error) = activity_service::reconcile_workspace_jobs(
@@ -219,6 +77,14 @@ pub(crate) fn sweep_at(
     if let Err(error) = crate::project::accounting::sample(&config.state_dir, &draws, Utc::now()) {
         tracing::warn!("failed to sample usage accounting: {error:#}");
     }
+    Ok(())
+}
+
+pub(crate) fn reap_jobs(
+    config: &DaemonConfig,
+    services: &DaemonServices,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
     let expired = services
         .activity
         .reap_expired_jobs(&config.state_dir, now)?;
@@ -229,6 +95,15 @@ pub(crate) fn sweep_at(
             "background job TTL expired; signalling its process group"
         );
     }
+    Ok(())
+}
+
+pub(crate) fn stop_idle(
+    config: &DaemonConfig,
+    services: &DaemonServices,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
+    let policy = &services.policy;
     let candidates = if policy.evict_idle {
         activity_service::idle_candidates(
             &config.state_dir,
@@ -388,7 +263,15 @@ pub(crate) fn sweep_at(
             ),
         }
     }
+    Ok(())
+}
 
+pub(crate) fn destroy_expired(
+    config: &DaemonConfig,
+    services: &DaemonServices,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
+    let policy = &services.policy;
     let expired_workspaces =
         activity_service::destroy_candidates(&config.state_dir, policy.destroy_after_secs, now)?;
     for workspace in expired_workspaces {
@@ -489,149 +372,5 @@ pub(crate) fn sweep_at(
             ),
         }
     }
-    retain_snapshots(config, services, now);
     Ok(())
 }
-
-/// Take due scheduled snapshots and enforce per-workspace retention. Expired
-/// snapshots always go; count retention applies where configured, and a disk
-/// under pressure keeps one snapshot per workspace. Pins are never touched.
-fn retain_snapshots(
-    config: &DaemonConfig,
-    services: &DaemonServices,
-    now: chrono::DateTime<chrono::Utc>,
-) {
-    let workspaces = match crate::workspace::list_workspaces(&config.state_dir, None) {
-        Ok(workspaces) => workspaces,
-        Err(error) => {
-            tracing::warn!("snapshot retention could not list workspaces: {error:#}");
-            return;
-        }
-    };
-    let pressured = disk_pressured(&config.state_dir, config.snapshot_high_water_percent);
-    if pressured {
-        tracing::warn!(
-            "state disk is over the snapshot high-water mark; retaining one snapshot per workspace"
-        );
-    }
-    for workspace in workspaces {
-        let _lease = match services.leases.acquire(LeaseScope::Workspace {
-            sandbox: workspace.sandbox_id.clone(),
-            workspace: workspace.id.clone(),
-        }) {
-            Ok(lease) => lease,
-            Err(_) => continue,
-        };
-        let current = match crate::workspace::workspace_metadata(
-            &config.state_dir,
-            &workspace.sandbox_id,
-            &workspace.id,
-        ) {
-            Ok(current) => current,
-            Err(_) => continue,
-        };
-        if let Some(interval) = current.snapshot_policy.auto_interval_secs {
-            if auto_snapshot_due(current.last_auto_snapshot_at.as_deref(), interval, now) {
-                let name = format!("auto-scheduled-{}", now.format("%Y%m%d%H%M%S"));
-                match crate::workspace::create_workspace_snapshot_with_options(
-                    &config.state_dir,
-                    &current.sandbox_id,
-                    &current.id,
-                    Some(&name),
-                    crate::workspace::SnapshotOptions {
-                        labels: BTreeMap::from([("auto".to_string(), "scheduled".to_string())]),
-                        ..crate::workspace::SnapshotOptions::default()
-                    },
-                ) {
-                    Ok(_) => {
-                        if let Err(error) = crate::workspace::record_auto_snapshot_at(
-                            &config.state_dir,
-                            &current.sandbox_id,
-                            &current.id,
-                            &now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                        ) {
-                            tracing::warn!(
-                                workspace = %current.id,
-                                "failed to record scheduled snapshot time: {error:#}"
-                            );
-                        }
-                    }
-                    Err(error) => tracing::warn!(
-                        workspace = %current.id,
-                        "scheduled snapshot failed: {error:#}"
-                    ),
-                }
-            }
-        }
-        let keep = if pressured {
-            1
-        } else {
-            match current.snapshot_policy.retain_latest {
-                Some(keep) => keep,
-                None => continue,
-            }
-        };
-        match crate::workspace::gc_workspace_snapshots(
-            &config.state_dir,
-            &current.sandbox_id,
-            &current.id,
-            keep,
-            None,
-        ) {
-            Ok(removed) => {
-                if !removed.is_empty() {
-                    tracing::info!(
-                        workspace = %current.id,
-                        removed = removed.len(),
-                        "snapshot retention collected old snapshots"
-                    );
-                }
-            }
-            Err(error) => tracing::warn!(
-                workspace = %current.id,
-                "snapshot retention failed: {error:#}"
-            ),
-        }
-    }
-}
-
-fn auto_snapshot_due(
-    last: Option<&str>,
-    interval_secs: u64,
-    now: chrono::DateTime<chrono::Utc>,
-) -> bool {
-    if interval_secs == 0 {
-        return false;
-    }
-    let Some(last) = last.and_then(|at| {
-        chrono::DateTime::parse_from_rfc3339(at)
-            .ok()
-            .map(|time| time.with_timezone(&chrono::Utc))
-    }) else {
-        return true;
-    };
-    (now - last).num_seconds() >= interval_secs as i64
-}
-
-fn disk_pressured(state_dir: &std::path::Path, high_water_percent: u8) -> bool {
-    if high_water_percent == 0 || high_water_percent > 100 {
-        return false;
-    }
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    let path = match std::ffi::CString::new(state_dir.as_os_str().as_bytes()) {
-        Ok(path) => path,
-        Err(_) => return false,
-    };
-    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
-        return false;
-    }
-    if stat.f_blocks == 0 {
-        return false;
-    }
-    let used_percent = (stat.f_blocks - stat.f_bavail) as f64 / stat.f_blocks as f64 * 100.0;
-    used_percent >= high_water_percent as f64
-}
-
-#[cfg(test)]
-#[path = "../../tests/src/daemon/sweeper.rs"]
-mod tests;

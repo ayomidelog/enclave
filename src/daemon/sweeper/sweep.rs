@@ -1,0 +1,46 @@
+use super::*;
+
+pub(crate) fn wait_or_shutdown(interval: Duration, shutdown: &AtomicBool) {
+    let deadline = std::time::Instant::now() + interval;
+    while !shutdown.load(Ordering::SeqCst) {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(250)));
+    }
+}
+
+/// Run one sweep. This is public within the daemon so tests can drive it
+/// without waiting for the background interval.
+pub(crate) fn sweep(config: &DaemonConfig, services: &DaemonServices) -> Result<()> {
+    sweep_at(config, services, chrono::Utc::now())?;
+    if services
+        .reconciler
+        .due(crate::deadlines::reconcile_interval().get())
+    {
+        if let Err(error) = crate::daemon::reconciler::reconcile_once(config, services) {
+            tracing::warn!("periodic reconciliation failed: {error:#}");
+        }
+    }
+    Ok(())
+}
+
+/// Run one sweep against an explicit clock.
+///
+/// Tests use this to make a workspace idle without sleeping for its configured
+/// threshold. Production always reaches it through [`sweep`].
+pub(crate) fn sweep_at(
+    config: &DaemonConfig,
+    services: &DaemonServices,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
+    expire_leases(config, services);
+    refresh_fqdn_policies(config, services);
+    refresh_jobs(config, services)?;
+    reap_jobs(config, services, now)?;
+    stop_idle(config, services, now)?;
+    destroy_expired(config, services, now)?;
+    retain_snapshots(config, services, now);
+    Ok(())
+}
