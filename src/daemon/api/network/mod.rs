@@ -41,5 +41,5 @@ pub(super) use presets::{preset_catalog, preset_show};
 pub(super) use profiles::{profile_catalog, profile_delete, profile_show, profile_write};
 
 #[cfg(test)]
-#[path = "../../../../tests/src/daemon/api/network.rs"]
+#[path = "../../../../tests/src/daemon/api/network/mod.rs"]
 mod tests;
