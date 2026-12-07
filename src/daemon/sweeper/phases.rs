@@ -2,7 +2,11 @@ use super::*;
 
 /// The project label for sweep events. A failed lookup must never skip
 /// lifecycle work: warn once and attribute to the default project.
-pub(crate) fn sweep_project(state_dir: &std::path::Path, sandbox_id: &str, workspace_id: &str) -> String {
+pub(crate) fn sweep_project(
+    state_dir: &std::path::Path,
+    sandbox_id: &str,
+    workspace_id: &str,
+) -> String {
     match crate::project::sandbox_project_for_id(state_dir, sandbox_id) {
         Ok(name) => name.unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string()),
         Err(error) => {
@@ -89,6 +93,20 @@ pub(crate) fn refresh_jobs(config: &DaemonConfig, services: &DaemonServices) -> 
     }
     if let Err(error) = crate::project::accounting::sample(&config.state_dir, &draws, Utc::now()) {
         tracing::warn!("failed to sample usage accounting: {error:#}");
+    }
+    Ok(())
+}
+
+pub(crate) fn purge_jobs(config: &DaemonConfig, now: chrono::DateTime<chrono::Utc>) -> Result<()> {
+    let removed = crate::workspace::jobs::purge_terminal_beyond_retention(
+        &config.state_dir,
+        crate::workspace::jobs::JobRetention::from_env(),
+        now,
+    )?;
+    if removed > 0 {
+        tracing::info!(
+            "purged {removed} finished job record(s) beyond retention; running jobs are never purged"
+        );
     }
     Ok(())
 }

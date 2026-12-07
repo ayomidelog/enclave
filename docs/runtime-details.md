@@ -125,6 +125,9 @@ What the phase does have is a fixed 5 s readiness deadline (`ENCLAVE_SESSION_REA
 | `ENCLAVE_LOOP_DETACH_MS` | 2000 | How long a workspace image's loop device gets to detach after its mount is released. Accepted in the range 1 to 60000. |
 | `ENCLAVE_HELPER_START_MS` | 5000 | How long the persistent command helper gets to accept a connection. Accepted in the range 1 to 60000. |
 | `ENCLAVE_HELPER_RESPONSE_TIMEOUT_SECS` | 3600 | How long the daemon waits for a persistent helper to answer one command. A foreground exec's client timeout is derived from this value plus a short response margin, and a client disconnect cancels the command. On timeout the helper and its verified process group are killed and the cache entry is evicted. Accepted in the range 1 to 86400. |
+| `ENCLAVE_DAEMON_CGROUP` | unset (protection on) | Set to `off` to leave the daemon in its launch cgroup instead of moving it into the protected `enclave-daemon` cgroup. Read once at startup. |
+| `ENCLAVE_JOB_RETENTION_SECS` | 86400 | How long a finished job record stays on disk before the sweep purges it. Unparseable and non-positive values fall back to the default. Read on every sweep. |
+| `ENCLAVE_JOB_RETENTION_COUNT` | 200 | How many finished job records per workspace the sweep keeps, newest first. `0` keeps running jobs only; an unparseable value falls back to the default. Read on every sweep. |
 
 Every lifecycle wait is bounded and each bound has a hard ceiling, so a value past the ceiling is clamped rather than honoured. A value that does not parse, or that is zero, is ignored with a warning and the default is used. Values are read when they are used, so an override applies to the next operation without a daemon restart, and `daemon.health` reports the whole table with each value's default, ceiling, and whether an operator set it. `enclave daemon status` prints the overrides, which is what makes a start that failed on a short deadline distinguishable from a start that failed on its own.
 
@@ -155,6 +158,12 @@ On the current bounded eight-workspace cached-rootfs validation, the medians of 
 - warm shutdown: `0.75s` (0.70–0.93s)
 
 The validation host is shared with other work, which is what widens the ranges; the warm-boot outlier above was measured while the host was busier than the rest of the run. The median is the number to compare and the range is what a shared host does to it. These measurements are host-dependent, so use the repository benchmark to compare changes on the same machine rather than across machines, and compare the host metadata in `docs/lifecycle-report.md` before comparing two releases.
+
+### Daemon self-protection and job retention
+
+Workspace quotas cap each workspace, but several busy workspaces still oversubscribe the host, and without its own cgroup the daemon's threads compete on equal terms with every workload process. At startup a root daemon therefore moves itself into a dedicated `enclave-daemon` cgroup with maximum CPU weight and a 256 MiB memory floor, so heavy workspaces make their own commands lag rather than starving the control plane. The move is best-effort: an unprivileged daemon, a read-only `/sys/fs/cgroup`, or `ENCLAVE_DAEMON_CGROUP=off` leaves the daemon where it started, and on cgroup v1 the equivalent shares and soft limit are used.
+
+Every exec writes a job record, and the sweep used to parse all of them on every pass with nothing ever deleting them, so a long-lived daemon got monotonically slower. The sweep now purges finished records older than `ENCLAVE_JOB_RETENTION_SECS` or beyond the newest `ENCLAVE_JOB_RETENTION_COUNT` per workspace, and a daemon start purges once for hosts that disable the sweep. Running jobs are never purged, and the daemon's live map holds running jobs only — finished records live on disk for `workspace jobs` and nowhere else.
 
 ## Stability Guarantees
 

@@ -40,7 +40,7 @@ pub fn reconcile_workspace_jobs(
         job.finished_at = Some(activity::now());
         job.error = Some("job process exited before its supervisor observed it".to_string());
         jobs::persist(state_dir, &job)?;
-        service.update_job(job);
+        service.evict_job(&job.id);
         changed += 1;
     }
     Ok(changed)

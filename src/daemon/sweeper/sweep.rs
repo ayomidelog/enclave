@@ -43,6 +43,7 @@ pub(crate) fn sweep_at(
     for (name, result) in [
         ("refresh jobs", refresh_jobs(config, services)),
         ("reap jobs", reap_jobs(config, services, now)),
+        ("purge jobs", purge_jobs(config, now)),
         ("stop idle", stop_idle(config, services, now)),
         ("destroy expired", destroy_expired(config, services, now)),
     ] {

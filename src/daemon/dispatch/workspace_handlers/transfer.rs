@@ -171,11 +171,8 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
             env,
         },
     )?;
-    if let Some(job_id) = result.job_id.as_deref() {
-        if let Ok(job) = workspace::jobs::load(&config.state_dir, job_id) {
-            services.activity.update_job(job);
-        }
-    }
+    // The finished record stays on disk for `workspace jobs`; the live map
+    // holds running jobs only, so a finished foreground exec is not inserted.
     workspace::touch_activity(
         &config.state_dir,
         &metadata.sandbox_id,

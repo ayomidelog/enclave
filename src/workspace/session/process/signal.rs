@@ -36,9 +36,7 @@ pub(in crate::workspace::session) fn send_signal(pid: u32, signal: i32) -> Resul
 /// callers must prefer `cgroup.kill` whenever the kernel offers it. Never
 /// signals pid 1 or this process itself.
 pub(in crate::workspace::session) fn kill_process_tree(root: u32) -> Result<()> {
-    tracing::warn!(
-        "cgroup.kill unavailable; killing the process tree of pid {root} directly"
-    );
+    tracing::warn!("cgroup.kill unavailable; killing the process tree of pid {root} directly");
     let me = std::process::id();
     let mut order = vec![root];
     let mut index = 0;
@@ -89,7 +87,10 @@ fn child_pids(parent: u32) -> Vec<u32> {
         let Some(rest) = stat.rsplit_once(')').map(|(_, tail)| tail) else {
             continue;
         };
-        let ppid = rest.split_whitespace().nth(1).and_then(|f| f.parse::<u32>().ok());
+        let ppid = rest
+            .split_whitespace()
+            .nth(1)
+            .and_then(|f| f.parse::<u32>().ok());
         if ppid == Some(parent) {
             children.push(pid);
         }

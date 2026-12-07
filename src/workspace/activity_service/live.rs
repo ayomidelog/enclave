@@ -44,14 +44,25 @@ impl ActivityService {
         Ok(())
     }
 
-    /// Remember a job for the lifetime of the daemon. The durable copy is written
+    /// Remember a running job until it finishes. The durable copy is written
     /// by the caller after its process identity is known.
+    ///
+    /// The live map holds running jobs only. Finished records stay on disk for
+    /// `workspace jobs`; keeping them here too would grow the map by one entry
+    /// per exec for the lifetime of the daemon and slow every scan over it.
     pub fn register_job(&self, job: JobRecord) {
         self.lock_jobs().insert(job.id.clone(), job);
     }
 
+    /// Refresh a running job. Callers must pass [`Self::evict_job`] a job that
+    /// just finished instead of updating it to a terminal status.
     pub fn update_job(&self, job: JobRecord) {
         self.lock_jobs().insert(job.id.clone(), job);
+    }
+
+    /// Forget a finished job. Its durable record keeps the terminal outcome.
+    pub fn evict_job(&self, job_id: &str) {
+        self.lock_jobs().remove(job_id);
     }
 
     pub fn finish_job(
@@ -62,16 +73,11 @@ impl ActivityService {
         exit_code: Option<i32>,
         error: Option<String>,
     ) -> Result<bool> {
-        let changed = jobs::finish_if_running(state_dir, job_id, status, exit_code, error.clone())?;
+        let changed = jobs::finish_if_running(state_dir, job_id, status, exit_code, error)?;
         if !changed {
             return Ok(false);
         }
-        if let Some(job) = self.lock_jobs().get_mut(job_id) {
-            job.status = status;
-            job.exit_code = exit_code;
-            job.finished_at = Some(activity::now());
-            job.error = error;
-        }
+        self.evict_job(job_id);
         Ok(true)
     }
 
@@ -136,7 +142,7 @@ impl ActivityService {
                 job.finished_at = Some(activity::now());
                 job.error = Some("background job exited before its TTL expired".to_string());
                 jobs::persist(state_dir, &job)?;
-                self.update_job(job.clone());
+                self.evict_job(&job.id);
                 continue;
             }
             let exited = terminate_job(&job);
@@ -152,7 +158,7 @@ impl ActivityService {
                 "background job TTL expired but its process group survived SIGKILL".to_string()
             });
             jobs::persist(state_dir, &job)?;
-            self.update_job(job.clone());
+            self.evict_job(&job.id);
             if exited {
                 cancelled.push((job.workspace_id.clone(), job.id.clone()));
             }

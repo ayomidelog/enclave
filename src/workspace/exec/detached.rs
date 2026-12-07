@@ -45,7 +45,7 @@ pub(crate) fn spawn_workspace_command_detached(
             job.error = Some(format!("{error:#}"));
             job.finished_at = Some(crate::workspace::activity_now());
             crate::workspace::jobs::persist(state_dir, &job)?;
-            activity.update_job(job);
+            activity.evict_job(&job.id);
             return Err(error);
         }
     };
@@ -62,7 +62,7 @@ pub(crate) fn spawn_workspace_command_detached(
             ));
             job.finished_at = Some(crate::workspace::activity_now());
             crate::workspace::jobs::persist(state_dir, &job)?;
-            activity.update_job(job);
+            activity.evict_job(&job.id);
             return Err(error).context("failed to record detached command start time");
         }
     };

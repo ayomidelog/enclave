@@ -17,6 +17,41 @@ use crate::workspace::activity::{now, parse_timestamp};
 
 const JOBS_DIR: &str = "jobs";
 
+/// How long a finished job stays on disk, and how many per workspace.
+///
+/// Every exec writes a record and nothing used to delete them, so a daemon that
+/// serves heavy churn for weeks accumulates hundreds of thousands of files and
+/// every sweep parses all of them. Retention keeps `workspace jobs` useful (the
+/// newest records survive) while bounding that scan. Running jobs are never
+/// purged. `ENCLAVE_JOB_RETENTION_SECS` and `ENCLAVE_JOB_RETENTION_COUNT`
+/// override the defaults; a zero count keeps only running jobs.
+const DEFAULT_RETENTION_SECS: i64 = 24 * 60 * 60;
+const DEFAULT_RETENTION_COUNT: usize = 200;
+
+#[derive(Debug, Clone, Copy)]
+pub struct JobRetention {
+    pub max_age_secs: i64,
+    pub max_terminal_per_workspace: usize,
+}
+
+impl JobRetention {
+    pub fn from_env() -> Self {
+        let max_age_secs = std::env::var("ENCLAVE_JOB_RETENTION_SECS")
+            .ok()
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(DEFAULT_RETENTION_SECS);
+        let max_terminal_per_workspace = std::env::var("ENCLAVE_JOB_RETENTION_COUNT")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(DEFAULT_RETENTION_COUNT);
+        Self {
+            max_age_secs,
+            max_terminal_per_workspace,
+        }
+    }
+}
+
 /// Whether a job holds the workspace open for a caller or runs detached.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -287,6 +322,68 @@ pub fn cancel_running_for_workspace(
     }
     Ok(changed)
 }
+
+/// Delete finished job records beyond retention, keeping the newest.
+///
+/// Running jobs are never touched: only terminal records older than `max_age`
+/// or beyond the newest `max_terminal_per_workspace` per workspace are removed.
+/// Returns the number of files deleted. A record whose timestamps cannot be
+/// parsed sorts newest, so an age purge never deletes evidence it cannot date
+/// (the per-workspace count cap still bounds the total).
+pub fn purge_terminal_beyond_retention(
+    state_dir: &Path,
+    retention: JobRetention,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<usize> {
+    let mut by_workspace: std::collections::BTreeMap<(String, String), Vec<JobRecord>> =
+        std::collections::BTreeMap::new();
+    for job in list(state_dir)? {
+        if job.status.is_terminal() {
+            by_workspace
+                .entry((job.sandbox_id.clone(), job.workspace_id.clone()))
+                .or_default()
+                .push(job);
+        }
+    }
+    let mut removed = 0usize;
+    for jobs in by_workspace.values() {
+        let mut jobs = jobs.clone();
+        // Newest first; unparseable timestamps sort newest so they survive.
+        jobs.sort_by(|a, b| {
+            record_finished_at(b)
+                .cmp(&record_finished_at(a))
+                .then_with(|| b.started_at.cmp(&a.started_at))
+        });
+        for (index, job) in jobs.iter().enumerate() {
+            let too_old = record_finished_at(job).is_some_and(|finished| {
+                now.signed_duration_since(finished).num_seconds() > retention.max_age_secs
+            });
+            let beyond_count = index >= retention.max_terminal_per_workspace;
+            if too_old || beyond_count {
+                if let Ok(path) = job_path(state_dir, &job.id) {
+                    if std::fs::remove_file(&path).is_ok() {
+                        removed += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok(removed)
+}
+
+/// When a terminal record finished, falling back to when it started.
+///
+/// `None` means neither timestamp parses; callers treat that as newest.
+fn record_finished_at(job: &JobRecord) -> Option<chrono::DateTime<chrono::Utc>> {
+    job.finished_at
+        .as_deref()
+        .and_then(parse_timestamp)
+        .or_else(|| parse_timestamp(&job.started_at))
+}
+
+#[cfg(test)]
+#[path = "../../tests/src/workspace/jobs.rs"]
+mod tests;
 
 /// A short label for a command line that is safe to show in a status table.
 pub fn describe_command(command: &[String]) -> String {

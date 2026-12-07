@@ -111,6 +111,9 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     crate::workspace::configure_max_running_workspaces(config.max_running_workspaces);
     shutdown::install_signal_handlers()?;
     let _state_lock = state_lock::acquire_state_lock(&config.state_dir, &config.socket_path)?;
+    // Before any worker exists, so every daemon thread is born scheduled ahead
+    // of workload processes instead of competing with them on equal terms.
+    crate::sandbox::cgroup::protect_daemon();
     sandbox::init_storage(&config.state_dir)?;
     // A graceful shutdown leaves the marker behind; anything else (crash,
     // SIGKILL, power loss) does not. Removing it first means a crash during
@@ -176,6 +179,20 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             "trimmed {removed} terminal operation journal record(s) beyond the retention limit"
         ),
         Err(error) => tracing::warn!("failed to trim the operation journal: {error:#}"),
+    }
+    // Same story for exec records: every command writes one and only this purge
+    // deletes them, so without it a long-lived daemon parses its whole history
+    // on every sweep. Running jobs are never purged.
+    match crate::workspace::jobs::purge_terminal_beyond_retention(
+        &config.state_dir,
+        crate::workspace::jobs::JobRetention::from_env(),
+        chrono::Utc::now(),
+    ) {
+        Ok(0) => {}
+        Ok(removed) => {
+            tracing::info!("purged {removed} finished job record(s) beyond retention at startup")
+        }
+        Err(error) => tracing::warn!("failed to purge finished job records: {error:#}"),
     }
     crate::policy::ensure_policy(&config.state_dir)?;
     if let Err(error) = crate::plugin::sink::init(&config.state_dir) {

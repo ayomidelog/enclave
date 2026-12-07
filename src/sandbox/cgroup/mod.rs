@@ -10,6 +10,7 @@
 mod config;
 mod layout;
 mod process;
+mod protection;
 mod stats;
 
 use anyhow::{Context, Result};
@@ -23,6 +24,7 @@ pub use process::{
     add_process_to_cgroup, cgroup_contains_pid, cgroup_is_frozen, kill_cgroup_members,
     set_cgroup_frozen, wait_cgroup_frozen,
 };
+pub use protection::protect_daemon;
 pub use stats::{read_cgroup_stats, CgroupStats};
 
 #[cfg(test)]

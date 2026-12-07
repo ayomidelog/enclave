@@ -178,3 +178,52 @@ fn a_cgroup_with_no_limits_is_not_created() {
     let result = ensure_workspace_cgroup(parent, "test-ws", &config, false).unwrap();
     assert!(result.is_none());
 }
+
+#[test]
+fn daemon_protection_writes_weight_floor_and_membership_v2() {
+    let root = std::env::temp_dir().join(format!(
+        "enclave-cgroup-test-{}-protect-v2",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    super::protection::protect_daemon_for_test(&root, true);
+    let daemon = root.join("enclave-daemon");
+    assert_eq!(
+        std::fs::read_to_string(daemon.join("cpu.weight")).unwrap(),
+        "10000"
+    );
+    assert_eq!(
+        std::fs::read_to_string(daemon.join("memory.low")).unwrap(),
+        (256 * 1024 * 1024).to_string()
+    );
+    assert_eq!(
+        std::fs::read_to_string(daemon.join("cgroup.procs"))
+            .unwrap()
+            .trim(),
+        std::process::id().to_string()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn daemon_protection_writes_shares_and_soft_limit_v1() {
+    let root = std::env::temp_dir().join(format!(
+        "enclave-cgroup-test-{}-protect-v1",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    super::protection::protect_daemon_for_test(&root, false);
+    let cpu = root.join("cpu").join("enclave-daemon");
+    let memory = root.join("memory").join("enclave-daemon");
+    assert_eq!(
+        std::fs::read_to_string(cpu.join("cpu.shares")).unwrap(),
+        "10240"
+    );
+    assert_eq!(
+        std::fs::read_to_string(memory.join("memory.soft_limit_in_bytes")).unwrap(),
+        (256 * 1024 * 1024).to_string()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
