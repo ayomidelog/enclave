@@ -63,7 +63,7 @@ The event stream publishes operation start, phase, and finish; sandbox and works
 
 ## Services
 
-`GET /v1/sandboxes/{sandbox}/services` lists the sandbox's workspaces as discoverable services: stable `<workspace>.<sandbox>.enclave` names, status, bridge IPs, and published ports. Every running workspace resolves its running siblings by those names from a daemon-managed `/etc/hosts` block that start, stop, destroy, and daemon startup keep current; a name that stops resolving means the service is down. Resolution is local to the hosts file, so it works in every DNS mode and under any egress policy — the connection itself is still policed.
+`GET /v1/sandboxes/{sandbox}/services` lists the sandbox's workspaces as discoverable services: stable `<workspace>.<sandbox>.enclave` names, status, bridge IPs, and published ports. Every running workspace resolves its running siblings by those names from a daemon-managed `/etc/hosts` block that start, stop, destroy, and daemon startup keep current; a name that stops resolving means the service is down. Resolution is local to the hosts file, so it works in every DNS mode and under any egress policy. Names are discovery, not connectivity: direct sibling traffic stays blocked at L2 by bridge port isolation, and cross-workspace flows use host-loopback published ports.
 
 ## Lifecycle and ensure
 

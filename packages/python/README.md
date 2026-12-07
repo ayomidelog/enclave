@@ -56,6 +56,9 @@ enc.leases.release(lease["lease_id"])
 template = enc.templates.build("devbox", "app", "node")
 enc.templates.instantiate(template["name"], template["version"], "devbox", "app-copy")
 
+services = enc.sandbox("devbox").services()
+history = enc.projects.usage_history("acme", granularity="day")
+
 for event in enc.events(sandbox="devbox"):
     print(event.type, event.data)
 

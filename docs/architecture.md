@@ -15,11 +15,11 @@ graph LR
 ```
 
 - **CLI** uses the shared client crate. The v1 control API is HTTP/1.1 JSON over the Unix socket, with typed envelopes, capability discovery, idempotency keys, operations, events, and file endpoints.
-- The pre-v1 newline-JSON transport remains for compatibility: `{ "action": "...", "params": { ... } }` in, `{ "ok": bool, "result"?: ..., "error"?: "...", "code"?: "...", "operation_id": "..." }` out.
+- The pre-v1 newline-JSON transport is removed: a request that is not an HTTP/1.1 request line is rejected with `INVALID_ARGUMENT`.
 - Every failure carries a stable machine-readable `code` beside the human `error` message, so a client can tell a missing sandbox from a conflict, an unsupported host, a timeout, or a cleanup that could not release every resource without matching on wording. The code is attached where the failure is raised and carried through the error chain; a failure nobody categorized is `internal`. Successful responses omit it.
 - The daemon uses separate bounded control, transfer, and exec worker pools so lifecycle calls, large copies, and caller-supplied commands cannot starve one another. The default pool sizes are 6 control, 2 transfer, and 16 exec workers, configurable with `ENCLAVE_CONTROL_WORKERS`, `ENCLAVE_TRANSFER_WORKERS`, and `ENCLAVE_EXEC_WORKERS`. Each pool admits at most half its workers to one project and rotates ready work between projects; exec also keeps a per-workspace admission share.
 - A request is classified from its JSON `action` or its HTTP path and `Enclave-Project` header, not by matching text in the payload. The dispatcher waits briefly for a complete request head when a client splits a write, then leaves the bytes on the socket for the worker that serves it.
-- The exec pool is the daemon-wide command capacity bound. A workspace has no artificial in-flight limit by default, and each command runs on its own identity-checked persistent helper, so an interactive command does not block a quick probe. Operators can set `ENCLAVE_EXEC_PER_WORKSPACE` to give a workspace a smaller share. The global exec queue is bounded at 512; when it is full the client receives a structured `rate_limited` response without blocking the accept loop.
+- The exec pool is the daemon-wide command capacity bound. A workspace has no artificial in-flight limit by default, and each command runs on its own identity-checked persistent helper, so an interactive command does not block a quick probe. Operators can set `ENCLAVE_EXEC_PER_WORKSPACE` to give a workspace a smaller share. The global exec queue is bounded at 512; when it is full the client receives a structured `QUEUE_FULL` response without blocking the accept loop.
 - For interactive `workspace enter`, the CLI launches an internal helper that joins the runtime namespaces directly, and its stdout/stderr remain outside the daemon JSON control response. `workspace exec` runs through the daemon instead, which uses a persistent per-runtime helper: validated namespace descriptors and a pidfd are inherited once, while each command is authenticated and revalidated over a private Unix socket. The captured output is returned in the response so the daemon can scrub injected token values from it first; `--no-scrub` takes the direct path and streams instead.
 - Each persistent helper is the leader of its own process group and records its host PID and start time. Cancellation publishes a marker per running command, verifies every helper identity before signalling, and stops all active groups. A recycled PID is never signalled. Foreground commands reap descendants left in their group when the direct child exits; only `workspace exec --background` creates a job intended to outlive the request.
 - Every command creates a durable foreground or background job record. The record carries its job id, command, mode, process identity, process group, status, exit code, TTL, and keep-running policy. A background job is returned immediately and remains tracked after the CLI exits.
@@ -66,7 +66,7 @@ graph TB
 - **Optional host workspace path** can be configured per workspace in the Enclavefile (`workspace_dir = "./project"` or legacy `path = "./project"` / `"/absolute/host/path"`). Relative paths are resolved from the Enclavefile directory. When set, that host directory is mounted at `/home` through an idmapped bind mount instead of the default Enclave-managed workspace directory.
 - **Optional loopback port publishing** is daemon-managed. Declared workspace ports are bound on `127.0.0.1` and proxied to the workspace IP only while the workspace is running.
 - Published-port connections are bounded per port and across the daemon, and a connection that moves no bytes is closed after ten minutes. A live connection is activity for its workspace, so it prevents an idle stop until the connection ends.
-- **Resource limits** (CPU time, memory, max processes, open files) are enforced per workspace using POSIX `setrlimit`/`prlimit`.
+- **Resource limits** (CPU, memory, max processes) are enforced per workspace by its cgroup v2 subtree (`cpu.max`, `memory.max`, `pids.max`), with POSIX `setrlimit` as the fallback on hosts without cgroup v2; open-file limits use `RLIMIT_NOFILE` everywhere.
 - **Runtime hardening** remounts `/proc/sys` and `/sys` read-only, drops capabilities, and applies a seccomp deny list after bootstrap.
 
 ## Enclave Up Lifecycle
@@ -164,7 +164,7 @@ graph LR
     subgraph Services["Platform Services"]
         PE["Policy Engine<br/><small>UID auth via SO_PEERCRED<br/>Per-action allow/deny rules<br/>Deny wins · UID overrides wildcard</small>"]
         RG["Registry<br/><small>Atomic writes (tmp+fsync+rename)<br/>Advisory file locks<br/>Self-repair with --strict</small>"]
-        SN["Snapshots<br/><small>Copy-based workspace snapshots<br/>Portable export/import archives<br/>Symlink rejection guard<br/>Restore with rollback</small>"]
+        SN["Snapshots<br/><small>Deduplicated workspace snapshots<br/>Portable export/import archives<br/>Symlink rejection guard<br/>Restore with rollback</small>"]
         EF["Enclavefile<br/><small>Declarative TOML config<br/>up / down / restart lifecycle<br/>init scaffold generator</small>"]
     end
 ```
@@ -194,13 +194,13 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/daemon/active_operations.rs` | The lifecycle operations in flight, named for shutdown reporting |
 | `src/daemon/state_lock.rs` | Exclusive state-directory daemon ownership lock and metadata record |
 | `src/daemon/rate_limiter.rs` | Per-UID request rate limiting |
-| `src/project/` | Project scope, shared-project catalog, roles, quotas, and per-project state paths |
-| `src/plugin/` | Manifest discovery, JSON-RPC hooks, Landlock filesystem sandbox, artifact signatures, and long-lived supervision |
+| `src/project/` | Project scope, shared-project catalog, roles, quotas, per-project state paths, and usage history |
+| `src/plugin/` | Manifest discovery, JSON-RPC hooks, Landlock/seccomp/UID/cgroup sandbox, artifact signatures, and long-lived supervision |
 | `src/registry/` | Atomic JSON state persistence, file locking, schema migration, and repair |
 | `src/operation/` | The lifecycle journal: operation ids, records, phases, and retention |
 | `src/audit/` | The hash-chained audit log: append, verify, export, rotation |
 | `src/metrics/` | Prometheus exposition: operation, queue, plugin, lease, and network series |
-| `src/policy/` | Policy engine (allow/deny rules, UID matching) |
+| `src/policy/` | Policy engine (allow/deny rules, UID matching, sandbox/workspace scopes) |
 | `src/sandbox/` | Sandbox lifecycle, rootfs bootstrap and cache, and the sandbox cgroup |
 | `src/runtime/` | Self-install and version management: downloads, manifests, signature verification |
 | `src/service/` | Systemd unit generation and service lifecycle |
@@ -213,6 +213,7 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/workspace/certificate/` | The verified host-state record a stop and destroy produce |
 | `src/workspace/inventory/` | The resources a workspace owns, captured before cleanup and compared after |
 | `src/workspace/session/` | Workspace session launch, readiness, namespace handoff, and runtime discovery |
+| `src/workspace/services.rs` | Sibling service discovery: stable names, hosts-file refresh, and the services listing |
 | `src/workspace/storage/` | Managed and quota-backed workspace storage, mounts, and unmount verification |
 | `src/network/` | Network namespace setup (bridge, isolated veth ports, NAT, IPAM, DNS, loopback port publishing) |
 | `src/doctor/` | System diagnostics: registry, mounts, cgroups, networking, loop devices, orphan runtimes, the journal, and host capabilities |

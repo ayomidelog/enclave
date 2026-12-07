@@ -16,11 +16,11 @@ This document covers the Enclave control plane and its trust boundaries. It is s
 |---|---|
 | Client to daemon | Unix socket peer credentials, TLS client certificate, or bearer token, then UID policy and project roles |
 | Daemon to workspace | Namespace helper, cgroup, mount, and network-policy enforcement |
-| Daemon to plugin | Out-of-process JSON-RPC, manifest permissions, Landlock, rlimits, signatures |
+| Daemon to plugin | Out-of-process JSON-RPC, manifest permissions, Landlock, seccomp, cgroup, rlimits, optional UID, signatures |
 | Workspace to host network | Network namespace, iptables policy, published-port mapping |
 | Host administrator to trust store | Root-owned plugin key and plugin directories |
 
-The daemon is trusted with host root. A malicious host root or kernel is outside the model. Plugins run with the daemon UID and a restricted filesystem view, not a separate UID, cgroup, or seccomp profile; that residual risk is documented in [limitations.md](limitations.md).
+The daemon is trusted with host root. A malicious host root or kernel is outside the model. Plugins run confined by default (seccomp deny filter, zeroed capabilities, own cgroup, Landlock, rlimits) and can opt into a separate UID; the remaining residual risks are documented in [limitations.md](limitations.md).
 
 ## Control plane
 

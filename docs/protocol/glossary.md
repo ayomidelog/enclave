@@ -9,6 +9,7 @@
 | **Lease** | Claim on a target whose lifetime is a connection (or TTL) and which drives on-release policy |
 | **Template** | Immutable, versioned environment description with optional seed data |
 | **Snapshot** | Point-in-time copy of workspace storage |
+| **Service** | A running workspace as seen by its sandbox siblings: stable name, bridge IP, published ports |
 | **Clone** | New workspace created from another workspace or snapshot |
 | **Project** | Namespace and security/quota boundary; dedicated daemons optional |
 | **Conformance suite** | Language-neutral fixtures every client must pass |

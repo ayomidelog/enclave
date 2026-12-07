@@ -34,6 +34,12 @@
 - Operator tools: `inspect`, `trace`, `bug-report`, completions, socket-group access, `@enclave/testing` fixtures, composite GitHub Action, ephemeral daemons.
 - Conformance suite: multi-step fixtures, captures, event-stream steps; broadened route coverage.
 - Small contract fixes: `absent` waits, audit actor filters, template scope errors, `QUEUE_FULL`, truthful capability flags.
+- Per-project usage history: per-sweep samples with 30-day retention, `usage/history` API with raw/minute/hour/day bucketing, `project usage --history`, SDK projects surface.
+- Runtime signature enforcement by default (embedded release key, operator trust-file override, uniform across Rust/TS/Python installers); npm and PyPI registry publishes with one-version release tooling; SDK `enclave.toml` connection discovery.
+- Per-plugin UID/cgroup/seccomp isolation with `cpu_shares` fair weights.
+- Per-sandbox and per-workspace policy ACLs (`--sandbox`/`--workspace` rule scopes).
+- Sibling service discovery: `<workspace>.<sandbox>.enclave` names, `services` API/CLI/SDKs.
+- Snapshot storage dedup: unchanged files hardlinked against the previous snapshot, read-only sealing, copy-on-restore.
 
 ### Changed
 
@@ -45,6 +51,8 @@
 - TLS relays half-close and linger so final flow-control frames don't break the pipe.
 - Bulk start serializes against same-sandbox operations.
 - Snapshot import stages with a backup of replaced snapshots.
+- `daemon stop` waits for real exit and escalates past stuck daemons; the daemon protects itself in its own cgroup under workload pressure.
+- Finished job records are purged past retention instead of accumulating forever; release checksum lines must name the archive.
 
 ## 2.4.2 - 2026-10-24
 

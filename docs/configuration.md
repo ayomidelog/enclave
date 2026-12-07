@@ -35,8 +35,7 @@ ssh_options = ["ConnectTimeout=10"]
 
 The URL is `ssh://[user@]host[:port][/remote/socket]`; the remote socket defaults to the standard daemon path, and `ssh_socket` overrides the embedded path when set. An explicit `--socket` or `--tls-address` wins over the mode, and commands that never dial the daemon ignore it.
 
-Precedence is explicit command-line flags, then the nearest `enclave.toml`, then the user configuration file, then built-in defaults. `enclave config show
---effective` prints the resolved config paths, socket, project, and automatic start setting.
+Precedence is explicit command-line flags, then `ENCLAVE_SOCKET`, then the nearest `enclave.toml`, then the user configuration file, then built-in defaults. `enclave config show --effective` prints the resolved config paths, socket, project, and automatic start setting. The SDKs resolve the same way from their `connect()` options: explicit socket, then `ENCLAVE_SOCKET`, then the nearest `enclave.toml` socket and project, then the default. An SSH-tunnel mode is refused there with guidance, since only the CLI dials tunnels implicitly.
 
 ## Example
 

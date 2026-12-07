@@ -41,6 +41,9 @@ await enc.templates.instantiate(template.name, template.version, {
   workspace: "app-copy",
 });
 
+const services = await enc.sandbox("devbox").services();
+const history = await enc.projects.usageHistory("acme", { granularity: "day" });
+
 for await (const event of enc.events({ sandbox: "devbox" })) {
   console.log(event.type, event.data);
 }

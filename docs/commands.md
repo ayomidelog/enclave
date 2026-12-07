@@ -704,8 +704,8 @@ A snapshot records a tree digest over `fs/` and `home-upper/`; `verify` recomput
 ```bash
 enclave policy show
 enclave policy default <allow|deny>
-enclave policy allow   [--uid UID] <action-pattern>
-enclave policy deny    [--uid UID] <action-pattern>
+enclave policy allow   [--uid UID] [--sandbox SB]... [--workspace WS]... <action-pattern>
+enclave policy deny    [--uid UID] [--sandbox SB]... [--workspace WS]... <action-pattern>
 enclave policy clear   [--uid UID]
 ```
 
@@ -713,8 +713,8 @@ enclave policy clear   [--uid UID]
 |---------|-------------|
 | `show` | Display the current policy rules. |
 | `default` | Set the default policy to allow or deny. |
-| `allow` | Add an allow rule for an action pattern (optionally per-UID). |
-| `deny` | Add a deny rule for an action pattern (optionally per-UID). |
+| `allow` | Add an allow rule for an action pattern (optionally per-UID, per-sandbox, per-workspace). |
+| `deny` | Add a deny rule for an action pattern (optionally per-UID, per-sandbox, per-workspace). |
 | `clear` | Remove all rules (optionally per-UID). |
 
 `show` reads the policy; the other four change it. Those four are restricted to root whatever the rules say, because authorizing them against the policy they edit would let a rule that allowed `policy.allow` grant its holder every other action.

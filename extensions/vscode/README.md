@@ -4,12 +4,12 @@ Tree view over a running Enclave daemon: sandboxes and their workspaces, per-wor
 
 ## Requires
 
-A Linux host with a running Enclave daemon. The extension talks to the same socket as the CLI (`ENCLAVE_SOCKET` or the default socket path) through `@enclave/sdk`; every row in the tree is a live daemon object.
+A Linux host with a running Enclave daemon. The extension talks to the same socket as the CLI (`ENCLAVE_SOCKET`, the nearest `enclave.toml`, or the default socket path) through `@enclave/sdk`; every row in the tree is a live daemon object.
 
 ## Settings
 
 - `enclave.binary`: path to the `enclave` CLI used for shells (default `enclave`).
-- `enclave.socketPath`: daemon socket path (default empty, meaning `ENCLAVE_SOCKET` or the default socket).
+- `enclave.socketPath`: daemon socket path (default empty, meaning `ENCLAVE_SOCKET`, the nearest `enclave.toml`, or the default socket).
 
 ## Commands
 

@@ -17,7 +17,9 @@ Enclave keeps durable state under its configured `state_dir` and uses a small nu
 ├── daemon.lock                  # Exclusive daemon owner record while the daemon runs
 ├── policy.json                  # Authorization rules
 ├── policy.lock                  # Advisory file lock
-├── jobs/                        # Durable command job records
+├── jobs/                        # Durable command job records (terminal records purged past retention)
+├── usage.json                   # Cumulative per-project usage totals
+├── usage-history/               # Per-day per-sweep usage samples (30-day retention)
 ├── plugins/                     # State-local plugin artifacts
 ├── plugin-data/                 # Per-plugin writable data directories
 ├── plugin-keys/                 # Trusted Ed25519 plugin public keys
@@ -127,14 +129,14 @@ Cleanup is the other half of a backend's behavior. A stop unmounts the image and
 ## Runtime and snapshot data
 
 - `workspaces/<workspace-id>/runtime/` stores runtime metadata such as PID, logs, and readiness markers. Persistent `workspace exec` diagnostics are appended to `session-helper.log`; the helper socket itself uses a short private path under `/run/enclave` and is removed when the runtime identity is invalidated.
-- `jobs/<job-id>.json` stores one durable record per command job, shared across sandboxes and filtered by sandbox and workspace id when listed. A record includes its job id, sandbox and workspace ids, command line, foreground/background mode, start and finish times, helper PID and start-time identity, process group, status, exit code, TTL, and keep-running policy. The daemon reconciles records against process identity on startup and before sweeping; terminal records remain available to `workspace jobs`.
+- `jobs/<job-id>.json` stores one durable record per command job, shared across sandboxes and filtered by sandbox and workspace id when listed. A record includes its job id, sandbox and workspace ids, command line, foreground/background mode, start and finish times, helper PID and start-time identity, process group, status, exit code, TTL, and keep-running policy. The daemon reconciles records against process identity on startup and before sweeping; terminal records remain available to `workspace jobs` within retention (24 hours or 200 per workspace, running jobs never purged).
 - Workspace metadata records `last_request_at`, `last_process_activity_at`, and `last_stopped_at` alongside the runtime identity. Status and stats reads do not update activity. Idle stop uses the first two, while destroy-after measures the age of `last_stopped_at`.
 - `workspaces/<workspace-id>/ns/` stores mount and PID namespace references while a runtime is active. Enclave validates these references with the recorded runtime PID and start time before treating a workspace as active.
 - `daemon.lock` is held exclusively while the daemon owns the state directory. Its JSON record identifies the daemon PID, socket, binary version, binary path, and start time; the file is removed when the owning daemon exits normally.
-- `workspaces/<workspace-id>/snapshots/` stores copy-based workspace snapshots.
+- `workspaces/<workspace-id>/snapshots/` stores workspace snapshots with unchanged files hardlinked against the previous snapshot.
 - `snapshot export` packages one of those snapshot directories as a tar or tar.gz archive for transfer or backup.
-- Snapshot data is currently a full copy of the workspace overlay data, which is why snapshot retention matters for disk usage.
-- Regular snapshot files use reflink or `copy_file_range` acceleration when the filesystem supports it, while preserving the existing staged copy semantics.
+- Snapshot data shares unchanged files with the previous snapshot through hardlinks, so repeated snapshots cost only their changed files on any filesystem; changed files still cost full copies, which is why snapshot retention matters for disk usage. Snapshot trees are sealed read-only and restores copy to fresh inodes.
+- Snapshot copies prefer hardlinks for unchanged files, then reflink or `copy_file_range` acceleration when the filesystem supports it, while preserving the existing staged copy semantics.
 
 ## Repairing stale state
 

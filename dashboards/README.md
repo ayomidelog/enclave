@@ -26,4 +26,4 @@ The metrics endpoint lives on the daemon Unix socket, not TCP, so scrape it thro
 | EnclaveDiskLow / EnclaveDiskCritical | Under 5 GiB / 1 GiB free on the state filesystem | Snapshots, rootfs images, audit segments |
 | EnclaveLeaseChurnHigh (warning) | Lease events sustained above 10/s for 10m | `enclave_lease_events_total` by event |
 
-Thresholds are starting points for a single host; scale disk bytes with the state filesystem and lease churn with client count. Per-project usage for chargeback comes from `GET /v1/projects/{name}/usage`, not from these series.
+Thresholds are starting points for a single host; scale disk bytes with the state filesystem and lease churn with client count. Per-project usage for chargeback comes from `GET /v1/projects/{name}/usage` (and its 30-day history at `/usage/history`), not from these series.
