@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use chrono::{SecondsFormat, Utc};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
@@ -20,7 +21,7 @@ mod registry;
 pub use registry::{export_template, fetch_template, import_template, FetchSource};
 pub(crate) mod setup_cache;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct TemplateManifest {
     pub name: String,
     pub version: String,
@@ -66,7 +67,7 @@ pub fn manifest_digest(manifest: &TemplateManifest) -> String {
     format!("{:x}", sha2::Sha256::digest(&encoded))
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct TemplateProvenance {
     pub created_at: String,
     pub daemon_version: String,
@@ -77,7 +78,7 @@ pub struct TemplateProvenance {
     pub setup: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct TemplateWorkspace {
     pub limits: WorkspaceLimits,
     pub auth_providers: Vec<String>,

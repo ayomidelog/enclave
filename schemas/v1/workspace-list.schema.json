@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "WorkspaceListItem": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/WorkspaceStatus"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "status"
+      ],
+      "type": "object"
+    },
+    "WorkspaceStatus": {
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A runtime launch is in progress and the workspace is not usable yet.",
+          "enum": [
+            "starting"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The runtime is frozen and keeps its process state until resumed.",
+          "enum": [
+            "paused"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Teardown is in progress. The runtime may still exist until the transition to `Stopped` commits.",
+          "enum": [
+            "stopping"
+          ],
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "items": {
+    "$ref": "#/definitions/WorkspaceListItem"
+  },
+  "title": "Array_of_WorkspaceListItem",
+  "type": "array"
+}

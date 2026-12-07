@@ -11,6 +11,16 @@ use super::routes::Route;
 const ENSURE_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 const MIB: u64 = 1024 * 1024;
 
+fn change(field: &str, from: Option<Value>, to: Option<Value>, applied: &str) -> Value {
+    serde_json::to_value(enclave_protocol::Change {
+        field: field.to_string(),
+        from,
+        to,
+        applied: applied.to_string(),
+    })
+    .expect("change serializes")
+}
+
 pub(super) fn sandbox(
     route: &Route,
     sandbox: &str,
@@ -60,12 +70,7 @@ pub(super) fn sandbox(
                         with_identity(&Value::Object(resize), "sandbox", sandbox, &[]),
                     )?;
                     for (field, from, to) in pending {
-                        changes.push(json!({
-                            "field": field,
-                            "from": from,
-                            "to": to,
-                            "applied": "live",
-                        }));
+                        changes.push(change(field, Some(from), Some(to), "live"));
                     }
                 }
                 let state = current
@@ -80,12 +85,12 @@ pub(super) fn sandbox(
                         "sandbox.start",
                         json!({ "sandbox": sandbox }),
                     )?;
-                    changes.push(json!({
-                        "field": "state",
-                        "from": state,
-                        "to": "running",
-                        "applied": "live"
-                    }));
+                    changes.push(change(
+                        "state",
+                        Some(json!(state)),
+                        Some(json!("running")),
+                        "live",
+                    ));
                 }
                 let after = env.call(
                     Target::Sandbox,
@@ -113,16 +118,18 @@ pub(super) fn sandbox(
                     "sandbox.create",
                     created_body.clone(),
                 ) {
-                    Ok(created) => {
+                    Ok(_) => {
+                        let after = env.call(
+                            Target::Sandbox,
+                            Some(sandbox),
+                            None,
+                            "sandbox.status",
+                            json!({ "sandbox": sandbox }),
+                        )?;
                         return Ok(json!({
-                            "sandbox": created,
+                            "sandbox": after,
                             "changed": true,
-                            "changes": [{
-                                "field": "sandbox",
-                                "from": null,
-                                "to": "running",
-                                "applied": "create"
-                            }],
+                            "changes": [change("sandbox", None, Some(json!("running")), "create")],
                         }));
                     }
                     Err(error) if error.code == ErrorCode::SandboxAlreadyExists && !retried => {
@@ -172,7 +179,7 @@ pub(super) fn workspace(
                     "workspace.create",
                     create_body,
                 ) {
-                    Ok(created) => {
+                    Ok(_) => {
                         if start {
                             env.call(
                                 Target::Workspace,
@@ -185,15 +192,16 @@ pub(super) fn workspace(
                         if let Some((condition, timeout)) = &wait {
                             wait_for_workspace(env, sandbox, workspace, condition, *timeout)?;
                         }
+                        let after = status(env, sandbox, workspace)?;
                         return Ok(json!({
-                            "workspace": created,
+                            "workspace": after,
                             "changed": true,
-                            "changes": [{
-                                "field": "workspace",
-                                "from": null,
-                                "to": if start { "running" } else { "stopped" },
-                                "applied": "create"
-                            }],
+                            "changes": [change(
+                                "workspace",
+                                None,
+                                Some(json!(if start { "running" } else { "stopped" })),
+                                "create",
+                            )],
                         }));
                     }
                     Err(error) if error.code == ErrorCode::WorkspaceAlreadyExists && !retried => {
@@ -275,22 +283,22 @@ fn update_existing(
                 } else {
                     "live"
                 };
-                changes.push(json!({
-                    "field": "disk_mb",
-                    "from": from,
-                    "to": megabytes(resized.get("new_disk_bytes")),
-                    "applied": applied,
-                }));
+                changes.push(change(
+                    "disk_mb",
+                    Some(from),
+                    Some(megabytes(resized.get("new_disk_bytes"))),
+                    applied,
+                ));
                 if flattened.get("memory_mb").is_some() {
                     let memory_from = megabytes(resized.get("previous_memory_bytes"));
                     let memory_to = megabytes(resized.get("new_memory_bytes"));
                     if memory_from != memory_to {
-                        changes.push(json!({
-                            "field": "memory_mb",
-                            "from": memory_from,
-                            "to": memory_to,
-                            "applied": "live",
-                        }));
+                        changes.push(change(
+                            "memory_mb",
+                            Some(memory_from),
+                            Some(memory_to),
+                            "live",
+                        ));
                     }
                 }
             }
@@ -351,15 +359,10 @@ fn update_existing(
             ),
         )?;
         for (field, from, to) in pending {
-            changes.push(json!({
-                "field": field,
-                "from": from,
-                "to": to,
-                "applied": "live",
-            }));
+            changes.push(change(field, Some(from), Some(to), "live"));
         }
         for field in complex {
-            changes.push(json!({ "field": field, "applied": "live" }));
+            changes.push(change(field, None, None, "live"));
         }
     }
 
@@ -375,12 +378,12 @@ fn update_existing(
             "workspace.start",
             json!({ "sandbox": sandbox, "workspace": workspace }),
         )?;
-        changes.push(json!({
-            "field": "state",
-            "from": "stopped",
-            "to": "running",
-            "applied": "live"
-        }));
+        changes.push(change(
+            "state",
+            Some(json!("stopped")),
+            Some(json!("running")),
+            "live",
+        ));
     } else if start && state == "paused" {
         env.call(
             Target::Workspace,
@@ -389,12 +392,12 @@ fn update_existing(
             "workspace.resume",
             json!({ "sandbox": sandbox, "workspace": workspace }),
         )?;
-        changes.push(json!({
-            "field": "state",
-            "from": "paused",
-            "to": "running",
-            "applied": "live"
-        }));
+        changes.push(change(
+            "state",
+            Some(json!("paused")),
+            Some(json!("running")),
+            "live",
+        ));
     }
     let after = status(env, sandbox, workspace)?;
     Ok(json!({

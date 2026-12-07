@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "properties": {
+    "capability_impact": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "check": {
+      "type": "string"
+    },
+    "message": {
+      "type": "string"
+    },
+    "remediation": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "check",
+    "message",
+    "status"
+  ],
+  "title": "PreflightCheck",
+  "type": "object"
+}

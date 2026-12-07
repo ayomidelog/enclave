@@ -17,7 +17,6 @@ import type {
   Lifecycle,
   Lease,
   LeaseSpec,
-  NetworkPolicy,
   Operation,
   PreflightCheck,
   Template,
@@ -27,20 +26,22 @@ import type {
   TemplateFetchSpec,
   TemplateImportSpec,
   TemplateInstantiateSpec,
-  SandboxInfo,
+  SandboxListItem,
   SandboxSpec,
-  WorkspaceInfo,
+  SandboxStatusReport,
+  WorkspaceListItem,
   WorkspaceSpec,
+  WorkspaceStatusReport,
 } from "./types.js";
 
 interface SandboxEnsureData {
-  sandbox: SandboxInfo;
+  sandbox: SandboxStatusReport;
   changed: boolean;
   changes: Change[];
 }
 
 interface WorkspaceEnsureData {
-  workspace: WorkspaceInfo;
+  workspace: WorkspaceStatusReport;
   changed: boolean;
   changes: Change[];
 }
@@ -74,15 +75,18 @@ function lifecycleBody(lifecycle: Lifecycle | undefined): Record<string, unknown
 export class SandboxesResource {
   constructor(private readonly transport: Transport) {}
 
-  async list(): Promise<SandboxInfo[]> {
-    return this.transport.request<SandboxInfo[]>("GET", "/v1/sandboxes");
+  async list(): Promise<SandboxListItem[]> {
+    return this.transport.request<SandboxListItem[]>("GET", "/v1/sandboxes");
   }
 
   sandbox(name: string): SandboxResource {
     return new SandboxResource(this.transport, name);
   }
 
-  async ensure(name: string, spec: SandboxSpec = {}): Promise<EnsureResult<SandboxInfo>> {
+  async ensure(
+    name: string,
+    spec: SandboxSpec = {},
+  ): Promise<EnsureResult<SandboxStatusReport>> {
     return this.sandbox(name).ensure(spec);
   }
 }
@@ -93,14 +97,14 @@ export class SandboxResource {
     readonly name: string,
   ) {}
 
-  async get(): Promise<SandboxInfo> {
-    return this.transport.request<SandboxInfo>(
+  async get(): Promise<SandboxStatusReport> {
+    return this.transport.request<SandboxStatusReport>(
       "GET",
       `/v1/sandboxes/${segment(this.name)}`,
     );
   }
 
-  async ensure(spec: SandboxSpec = {}): Promise<EnsureResult<SandboxInfo>> {
+  async ensure(spec: SandboxSpec = {}): Promise<EnsureResult<SandboxStatusReport>> {
     const body: Record<string, unknown> = {
       ...limitsBody(spec.limits),
       start: spec.start ?? true,
@@ -180,8 +184,8 @@ export class WorkspacesResource {
     private readonly sandboxName: string,
   ) {}
 
-  async list(): Promise<WorkspaceInfo[]> {
-    return this.transport.request<WorkspaceInfo[]>(
+  async list(): Promise<WorkspaceListItem[]> {
+    return this.transport.request<WorkspaceListItem[]>(
       "GET",
       `/v1/sandboxes/${segment(this.sandboxName)}/workspaces`,
     );
@@ -191,7 +195,10 @@ export class WorkspacesResource {
     return new WorkspaceResource(this.transport, this.sandboxName, name);
   }
 
-  ensure(name: string, spec: WorkspaceSpec = {}): Promise<EnsureResult<WorkspaceInfo>> {
+  ensure(
+    name: string,
+    spec: WorkspaceSpec = {},
+  ): Promise<EnsureResult<WorkspaceStatusReport>> {
     return this.workspace(name).ensure(spec);
   }
 }
@@ -215,8 +222,8 @@ export class WorkspaceResource {
     return `/v1/sandboxes/${segment(this.sandboxName)}/workspaces/${segment(this.name)}`;
   }
 
-  async get(): Promise<WorkspaceInfo> {
-    return this.transport.request<WorkspaceInfo>("GET", this.base);
+  async get(): Promise<WorkspaceStatusReport> {
+    return this.transport.request<WorkspaceStatusReport>("GET", this.base);
   }
 
   async status(): Promise<Record<string, unknown>> {
@@ -235,7 +242,7 @@ export class WorkspaceResource {
     );
   }
 
-  async ensure(spec: WorkspaceSpec = {}): Promise<EnsureResult<WorkspaceInfo>> {
+  async ensure(spec: WorkspaceSpec = {}): Promise<EnsureResult<WorkspaceStatusReport>> {
     const body: Record<string, unknown> = {
       ...limitsBody(spec.limits),
       ...lifecycleBody(spec.lifecycle),

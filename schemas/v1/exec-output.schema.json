@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "A buffered exec result: exit code and terminating signal, base64 outputs, truncation and timing, the cwd the command effectively ran in, and the job/namespace identity for follow-up calls. `status`/`pid` only appear for background launches.",
+  "properties": {
+    "background_job_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duration_ms": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "effective_cwd": {
+      "type": "string"
+    },
+    "exit_code": {
+      "format": "int32",
+      "type": "integer"
+    },
+    "job_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "mount_ns": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pid": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "pid_ns": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "signal": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "stderr_base64": {
+      "type": "string"
+    },
+    "stdout_base64": {
+      "type": "string"
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "duration_ms",
+    "effective_cwd",
+    "exit_code",
+    "stderr_base64",
+    "stdout_base64",
+    "truncated"
+  ],
+  "title": "ExecOutput",
+  "type": "object"
+}

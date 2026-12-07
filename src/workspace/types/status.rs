@@ -3,9 +3,10 @@
 //! The status is what every other part of the system reads to decide whether a
 //! workspace may be started, stopped, or reported as usable.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkspaceStatus {
     /// A runtime launch is in progress and the workspace is not usable yet.

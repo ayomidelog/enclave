@@ -1,5 +1,6 @@
 import { EnclaveError } from "@enclave/sdk";
 import type {
+  Capabilities,
   DaemonInfo,
   EnsureResult,
   ExecOptions,
@@ -96,7 +97,16 @@ export class FakeWorkspace {
     let sandbox = this.state.sandboxes.get(this.sandboxName);
     if (!sandbox) {
       sandbox = {
-        info: { id: this.sandboxName, name: this.sandboxName, status: "running", suite: "fake" },
+        info: {
+          id: this.sandboxName,
+          name: this.sandboxName,
+          created_at: new Date(0).toISOString(),
+          status: "running",
+          rootfs_path: `/fake/${this.sandboxName}/rootfs`,
+          rootfs_tier: "copied",
+          rootfs_disk_usage_bytes: 0,
+          workspace_count: 0,
+        },
         workspaces: new Map(),
       };
       this.state.sandboxes.set(this.sandboxName, sandbox);
@@ -107,11 +117,11 @@ export class FakeWorkspace {
     }
     const info: WorkspaceInfo = {
       id: `${this.sandboxName}-${this.name}`,
-      sandbox_id: sandbox.info.id,
       name: this.name,
+      created_at: new Date(0).toISOString(),
+      allocated_path: `/fake/${this.sandboxName}/${this.name}`,
       status: "running",
-      limits: {},
-      published_ports: [],
+      process_count: 0,
     };
     void spec;
     sandbox.workspaces.set(this.name, info);
@@ -177,8 +187,12 @@ export class FakeSandbox {
     const info: SandboxInfo = {
       id: this.name,
       name: this.name,
+      created_at: new Date(0).toISOString(),
       status: "running",
-      suite: "fake",
+      rootfs_path: `/fake/${this.name}/rootfs`,
+      rootfs_tier: "copied",
+      rootfs_disk_usage_bytes: 0,
+      workspace_count: 0,
     };
     this.state.sandboxes.set(this.name, { info, workspaces: new Map() });
     return {
@@ -198,16 +212,62 @@ export class FakeSandbox {
   }
 }
 
+const FAKE_CAPABILITIES: Capabilities = {
+  apparmor: false,
+  audit_chain: false,
+  cancellation: true,
+  cgroup_v2: false,
+  clone: true,
+  clone_reflink: false,
+  ensure: true,
+  events: true,
+  files: true,
+  health_detailed: true,
+  idempotency: true,
+  idmapped_mounts: false,
+  iptables_backend: null,
+  json: true,
+  leases: true,
+  network_ca: false,
+  network_dns: false,
+  network_explicit_proxy: false,
+  network_fqdn: false,
+  network_ingress: false,
+  network_ipv6: false,
+  network_learn: false,
+  network_lists: false,
+  network_policy: true,
+  network_sni: false,
+  network_url: false,
+  nftables_backend: false,
+  operations: true,
+  plugins: false,
+  process_api: true,
+  projects: false,
+  pty: true,
+  quota_images: false,
+  quotas: false,
+  remote_mtls: false,
+  resource_api: true,
+  rootless_profile: false,
+  seccomp: false,
+  selinux: false,
+  snapshot_diff: true,
+  snapshots: true,
+  streaming: true,
+  templates: true,
+};
+
 export class FakeEnclave {
-  readonly capabilities: Record<string, boolean | string | null>;
+  readonly capabilities: Capabilities;
   private readonly state: FakeState = {
     sandboxes: new Map(),
     scripts: new Map(),
     failures: new Map(),
   };
 
-  constructor(capabilities: Record<string, boolean | string | null> = {}) {
-    this.capabilities = { network_policy: true, snapshots: true, ...capabilities };
+  constructor(capabilities: Partial<Capabilities> = {}) {
+    this.capabilities = { ...FAKE_CAPABILITIES, ...capabilities };
   }
 
   async info(): Promise<DaemonInfo> {
@@ -217,6 +277,7 @@ export class FakeEnclave {
       capabilities: { ...this.capabilities },
       host: { kernel: "fake", distro_agnostic: true },
       uptime_secs: 0,
+      stop_budget_ms: 0,
     };
   }
 

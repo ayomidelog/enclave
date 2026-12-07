@@ -1,0 +1,65 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "SandboxListItem": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project": {
+          "default": "",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/SandboxStatus"
+        },
+        "workspace_count": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "status",
+        "workspace_count"
+      ],
+      "type": "object"
+    },
+    "SandboxStatus": {
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "paused",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A start or resume transition is in progress.",
+          "enum": [
+            "starting"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A stop transition is in progress.",
+          "enum": [
+            "stopping"
+          ],
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "items": {
+    "$ref": "#/definitions/SandboxListItem"
+  },
+  "title": "Array_of_SandboxListItem",
+  "type": "array"
+}

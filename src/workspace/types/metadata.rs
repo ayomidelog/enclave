@@ -1,5 +1,6 @@
 //! The record of one workspace, and the namespace references it holds.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::limits::WorkspaceLimits;
@@ -125,7 +126,7 @@ pub struct WorkspaceMetadata {
 }
 
 /// A template version recorded on the workspace it created.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TemplateRef {
     pub name: String,
     pub version: String,

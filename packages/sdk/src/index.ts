@@ -46,6 +46,7 @@ export type {
 } from "./exec-stream.js";
 export type { TransportOptions, RawResponse } from "./transport.js";
 export type {
+  Capabilities,
   Change,
   DaemonInfo,
   EnsureResult,
@@ -54,13 +55,17 @@ export type {
   ExecOptions,
   ExecResult,
   FileEntry,
+  FileKind,
   EgressRule,
   IngressRule,
   Lease,
   LeaseSpec,
+  LeaseTarget,
+  LeaseView,
   Limits,
   Lifecycle,
   NetworkPolicy,
+  OnRelease,
   Template,
   TemplateBuildSpec,
   TemplateBuildFileSpec,
@@ -68,12 +73,19 @@ export type {
   TemplateFetchSpec,
   TemplateImportSpec,
   TemplateInstantiateSpec,
+  TemplateManifest,
   Operation,
   PreflightCheck,
   SandboxInfo,
+  SandboxListItem,
   SandboxSpec,
+  SandboxStatusReport,
   WorkspaceInfo,
+  WorkspaceLimits,
+  WorkspaceListItem,
+  WorkspaceNetworkPolicy,
   WorkspaceSpec,
+  WorkspaceStatusReport,
 } from "./types.js";
 export type { ErrorCode, EventType } from "./generated.js";
 export { allowRule, denyRule, workspaceBundle, exampleBundle } from "./network.js";

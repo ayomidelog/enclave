@@ -54,7 +54,7 @@ impl FromStr for BootstrapMethod {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SandboxStatus {
     /// A start or resume transition is in progress.
@@ -98,7 +98,7 @@ impl SandboxStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Default)]
 pub struct SandboxLimits {
     pub cpu_percent: Option<f64>,
     pub memory_bytes: Option<u64>,
@@ -267,7 +267,7 @@ pub struct SandboxMetadata {
     pub status: SandboxStatus,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxListItem {
     pub id: String,
     pub name: String,
@@ -303,7 +303,7 @@ pub struct SandboxResizeReport {
 /// that way for its whole life. It is reported as a value rather than as a
 /// sentence so a caller can branch on it, with the sentence in the command
 /// output where a person reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RootfsTier {
     /// The rootfs is an OverlayFS mount whose lower layer is the shared cached
@@ -325,7 +325,7 @@ impl RootfsTier {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxStatusReport {
     pub id: String,
     pub name: String,

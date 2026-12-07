@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use enclave_protocol::capabilities::DaemonInfo;
 use enclave_protocol::envelope::{ApiError, Envelope};
-use enclave_protocol::{Capabilities, Event, Operation};
+use enclave_protocol::{Capabilities, Change, Event, ExecOutput, FileEntry, Operation};
 use schemars::schema_for;
 use serde_json::{json, Value};
 
@@ -20,6 +21,32 @@ fn main() {
     schemas.insert("capabilities", schema_for!(Capabilities));
     schemas.insert("event", schema_for!(Event));
     schemas.insert("operation", schema_for!(Operation));
+    schemas.insert("daemon", schema_for!(DaemonInfo));
+    schemas.insert("change", schema_for!(Change));
+    schemas.insert("file-entry", schema_for!(FileEntry));
+    schemas.insert("exec-output", schema_for!(ExecOutput));
+    schemas.insert(
+        "sandbox-list",
+        schema_for!(Vec<enclave::sandbox::SandboxListItem>),
+    );
+    schemas.insert(
+        "sandbox-status",
+        schema_for!(enclave::sandbox::SandboxStatusReport),
+    );
+    schemas.insert(
+        "workspace-list",
+        schema_for!(Vec<enclave::workspace::WorkspaceListItem>),
+    );
+    schemas.insert(
+        "workspace-status",
+        schema_for!(enclave::workspace::WorkspaceStatusReport),
+    );
+    schemas.insert("lease", schema_for!(enclave::wire::LeaseView));
+    schemas.insert(
+        "template",
+        schema_for!(enclave::workspace::TemplateManifest),
+    );
+    schemas.insert("preflight", schema_for!(enclave::wire::PreflightCheck));
 
     let mut components = serde_json::Map::new();
     for (name, schema) in &schemas {
@@ -53,6 +80,17 @@ fn display_name(file: &str) -> &'static str {
         "capabilities" => "Capabilities",
         "event" => "Event",
         "operation" => "Operation",
+        "daemon" => "DaemonInfo",
+        "change" => "Change",
+        "file-entry" => "FileEntry",
+        "exec-output" => "ExecOutput",
+        "sandbox-list" => "SandboxList",
+        "sandbox-status" => "SandboxStatusReport",
+        "workspace-list" => "WorkspaceList",
+        "workspace-status" => "WorkspaceStatusReport",
+        "lease" => "LeaseView",
+        "template" => "TemplateManifest",
+        "preflight" => "PreflightCheck",
         _ => unreachable!(),
     }
 }

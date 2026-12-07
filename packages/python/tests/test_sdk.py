@@ -180,11 +180,53 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "POST" and self.path.endswith("/jobs/job-1/cancel"):
             self._envelope({"job_id": "job-1", "cancelled": True})
         elif method == "POST" and self.path == "/v1/leases":
-            self._envelope({"lease_id": "lease-1", "holder": "test"})
+            self._envelope(
+                {
+                    "lease_id": "lease-1",
+                    "holder": "test",
+                    "target": {"sandbox": "demo"},
+                    "expires_at": "2026-01-01T00:01:00Z",
+                    "ttl_ms": 5000,
+                    "on_release": {"workspaces": "keep", "if_last": None},
+                    "uid": 1000,
+                    "connection_bound": False,
+                    "project": "default",
+                    "best_effort": True,
+                }
+            )
         elif method == "GET" and self.path == "/v1/leases":
-            self._envelope([{"lease_id": "lease-1", "holder": "test"}])
+            self._envelope(
+                [
+                    {
+                        "lease_id": "lease-1",
+                        "holder": "test",
+                        "target": {"sandbox": "demo"},
+                        "expires_at": "2026-01-01T00:01:00Z",
+                        "ttl_ms": 5000,
+                        "on_release": {"workspaces": "keep", "if_last": None},
+                        "uid": 1000,
+                        "connection_bound": False,
+                        "project": "default",
+                        "best_effort": True,
+                    }
+                ]
+            )
         elif method == "DELETE" and self.path == "/v1/leases/lease-1":
-            self._envelope({"lease_id": "lease-1", "released": True})
+            self._envelope(
+                {
+                    "lease_id": "lease-1",
+                    "holder": "test",
+                    "target": {"sandbox": "demo"},
+                    "expires_at": "2026-01-01T00:01:00Z",
+                    "ttl_ms": 5000,
+                    "on_release": {"workspaces": "keep", "if_last": None},
+                    "uid": 1000,
+                    "connection_bound": False,
+                    "project": "default",
+                    "best_effort": True,
+                    "released": True,
+                }
+            )
         elif method == "GET" and self.path == "/v1/templates":
             self._envelope([{"name": "node", "version": "1"}])
         elif method == "POST" and self.path == "/v1/templates":
@@ -497,8 +539,10 @@ class SdkTest(unittest.TestCase):
         lease = enc.leases.acquire(
             target={"sandbox": "demo"}, holder="test", ttl_ms=5000
         )
-        self.assertEqual(lease["lease_id"], "lease-1")
-        self.assertEqual(enc.leases.list()[0]["lease_id"], "lease-1")
+        self.assertEqual(lease.lease_id, "lease-1")
+        self.assertEqual(lease.target.sandbox, "demo")
+        self.assertEqual(lease.on_release.workspaces, "keep")
+        self.assertEqual(enc.leases.list()[0].lease_id, "lease-1")
         enc.leases.release("lease-1")
         template = enc.templates.build("demo", "app", "node")
         self.assertEqual(template["name"], "node")
@@ -749,7 +793,7 @@ class SdkTest(unittest.TestCase):
         lease = enc.leases.acquire_bound(target={"sandbox": "demo"})
         self.assertIsInstance(lease, BoundLease)
         self.assertEqual(lease.lease_id, "lease-1")
-        self.assertTrue(lease.release()["released"])
+        self.assertEqual(lease.release().lease_id, "lease-1")
 
     def test_explicit_idempotency_keys_reach_the_header(self):
         enc = Enclave.connect(self.socket_path)

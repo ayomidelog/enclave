@@ -17,6 +17,11 @@ pub mod workspace;
 
 mod client;
 pub(crate) mod client_actions;
+/// Wire models from private modules, re-exported for schema generation.
+pub mod wire {
+    pub use crate::daemon::lease_manager::{LeaseTarget, LeaseView, OnRelease};
+    pub use crate::doctor::PreflightCheck;
+}
 mod config;
 mod daemon;
 mod deadlines;

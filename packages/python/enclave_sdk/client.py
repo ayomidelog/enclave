@@ -16,7 +16,14 @@ from .models import (
     Event,
     ExecResult,
     FileEntry,
+    Lease,
+    LeaseTarget,
+    LeaseView,
+    OnRelease,
     Operation,
+    OperationActor,
+    OperationPhase,
+    OperationTarget,
     PreflightCheck,
     SandboxInfo,
     WorkspaceInfo,
@@ -809,12 +816,16 @@ class Leases:
     def __init__(self, transport: Transport):
         self.transport = transport
 
-    def list(self) -> list[dict[str, Any]]:
-        return self.transport.request_json("GET", "/v1/leases")
+    def list(self) -> list[Lease]:
+        return [
+            _lease(item) for item in self.transport.request_json("GET", "/v1/leases")
+        ]
 
-    def get(self, lease_id: str) -> dict[str, Any]:
-        return self.transport.request_json(
-            "GET", f"/v1/leases/{segment(lease_id)}"
+    def get(self, lease_id: str) -> Lease:
+        return _lease(
+            self.transport.request_json(
+                "GET", f"/v1/leases/{segment(lease_id)}"
+            )
         )
 
     def acquire(
@@ -824,31 +835,40 @@ class Leases:
         ttl_ms: int | None = None,
         on_release: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> Lease:
         body = {
             "target": target,
             "holder": holder,
             "ttl_ms": ttl_ms,
             "on_release": on_release,
         }
-        return self.transport.request_json(
-            "POST", "/v1/leases", _without_none(body), idempotency_key or _idempotency_key()
+        return _lease(
+            self.transport.request_json(
+                "POST",
+                "/v1/leases",
+                _without_none(body),
+                idempotency_key or _idempotency_key(),
+            )
         )
 
-    def renew(self, lease_id: str, ttl_ms: int = 60_000) -> dict[str, Any]:
-        return self.transport.request_json(
-            "POST",
-            f"/v1/leases/{segment(lease_id)}/renew",
-            {"ttl_ms": ttl_ms},
-            _idempotency_key(),
+    def renew(self, lease_id: str, ttl_ms: int = 60_000) -> Lease:
+        return _lease(
+            self.transport.request_json(
+                "POST",
+                f"/v1/leases/{segment(lease_id)}/renew",
+                {"ttl_ms": ttl_ms},
+                _idempotency_key(),
+            )
         )
 
-    def release(self, lease_id: str) -> dict[str, Any]:
-        return self.transport.request_json(
-            "DELETE",
-            f"/v1/leases/{segment(lease_id)}",
-            None,
-            _idempotency_key(),
+    def release(self, lease_id: str) -> Lease:
+        return _lease(
+            self.transport.request_json(
+                "DELETE",
+                f"/v1/leases/{segment(lease_id)}",
+                None,
+                _idempotency_key(),
+            )
         )
 
     def acquire_bound(
@@ -868,13 +888,13 @@ class Leases:
             }
         )
         lease, connection = self.transport.request_held("POST", "/v1/leases", body)
-        return BoundLease(self.transport, lease, connection)
+        return BoundLease(self.transport, _lease(lease), connection)
 
 
 class BoundLease:
     """A lease held by an open connection; closing releases it."""
 
-    def __init__(self, transport, lease: dict[str, Any], connection) -> None:
+    def __init__(self, transport, lease: Lease, connection) -> None:
         self.transport = transport
         self.lease = lease
         self._connection = connection
@@ -882,18 +902,20 @@ class BoundLease:
 
     @property
     def lease_id(self) -> str:
-        return self.lease["lease_id"]
+        return self.lease.lease_id
 
-    def release(self) -> dict[str, Any]:
+    def release(self) -> Lease:
         if self._released:
             return self.lease
         self._released = True
         try:
-            return self.transport.request_json(
-                "DELETE",
-                f"/v1/leases/{segment(self.lease_id)}",
-                None,
-                _idempotency_key(),
+            return _lease(
+                self.transport.request_json(
+                    "DELETE",
+                    f"/v1/leases/{segment(self.lease_id)}",
+                    None,
+                    _idempotency_key(),
+                )
             )
         finally:
             self._connection.close()
@@ -1525,18 +1547,57 @@ class Operations:
 
 
 def _operation(data: dict[str, Any]) -> Operation:
+    target = data.get("target") or {}
+    actor = data.get("actor") or {}
     return Operation(
         operation_id=str(data.get("operation_id", "")),
         kind=str(data.get("kind", "")),
         state=str(data.get("state", "")),
         project=str(data.get("project", "")),
-        target=data.get("target", {}),
-        actor=data.get("actor", {}),
+        target=OperationTarget(
+            project=target.get("project"),
+            sandbox=target.get("sandbox"),
+            workspace=target.get("workspace"),
+        ),
+        actor=OperationActor(
+            uid=int(actor.get("uid", 0)),
+            client=actor.get("client"),
+        ),
         started_at=str(data.get("started_at", "")),
         finished_at=data.get("finished_at"),
-        phases=data.get("phases", []),
+        phases=[
+            OperationPhase(
+                name=str(phase.get("name", "")),
+                ms=int(phase.get("ms", 0)),
+            )
+            for phase in data.get("phases", [])
+        ],
         result=data.get("result"),
         error=data.get("error"),
+    )
+
+
+def _lease(data: dict[str, Any]) -> Lease:
+    target = data.get("target") or {}
+    release = data.get("on_release") or {}
+    return LeaseView(
+        lease_id=str(data.get("lease_id", "")),
+        holder=str(data.get("holder", "")),
+        target=LeaseTarget(
+            sandbox=target.get("sandbox"),
+            workspace=target.get("workspace"),
+            project=target.get("project"),
+        ),
+        expires_at=str(data.get("expires_at", "")),
+        ttl_ms=int(data.get("ttl_ms", 0)),
+        on_release=OnRelease(
+            workspaces=str(release.get("workspaces", "keep")),
+            if_last=release.get("if_last"),
+        ),
+        uid=int(data.get("uid", 0)),
+        connection_bound=bool(data.get("connection_bound", False)),
+        project=str(data.get("project", "")),
+        best_effort=bool(data.get("best_effort", False)),
     )
 
 

@@ -1,6 +1,13 @@
 {
   "components": {
     "schemas": {
+      "Action": {
+        "enum": [
+          "allow",
+          "deny"
+        ],
+        "type": "string"
+      },
       "ApiError": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
@@ -220,6 +227,129 @@
         "title": "Capabilities",
         "type": "object"
       },
+      "Change": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "description": "One field an `ensure` call converged: the field, the value before and after (absent when the change has no meaningful before, like a creation), and how it was applied (`create` or `live`).",
+        "properties": {
+          "applied": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "from": true,
+          "to": true
+        },
+        "required": [
+          "applied",
+          "field"
+        ],
+        "title": "Change",
+        "type": "object"
+      },
+      "DaemonInfo": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities"
+          },
+          "daemon_version": {
+            "type": "string"
+          },
+          "host": {
+            "$ref": "#/components/schemas/HostInfo"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/ProtocolRange"
+          },
+          "stop_budget_ms": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "uptime_secs": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "capabilities",
+          "daemon_version",
+          "host",
+          "protocol",
+          "stop_budget_ms",
+          "uptime_secs"
+        ],
+        "title": "DaemonInfo",
+        "type": "object"
+      },
+      "DefaultAction": {
+        "enum": [
+          "allow",
+          "deny"
+        ],
+        "type": "string"
+      },
+      "DnsMode": {
+        "enum": [
+          "proxy",
+          "host",
+          "none"
+        ],
+        "type": "string"
+      },
+      "EgressAction": {
+        "enum": [
+          "allow",
+          "deny"
+        ],
+        "type": "string"
+      },
+      "EgressRule": {
+        "properties": {
+          "action": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EgressAction"
+              }
+            ],
+            "default": "allow"
+          },
+          "ports": {
+            "default": [],
+            "items": {
+              "format": "uint16",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "protocol": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "EnforcementLevel": {
+        "enum": [
+          "ip",
+          "sni",
+          "url"
+        ],
+        "type": "string"
+      },
       "Envelope": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
@@ -412,6 +542,407 @@
         ],
         "type": "string"
       },
+      "ExecOutput": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "description": "A buffered exec result: exit code and terminating signal, base64 outputs, truncation and timing, the cwd the command effectively ran in, and the job/namespace identity for follow-up calls. `status`/`pid` only appear for background launches.",
+        "properties": {
+          "background_job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "effective_cwd": {
+            "type": "string"
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mount_ns": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pid": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pid_ns": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_base64": {
+            "type": "string"
+          },
+          "stdout_base64": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "duration_ms",
+          "effective_cwd",
+          "exit_code",
+          "stderr_base64",
+          "stdout_base64",
+          "truncated"
+        ],
+        "title": "ExecOutput",
+        "type": "object"
+      },
+      "FileEntry": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "description": "One directory entry from a file listing: names, POSIX kind, byte size, permission bits, and RFC 3339 modification time (null when the platform cannot report one).",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/FileKind"
+          },
+          "mode": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "mtime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "mode",
+          "name",
+          "path",
+          "size"
+        ],
+        "title": "FileEntry",
+        "type": "object"
+      },
+      "FileKind": {
+        "description": "The POSIX kind of a listed entry: anything that is not a file, directory, or symlink reports as `other`.",
+        "enum": [
+          "file",
+          "directory",
+          "symlink",
+          "other"
+        ],
+        "type": "string"
+      },
+      "HostInfo": {
+        "properties": {
+          "distro_agnostic": {
+            "type": "boolean"
+          },
+          "kernel": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "distro_agnostic",
+          "kernel"
+        ],
+        "type": "object"
+      },
+      "IngressRule": {
+        "properties": {
+          "from": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ports": {
+            "default": [],
+            "items": {
+              "format": "uint16",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "protocol": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "LeaseTarget": {
+        "properties": {
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sandbox": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "LeaseView": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "best_effort": {
+            "default": false,
+            "type": "boolean"
+          },
+          "connection_bound": {
+            "default": false,
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "holder": {
+            "type": "string"
+          },
+          "lease_id": {
+            "type": "string"
+          },
+          "on_release": {
+            "$ref": "#/components/schemas/OnRelease"
+          },
+          "project": {
+            "default": "",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/LeaseTarget"
+          },
+          "ttl_ms": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "uid": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expires_at",
+          "holder",
+          "lease_id",
+          "on_release",
+          "target",
+          "ttl_ms",
+          "uid"
+        ],
+        "title": "LeaseView",
+        "type": "object"
+      },
+      "LifecycleSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "clear_tmp_on_restart": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "destroy_after_secs": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idle_stop_after_secs": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_running": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "LimitsSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu_percent": {
+            "default": null,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "disk_mb": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_open_files": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_procs": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memory_mb": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "NetworkDnsPolicy": {
+        "properties": {
+          "log_queries": {
+            "default": false,
+            "type": "boolean"
+          },
+          "mode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DnsMode"
+              }
+            ],
+            "default": "proxy"
+          },
+          "servers": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "NetworkLimits": {
+        "properties": {
+          "egress_bps": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_connections": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OnRelease": {
+        "properties": {
+          "if_last": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaces": {
+            "default": "keep",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Operation": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
@@ -540,6 +1071,1267 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "ParamSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "default": null
+          },
+          "description": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/ParamType"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "ParamType": {
+        "enum": [
+          "string",
+          "integer",
+          "boolean"
+        ],
+        "type": "string"
+      },
+      "PolicyDefault": {
+        "enum": [
+          "allow",
+          "deny"
+        ],
+        "type": "string"
+      },
+      "PortSpecWire": {
+        "anyOf": [
+          {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Wire form of one port entry: a number or an `\"a-b\"` range string."
+      },
+      "PreflightCheck": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "capability_impact": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "check": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "remediation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "check",
+          "message",
+          "status"
+        ],
+        "title": "PreflightCheck",
+        "type": "object"
+      },
+      "Protocol": {
+        "enum": [
+          "tcp",
+          "udp",
+          "icmp",
+          "any"
+        ],
+        "type": "string"
+      },
+      "ProtocolRange": {
+        "properties": {
+          "max": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "min": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max",
+          "min"
+        ],
+        "type": "object"
+      },
+      "PublishedPortState": {
+        "enum": [
+          "configured",
+          "active",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "PublishedPortStatus": {
+        "properties": {
+          "error": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host_ip": {
+            "type": "string"
+          },
+          "host_port": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PublishedPortState"
+          },
+          "workspace_ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_port": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host_ip",
+          "host_port",
+          "protocol",
+          "state",
+          "workspace_port"
+        ],
+        "type": "object"
+      },
+      "RawCeiling": {
+        "properties": {
+          "cidrs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "domains": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "RawIngressPolicy": {
+        "properties": {
+          "allow_from": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deny_from": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "publish": {
+            "default": [],
+            "description": "Published ports (`HOST:HOSTPORT:PORT/proto`). Enclavefile-only provisioning: the file path takes it before converting, and the compiler rejects bundles that still carry it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "RawLayerDocument": {
+        "properties": {
+          "ceiling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RawCeiling"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "default": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DefaultAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "ingress": {
+            "$ref": "#/components/schemas/RawIngressPolicy"
+          },
+          "lists": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RawListReference"
+            },
+            "type": "array"
+          },
+          "profiles": {
+            "description": "Named list profiles to include. The daemon expands these store-side before compiling (explicit lists first, then profiles in named order); offline tools without the store refuse bundles that name any.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rules": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RawRule"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "RawListReference": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "categories": {
+            "default": [],
+            "description": "Category selection: only entries carrying one of these count. Empty selects everything in the list.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "exceptions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "use": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "use"
+        ],
+        "type": "object"
+      },
+      "RawRule": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "cidrs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "comment": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domains": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enforcement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnforcementLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "expires_at": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "type": "object"
+          },
+          "methods": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ports": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PortSpecWire"
+            },
+            "type": "array"
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Protocol"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "urls": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "RootfsTier": {
+        "description": "Which base-image backend a sandbox root filesystem is on.\n\nThis is the one property of a sandbox that decides what creating it cost, and it is a durable choice rather than a per-operation one: a sandbox either was created from the cache as an overlay or had its rootfs copied, and it stays that way for its whole life. It is reported as a value rather than as a sentence so a caller can branch on it, with the sentence in the command output where a person reads it.",
+        "oneOf": [
+          {
+            "description": "The rootfs is an OverlayFS mount whose lower layer is the shared cached rootfs, so creating the sandbox did not copy the tree and writes never reach the shared base.",
+            "enum": [
+              "shared_overlay"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "The rootfs is a private copy of the tree, which is the fallback for a host where the overlay cannot be set up.",
+            "enum": [
+              "copied"
+            ],
+            "type": "string"
+          }
+        ]
+      },
+      "SandboxLimits": {
+        "properties": {
+          "cpu_percent": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "disk_bytes": {
+            "default": null,
+            "description": "The most workspace disk this sandbox's workspaces may allocate between them.\n\nThis is a budget rather than a size: a sandbox rootfs is a shared lower layer on the host filesystem, and what Enclave actually allocates per sandbox is the sum of its workspaces' quota images. Capping that sum is what makes a sandbox disk size something an operator can set, raise, and lower.\n\nIt is enforced where an allocation is granted — creating a workspace with `disk_mb`, and resizing one up — so a sandbox can never hold more than its budget, and lowering the budget below what is already allocated is refused rather than silently exceeded.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_processes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_running_workspaces": {
+            "default": null,
+            "description": "The most workspace runtimes this sandbox may have running at once.",
+            "format": "uint",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memory_bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SandboxList": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "items": {
+          "$ref": "#/components/schemas/SandboxListItem"
+        },
+        "title": "Array_of_SandboxListItem",
+        "type": "array"
+      },
+      "SandboxListItem": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "default": "",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SandboxStatus"
+          },
+          "workspace_count": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "workspace_count"
+        ],
+        "type": "object"
+      },
+      "SandboxStatus": {
+        "oneOf": [
+          {
+            "enum": [
+              "running",
+              "paused",
+              "stopped"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "A start or resume transition is in progress.",
+            "enum": [
+              "starting"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "A stop transition is in progress.",
+            "enum": [
+              "stopping"
+            ],
+            "type": "string"
+          }
+        ]
+      },
+      "SandboxStatusReport": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SandboxLimits"
+              }
+            ],
+            "default": {
+              "cpu_percent": null,
+              "disk_bytes": null,
+              "max_processes": null,
+              "max_running_workspaces": null,
+              "memory_bytes": null
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "rootfs_disk_usage_bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "rootfs_lower_path": {
+            "default": null,
+            "description": "The shared immutable base layer, when this sandbox has one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rootfs_path": {
+            "type": "string"
+          },
+          "rootfs_tier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RootfsTier"
+              }
+            ],
+            "description": "Which backend the rootfs is on, and the base it shares when it shares one."
+          },
+          "status": {
+            "$ref": "#/components/schemas/SandboxStatus"
+          },
+          "workspace_count": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created_at",
+          "id",
+          "name",
+          "rootfs_disk_usage_bytes",
+          "rootfs_path",
+          "rootfs_tier",
+          "status",
+          "workspace_count"
+        ],
+        "title": "SandboxStatusReport",
+        "type": "object"
+      },
+      "SeedSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "from_snapshot": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_snapshot"
+        ],
+        "type": "object"
+      },
+      "TemplateManifest": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplateSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "digest": {
+            "default": "",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "default": "default",
+            "type": "string"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplateProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "default": "",
+            "type": "string"
+          },
+          "snapshot_digest": {
+            "default": "",
+            "type": "string"
+          },
+          "source_sandbox": {
+            "type": "string"
+          },
+          "source_workspace": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/TemplateWorkspace"
+          }
+        },
+        "required": [
+          "created_at",
+          "name",
+          "source_sandbox",
+          "source_workspace",
+          "version",
+          "workspace"
+        ],
+        "title": "TemplateManifest",
+        "type": "object"
+      },
+      "TemplateProvenance": {
+        "properties": {
+          "bases": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "daemon_version": {
+            "type": "string"
+          },
+          "kernel": {
+            "type": "string"
+          },
+          "setup": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "created_at",
+          "daemon_version",
+          "kernel"
+        ],
+        "type": "object"
+      },
+      "TemplateRef": {
+        "description": "A template version recorded on the workspace it created.",
+        "properties": {
+          "digest": {
+            "default": "",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "type": "object"
+      },
+      "TemplateSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extends": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ParamSpec"
+            },
+            "default": {},
+            "type": "object"
+          },
+          "version": {
+            "type": "string"
+          },
+          "workspace": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceSpec"
+              }
+            ],
+            "default": {
+              "env": {},
+              "lifecycle": {
+                "clear_tmp_on_restart": null,
+                "destroy_after_secs": null,
+                "idle_stop_after_secs": null,
+                "keep_running": null
+              },
+              "limits": {
+                "cpu_percent": null,
+                "disk_mb": null,
+                "max_open_files": null,
+                "max_procs": null,
+                "memory_mb": null
+              },
+              "network": null,
+              "seed": null,
+              "setup": []
+            }
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "type": "object"
+      },
+      "TemplateWorkspace": {
+        "properties": {
+          "auth_providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "clear_tmp_on_restart": {
+            "type": "boolean"
+          },
+          "destroy_after_secs": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "env_tokens": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "idle_stop_after_secs": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_running": {
+            "type": "boolean"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/WorkspaceLimits"
+          },
+          "netpolicy_layer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RawLayerDocument"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "New-model template network layer, merged under the workspace document at apply (pinned template version only; moves in the template report as drift, never silently)."
+          },
+          "network_policy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceNetworkPolicy"
+              }
+            ],
+            "default": {
+              "default": "allow",
+              "dns": {
+                "log_queries": false,
+                "mode": "proxy",
+                "servers": []
+              },
+              "egress": [],
+              "ingress": [],
+              "limits": {
+                "egress_bps": null,
+                "max_connections": null
+              },
+              "preset": null
+            }
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "auth_providers",
+          "clear_tmp_on_restart",
+          "env_tokens",
+          "keep_running",
+          "limits"
+        ],
+        "type": "object"
+      },
+      "WorkspaceLimits": {
+        "properties": {
+          "cpu_percent": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cpu_seconds": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "disk_bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_open_files": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_processes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memory_bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "WorkspaceList": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "items": {
+          "$ref": "#/components/schemas/WorkspaceListItem"
+        },
+        "title": "Array_of_WorkspaceListItem",
+        "type": "array"
+      },
+      "WorkspaceListItem": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkspaceStatus"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "WorkspaceNetworkPolicy": {
+        "properties": {
+          "default": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PolicyDefault"
+              }
+            ],
+            "default": "allow"
+          },
+          "dns": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NetworkDnsPolicy"
+              }
+            ],
+            "default": {
+              "log_queries": false,
+              "mode": "proxy",
+              "servers": []
+            }
+          },
+          "egress": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EgressRule"
+            },
+            "type": "array"
+          },
+          "ingress": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IngressRule"
+            },
+            "type": "array"
+          },
+          "limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NetworkLimits"
+              }
+            ],
+            "default": {
+              "egress_bps": null,
+              "max_connections": null
+            }
+          },
+          "preset": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "WorkspaceSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "type": "object"
+          },
+          "lifecycle": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LifecycleSpec"
+              }
+            ],
+            "default": {
+              "clear_tmp_on_restart": null,
+              "destroy_after_secs": null,
+              "idle_stop_after_secs": null,
+              "keep_running": null
+            }
+          },
+          "limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LimitsSpec"
+              }
+            ],
+            "default": {
+              "cpu_percent": null,
+              "disk_mb": null,
+              "max_open_files": null,
+              "max_procs": null,
+              "memory_mb": null
+            }
+          },
+          "network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceNetworkPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SeedSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "setup": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "WorkspaceStatus": {
+        "oneOf": [
+          {
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "A runtime launch is in progress and the workspace is not usable yet.",
+            "enum": [
+              "starting"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "The runtime is frozen and keeps its process state until resumed.",
+            "enum": [
+              "paused"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "Teardown is in progress. The runtime may still exist until the transition to `Stopped` commits.",
+            "enum": [
+              "stopping"
+            ],
+            "type": "string"
+          }
+        ]
+      },
+      "WorkspaceStatusReport": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "allocated_path": {
+            "type": "string"
+          },
+          "clear_tmp_on_restart": {
+            "default": false,
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "destroy_after_secs": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "idle_stop_after_secs": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_running": {
+            "default": false,
+            "type": "boolean"
+          },
+          "last_process_activity_at": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_request_at": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_stopped_at": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceLimits"
+              }
+            ],
+            "default": {
+              "cpu_percent": null,
+              "cpu_seconds": null,
+              "disk_bytes": null,
+              "max_open_files": null,
+              "max_processes": null,
+              "memory_bytes": null
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "process_count": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "published_ports": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PublishedPortStatus"
+            },
+            "type": "array"
+          },
+          "resource_usage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sandbox_limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SandboxLimits"
+              }
+            ],
+            "default": {
+              "cpu_percent": null,
+              "disk_bytes": null,
+              "max_processes": null,
+              "max_running_workspaces": null,
+              "memory_bytes": null
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkspaceStatus"
+          },
+          "task_count": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "template": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplateRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The template version this workspace was instantiated from, if any."
+          },
+          "template_update": {
+            "description": "Newest semver-compatible template version when one is newer than used.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "allocated_path",
+          "created_at",
+          "id",
+          "name",
+          "process_count",
+          "status"
+        ],
+        "title": "WorkspaceStatusReport",
         "type": "object"
       }
     }

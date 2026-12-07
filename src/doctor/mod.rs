@@ -30,7 +30,7 @@ pub(crate) use capabilities::{
     overlay_available,
 };
 pub(crate) use preflight::failed;
-pub use preflight::preflight;
+pub use preflight::{preflight, PreflightCheck};
 mod cgroups;
 mod firewall;
 mod incomplete;

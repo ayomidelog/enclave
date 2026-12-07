@@ -406,23 +406,28 @@ fn collect_entries(
         let relative = format!("{}/{}", display.trim_end_matches('/'), name);
         let metadata = fs::symlink_metadata(&path)?;
         let kind = if metadata.file_type().is_symlink() {
-            "symlink"
+            enclave_protocol::FileKind::Symlink
         } else if metadata.is_dir() {
-            "directory"
+            enclave_protocol::FileKind::Directory
         } else if metadata.is_file() {
-            "file"
+            enclave_protocol::FileKind::File
         } else {
-            "other"
+            enclave_protocol::FileKind::Other
         };
-        entries.push(json!({
-            "name": name,
-            "path": relative,
-            "kind": kind,
-            "size": metadata.len(),
-            "mode": metadata.permissions().mode() & 0o7777,
-            "mtime": Utc.timestamp_opt(metadata.mtime(), 0).single()
-                .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true)),
-        }));
+        entries.push(
+            serde_json::to_value(enclave_protocol::FileEntry {
+                name,
+                path: relative.clone(),
+                kind,
+                size: metadata.len(),
+                mode: metadata.permissions().mode() & 0o7777,
+                mtime: Utc
+                    .timestamp_opt(metadata.mtime(), 0)
+                    .single()
+                    .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true)),
+            })
+            .map_err(|error| std::io::Error::other(error.to_string()))?,
+        );
         if recursive && metadata.is_dir() {
             collect_entries(&path, &relative, true, entries)?;
         }

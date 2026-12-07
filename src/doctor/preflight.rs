@@ -1,8 +1,9 @@
 use std::path::Path;
 
+use schemars::JsonSchema;
 use serde::Serialize;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct PreflightCheck {
     pub check: String,
     pub status: String,

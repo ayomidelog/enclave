@@ -3,6 +3,43 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .generated import (
+    Event,
+    EventType,
+    FileEntry,
+    LeaseTarget,
+    LeaseView,
+    OnRelease,
+    Operation,
+    OperationActor,
+    OperationPhase,
+    OperationTarget,
+    PreflightCheck,
+)
+
+__all__ = [
+    "Change",
+    "EnsureResult",
+    "Event",
+    "EventType",
+    "ExecResult",
+    "FileEntry",
+    "Lease",
+    "LeaseTarget",
+    "LeaseView",
+    "OnRelease",
+    "Operation",
+    "OperationActor",
+    "OperationPhase",
+    "OperationTarget",
+    "PreflightCheck",
+    "SandboxInfo",
+    "WorkspaceInfo",
+]
+
+# The historic SDK name for the generated wire model.
+Lease = LeaseView
+
 
 @dataclass(frozen=True)
 class Change:
@@ -25,43 +62,6 @@ class ExecResult:
 
 
 @dataclass(frozen=True)
-class FileEntry:
-    name: str
-    path: str
-    kind: str
-    size: int
-    mode: int
-    mtime: str | None
-
-
-@dataclass(frozen=True)
-class Operation:
-    operation_id: str
-    kind: str
-    state: str
-    project: str
-    target: dict[str, str]
-    actor: dict[str, Any]
-    started_at: str
-    finished_at: str | None
-    phases: list[dict[str, Any]]
-    result: Any = None
-    error: Any = None
-
-
-@dataclass(frozen=True)
-class Event:
-    seq: int
-    type: str
-    at: str
-    project: str
-    data: Any
-    sandbox: str | None = None
-    workspace: str | None = None
-    operation_id: str | None = None
-
-
-@dataclass(frozen=True)
 class SandboxInfo:
     id: str
     name: str
@@ -76,15 +76,6 @@ class WorkspaceInfo:
     name: str
     status: str
     data: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class PreflightCheck:
-    check: str
-    status: str
-    message: str
-    remediation: str | None = None
-    capability_impact: str | None = None
 
 
 @dataclass(frozen=True)

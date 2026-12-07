@@ -1,4 +1,65 @@
-import type { EventType, ErrorCode } from "./generated.js";
+import type { ErrorCode, EventType } from "./generated.js";
+import type { NetPolicyBundle } from "./network.js";
+
+// Wire models generated from schemas/v1; the SDK surface below and the
+// ergonomic specs reference these rather than restating them.
+export type {
+  ApiError,
+  Capabilities,
+  Change,
+  DaemonInfo,
+  EgressAction,
+  EgressRule,
+  Event,
+  ExecOutput,
+  FileEntry,
+  FileKind,
+  HostInfo,
+  IngressRule,
+  LeaseTarget,
+  LeaseView,
+  OnRelease,
+  Operation,
+  OperationActor,
+  OperationPhase,
+  OperationState,
+  OperationTarget,
+  PolicyDefault,
+  PreflightCheck,
+  ProtocolRange,
+  SandboxLimits,
+  SandboxList,
+  SandboxListItem,
+  SandboxStatus,
+  SandboxStatusReport,
+  TemplateManifest,
+  TemplateProvenance,
+  TemplateSpec,
+  TemplateWorkspace,
+  WorkspaceLimits,
+  WorkspaceList,
+  WorkspaceListItem,
+  WorkspaceNetworkPolicy,
+  WorkspaceStatus,
+  WorkspaceStatusReport,
+} from "./generated.js";
+export type { ErrorCode, EventType } from "./generated.js";
+
+import type {
+  Change,
+  LeaseView,
+  SandboxStatusReport,
+  TemplateManifest,
+  WorkspaceNetworkPolicy,
+  WorkspaceStatusReport,
+} from "./generated.js";
+
+// Historic SDK names for the generated wire models.
+export type SandboxInfo = SandboxStatusReport;
+export type WorkspaceInfo = WorkspaceStatusReport;
+export type Lease = LeaseView;
+export type Template = TemplateManifest;
+export type NetworkPolicy = WorkspaceNetworkPolicy;
 
 export interface Envelope<T> {
   schema_version: number;
@@ -13,40 +74,6 @@ export interface Envelope<T> {
     details?: unknown;
     hint?: string;
   };
-}
-
-export interface DaemonInfo {
-  daemon_version: string;
-  protocol: { min: number; max: number };
-  capabilities: Record<string, boolean | string | null>;
-  host: { kernel: string; distro_agnostic: boolean };
-  uptime_secs: number;
-}
-
-export interface SandboxInfo {
-  id: string;
-  name: string;
-  status: string;
-  suite: string;
-  workspace_count?: number;
-  [key: string]: unknown;
-}
-
-export interface WorkspaceInfo {
-  id: string;
-  sandbox_id: string;
-  name: string;
-  status: string;
-  limits: Record<string, number | null>;
-  published_ports: string[];
-  [key: string]: unknown;
-}
-
-export interface Change {
-  field: string;
-  from?: unknown;
-  to?: unknown;
-  applied: string;
 }
 
 export interface EnsureResult<T> {
@@ -83,26 +110,6 @@ export interface SandboxSpec {
   idempotencyKey?: string;
 }
 
-export interface EgressRule {
-  action?: "allow" | "deny";
-  to: string[];
-  ports?: number[];
-  protocol?: "tcp" | "udp";
-}
-
-export interface IngressRule {
-  from: string[];
-  ports?: number[];
-  protocol?: "tcp" | "udp";
-}
-
-export interface NetworkPolicy {
-  preset?: string;
-  default?: "allow" | "deny";
-  egress?: EgressRule[];
-  ingress?: IngressRule[];
-}
-
 export interface WorkspaceSpec {
   limits?: Limits;
   lifecycle?: Lifecycle;
@@ -111,7 +118,7 @@ export interface WorkspaceSpec {
   owner?: string;
   envTokens?: string[];
   ports?: string[];
-  network?: NetworkPolicy;
+  network?: NetworkPolicy | NetPolicyBundle;
   start?: boolean;
   allowRestart?: boolean;
   wait?: { condition?: string; timeoutMs?: number };
@@ -141,40 +148,6 @@ export interface ExecResult {
   jobId?: string | undefined;
 }
 
-export interface FileEntry {
-  name: string;
-  path: string;
-  kind: "file" | "directory" | "symlink" | "other";
-  size: number;
-  mode: number;
-  mtime?: string;
-}
-
-export interface Operation {
-  operation_id: string;
-  kind: string;
-  state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-  project: string;
-  target: Record<string, string>;
-  actor: { uid: number; client?: string };
-  started_at: string;
-  finished_at?: string;
-  phases: Array<{ name: string; ms: number }>;
-  result?: unknown;
-  error?: unknown;
-}
-
-export interface Event {
-  seq: number;
-  type: EventType;
-  at: string;
-  project: string;
-  sandbox?: string;
-  workspace?: string;
-  operation_id?: string;
-  data: unknown;
-}
-
 export interface EventFilter {
   since?: number;
   sandbox?: string;
@@ -183,34 +156,12 @@ export interface EventFilter {
   signal?: AbortSignal;
 }
 
-export interface PreflightCheck {
-  check: string;
-  status: "pass" | "warn" | "fail";
-  message: string;
-  remediation?: string;
-  capability_impact?: string;
-}
-
-export interface Lease {
-  lease_id: string;
-  holder?: string;
-  target?: Record<string, string>;
-  expires_at?: string;
-  [key: string]: unknown;
-}
-
 export interface LeaseSpec {
   target?: { sandbox?: string; workspace?: string; project?: string };
   holder?: string;
   ttlMs?: number;
   onRelease?: Record<string, unknown>;
   idempotencyKey?: string;
-}
-
-export interface Template {
-  name: string;
-  version: string;
-  [key: string]: unknown;
 }
 
 export interface TemplateBuildSpec {

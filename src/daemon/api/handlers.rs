@@ -1313,21 +1313,43 @@ fn exec_result(
         }
     }
     let engine = base64::engine::general_purpose::STANDARD;
-    Ok(json!({
-        "exit_code": result.get("exit_code").cloned().unwrap_or(json!(0)),
-        "signal": result.get("signal").cloned().unwrap_or(Value::Null),
-        "stdout_base64": engine.encode(stdout),
-        "stderr_base64": engine.encode(stderr),
-        "truncated": truncated,
-        "duration_ms": started.elapsed().as_millis() as u64,
-        "effective_cwd": crate::workspace::sanitize_workspace_cwd(cwd),
-        "job_id": result.get("job_id").cloned(),
-        "mount_ns": result.get("mount_ns").cloned().unwrap_or(Value::Null),
-        "pid_ns": result.get("pid_ns").cloned().unwrap_or(Value::Null),
-        "background_job_id": result.get("background_job_id").cloned(),
-        "status": result.get("status").cloned(),
-        "pid": result.get("pid").cloned(),
-    }))
+    let output = enclave_protocol::ExecOutput {
+        exit_code: result.get("exit_code").and_then(Value::as_i64).unwrap_or(0) as i32,
+        signal: result
+            .get("signal")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        stdout_base64: engine.encode(stdout),
+        stderr_base64: engine.encode(stderr),
+        truncated,
+        duration_ms: started.elapsed().as_millis() as u64,
+        effective_cwd: crate::workspace::sanitize_workspace_cwd(cwd),
+        job_id: result
+            .get("job_id")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        mount_ns: result
+            .get("mount_ns")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        pid_ns: result
+            .get("pid_ns")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        background_job_id: result
+            .get("background_job_id")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        status: result
+            .get("status")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        pid: result
+            .get("pid")
+            .and_then(Value::as_u64)
+            .map(|pid| pid as u32),
+    };
+    serde_json::to_value(output).map_err(internal)
 }
 
 fn daemon_stop(env: &Env<'_>) -> Result<Value, ApiError> {

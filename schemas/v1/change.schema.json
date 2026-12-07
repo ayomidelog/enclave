@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "One field an `ensure` call converged: the field, the value before and after (absent when the change has no meaningful before, like a creation), and how it was applied (`create` or `live`).",
+  "properties": {
+    "applied": {
+      "type": "string"
+    },
+    "field": {
+      "type": "string"
+    },
+    "from": true,
+    "to": true
+  },
+  "required": [
+    "applied",
+    "field"
+  ],
+  "title": "Change",
+  "type": "object"
+}

@@ -1,11 +1,12 @@
 //! What a workspace is allowed to use, and how a caller changes that.
 
 use anyhow::Result;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::resource_limits::{validate_cpu_percent, validate_memory_bytes};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default, PartialEq)]
 pub struct WorkspaceLimits {
     pub cpu_seconds: Option<u64>,
     pub cpu_percent: Option<f64>,
