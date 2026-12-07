@@ -122,7 +122,7 @@ pub fn import_workspace_snapshot_archive(
             &uuid::Uuid::new_v4().to_string()[..8]
         ));
         let install = (|| {
-            copy_dir_recursive(&extracted_root, &staging)?;
+            copy_dir_recursive(&extracted_root, &staging, None)?;
             crate::operation::check_cancelled()?;
             let final_metadata = SnapshotMetadata {
                 name: target_name.to_string(),

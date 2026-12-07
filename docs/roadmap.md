@@ -15,9 +15,7 @@ No open items: service discovery (`<workspace>.<sandbox>.enclave` names plus the
 
 ## After that
 
-2. **More efficient snapshot storage**
-   - Improve on the current full-copy snapshot model to reduce disk usage and restore time.
-   - Keep the existing snapshot commands and retention workflow simple.
+No open items: snapshots hardlink unchanged files against the previous snapshot (after reflink and server-side copy), with read-only sealing and copy-on-restore.
 
 ## Not planned for v1.0
 

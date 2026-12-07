@@ -191,8 +191,9 @@ fn snapshot_context(
 
 // Shared between the snapshot modules above.
 pub(crate) use paths::{
-    copy_dir_recursive, default_snapshot_name, ensure_snapshot_layout, read_snapshot_metadata,
-    snapshot_directory, snapshot_path, snapshots_root, temporary_workspace, validate_snapshot_name,
+    copy_dir_recursive, default_snapshot_name, ensure_snapshot_layout, make_tree_read_only,
+    read_snapshot_metadata, snapshot_directory, snapshot_path, snapshots_root, temporary_workspace,
+    validate_snapshot_name,
 };
 
 #[cfg(test)]

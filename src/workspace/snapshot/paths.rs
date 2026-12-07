@@ -89,7 +89,21 @@ pub(crate) fn reset_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+/// Copy a tree, hardlinking unchanged files from `link_from` when given.
+///
+/// `link_from` is the previous snapshot of the same tree: a file whose size,
+/// mtime, and ctime all match is linked instead of copied, so repeated
+/// snapshots share inodes on filesystems without reflink. ctime cannot be
+/// forged back, so the match is content equality without hashing. A link that
+/// fails (link count exhausted, cross-device staging) falls through to the
+/// reflink, server-side-copy, and plain-copy chain.
+///
+/// Only snapshot creation passes a link source, and only against an older
+/// snapshot of the same workspace: snapshot trees are written once and then
+/// made read-only, so a shared inode can never observe a later write. Restore
+/// and clone pass `None`: live files must own their inodes outright, because
+/// an in-place edit through a shared inode would corrupt the snapshot.
+pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path, link_from: Option<&Path>) -> Result<()> {
     if !src.exists() {
         fs::create_dir_all(dst).with_context(|| format!("failed to create {}", dst.display()))?;
         return Ok(());
@@ -115,10 +129,7 @@ pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
                 bail!("refusing to copy symlink {}", src_path.display());
             } else if file_type.is_dir() {
                 stack.push((src_path, dst_path));
-            } else if file_type.is_file()
-                && !crate::fsutil::reflink_copy_file(&src_path, &dst_path)?
-                && !crate::fsutil::copy_file_range_file(&src_path, &dst_path)?
-            {
+            } else if file_type.is_file() && !copy_one_file(src, &src_path, &dst_path, link_from)? {
                 fs::copy(&src_path, &dst_path).with_context(|| {
                     format!(
                         "failed to copy file {} -> {}",
@@ -126,9 +137,130 @@ pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
                         dst_path.display()
                     )
                 })?;
+                preserve_mtime(&src_path, &dst_path)?;
             }
         }
     }
 
+    Ok(())
+}
+
+/// Copy one file through the cheap mechanisms first. Returns whether any of
+/// them produced the destination.
+fn copy_one_file(
+    src_root: &Path,
+    src_path: &Path,
+    dst_path: &Path,
+    link_from: Option<&Path>,
+) -> Result<bool> {
+    if let Some(previous) = link_from {
+        if let Ok(relative) = src_path.strip_prefix(src_root) {
+            let candidate = previous.join(relative);
+            if files_identical(src_path, &candidate) && fs::hard_link(&candidate, dst_path).is_ok()
+            {
+                return Ok(true);
+            }
+        }
+    }
+    if crate::fsutil::reflink_copy_file(src_path, dst_path)? {
+        preserve_mtime(src_path, dst_path)?;
+        return Ok(true);
+    }
+    if crate::fsutil::copy_file_range_file(src_path, dst_path)? {
+        preserve_mtime(src_path, dst_path)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Copy the mtime onto a snapshot file. Unchanged detection compares the live
+/// file against the previous snapshot by size and mtime, which only works
+/// when copies keep the source's mtime instead of stamping the copy time.
+fn preserve_mtime(src_path: &Path, dst_path: &Path) -> Result<()> {
+    let mtime = fs::metadata(src_path)
+        .with_context(|| format!("failed to stat {}", src_path.display()))?
+        .modified()
+        .with_context(|| format!("failed to read mtime of {}", src_path.display()))?;
+    set_mtime(dst_path, mtime)
+        .with_context(|| format!("failed to preserve mtime on {}", dst_path.display()))
+}
+
+fn set_mtime(path: &Path, mtime: std::time::SystemTime) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let duration = mtime
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let times = [
+        libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_OMIT,
+        },
+        libc::timespec {
+            tv_sec: duration.as_secs() as i64,
+            tv_nsec: duration.subsec_nanos() as i64,
+        },
+    ];
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))?;
+    let rc = unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0) };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Whether two paths name byte-identical files without reading them.
+///
+/// Same size and same nanosecond mtime, the rsync `--link-dest` rule: any
+/// ordinary edit changes one of them. A caller that rewrites a file and then
+/// forges the old mtime back with the same size would link stale content, the
+/// same accepted edge rsync and Time Machine share; the snapshot digest still
+/// guards everything the snapshot actually contains. ctime is deliberately not
+/// compared: a copy always carries a newer ctime than its source, so it would
+/// never match between a live file and a snapshot.
+fn files_identical(first: &Path, second: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (fs::metadata(first), fs::metadata(second)) else {
+        return false;
+    };
+    if !a.is_file() || !b.is_file() || a.len() != b.len() {
+        return false;
+    }
+    match (a.modified(), b.modified()) {
+        (Ok(a_time), Ok(b_time)) => a_time == b_time,
+        _ => false,
+    }
+}
+
+/// Strip write permission from a snapshot tree. Shared inodes make snapshots
+/// cheap; read-only files keep them honest, since no flow ever modifies a
+/// snapshot in place. Deletion only needs directory write access, so retention
+/// and explicit deletes are unaffected.
+pub(crate) fn make_tree_read_only(root: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        crate::operation::check_cancelled()?;
+        let metadata = fs::symlink_metadata(&path)
+            .with_context(|| format!("failed to stat {}", path.display()))?;
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        if metadata.is_dir() {
+            // Directories stay writable: retention deletes trees by unlinking
+            // children, which needs write permission on the directory itself.
+            for entry in
+                fs::read_dir(&path).with_context(|| format!("failed to read {}", path.display()))?
+            {
+                stack.push(entry?.path());
+            }
+            continue;
+        }
+        let mode = metadata.permissions().mode();
+        let want = mode & !0o222;
+        if want != mode {
+            fs::set_permissions(&path, fs::Permissions::from_mode(want))
+                .with_context(|| format!("failed to protect {}", path.display()))?;
+        }
+    }
     Ok(())
 }

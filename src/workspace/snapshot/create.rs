@@ -111,10 +111,35 @@ fn create_workspace_snapshot_inner(
             Path::new(&workspace.overlay_home_upper_path),
             "workspace home upper path",
         )?;
+        // Link unchanged files against the newest snapshot instead of copying
+        // them again. The directory for this snapshot already exists but has
+        // no metadata yet, so it is excluded: it would otherwise sort newest
+        // and link against its own empty trees. A missing previous snapshot
+        // (or a corrupt listing) just means a full copy, never a failed one.
+        let previous =
+            super::list::list_workspace_snapshots(state_dir, sandbox_selector, workspace_selector)
+                .ok()
+                .and_then(|mut snapshots| {
+                    snapshots.retain(|snapshot| snapshot.name != snapshot_name);
+                    super::list::newest_first(&mut snapshots);
+                    snapshots.into_iter().next()
+                });
+        let previous_fs = previous
+            .as_ref()
+            .map(|snapshot| PathBuf::from(&snapshot.path).join("fs"));
+        let previous_upper = previous
+            .as_ref()
+            .map(|snapshot| PathBuf::from(&snapshot.path).join("home-upper"));
         {
             let _freeze = super::consistency::FreezeGuard::for_workspace(&workspace)?;
-            copy_dir_recursive(&filesystem_path, &snapshot_fs)?;
-            copy_dir_recursive(&overlay_upper_path, &snapshot_home_upper)?;
+            copy_dir_recursive(&filesystem_path, &snapshot_fs, previous_fs.as_deref())?;
+            copy_dir_recursive(
+                &overlay_upper_path,
+                &snapshot_home_upper,
+                previous_upper.as_deref(),
+            )?;
+            make_tree_read_only(&snapshot_fs)?;
+            make_tree_read_only(&snapshot_home_upper)?;
         }
 
         let digest = crate::workspace::snapshot::hash::digest_tree(&[

@@ -213,7 +213,7 @@ pub fn build(
         std::fs::create_dir_all(destination.parent().expect("template parent"))
             .with_context(|| format!("failed to create {}", destination.display()))?;
         let _ = std::fs::remove_dir_all(&staging);
-        super::snapshot::copy_dir_recursive(Path::new(&snapshot.path), &staging)?;
+        super::snapshot::copy_dir_recursive(Path::new(&snapshot.path), &staging, None)?;
         crate::operation::check_cancelled()?;
         std::fs::rename(&staging, &destination)
             .with_context(|| format!("failed to install {}", destination.display()))?;
@@ -466,7 +466,7 @@ pub fn instantiate(
     let target_snapshot = super::snapshot::snapshot_path(&target, &seed_name);
     let result = (|| {
         crate::operation::check_cancelled()?;
-        super::snapshot::copy_dir_recursive(&template_dir, &target_snapshot)?;
+        super::snapshot::copy_dir_recursive(&template_dir, &target_snapshot, None)?;
         restore_workspace_snapshot(state_dir, &target.sandbox_id, &target.id, &seed_name)
     })();
     let _ = std::fs::remove_dir_all(&target_snapshot);

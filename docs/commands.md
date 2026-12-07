@@ -685,7 +685,7 @@ enclave workspace restore       <sandbox> <workspace> <snapshot-name>
 enclave workspace snapshot-gc   <sandbox> <workspace> [--keep N]
 ```
 
-A snapshot records a tree digest over `fs/` and `home-upper/`; `verify` recomputes it, and `diff` lists added, removed, and modified paths.
+A snapshot records a tree digest over `fs/` and `home-upper/`; `verify` recomputes it, and `diff` lists added, removed, and modified paths. Files unchanged since the previous snapshot are hardlinked instead of copied (after reflink and server-side copy are attempted), so repeated snapshots cost only their changed files on any filesystem; snapshot trees are sealed read-only, and restores always copy to fresh inodes so live edits can never corrupt a snapshot.
 
 | Command | Description |
 |---------|-------------|

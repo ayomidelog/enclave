@@ -36,7 +36,7 @@ pub fn export_template(
     std::fs::create_dir_all(&payload)
         .with_context(|| format!("failed to create {}", payload.display()))?;
     let outcome = (|| {
-        crate::workspace::snapshot::copy_dir_recursive(&source, &payload)?;
+        crate::workspace::snapshot::copy_dir_recursive(&source, &payload, None)?;
         write_archive(&payload, output)
     })();
     let _ = std::fs::remove_dir_all(&staging);
@@ -220,7 +220,7 @@ fn install_imported(
         short_id()
     ));
     let _ = std::fs::remove_dir_all(&staging);
-    crate::workspace::snapshot::copy_dir_recursive(extracted, &staging)?;
+    crate::workspace::snapshot::copy_dir_recursive(extracted, &staging, None)?;
     crate::operation::check_cancelled()?;
     std::fs::rename(&staging, &destination)
         .with_context(|| format!("failed to install {}", destination.display()))?;

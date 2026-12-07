@@ -150,7 +150,7 @@ fn put(state_dir: &Path, store: &str, key: &str, directory: &Path) -> Result<()>
     let result = (|| {
         fs::create_dir(&staging)
             .with_context(|| format!("failed to create {}", staging.display()))?;
-        crate::workspace::copy_dir_recursive(directory, &staging)?;
+        crate::workspace::copy_dir_recursive(directory, &staging, None)?;
         validate_staging(state_dir, &plugin, &staging)?;
         call(
             state_dir,
@@ -203,7 +203,7 @@ fn ensure_local(state_dir: &Path, store: &str, key: &str, destination: &Path) ->
         if fs::read_dir(&staging)?.next().is_none() {
             bail!("storage plugin {} returned no data for {key}", plugin.name);
         }
-        crate::workspace::copy_dir_recursive(&staging, &local)?;
+        crate::workspace::copy_dir_recursive(&staging, &local, None)?;
         match fs::rename(&local, destination) {
             Ok(()) => Ok(()),
             Err(_) if destination.is_dir() => Ok(()),

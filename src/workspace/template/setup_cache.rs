@@ -82,7 +82,7 @@ pub fn fetch(state_dir: &Path, key: &str, destination: &Path) -> Result<bool> {
     if !entry.join("fs").is_dir() || !entry.join("home-upper").is_dir() {
         return Ok(false);
     }
-    crate::workspace::snapshot::copy_dir_recursive(&entry, destination)
+    crate::workspace::snapshot::copy_dir_recursive(&entry, destination, None)
         .with_context(|| format!("failed to copy setup cache entry {}", entry.display()))?;
     Ok(true)
 }
@@ -99,7 +99,7 @@ pub fn store(state_dir: &Path, key: &str, snapshot_path: &Path) {
         &uuid::Uuid::new_v4().to_string()[..8]
     ));
     let _ = std::fs::remove_dir_all(&staging);
-    if crate::workspace::snapshot::copy_dir_recursive(snapshot_path, &staging).is_err() {
+    if crate::workspace::snapshot::copy_dir_recursive(snapshot_path, &staging, None).is_err() {
         let _ = std::fs::remove_dir_all(&staging);
         return;
     }

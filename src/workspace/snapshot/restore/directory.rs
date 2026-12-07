@@ -47,8 +47,8 @@ pub(crate) fn restore_directory_snapshot(paths: SnapshotRestorePaths<'_>) -> Res
         reset_path(paths.upper_path)?;
         reset_path(paths.work_path)?;
         reset_path(paths.merged_path)?;
-        copy_dir_recursive(paths.snapshot_fs, paths.fs_path)?;
-        copy_dir_recursive(paths.snapshot_home_upper, paths.upper_path)?;
+        copy_dir_recursive(paths.snapshot_fs, paths.fs_path, None)?;
+        copy_dir_recursive(paths.snapshot_home_upper, paths.upper_path, None)?;
         Ok::<(), anyhow::Error>(())
     })();
     if let Err(err) = restore_result {

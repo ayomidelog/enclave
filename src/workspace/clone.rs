@@ -163,7 +163,7 @@ pub fn clone_workspace(
         .ok_or_else(|| anyhow::anyhow!("snapshot '{}' was not found", snapshot_name))?;
     let target_snapshot = super::snapshot::snapshot_path(&target, &snapshot_name);
     if let Err(error) = crate::operation::check_cancelled()
-        .and_then(|_| super::snapshot::copy_dir_recursive(&snapshot_source, &target_snapshot))
+        .and_then(|_| super::snapshot::copy_dir_recursive(&snapshot_source, &target_snapshot, None))
     {
         let _ = destroy_workspace(state_dir, &target.sandbox_id, &target.id);
         if let Some(snapshot) = snapshot.as_ref() {

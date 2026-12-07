@@ -266,7 +266,7 @@ fn restore_seed(state_dir: &Path, workspace: &WorkspaceMetadata, seed: &SeedSpec
     let seed_name = format!("template-seed-{}", short_id());
     let target = crate::workspace::snapshot::snapshot_path(workspace, &seed_name);
     let result = (|| {
-        copy_dir_recursive(&template_dir, &target)?;
+        copy_dir_recursive(&template_dir, &target, None)?;
         restore_workspace_snapshot(state_dir, &workspace.sandbox_id, &workspace.id, &seed_name)?;
         Ok(())
     })();
@@ -366,7 +366,7 @@ fn store(
     std::fs::create_dir_all(destination.parent().expect("template parent"))
         .with_context(|| format!("failed to create {}", destination.display()))?;
     let _ = std::fs::remove_dir_all(staging);
-    copy_dir_recursive(snapshot_path, staging)?;
+    copy_dir_recursive(snapshot_path, staging, None)?;
     crate::operation::check_cancelled()?;
     std::fs::rename(staging, destination)
         .with_context(|| format!("failed to install {}", destination.display()))?;
