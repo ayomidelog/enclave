@@ -442,7 +442,7 @@ class SdkTest(unittest.TestCase):
         self.thread.join(timeout=2)
         self.directory.cleanup()
 
-    def test_connect_ensure_exec_and_files(self):
+    def test_connect_and_ensure(self):
         enc = Enclave.connect(self.socket_path)
         sandbox = enc.sandbox("demo")
         ensured = sandbox.ensure(suite="bookworm")
@@ -451,7 +451,9 @@ class SdkTest(unittest.TestCase):
         workspace = sandbox.workspace("app").ensure(memory_mb=256)
         self.assertEqual(workspace.value.status, "running")
 
-        result = sandbox.workspace("app").exec(
+    def test_exec_decodes_output_and_sends_env(self):
+        enc = Enclave.connect(self.socket_path)
+        result = enc.sandbox("demo").workspace("app").exec(
             ["/bin/sh", "-lc", "python3 --version"], env={"NODE_ENV": "test"}
         )
         self.assertEqual(result.exit_code, 0)
@@ -463,9 +465,12 @@ class SdkTest(unittest.TestCase):
         )
         self.assertIn(b"NODE_ENV", exec_record["body"])
 
-        sandbox.workspace("app").files.write("/home/notes.md", b"hello")
-        self.assertEqual(sandbox.workspace("app").files.read("/home/notes.md"), b"file-body")
-        self.assertEqual(sandbox.workspace("app").files.list("/home")[0].name, "notes.md")
+    def test_files_write_read_and_list(self):
+        enc = Enclave.connect(self.socket_path)
+        files = enc.sandbox("demo").workspace("app").files
+        files.write("/home/notes.md", b"hello")
+        self.assertEqual(files.read("/home/notes.md"), b"file-body")
+        self.assertEqual(files.list("/home")[0].name, "notes.md")
 
     def test_sandbox_ensure_sends_plugin_bootstrap_fields(self):
         import json

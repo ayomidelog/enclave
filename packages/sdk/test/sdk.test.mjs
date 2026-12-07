@@ -58,7 +58,7 @@ async function body(request) {
   return Buffer.concat(chunks);
 }
 
-test("connects, ensures resources, execs, reads and writes files", async () => {
+test("connects and ensures sandboxes and workspaces", async () => {
   const seen = [];
   const daemon = await mockDaemon(async (request, response) => {
     const payload = await body({ req: request });
@@ -88,6 +88,38 @@ test("connects, ensures resources, execs, reads and writes files", async () => {
       });
       return;
     }
+    failure({ res: response }, 404, {
+      code: "PATH_NOT_FOUND",
+      message: "not found",
+      retryable: false,
+    });
+  });
+
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const sandbox = enc.sandbox("demo");
+    const ensured = await sandbox.ensure({ suite: "bookworm" });
+    assert.equal(ensured.changed, true);
+    assert.equal(ensured.value.name, "demo");
+
+    const workspace = await sandbox.workspace("app").ensure({ limits: { memoryMb: 256 } });
+    assert.equal(workspace.value.status, "running");
+    const ensureCall = seen.find((entry) => entry.url.endsWith("/workspaces/app"));
+    assert.match(ensureCall.payload, /"memory_mb":256/);
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("execs with env and decodes output", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    const payload = await body({ req: request });
+    seen.push({ method: request.method, url: request.url, payload: payload.toString() });
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
     if (request.method === "POST" && request.url === "/v1/sandboxes/demo/workspaces/app/exec") {
       envelope({ res: response }, 200, {
         exit_code: 0,
@@ -97,6 +129,34 @@ test("connects, ensures resources, execs, reads and writes files", async () => {
         duration_ms: 12,
         effective_cwd: "/home",
       });
+      return;
+    }
+    failure({ res: response }, 404, {
+      code: "PATH_NOT_FOUND",
+      message: "not found",
+      retryable: false,
+    });
+  });
+
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const result = await enc.sandbox("demo").workspace("app").exec(["node", "--version"], {
+      env: { NODE_ENV: "test" },
+    });
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.stdout.toString(), "v22\n");
+    const execCall = seen.find((entry) => entry.url.endsWith("/workspaces/app/exec"));
+    assert.match(execCall.payload, /"env":\{"NODE_ENV":"test"\}/);
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("reads and writes files", async () => {
+  const daemon = await mockDaemon(async (request, response) => {
+    const payload = await body({ req: request });
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
       return;
     }
     if (request.method === "PUT" && request.url.startsWith("/v1/sandboxes/demo/workspaces/app/files")) {
@@ -123,25 +183,7 @@ test("connects, ensures resources, execs, reads and writes files", async () => {
 
   try {
     const enc = await Enclave.connect({ socketPath: daemon.socketPath });
-    const sandbox = enc.sandbox("demo");
-    const ensured = await sandbox.ensure({ suite: "bookworm" });
-    assert.equal(ensured.changed, true);
-    assert.equal(ensured.value.name, "demo");
-
-    const workspace = await sandbox.workspace("app").ensure({ limits: { memoryMb: 256 } });
-    assert.equal(workspace.value.status, "running");
-    const ensureCall = seen.find((entry) => entry.url.endsWith("/workspaces/app"));
-    assert.match(ensureCall.payload, /"memory_mb":256/);
-
-    const result = await sandbox.workspace("app").exec(["node", "--version"], {
-      env: { NODE_ENV: "test" },
-    });
-    assert.equal(result.exitCode, 0);
-    assert.equal(result.stdout.toString(), "v22\n");
-    const execCall = seen.find((entry) => entry.url.endsWith("/workspaces/app/exec"));
-    assert.match(execCall.payload, /"env":\{"NODE_ENV":"test"\}/);
-
-    const ws = sandbox.workspace("app");
+    const ws = enc.sandbox("demo").workspace("app");
     await ws.files.write("/home/notes.md", Buffer.from("hello"));
     assert.equal((await ws.files.read("/home/notes.md")).toString(), "file-body");
     const entries = await ws.files.list("/home");
