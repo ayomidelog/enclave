@@ -1,9 +1,6 @@
 # @enclave/runtime
 
-Runtime installer for Enclave: download, verify, and manage side-by-side
-binaries in a prefix (default `$ENCLAVE_RUNTIME_PREFIX` or `~/.enclave`).
-Zero dependencies; uses the same on-disk layout as `enclave runtime`, so the
-two interoperate.
+Runtime installer for Enclave: download, verify, and manage side-by-side binaries in a prefix (default `$ENCLAVE_RUNTIME_PREFIX` or `~/.enclave`). Zero dependencies; uses the same on-disk layout as `enclave runtime`, so the two interoperate.
 
 ```ts
 import { install, doctor, binaryPath, resolvePaths } from "@enclave/runtime";
@@ -14,9 +11,7 @@ console.log(await binaryPath(paths));
 console.log(await doctor());
 ```
 
-GitHub downloads are verified against the pinned release key before
-extraction; a missing or invalid signature is a hard error. Local archives
-(`{ from: "./enclave.tar.gz" }`) verify when a `.minisig` sibling exists.
+GitHub downloads are verified against the pinned release key before extraction; a missing or invalid signature is a hard error. Local archives (`{ from: "./enclave.tar.gz" }`) verify when a `.minisig` sibling exists.
 
 ## CLI
 
@@ -31,5 +26,4 @@ enclave-runtime doctor
 enclave-runtime remove 2.4.2
 ```
 
-Set `ENCLAVE_AUTO_INSTALL=1` (plus `ENCLAVE_VERSION`) to fetch a runtime as a
-postinstall step. It never fails the install.
+Set `ENCLAVE_AUTO_INSTALL=1` (plus `ENCLAVE_VERSION`) to fetch a runtime as a postinstall step. It never fails the install.

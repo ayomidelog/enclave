@@ -14,8 +14,7 @@ If no configuration file is found, Enclave uses built-in defaults.
 
 ## Project connection file
 
-A project may add `enclave.toml` at or above the current directory. It is found
-by walking parent directories and applies to commands that connect to a daemon:
+A project may add `enclave.toml` at or above the current directory. It is found by walking parent directories and applies to commands that connect to a daemon:
 
 ```toml
 [connection]
@@ -35,15 +34,10 @@ ssh_identity = "~/.ssh/build-01"
 ssh_options = ["ConnectTimeout=10"]
 ```
 
-The URL is `ssh://[user@]host[:port][/remote/socket]`; the remote socket
-defaults to the standard daemon path, and `ssh_socket` overrides the embedded
-path when set. An explicit `--socket` or `--tls-address` wins over the mode,
-and commands that never dial the daemon ignore it.
+The URL is `ssh://[user@]host[:port][/remote/socket]`; the remote socket defaults to the standard daemon path, and `ssh_socket` overrides the embedded path when set. An explicit `--socket` or `--tls-address` wins over the mode, and commands that never dial the daemon ignore it.
 
-Precedence is explicit command-line flags, then the nearest `enclave.toml`, then
-the user configuration file, then built-in defaults. `enclave config show
---effective` prints the resolved config paths, socket, project, and automatic
-start setting.
+Precedence is explicit command-line flags, then the nearest `enclave.toml`, then the user configuration file, then built-in defaults. `enclave config show
+--effective` prints the resolved config paths, socket, project, and automatic start setting.
 
 ## Example
 
@@ -115,10 +109,7 @@ Since Enclave requires root privileges, the defaults below are the values used w
 ## Logging
 
 `ENCLAVE_LOG` sets the filter (default `info`). `--log-format json|text|auto`
-overrides the format for one invocation; `ENCLAVE_LOG_FORMAT` supplies the same
-choice for a process. When neither is set, a daemon whose stderr is not a
-terminal uses JSON and an interactive CLI uses compact text. The systemd unit
-sets `ENCLAVE_LOG_FORMAT=json`.
+overrides the format for one invocation; `ENCLAVE_LOG_FORMAT` supplies the same choice for a process. When neither is set, a daemon whose stderr is not a terminal uses JSON and an interactive CLI uses compact text. The systemd unit sets `ENCLAVE_LOG_FORMAT=json`.
 
 ## Runtime
 
@@ -127,18 +118,9 @@ sets `ENCLAVE_LOG_FORMAT=json`.
 
 ## Workspace Lifecycle Policy
 
-The lifecycle settings are defaults, not immediate commands. `idle_stop_after_secs`
-controls when the daemon may stop a running workspace; `destroy_after_secs`
-controls when a stopped workspace's files may be deleted. They are separate so a
-workspace can release its runtime and mounts long before its files are eligible
-for removal.
+The lifecycle settings are defaults, not immediate commands. `idle_stop_after_secs` controls when the daemon may stop a running workspace; `destroy_after_secs` controls when a stopped workspace's files may be deleted. They are separate so a workspace can release its runtime and mounts long before its files are eligible for removal.
 
-Activity is recorded only by real operations: `start`, `enter`, `exec`, `cp`, and
-traffic through a published port. `status` and `stats` do not extend a workspace's
-idle window. A workspace is not stopped while it has an active command lease, a
-foreground job, a live published-port connection, or an explicit `keep_running`
-pin. An ordinary background job does not pin the workspace unless it was started
-with `keep_running` or the Enclavefile sets `run_keep_running`.
+Activity is recorded only by real operations: `start`, `enter`, `exec`, `cp`, and traffic through a published port. `status` and `stats` do not extend a workspace's idle window. A workspace is not stopped while it has an active command lease, a foreground job, a live published-port connection, or an explicit `keep_running` pin. An ordinary background job does not pin the workspace unless it was started with `keep_running` or the Enclavefile sets `run_keep_running`.
 
 Both windows can be overridden per workspace in the Enclavefile with
 `idle_stop_after_secs` and `destroy_after_secs`, or changed at runtime with
@@ -147,15 +129,9 @@ Both windows can be overridden per workspace in the Enclavefile with
 `evict_idle = false` to keep the doctor checks without stopping idle workspaces.
 
 `default_workspace_cpu_percent` and `default_workspace_max_processes` are copied
-into a workspace record when it is created if the workspace omits those limits.
-They are resource limits, not lifecycle policy: changing the configuration does
-not rewrite an existing workspace's declared limits.
+into a workspace record when it is created if the workspace omits those limits. They are resource limits, not lifecycle policy: changing the configuration does not rewrite an existing workspace's declared limits.
 
-The daemon-wide `max_running_workspaces` is independent of a sandbox's own cap.
-Capacity is reserved under the registry lock when a start commits. A request that
-would exceed either cap fails with a structured conflict; it does not stop another
-workspace implicitly. Use `workspace keep --keep-running` for a workspace that
-must survive idle stop and destroy-after retention deletion.
+The daemon-wide `max_running_workspaces` is independent of a sandbox's own cap. Capacity is reserved under the registry lock when a start commits. A request that would exceed either cap fails with a structured conflict; it does not stop another workspace implicitly. Use `workspace keep --keep-running` for a workspace that must survive idle stop and destroy-after retention deletion.
 
 ## CLI Flag Overrides
 
@@ -193,6 +169,4 @@ The `state_dir` contains all Enclave state:
 └── sandboxes/         # Sandbox data directories
 ```
 
-See [Storage](storage.md) for the full state layout, including the per-user token
-namespaces under `auth/`, and [Architecture](architecture.md) for how the
-directories are used.
+See [Storage](storage.md) for the full state layout, including the per-user token namespaces under `auth/`, and [Architecture](architecture.md) for how the directories are used.

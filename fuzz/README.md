@@ -16,7 +16,5 @@ cargo fuzz run fuzz-policy-parse -- -max_total_time=300
 
 New crashes go in as regression seeds under `fuzz/seeds/<target>/`.
 
-The pinned toolchain here is stable, which cannot run libfuzzer. The same
-entry points are exercised on stable by `tests/fuzz_corpus.rs`: every seed
-plus deterministic mutations, failing on any panic. Scale it with
+The pinned toolchain here is stable, which cannot run libfuzzer. The same entry points are exercised on stable by `tests/fuzz_corpus.rs`: every seed plus deterministic mutations, failing on any panic. Scale it with
 `FUZZ_ITERS` (default 2000 per target).

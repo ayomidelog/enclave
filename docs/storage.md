@@ -57,16 +57,13 @@ audit chain in `audit.log`. Every shared project owns a root under
 `projects/<project>/` with its own `sandboxes/`, `templates/`, and `operations/`
 directories, plus `audit/audit.log`. All projects share the rootfs cache at
 `sandboxes/rootfs-cache/`, which is only ever mounted read-only as a lower
-layer. Registry, policy, jobs, plugins, and daemon state remain host-global. Plugin
-artifacts live in `plugins/`, each plugin's writable data directory is
+layer. Registry, policy, jobs, plugins, and daemon state remain host-global. Plugin artifacts live in `plugins/`, each plugin's writable data directory is
 `plugin-data/<name>/`, `plugin-keys/*.pub` is the state-local trust store,
 `plugin-state/<name>` holds enable/disable overrides, and
 `plugin-logs/<name>.log` holds bounded plugin logs; system-wide plugins and keys
 can live under `/etc/enclave/`.
 
-Older shared-project audit chains in `project-audit/<project>.log` are moved
-under `projects/<project>/audit/audit.log` when the daemon opens the audit log.
-The chain, sequence numbers, and hashes are preserved.
+Older shared-project audit chains in `project-audit/<project>.log` are moved under `projects/<project>/audit/audit.log` when the daemon opens the audit log. The chain, sequence numbers, and hashes are preserved.
 
 ## Root filesystem data
 
@@ -76,19 +73,13 @@ The chain, sequence numbers, and hashes are preserved.
 
 ### Shared base layer
 
-When a sandbox is created from a cached rootfs, `rootfs/` is an OverlayFS mount
-whose lower layer is the cache directory and whose upper and work directories
-live in the sandbox directory. Nothing is copied, so creation cost does not
-scale with the number of files in the cached rootfs.
+When a sandbox is created from a cached rootfs, `rootfs/` is an OverlayFS mount whose lower layer is the cache directory and whose upper and work directories live in the sandbox directory. Nothing is copied, so creation cost does not scale with the number of files in the cached rootfs.
 
-The cache is only ever a lower layer, so writes made through a sandbox rootfs
-(setup commands, package installs, or anything else) land in that sandbox's
+The cache is only ever a lower layer, so writes made through a sandbox rootfs (setup commands, package installs, or anything else) land in that sandbox's
 `rootfs-upper/` and are invisible to every other sandbox and to the cache
 itself. `enclave sandbox status` reports the size of the sandbox's own writes.
 
-The overlay is mounted for the sandbox's whole lifetime, running or not, and is
-remounted by the daemon on startup, so it survives a host reboot. If the mount
-cannot be created, sandbox creation falls back to copying the cached rootfs.
+The overlay is mounted for the sandbox's whole lifetime, running or not, and is remounted by the daemon on startup, so it survives a host reboot. If the mount cannot be created, sandbox creation falls back to copying the cached rootfs.
   - `rootfs-cache/index.json` records indexed cache entries, suite/source metadata, architecture, creation time, tool version, content digest, and required-directory fingerprints so bootstrap avoids repeated recursive discovery while still detecting stale cache roots.
 - `sandboxes/<sandbox-id>/rootfs/` is the sandbox's on-disk root filesystem.
 - `sandboxes/<sandbox-id>/runtime/rootfs.mnt/` is the active mount point used while the sandbox is running.
@@ -98,18 +89,9 @@ cannot be created, sandbox creation falls back to copying the cached rootfs.
 ### Registry schema versions
 
 `registry.json` carries a `version` field. A record written by an older release is
-brought up to the schema this binary writes as it is read, one step per version,
-so every path that loads the registry sees the same shape. Migration is in
-memory: a read-only command never rewrites the record, and the migrated version
-is persisted by the next mutation, which already writes the whole file
-atomically. A record whose version is newer than this binary supports is refused
-before anything is read or written, and a mutation refuses to write a version
-this binary does not define, so a state file it could not read is never created.
+brought up to the schema this binary writes as it is read, one step per version, so every path that loads the registry sees the same shape. Migration is in memory: a read-only command never rewrites the record, and the migrated version is persisted by the next mutation, which already writes the whole file atomically. A record whose version is newer than this binary supports is refused before anything is read or written, and a mutation refuses to write a version this binary does not define, so a state file it could not read is never created.
 
-An older record that has no migration step is an error rather than a pass
-through. That is deliberate: it forces a new schema version to come with the
-code that transforms the previous one, instead of being read as if the shapes
-matched.
+An older record that has no migration step is an error rather than a pass through. That is deliberate: it forces a new schema version to come with the code that transforms the previous one, instead of being read as if the shapes matched.
 
 ## Workspace writable data
 
@@ -139,14 +121,9 @@ Each workspace starts from the shared sandbox rootfs, but its writable home area
 ### What the quota-backed backend costs
 
 `disk_mb` selects a different storage backend rather than a size on the same one:
-the workspace's `/home`, its private `/tmp`, and its root OverlayFS writes all
-live on a sparse ext4 image attached to a loop device, instead of on a directory
-in the state tree. That buys enforced quota, and it costs the loop attach, the
-mount, and the overlay setup on every start.
+the workspace's `/home`, its private `/tmp`, and its root OverlayFS writes all live on a sparse ext4 image attached to a loop device, instead of on a directory in the state tree. That buys enforced quota, and it costs the loop attach, the mount, and the overlay setup on every start.
 
-Measured on the validation host (AMD EPYC, kernel 6.8.0, ext2/ext3 state
-directory), with a 256 MiB quota against a default directory-backed workspace in
-the same sandbox, one sample each and no special tuning:
+Measured on the validation host (AMD EPYC, kernel 6.8.0, ext2/ext3 state directory), with a 256 MiB quota against a default directory-backed workspace in the same sandbox, one sample each and no special tuning:
 
 | step | directory-backed | quota-backed |
 |---|---|---|
@@ -157,22 +134,11 @@ the same sandbox, one sample each and no special tuning:
 | stop after a start | 101–106 ms | 97–108 ms |
 | destroy | 40 ms | 49 ms |
 
-Two of those rows are worth reading carefully. Creation is the expensive step,
-because it is where `mkfs.ext4` runs; a start that finds the image already
-attached skips the mount entirely, which is why the first start matches the
-directory tier. Every start after a stop attaches the image again, which is the
-55 ms difference in that row, and it is the number to compare against a pause and
-resume rather than against a cold boot.
+Two of those rows are worth reading carefully. Creation is the expensive step, because it is where `mkfs.ext4` runs; a start that finds the image already attached skips the mount entirely, which is why the first start matches the directory tier. Every start after a stop attaches the image again, which is the 55 ms difference in that row, and it is the number to compare against a pause and resume rather than against a cold boot.
 
-Cleanup is the other half of a backend's behavior. A stop unmounts the image and
-detaches its loop device; the kernel releases an autoclear device 22–48 ms after
-the unmount on this host, and Enclave waits for that release and verifies it
-rather than reporting success on the unmount alone. `enclave workspace destroy`
-proves the same thing through its certificate, so a workspace whose loop device
-survived is reported as an incomplete cleanup rather than a completed one.
+Cleanup is the other half of a backend's behavior. A stop unmounts the image and detaches its loop device; the kernel releases an autoclear device 22–48 ms after the unmount on this host, and Enclave waits for that release and verifies it rather than reporting success on the unmount alone. `enclave workspace destroy` proves the same thing through its certificate, so a workspace whose loop device survived is reported as an incomplete cleanup rather than a completed one.
 `enclave doctor` reports any loop device still backing an image under the state
-directory. `tools/perf/live-quota.sh` runs the whole sequence and fails if a loop
-device is left behind.
+directory. `tools/perf/live-quota.sh` runs the whole sequence and fails if a loop device is left behind.
 
 ## Runtime and snapshot data
 
@@ -196,25 +162,15 @@ Enclave unmounts only mounts it created, and it decides that from the mount itse
 
 ## Auth data
 
-- Provider tokens are stored on the host at `<state_dir>/auth/<provider>.token`,
-  or, for a workspace with an `owner`, at
+- Provider tokens are stored on the host at `<state_dir>/auth/<provider>.token`, or, for a workspace with an `owner`, at
   `<state_dir>/auth/users/<owner>/<provider>.token`.
-- The file name is a provider name or the slot an environment token derives from
-  its variable name (`NETFLIX_PASSWORD` reads `netflix-password`), so a credential
-  Enclave has no provider for is stored and injected the same way one it does. A
-  leading `_` in the variable name is kept in the slot, so a slot never begins
-  with `-`.
-- A token file is only read after its ownership and mode are checked: a regular
-  file, not a symlink, owned by the effective uid, mode `0600`. A user's
-  namespace directory is additionally required to be `0700` before it is read
-  from, so a directory anyone could have replaced is refused rather than trusted.
+- The file name is a provider name or the slot an environment token derives from its variable name (`NETFLIX_PASSWORD` reads `netflix-password`), so a credential Enclave has no provider for is stored and injected the same way one it does. A leading `_` in the variable name is kept in the slot, so a slot never begins with `-`.
+- A token file is only read after its ownership and mode are checked: a regular file, not a symlink, owned by the effective uid, mode `0600`. A user's namespace directory is additionally required to be `0700` before it is read from, so a directory anyone could have replaced is refused rather than trusted.
 - Every store, revoke, and inject appends one JSON line to
   `<state_dir>/auth/audit.log`. The event names the action, the namespace, the
   provider, and the workspace, and never the token value, so the log can be read
   and shipped without handling a secret.
 - When a workspace starts, Enclave copies only the declared providers into a namespace-private tmpfs mounted at `/run/enclave/auth` inside the workspace rootfs.
 - Declared `env_tokens` are copied into a separate namespace-private tmpfs mounted at `/run/enclave/env` inside the workspace rootfs.
-- Those files are rewritten from the store before every command the daemon runs,
-  not only when the workspace starts, so a revoked token stops being exported on
-  the next command.
+- Those files are rewritten from the store before every command the daemon runs, not only when the workspace starts, so a revoked token stops being exported on the next command.
 - This keeps the persisted host-side token store separate from the workspace runtime mount.

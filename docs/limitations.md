@@ -4,16 +4,7 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 
 ## Isolation and trust boundaries
 
-- **Requires root**: the daemon and namespace setup require root privileges.
-  The Phase 8 rootless verdict is no-go: a reduced user-namespace profile was
-  spiked and cannot be built or tested where unprivileged id mapping is
-  unavailable (AppArmor userns restriction, no newuidmap/newgidmap, no cgroup
-  delegation), and the daemon's mounts, cgroups, firewall policy, loop-image
-  disks, and idmapped mounts all assume privilege end to end. Cleanup and
-  cancellation parity without those primitives is unproven, so rootless stays
-  experimental and is not promoted. Revisit only with a host that delegates a
-  cgroup subtree and permits id mapping, plus a userns session path, degraded
-  feature discovery, and a passing `rootless_ok` conformance subset.
+- **Requires root**: the daemon and namespace setup require root privileges. The Phase 8 rootless verdict is no-go: a reduced user-namespace profile was spiked and cannot be built or tested where unprivileged id mapping is unavailable (AppArmor userns restriction, no newuidmap/newgidmap, no cgroup delegation), and the daemon's mounts, cgroups, firewall policy, loop-image disks, and idmapped mounts all assume privilege end to end. Cleanup and cancellation parity without those primitives is unproven, so rootless stays experimental and is not promoted. Revisit only with a host that delegates a cgroup subtree and permits id mapping, plus a userns session path, degraded feature discovery, and a passing `rootless_ok` conformance subset.
 - **Not a VM boundary**: Enclave provides process-level isolation with Linux namespaces and OverlayFS. It does not provide hardware virtualization or protection from a malicious host root user.
 - **Setup phase is weaker than runtime**: workspace runtime hardening uses user namespaces, seccomp, capability dropping, and read-only remounts, but sandbox setup commands still run as root in a plain `chroot`.
 - **Host LSM policy content is external**: Enclave can request AppArmor or SELinux confinement for workspaces, but the actual host profiles/labels must already exist and are not shipped by Enclave.
@@ -57,16 +48,8 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 
 ## Credentials and command output
 
-- **A token namespace scopes workspaces, not host users**: `owner` is a validated
-  name, and Enclave does not check that it corresponds to a host user. The `auth`
-  commands run as root and write whichever namespace they are told to, so the
-  feature decides which credential a workspace is given, not who is allowed to
-  provision one. Treat it as scoping between your own workspaces or agents, not as
-  an isolation boundary between mutually untrusting host users.
-- **Scrubbing covers captured exec output and exec/file/log streams**: the daemon
-  replaces an injected token value in buffered `workspace exec` output and in
-  streamed exec, file, and log bytes, including values split across frames. It
-  does not cover an interactive `workspace enter` session, a command run with
+- **A token namespace scopes workspaces, not host users**: `owner` is a validated name, and Enclave does not check that it corresponds to a host user. The `auth` commands run as root and write whichever namespace they are told to, so the feature decides which credential a workspace is given, not who is allowed to provision one. Treat it as scoping between your own workspaces or agents, not as an isolation boundary between mutually untrusting host users.
+- **Scrubbing covers captured exec output and exec/file/log streams**: the daemon replaces an injected token value in buffered `workspace exec` output and in streamed exec, file, and log bytes, including values split across frames. It does not cover an interactive `workspace enter` session, a command run with
   `--no-scrub`, a regular non-streaming file read, or anything a command writes
   somewhere else — its own log, or a network request. Open exec, file, and log
   streams re-resolve the workspace credentials at most once per second when they
@@ -74,74 +57,29 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   the stream. Bytes emitted before the refresh are not rewritten retroactively. A workspace holds the
   token and can always print it; scrubbing keeps it out of the paths that travel
   further than the workspace does, not out of the workspace.
-- **A revoked credential is gone on the next daemon-run command, not everywhere**:
-  the credentials a workspace holds are rewritten from the store at the top of
-  every command the daemon runs, which is what makes `auth logout` immediate. A
-  command run with `--no-scrub` takes the direct path and is not refreshed, and an
-  interactive `workspace enter` session is not either, so both keep seeing the
-  files the workspace was last given. Restart the workspace, or run any scrubbed
-  command, to bring those up to date.
-- **CLI `workspace exec` buffers, and does not forward standard input**: it runs
-  the command through the daemon so the output can be scrubbed, which means
-  output arrives when the command finishes rather than as it is written, and only
-  the first 16 MiB of it is captured. The CLI does not forward standard input in
-  this mode; the HTTP and SDK buffered exec calls accept inline stdin, and the
-  framed stream accepts STDIN frames. Use `--no-scrub` for a CLI command that
-  reads standard input, streams, needs a terminal, or writes more than the
-  capture limit; the trade-off is that the output is then printed exactly as the
-  command wrote it. The SDK and client streaming APIs do forward stdin and stream
-  output, and
+- **A revoked credential is gone on the next daemon-run command, not everywhere**: the credentials a workspace holds are rewritten from the store at the top of every command the daemon runs, which is what makes `auth logout` immediate. A command run with `--no-scrub` takes the direct path and is not refreshed, and an interactive `workspace enter` session is not either, so both keep seeing the files the workspace was last given. Restart the workspace, or run any scrubbed command, to bring those up to date.
+- **CLI `workspace exec` buffers, and does not forward standard input**: it runs the command through the daemon so the output can be scrubbed, which means output arrives when the command finishes rather than as it is written, and only the first 16 MiB of it is captured. The CLI does not forward standard input in this mode; the HTTP and SDK buffered exec calls accept inline stdin, and the framed stream accepts STDIN frames. Use `--no-scrub` for a CLI command that reads standard input, streams, needs a terminal, or writes more than the capture limit; the trade-off is that the output is then printed exactly as the command wrote it. The SDK and client streaming APIs do forward stdin and stream output, and
   `pty: true` allocates a controlling terminal with live resize, and framed
   file, log, and stats streams are available for authenticated workspaces; exec,
   file, and log streams scrub injected token values as frames are produced. All
   streams use WINDOW credit with a daemon-side initial window of 256 KiB and a
   4 MiB cap.
-- **Provider scoping is per workspace, not per command**: workspace-declared
-  credentials come from its own declaration and its owner's namespace. A buffered
-  exec can add named, per-command secrets with `secrets: [{name, source}]`, but
-  framed exec streams do not yet accept per-command secrets.
-- **Auth-provider plugins source built-in providers only**: an auth plugin must
-  declare one or more of `enclave`, `github`, or `npm` and grant
+- **Provider scoping is per workspace, not per command**: workspace-declared credentials come from its own declaration and its owner's namespace. A buffered exec can add named, per-command secrets with `secrets: [{name, source}]`, but framed exec streams do not yet accept per-command secrets.
+- **Auth-provider plugins source built-in providers only**: an auth plugin must declare one or more of `enclave`, `github`, or `npm` and grant
   `permissions.secrets_read` for each. It cannot add a new provider name or
   environment variable. Tokens are cached for the plugin's
   `expires_in_secs` (default 60, maximum 3600); a plugin failure or denied
   permission falls back to the stored token, and plugin processes still run with
   the daemon UID and Landlock rather than a per-plugin UID/cgroup/seccomp.
-- **A token is replaced, not rotated**: storing a token again overwrites the file,
-  and a workspace picks it up on its next command. There is no expiry and no
-  overlap window where an old and a new value are both valid. Open streams retain
-  the old value and add the replacement to their scrubber, so output from either
-  value is redacted.
+- **A token is replaced, not rotated**: storing a token again overwrites the file, and a workspace picks it up on its next command. There is no expiry and no overlap window where an old and a new value are both valid. Open streams retain the old value and add the replacement to their scrubber, so output from either value is redacted.
 
 ## Operation cancellation
 
-- **Cancellation is cooperative and checkpoint-based**: `operation cancel` marks
-  a running operation and the work stops at its next defined checkpoint. Starts
-  check before launch and while a policy plugin runs; start, stop, and destroy
-  operations check before their first host-side step. Snapshot create/restore,
-  clone, template build/instantiate/remove, workspace and sandbox update/resize,
-  network policy changes, and snapshot import check before their first mutation,
-  and snapshot/clone/template/restore copies check between entries. Snapshot
-  archive export checks while tar runs, removes its temporary archive, and only
-  moves the finished file into place on success. Partial snapshot, clone, and
-  template output is cleaned up or staged so a cancelled copy does not become
-  visible. Once an operation passes its final checkpoint, including a
-  multi-phase workspace update, it finishes normally rather than being
-  interrupted.
+- **Cancellation is cooperative and checkpoint-based**: `operation cancel` marks a running operation and the work stops at its next defined checkpoint. Starts check before launch and while a policy plugin runs; start, stop, and destroy operations check before their first host-side step. Snapshot create/restore, clone, template build/instantiate/remove, workspace and sandbox update/resize, network policy changes, and snapshot import check before their first mutation, and snapshot/clone/template/restore copies check between entries. Snapshot archive export checks while tar runs, removes its temporary archive, and only moves the finished file into place on success. Partial snapshot, clone, and template output is cleaned up or staged so a cancelled copy does not become visible. Once an operation passes its final checkpoint, including a multi-phase workspace update, it finishes normally rather than being interrupted.
 
 ## Workspace pause
 
-- **Pause requires cgroup v2**: `workspace pause` freezes the workspace cgroup to
-  stop every process without losing its state. A runtime without a freezable
-  cgroup reports an error instead of pretending to pause. The daemon waits for the
-  kernel to report the freeze and re-applies network policy when the workspace
-  resumes. Published ports are withdrawn while paused and restored on resume.
-  Paused workspaces still count against running-workspace capacity and resource
-  usage. Stopping, destroying, or sandbox-wide stops thaw them first. Pause and
-  resume are not crash-atomic: the cgroup action and the registry write are
-  separate, so a daemon crash between them can leave a frozen runtime recorded as
-  running, or a thawed runtime recorded as paused. Startup reconciliation treats
-  paused records as owning a runtime, and stop/destroy repair the state.
+- **Pause requires cgroup v2**: `workspace pause` freezes the workspace cgroup to stop every process without losing its state. A runtime without a freezable cgroup reports an error instead of pretending to pause. The daemon waits for the kernel to report the freeze and re-applies network policy when the workspace resumes. Published ports are withdrawn while paused and restored on resume. Paused workspaces still count against running-workspace capacity and resource usage. Stopping, destroying, or sandbox-wide stops thaw them first. Pause and resume are not crash-atomic: the cgroup action and the registry write are separate, so a daemon crash between them can leave a frozen runtime recorded as running, or a thawed runtime recorded as paused. Startup reconciliation treats paused records as owning a runtime, and stop/destroy repair the state.
 
 ## Draining
 
@@ -153,39 +91,22 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 
 ## Events
 
-- **Some defined event types are not emitted yet**: idle-stop,
-  retention-destroy, port publish/close, cleanup-incomplete, operation, and
-  state-change events are published. Operation-phase, resource-limit-hit, and
-  network-denied events remain reserved.
+- **Some defined event types are not emitted yet**: idle-stop, retention-destroy, port publish/close, cleanup-incomplete, operation, and state-change events are published. Operation-phase, resource-limit-hit, and network-denied events remain reserved.
 
 ## Health
 
-- **Health checks are local and heuristic**: `/v1/health` reports the daemon
-  state lock, socket, cgroup v2, free disk space, active operations, and a
-  30-minute operation-age wedge signal. Worker queue depth and per-operation
-  progress are not exposed yet, so `queues` is empty and a legitimately long
-  operation can look stalled. Use operation logs and the journal for detail.
+- **Health checks are local and heuristic**: `/v1/health` reports the daemon state lock, socket, cgroup v2, free disk space, active operations, and a 30-minute operation-age wedge signal. Worker queue depth and per-operation progress are not exposed yet, so `queues` is empty and a legitimately long operation can look stalled. Use operation logs and the journal for detail.
 
 ## Operations and logs
 
-- **Per-operation logs are in memory and bounded**: the daemon keeps the most
-  recent log lines for up to 256 operations (512 lines and 64 KiB per operation,
-  8 MiB total). They are available through `GET /v1/operations/{id}/logs` and
+- **Per-operation logs are in memory and bounded**: the daemon keeps the most recent log lines for up to 256 operations (512 lines and 64 KiB per operation, 8 MiB total). They are available through `GET /v1/operations/{id}/logs` and
   `enclave logs --operation <id>`, and they reset when the daemon restarts. The
   durable journal remains the source of truth for operation state and phases.
-- **Metrics are opt-in and in memory**: `GET /v1/metrics` is hidden unless the
-  daemon starts with `--metrics-enabled` or `metrics_enabled = true`. Counters
-  and histograms reset on daemon restart; use the audit log and operation journal
-  for durable history. Dashboards and usage accounting are not shipped.
+- **Metrics are opt-in and in memory**: `GET /v1/metrics` is hidden unless the daemon starts with `--metrics-enabled` or `metrics_enabled = true`. Counters and histograms reset on daemon restart; use the audit log and operation journal for durable history. Dashboards and usage accounting are not shipped.
 
 ## Leases
 
-- **A bound lease holds a socket and a monitor thread**: `"bind": true` keeps the
-  request connection open until the client closes it, so the daemon can release
-  on disconnect or crash without a TTL guess. Bound leases ignore their TTL and
-  last until the connection closes; a client that keeps the socket open while
-  wedged keeps the lease. Each bound lease consumes one monitor thread and one
-  Unix socket.
+- **A bound lease holds a socket and a monitor thread**: `"bind": true` keeps the request connection open until the client closes it, so the daemon can release on disconnect or crash without a TTL guess. Bound leases ignore their TTL and last until the connection closes; a client that keeps the socket open while wedged keeps the lease. Each bound lease consumes one monitor thread and one Unix socket.
 - **Expiry follows the sweep interval**: a TTL lease is removed and its
   `on_release` action starts on the next sweep, not at the exact millisecond the
   TTL ends. That can be up to `sweep_interval_secs` later.
@@ -195,8 +116,7 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
 
 ## Plugins
 
-- **Policy plugins are out-of-process and host-UID processes**: one-shot and
-  long-lived plugins run in their own process group with a wall-clock timeout,
+- **Policy plugins are out-of-process and host-UID processes**: one-shot and long-lived plugins run in their own process group with a wall-clock timeout,
   `RLIMIT_AS`, `RLIMIT_NPROC`, and `RLIMIT_NOFILE`, plus `RLIMIT_CPU` for
   one-shot calls. Network access defaults to off, which uses an empty network
   namespace. Filesystem access uses Landlock ABI 3 (Linux 6.2+): system runtime
@@ -206,31 +126,10 @@ Enclave is intentionally scoped to local Linux development workflows. These are 
   workspace-start policy hook exists; auth/storage/sink/lifecycle hooks,
   install/enable/disable commands, and configuration schemas are not
   implemented.
-- **Storage plugins are a cache-backed backend**: snapshot and template list
-  operations still read the local state directory. A missing snapshot/template
-  is fetched from the first enabled storage plugin that declares the store, but
-  metadata indexes, snapshot diff/export paths, and template list output remain
-  local. The remote copy is deleted before the local copy; a plugin failure fails
-  the operation rather than claiming the object is stored. Only one storage
-  plugin is selected per store. If the plugin is disabled or removed, local GC
-  and template removal have no backend to delete the remote copy, and workspace
-  or project destruction does not currently enumerate remote snapshot/template
-  keys; disable or uninstall a storage plugin only after draining its objects.
-- **Plugin installation is local and directory-based**: `plugin install`
-  accepts a local artifact directory or manifest, not a remote URL, registry, or
-  archive. It rejects symlinks and special files, and the source tree is limited
-  to 8192 files and 256 MiB. Enable/disable overrides and logs are state-local;
-  logs rotate once at 1 MiB and there is no follow mode.
-- **Signed artifacts are all-or-nothing per trust store**: when a plugin key
-  directory exists, every discovered plugin must carry a valid Ed25519 signature
-  over its whole artifact tree. There is no revocation list, key-rotation
-  history, or permission for a single plugin to remain unsigned.
-- **Plugin permission enforcement is fail-closed by default**: unknown
-  permission fields, limits outside the documented ranges, missing executables,
-  invalid signatures, timeouts, crashes, malformed responses, and unknown
-  decisions return `PLUGIN_UNAVAILABLE` or `POLICY_DENIED`. `on_failure =
-  "fail_open"` opts a policy plugin out of the execution-failure path; discovery
-  and signature failures still fail closed.
+- **Storage plugins are a cache-backed backend**: snapshot and template list operations still read the local state directory. A missing snapshot/template is fetched from the first enabled storage plugin that declares the store, but metadata indexes, snapshot diff/export paths, and template list output remain local. The remote copy is deleted before the local copy; a plugin failure fails the operation rather than claiming the object is stored. Only one storage plugin is selected per store. If the plugin is disabled or removed, local GC and template removal have no backend to delete the remote copy, and workspace or project destruction does not currently enumerate remote snapshot/template keys; disable or uninstall a storage plugin only after draining its objects.
+- **Plugin installation is local and directory-based**: `plugin install` accepts a local artifact directory or manifest, not a remote URL, registry, or archive. It rejects symlinks and special files, and the source tree is limited to 8192 files and 256 MiB. Enable/disable overrides and logs are state-local; logs rotate once at 1 MiB and there is no follow mode.
+- **Signed artifacts are all-or-nothing per trust store**: when a plugin key directory exists, every discovered plugin must carry a valid Ed25519 signature over its whole artifact tree. There is no revocation list, key-rotation history, or permission for a single plugin to remain unsigned.
+- **Plugin permission enforcement is fail-closed by default**: unknown permission fields, limits outside the documented ranges, missing executables, invalid signatures, timeouts, crashes, malformed responses, and unknown decisions return `PLUGIN_UNAVAILABLE` or `POLICY_DENIED`. `on_failure = "fail_open"` opts a policy plugin out of the execution-failure path; discovery and signature failures still fail closed.
 
 ## Storage and lifecycle
 

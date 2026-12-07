@@ -21,6 +21,4 @@ tool takes a `sandbox` and `workspace`; file paths are confined to `/home`.
 `enclave://<sandbox>/<workspace>/logs` and `.../stats` URIs. The server uses `@enclave/sdk`, so the
 daemon must be running and the socket must be reachable by the process.
 
-The server speaks newline-delimited JSON-RPC 2.0 on stdin/stdout. It implements
-the MCP `initialize`, `tools/list`, and `tools/call` methods and returns typed
-Enclave error codes in the error data.
+The server speaks newline-delimited JSON-RPC 2.0 on stdin/stdout. It implements the MCP `initialize`, `tools/list`, and `tools/call` methods and returns typed Enclave error codes in the error data.

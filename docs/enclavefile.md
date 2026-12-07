@@ -123,8 +123,7 @@ When `env_tokens` are declared and configured, Enclave injects matching read-onl
 ### Credentials that are not providers
 
 `auth` names one of the three providers, because the wrapper inside a workspace is
-generated from that table. A credential Enclave has no provider for is declared as
-an environment token instead, and named by the variable the workspace asks for:
+generated from that table. A credential Enclave has no provider for is declared as an environment token instead, and named by the variable the workspace asks for:
 
 ```toml
 [workspace.vault]
@@ -133,8 +132,7 @@ owner = "alice"
 env_tokens = ["NETFLIX_PASSWORD", "GTBANK_CARD_NUMBER"]
 ```
 
-The value comes from the store slot the variable name derives: the name
-lowercased, with `_` written as `-`.
+The value comes from the store slot the variable name derives: the name lowercased, with `_` written as `-`.
 
 | Variable | Store slot | Stored with |
 |----------|-----------|-------------|
@@ -143,17 +141,11 @@ lowercased, with `_` written as `-`.
 | `_INTERNAL` | `_internal` (a leading `_` is kept) | `enclave auth store --user alice --provider _internal` |
 | `GITHUB_TOKEN` | `github` (the provider) | `enclave auth store --user alice --provider github` |
 
-The mapping is what lets a name the provider table has never heard of be stored
-and injected at all, and it is one to one: two environment tokens never read the
-same slot. The name is checked when the workspace is defined, so a name that could
-never be written into the workspace — `netflix_password`, `NETFLIX-PASSWORD`,
+The mapping is what lets a name the provider table has never heard of be stored and injected at all, and it is one to one: two environment tokens never read the same slot. The name is checked when the workspace is defined, so a name that could never be written into the workspace — `netflix_password`, `NETFLIX-PASSWORD`,
 `1TOKEN` — is refused rather than stored and silently never used. A leading `_` is
-kept in the slot rather than written as `-`, because a token file may not begin
-with `-`.
+kept in the slot rather than written as `-`, because a token file may not begin with `-`.
 
-The variable is injected and scrubbed exactly like a provider token: it reaches
-the workspace only as a `0400` file under `/run/enclave/env/`, it is exported for
-the command being run, and its value is replaced with `[REDACTED]` in captured
+The variable is injected and scrubbed exactly like a provider token: it reaches the workspace only as a `0400` file under `/run/enclave/env/`, it is exported for the command being run, and its value is replaced with `[REDACTED]` in captured
 `workspace exec` output.
 
 ### Per-user token namespaces
@@ -178,16 +170,12 @@ Each workspace is given the token stored at
 `enclave auth store --user alice --provider github`, which reads the value from
 standard input.
 
-An owner with nothing stored gets nothing. Enclave does not fall back to the
-shared token, because the fallback would hand one user another user's credential;
-the start warns and continues. A workspace with no `owner` reads
+An owner with nothing stored gets nothing. Enclave does not fall back to the shared token, because the fallback would hand one user another user's credential; the start warns and continues. A workspace with no `owner` reads
 `<state_dir>/auth/github.token` and behaves exactly as it did before namespaces
 existed.
 
 `owner` is part of the workspace's definition, so `enclave up` reconciles it the
-way it reconciles `auth`: a declared owner is applied, and removing the line
-unbinds the workspace, which moves it back to the shared namespace on its next
-start. Changing a binding on a running workspace takes effect when it restarts.
+way it reconciles `auth`: a declared owner is applied, and removing the line unbinds the workspace, which moves it back to the shared namespace on its next start. Changing a binding on a running workspace takes effect when it restarts.
 
 When `enclave` is declared and a token exists, Enclave injects:
 
@@ -224,17 +212,13 @@ This binds `127.0.0.1:3001` on the host and forwards it to port `3000` inside th
 
 ### Host-backed workspace directories
 
-When `workspace_dir` / `path` is set, Enclave mounts that directory into `/home`
-through an idmapped bind mount tied to the workspace user namespace. This keeps
-the runtime off host-root privileges while still allowing the workspace to work
-against a real host project tree.
+When `workspace_dir` / `path` is set, Enclave mounts that directory into `/home` through an idmapped bind mount tied to the workspace user namespace. This keeps the runtime off host-root privileges while still allowing the workspace to work against a real host project tree.
 
 Practical notes:
 
 - The host directory must already exist.
 - The host needs kernel + `mount` support for idmapped mounts.
-- The common single-owner project-directory case is the target behavior. Mixed
-  ownership trees may expose some files as overflow IDs inside the workspace.
+- The common single-owner project-directory case is the target behavior. Mixed ownership trees may expose some files as overflow IDs inside the workspace.
 
 ### Workspace Network Policy
 

@@ -70,13 +70,11 @@ needs a terminal; `stream.resize(cols, rows)` updates its window.
 `event`, and `exit` messages; data windows are replenished automatically as
 messages are consumed. Use `exec` for a buffered, scrubbed result.
 
-Requires Python 3.10+ and a running Enclave daemon. The client uses only the
-standard library and has no runtime dependencies.
+Requires Python 3.10+ and a running Enclave daemon. The client uses only the standard library and has no runtime dependencies.
 
 ## Remote daemons
 
-Pass `remote` to reach a daemon over TLS 1.3 instead of the Unix socket,
-with a client certificate, a bearer token, or both:
+Pass `remote` to reach a daemon over TLS 1.3 instead of the Unix socket, with a client certificate, a bearer token, or both:
 
 ```python
 from enclave_sdk import Enclave, RemoteOptions
@@ -89,8 +87,7 @@ enc = Enclave.connect(
 )
 ```
 
-Without a TLS listener, forward the remote socket over SSH. Establish one
-tunnel and share it; the context manager closes it:
+Without a TLS listener, forward the remote socket over SSH. Establish one tunnel and share it; the context manager closes it:
 
 ```python
 from enclave_sdk import Enclave, SshOptions, SshTunnel
@@ -103,7 +100,6 @@ with SshTunnel.establish(
 
 ## Troubleshooting
 
-Every failure is an `EnclaveError` with a stable `code`. Look the code up in
-[docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the
+Every failure is an `EnclaveError` with a stable `code`. Look the code up in [docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the
 `operation_id` to `enclave trace` for the phases, logs, and audit entries
 behind it.

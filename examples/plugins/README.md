@@ -21,5 +21,4 @@ Secret-bearing plugins read their credentials from
 and Vault/S3 connection details live in the same directory.
 
 `tests/plugin_examples.rs` speaks JSON-RPC to every example over stdio and
-asserts the protocol shapes, including error paths; the networked examples
-run against in-test stub servers.
+asserts the protocol shapes, including error paths; the networked examples run against in-test stub servers.

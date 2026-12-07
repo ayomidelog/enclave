@@ -6,28 +6,13 @@ This roadmap focuses on the next practical steps for making Enclave more useful 
 
 Implemented in the current tree:
 
-- Cargo workspace with `enclave-protocol` and `enclave-client`; generated JSON
-  Schema and OpenAPI with a CI drift gate; a live v1 conformance suite with
-  multi-step scenarios.
-- v1 HTTP/JSON API over the Unix socket: typed envelopes, closed error codes,
-  capability discovery, operations, idempotency, `ensure`, waits, events,
-  files, project `up`/`down`, leases, processes, jobs, health, preflight, and
-  audit.
+- Cargo workspace with `enclave-protocol` and `enclave-client`; generated JSON Schema and OpenAPI with a CI drift gate; a live v1 conformance suite with multi-step scenarios.
+- v1 HTTP/JSON API over the Unix socket: typed envelopes, closed error codes, capability discovery, operations, idempotency, `ensure`, waits, events, files, project `up`/`down`, leases, processes, jobs, health, preflight, and audit.
 - `--json`/`--porcelain`, stable exit codes, `--non-interactive`/`--yes`,
   `up` selectors, and `validate`.
-- Runtime install/verify/upgrade, host preflight, systemd unit, and ephemeral
-  daemons.
-- TypeScript and Python SDKs with ensure, buffered exec, files, events, and
-  typed errors; `@enclave/testing` ephemeral fixtures; composite GitHub
-  Action.
-- Snapshot-based workspace cloning, local workspace templates, snapshot
-  verification/diffs, hash-chained audit logs, workspace network presets plus
-  CIDR/port egress rules, a policy-hook plugin extension point, an MCP adapter,
-  dedicated project daemons with global `--project` selection, framed
-  streaming exec over `Upgrade: enclave-stream/1` with stdin, cancellation,
-  PTY allocation, live terminal resize, framed file, log, and stats streams,
-  and WINDOW-based credit flow control in the Rust, TypeScript, and Python
-  clients, cooperative lifecycle-operation cancellation with a terminal
+- Runtime install/verify/upgrade, host preflight, systemd unit, and ephemeral daemons.
+- TypeScript and Python SDKs with ensure, buffered exec, files, events, and typed errors; `@enclave/testing` ephemeral fixtures; composite GitHub Action.
+- Snapshot-based workspace cloning, local workspace templates, snapshot verification/diffs, hash-chained audit logs, workspace network presets plus CIDR/port egress rules, a policy-hook plugin extension point, an MCP adapter, dedicated project daemons with global `--project` selection, framed streaming exec over `Upgrade: enclave-stream/1` with stdin, cancellation, PTY allocation, live terminal resize, framed file, log, and stats streams, and WINDOW-based credit flow control in the Rust, TypeScript, and Python clients, cooperative lifecycle-operation cancellation with a terminal
   `cancelled` journal state, connection-bound leases with disconnect release and
   `on_release` on expiry, exact-FQDN egress with sweep-based refresh, ingress
   source allow rules, out-of-process policy plugins with Landlock filesystem
@@ -51,19 +36,9 @@ Still open from the target design:
   `GET /v1/projects/{name}/usage`, and reference dashboards and alerts ship in
   `dashboards/`. Socket-group access and non-root
   daemon-client commands are available.
-- Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and
-  zero-config connection files.
-- Source filtering for published ports. Template inheritance, semver ranges,
-  and TOML builds are implemented, as are the gateway DNS proxy, wildcard FQDN
-  rules, auto-snapshot policies, reflink clone copies with cgroup-freeze
-  snapshots, and the chaos/soak/fuzz suites. Cross-version matrices are out:
-  this tree keeps no backward-compatibility window, so N/N-1 testing would
-  assert promises the project refuses to make.
-- Per-plugin UID/cgroup/seccomp isolation (Landlock filesystem isolation is
-  implemented) and configurable weighted fair shares. Plugin key removal,
-  remote/archive installation, and the sink/lifecycle hook families are
-  implemented, as are remote token and SSH-tunnel modes; the rootless profile
-  verdict is no-go (see Limitations).
+- Signed runtime assets (SHA-256 is enforced), package-manager artifacts, and zero-config connection files.
+- Source filtering for published ports. Template inheritance, semver ranges, and TOML builds are implemented, as are the gateway DNS proxy, wildcard FQDN rules, auto-snapshot policies, reflink clone copies with cgroup-freeze snapshots, and the chaos/soak/fuzz suites. Cross-version matrices are out: this tree keeps no backward-compatibility window, so N/N-1 testing would assert promises the project refuses to make.
+- Per-plugin UID/cgroup/seccomp isolation (Landlock filesystem isolation is implemented) and configurable weighted fair shares. Plugin key removal, remote/archive installation, and the sink/lifecycle hook families are implemented, as are remote token and SSH-tunnel modes; the rootless profile verdict is no-go (see Limitations).
 
 ## Near term
 

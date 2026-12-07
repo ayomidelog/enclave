@@ -7,5 +7,4 @@ make schemas
 ```
 
 `openapi.json` describes the v1 HTTP surface. The individual `*.schema.json`
-files are JSON Schema documents for the wire types; `enclavefile.schema.json`
-comes from the root package's Enclavefile model.
+files are JSON Schema documents for the wire types; `enclavefile.schema.json` comes from the root package's Enclavefile model.

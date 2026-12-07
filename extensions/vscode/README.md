@@ -1,12 +1,10 @@
 # Enclave Ops (VS Code)
 
-Tree view over a running Enclave daemon: sandboxes and their workspaces,
-per-workspace logs in an output channel, and one-key shells.
+Tree view over a running Enclave daemon: sandboxes and their workspaces, per-workspace logs in an output channel, and one-key shells.
 
 ## Requires
 
-A Linux host with a running Enclave daemon. The extension talks to the same
-socket as the CLI (`ENCLAVE_SOCKET` or the default socket path) through
+A Linux host with a running Enclave daemon. The extension talks to the same socket as the CLI (`ENCLAVE_SOCKET` or the default socket path) through
 `@enclave/sdk`; every row in the tree is a live daemon object.
 
 ## Settings

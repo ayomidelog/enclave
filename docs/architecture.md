@@ -97,10 +97,7 @@ flowchart LR
 
 The daemon records `last_request_at`, `last_process_activity_at`, and
 `last_stopped_at` on each workspace. Real `start`, `enter`, `exec`, `cp`, and
-published-port activity updates the request timestamp; status and stats reads do
-not. The daemon's background sweeper runs every 30 seconds by default and stops a
-running workspace through the normal verified stop path when it has no command
-lease, no live published-port connection, no active foreground job, no explicit
+published-port activity updates the request timestamp; status and stats reads do not. The daemon's background sweeper runs every 30 seconds by default and stops a running workspace through the normal verified stop path when it has no command lease, no live published-port connection, no active foreground job, no explicit
 `keep_running` pin, and no activity inside its idle window.
 
 Stopping preserves the workspace files and records `last_stopped_at`. A separate
@@ -108,39 +105,22 @@ Stopping preserves the workspace files and records `last_stopped_at`. A separate
 set daemon-wide, overridden per workspace in the Enclavefile, or changed with
 `workspace keep`; a value of zero disables that action.
 
-Capacity is checked under the registry lock when a workspace moves to `starting`,
-so two parallel starts cannot both claim the same slot. A sandbox cap and a
-daemon-wide cap are independent. At capacity a start fails with a structured
-conflict; it does not stop another workspace implicitly. Only an explicit
+Capacity is checked under the registry lock when a workspace moves to `starting`, so two parallel starts cannot both claim the same slot. A sandbox cap and a daemon-wide cap are independent. At capacity a start fails with a structured conflict; it does not stop another workspace implicitly. Only an explicit
 `keep_running` pin protects a workspace from idle stop and destroy-after
 retention deletion.
 
-Daemon defaults for workspace CPU share and process count are merged into the
-workspace record when it is created, before storage or runtime setup. The stored
-record and the cgroup therefore enforce the same effective values.
+Daemon defaults for workspace CPU share and process count are merged into the workspace record when it is created, before storage or runtime setup. The stored record and the cgroup therefore enforce the same effective values.
 
-Process accounting keeps two different measurements separate: `process_count` is
-the number of processes in the workspace PID namespace, while `task_count` is the
-cgroup task count and includes threads. `ps --processes` exposes per-process PID,
-PPID, PGID, command, age, CPU, RSS, thread count, detached state, and tracked job id.
+Process accounting keeps two different measurements separate: `process_count` is the number of processes in the workspace PID namespace, while `task_count` is the cgroup task count and includes threads. `ps --processes` exposes per-process PID, PPID, PGID, command, age, CPU, RSS, thread count, detached state, and tracked job id.
 
 `doctor` reports workspaces past their idle threshold, task-count threshold, or
-tracked detached-process threshold. `doctor --repair` rechecks an idle candidate
-under the workspace lifecycle lease before stopping it through the same verified
-path the sweeper uses.
+tracked detached-process threshold. `doctor --repair` rechecks an idle candidate under the workspace lifecycle lease before stopping it through the same verified path the sweeper uses.
 
-Each running workspace keeps its own overlay, home bind, and private `/tmp`.
-Those mounts are released only when that workspace stops; they are not deduplicated
-while workspaces are running.
+Each running workspace keeps its own overlay, home bind, and private `/tmp`. Those mounts are released only when that workspace stops; they are not deduplicated while workspaces are running.
 
 ## Lifecycle State And Recovery
 
-A lifecycle operation is a durable transaction, not a sequence of calls. Each one
-runs under an operation id, records its target and current phase in a journal file
-under `<state_dir>/operations/` (or `projects/<project>/operations/` for a shared
-project), and reports that id back to the caller. The id ties
-the command a user ran to the journal record, the log lines, and the phase timings
-for the same operation.
+A lifecycle operation is a durable transaction, not a sequence of calls. Each one runs under an operation id, records its target and current phase in a journal file under `<state_dir>/operations/` (or `projects/<project>/operations/` for a shared project), and reports that id back to the caller. The id ties the command a user ran to the journal record, the log lines, and the phase timings for the same operation.
 
 The registry records transitional states so a crash is never ambiguous:
 
@@ -149,43 +129,17 @@ The registry records transitional states so a crash is never ambiguous:
 | Sandbox | `starting`, `running`, `paused`, `stopping`, `stopped` |
 | Workspace | `starting`, `running`, `stopping`, `stopped` |
 
-A transitional state means an operation is in flight and the recorded runtime
-identity may not be final yet. Nothing else may start a competing operation on that
-resource, and a daemon that starts and finds one resolves it deterministically: an
-interrupted start is rolled back and an interrupted stop is completed. Neither is
-resumed, because resuming a half-started runtime would adopt a process whose identity
-the record does not prove.
+A transitional state means an operation is in flight and the recorded runtime identity may not be final yet. Nothing else may start a competing operation on that resource, and a daemon that starts and finds one resolves it deterministically: an interrupted start is rolled back and an interrupted stop is completed. Neither is resumed, because resuming a half-started runtime would adopt a process whose identity the record does not prove.
 
-The one case that completes rather than rolls back is the one where the record does
-prove it. A launch writes the workspace's own record — status, runtime pid, start
-time, and namespace references — before it commits the registry, so a daemon killed
-between those two leaves the on-disk copy saying `running` while the registry still
-says `starting`. Repair adopts the on-disk copy, which is the precedence rule below,
-and the status is then no longer transitional, so recovery finds a runtime whose
-recorded identity matches and keeps it. The start is complete, not half-finished.
+The one case that completes rather than rolls back is the one where the record does prove it. A launch writes the workspace's own record — status, runtime pid, start time, and namespace references — before it commits the registry, so a daemon killed between those two leaves the on-disk copy saying `running` while the registry still says `starting`. Repair adopts the on-disk copy, which is the precedence rule below, and the status is then no longer transitional, so recovery finds a runtime whose recorded identity matches and keeps it. The start is complete, not half-finished.
 
-Cleanup is proved rather than asserted. A stop captures the resources the workspace
-owns before it signals anything, then verifies the host afterwards — runtime pid and
-start time, cgroup, mounts, loop device, veth interface, firewall rules, namespace
-reference files, and files — and refuses to record `stopped` while any of them is
-still held. A destroy runs the same check before it removes the workspace directory.
-The result is that a recorded state is evidence about the host, not a claim about
-what the code intended to do.
+Cleanup is proved rather than asserted. A stop captures the resources the workspace owns before it signals anything, then verifies the host afterwards — runtime pid and start time, cgroup, mounts, loop device, veth interface, firewall rules, namespace reference files, and files — and refuses to record `stopped` while any of them is still held. A destroy runs the same check before it removes the workspace directory. The result is that a recorded state is evidence about the host, not a claim about what the code intended to do.
 
 Recovery follows the same rule from the other side. A workspace whose record says
 `running` but whose runtime is dead has the resources that runtime owned released
-before the record is cleared, because the record is the only description of them.
-Nothing is deleted through a mount Enclave did not create, and nothing is signalled
-without proof of identity: a pid is only acted on when its start time, and where it
-exists its namespace inode, still match what was recorded.
+before the record is cleared, because the record is the only description of them. Nothing is deleted through a mount Enclave did not create, and nothing is signalled without proof of identity: a pid is only acted on when its start time, and where it exists its namespace inode, still match what was recorded.
 
-One case is worth naming because it is easy to get wrong. A workspace records its
-runtime pid only when a launch commits, so there is a window in which a session is
-running and no record names it. A stop that arrives in that window, and a launch that
-fails in it, both find the session by the pid file it wrote or by its own command
-line, and end it. Without that, the session keeps running with its namespaces, its
-mounts, and its private `/tmp` after the record has been rewritten as stopped, and
-nothing on the host describes it any more.
+One case is worth naming because it is easy to get wrong. A workspace records its runtime pid only when a launch commits, so there is a window in which a session is running and no record names it. A stop that arrives in that window, and a launch that fails in it, both find the session by the pid file it wrote or by its own command line, and end it. Without that, the session keeps running with its namespaces, its mounts, and its private `/tmp` after the record has been rewritten as stopped, and nothing on the host describes it any more.
 
 ## Namespace Handoff (workspace enter / exec)
 

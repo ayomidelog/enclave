@@ -14,11 +14,7 @@ The repository root is a composite action:
 - run: sudo enclave --socket "$ENCLAVE_SOCKET" workspace exec devbox app -- npm test
 ```
 
-The action downloads `enclave-linux-x86_64.tar.gz` and its SHA-256 from GitHub
-Releases, installs it under the runner temp directory, and starts an ephemeral
-daemon. `ENCLAVE_SOCKET` and `ENCLAVE_BIN` are exported to later steps. The
-daemon is started with `sudo`, so later commands that call it must run as root
-unless the host has been configured with socket-group access.
+The action downloads `enclave-linux-x86_64.tar.gz` and its SHA-256 from GitHub Releases, installs it under the runner temp directory, and starts an ephemeral daemon. `ENCLAVE_SOCKET` and `ENCLAVE_BIN` are exported to later steps. The daemon is started with `sudo`, so later commands that call it must run as root unless the host has been configured with socket-group access.
 
 Inputs: `version`, `channel`, `prefix`, `preflight`, `cache-rootfs`,
 `cache-path`, `cache-key-suffix`, `start-daemon`, `ephemeral`, `up`,
@@ -28,26 +24,20 @@ Inputs: `version`, `channel`, `prefix`, `preflight`, `cache-rootfs`,
 
 ## Runner requirements
 
-Enclave creates Linux namespaces, mounts, and cgroup scopes, so CI jobs need
-a privileged Linux runner:
+Enclave creates Linux namespaces, mounts, and cgroup scopes, so CI jobs need a privileged Linux runner:
 
-- GitHub-hosted `ubuntu-latest` works. Container jobs and unprivileged
-  self-hosted runners do not.
-- Where namespaces are restricted, run on a self-hosted Linux host that
-  grants them and pin the job to it with `runs-on`.
-- Steps that talk to the daemon run under `sudo` unless the host already
-  grants socket-group access (`sudo enclave service setup-access --user ...`).
+- GitHub-hosted `ubuntu-latest` works. Container jobs and unprivileged self-hosted runners do not.
+- Where namespaces are restricted, run on a self-hosted Linux host that grants them and pin the job to it with `runs-on`.
+- Steps that talk to the daemon run under `sudo` unless the host already grants socket-group access (`sudo enclave service setup-access --user ...`).
 
 ## Preflight
 
-With the default `preflight: true` the action runs `enclave doctor --host`
-after install and fails fast when the host cannot run workspaces. Set
+With the default `preflight: true` the action runs `enclave doctor --host` after install and fails fast when the host cannot run workspaces. Set
 `preflight: false` only when a later step performs its own host checks.
 
 ## Template and rootfs caching
 
-The daemon keeps its rootfs and template cache inside its state directory,
-which is ephemeral in CI, so the cacheable unit is exported archives:
+The daemon keeps its rootfs and template cache inside its state directory, which is ephemeral in CI, so the cacheable unit is exported archives:
 
 - With the default `cache-rootfs: true` the action restores
   `<cache-path>/*.tar.gz` (default `~/.cache/enclave/rootfs`) through
@@ -70,36 +60,18 @@ contains `inspect`, `doctor`, preflight, and the daemon log tail.
 
 `examples/gitlab-ci.enclave.example.yml` and
 `examples/buildkite.enclave.example.yml` mirror the action: verified
-install, `doctor --host` preflight, ephemeral daemon, digest-keyed rootfs
-restore, reconcile, test, `daemon stop`, and a `bug-report` bundle uploaded
-on failure. Both need a privileged Linux runner or agent
-(`enclave-privileged` tag/queue in the examples); Docker-based executors
-need privileged mode.
+install, `doctor --host` preflight, ephemeral daemon, digest-keyed rootfs restore, reconcile, test, `daemon stop`, and a `bug-report` bundle uploaded on failure. Both need a privileged Linux runner or agent (`enclave-privileged` tag/queue in the examples); Docker-based executors need privileged mode.
 
 ## Conformance fixtures
 
 `conformance/v1` holds language-neutral request/response fixtures plus event
-stream steps. The reference runner replays them against an ephemeral daemon;
-an event step opens `/v1/events`, runs a trigger request on another connection,
-and reads until the captured operation id and finish event appear. The same
-suite runs in the privileged CI job.
+stream steps. The reference runner replays them against an ephemeral daemon; an event step opens `/v1/events`, runs a trigger request on another connection, and reads until the captured operation id and finish event appear. The same suite runs in the privileged CI job.
 
 ## Supply-chain gate
 
-The `supply-chain` CI job uses the pinned cargo-deny action for license, source,
-wildcard-dependency, and advisory policy, then runs cargo-audit against the
-RustSec database with a current toolchain. Both gates read the advisory
-exceptions in `deny.toml`; the reasons for each exception are recorded there and
-the control-plane model is in [threat-model.md](threat-model.md). Third-party
-workflow actions are pinned by commit, and checkout credentials are not
-persisted.
+The `supply-chain` CI job uses the pinned cargo-deny action for license, source, wildcard-dependency, and advisory policy, then runs cargo-audit against the RustSec database with a current toolchain. Both gates read the advisory exceptions in `deny.toml`; the reasons for each exception are recorded there and the control-plane model is in [threat-model.md](threat-model.md). Third-party workflow actions are pinned by commit, and checkout credentials are not persisted.
 
-Release tags additionally produce a CycloneDX SBOM from the locked dependency
-graph, checksum it, and attach it to the GitHub release. The archive and SBOM
-receive a GitHub build-provenance attestation, and the archive receives an SBOM
-attestation; `gh attestation verify` checks those statements without a key to
-distribute. Detached runtime signatures remain optional and are only enforced
-when an administrator installs a pinned key.
+Release tags additionally produce a CycloneDX SBOM from the locked dependency graph, checksum it, and attach it to the GitHub release. The archive and SBOM receive a GitHub build-provenance attestation, and the archive receives an SBOM attestation; `gh attestation verify` checks those statements without a key to distribute. Detached runtime signatures remain optional and are only enforced when an administrator installs a pinned key.
 
 ## Node fixtures
 
@@ -117,6 +89,4 @@ await withEnclave(async ({ client }) => {
 }, { keepOnFailure: true });
 ```
 
-The fixture requires a Linux host with namespaces, OverlayFS, cgroup v2, and
-root or passwordless sudo. `ENCLAVE_BIN` overrides the binary lookup. Test
-runner adapters (Vitest, Jest, pytest) are built on the same harness.
+The fixture requires a Linux host with namespaces, OverlayFS, cgroup v2, and root or passwordless sudo. `ENCLAVE_BIN` overrides the binary lookup. Test runner adapters (Vitest, Jest, pytest) are built on the same harness.

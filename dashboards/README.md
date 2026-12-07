@@ -1,8 +1,6 @@
 # Dashboards and alerts
 
-Reference observability for the Enclave daemon: a Grafana overview dashboard
-and a Prometheus alert rules file. Both query only series the daemon renders
-on `GET /v1/metrics` when started with `--metrics-enabled`.
+Reference observability for the Enclave daemon: a Grafana overview dashboard and a Prometheus alert rules file. Both query only series the daemon renders on `GET /v1/metrics` when started with `--metrics-enabled`.
 
 ## Wiring
 
@@ -16,8 +14,7 @@ rule_files:
   - /etc/prometheus/enclave-alerts.yml
 ```
 
-The metrics endpoint lives on the daemon Unix socket, not TCP, so scrape it
-through a small exporter or `socat` bridge that forwards
+The metrics endpoint lives on the daemon Unix socket, not TCP, so scrape it through a small exporter or `socat` bridge that forwards
 `GET /v1/metrics`. Import `enclave-overview.json` into Grafana and load
 `alerts.yml` with `rule_files`.
 
@@ -31,7 +28,4 @@ through a small exporter or `socat` bridge that forwards
 | EnclaveDiskLow / EnclaveDiskCritical | Under 5 GiB / 1 GiB free on the state filesystem | Snapshots, rootfs images, audit segments |
 | EnclaveLeaseChurnHigh (warning) | Lease events sustained above 10/s for 10m | `enclave_lease_events_total` by event |
 
-Thresholds are starting points for a single host; scale disk bytes with the
-state filesystem and lease churn with client count. Per-project usage for
-chargeback comes from `GET /v1/projects/{name}/usage`, not from these
-series.
+Thresholds are starting points for a single host; scale disk bytes with the state filesystem and lease churn with client count. Per-project usage for chargeback comes from `GET /v1/projects/{name}/usage`, not from these series.
