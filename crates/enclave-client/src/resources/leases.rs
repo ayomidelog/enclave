@@ -1,0 +1,45 @@
+use super::*;
+
+pub struct Leases {
+    pub(crate) client: Client,
+}
+
+impl Leases {
+    pub fn list(&self) -> Result<Value, ClientError> {
+        self.client.get("/v1/leases")
+    }
+
+    pub fn get(&self, id: &str) -> Result<Value, ClientError> {
+        self.client.get(&format!("/v1/leases/{}", segment(id)))
+    }
+
+    pub fn acquire(&self, spec: &Value) -> Result<Value, ClientError> {
+        let (body, key) = split_key(spec);
+        mutating_with_key(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            "/v1/leases",
+            Some(&body),
+            key.as_deref(),
+        )
+    }
+
+    pub fn renew(&self, id: &str, ttl_ms: u64) -> Result<Value, ClientError> {
+        let body = serde_json::json!({ "ttl_ms": ttl_ms });
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("/v1/leases/{}/renew", segment(id)),
+            Some(&body),
+        )
+    }
+
+    pub fn release(&self, id: &str) -> Result<Value, ClientError> {
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Delete,
+            &format!("/v1/leases/{}", segment(id)),
+            None,
+        )
+    }
+}
