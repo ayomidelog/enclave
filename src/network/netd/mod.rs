@@ -143,5 +143,5 @@ pub fn set_event_broker(broker: Arc<crate::daemon::events::EventBroker>) {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/src/network/netd.rs"]
+#[path = "../../../tests/src/network/netd/mod.rs"]
 mod tests;
