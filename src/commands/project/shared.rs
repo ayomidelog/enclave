@@ -43,13 +43,34 @@ pub(super) fn run(socket: &Path, command: SharedProjectCommands) -> Result<()> {
         SharedProjectCommands::Usage(args) => {
             validate(&args.name)?;
             let client = client(socket, "project.get")?;
-            let usage = client
-                .get(&format!("/v1/projects/{}/usage", args.name))
-                .context("project usage")?;
-            if is_json() {
-                return emit_json(usage);
+            if !args.history {
+                if args.from.is_some() || args.to.is_some() {
+                    anyhow::bail!("--from/--to need --history");
+                }
+                let usage = client
+                    .get(&format!("/v1/projects/{}/usage", args.name))
+                    .context("project usage")?;
+                if is_json() {
+                    return emit_json(usage);
+                }
+                println!("{}", serde_json::to_string_pretty(&usage)?);
+                return Ok(());
             }
-            println!("{}", serde_json::to_string_pretty(&usage)?);
+            let mut path = format!(
+                "/v1/projects/{}/usage/history?granularity={}",
+                args.name, args.granularity
+            );
+            if let Some(from) = &args.from {
+                path.push_str(&format!("&from={}", url_encode(from)));
+            }
+            if let Some(to) = &args.to {
+                path.push_str(&format!("&to={}", url_encode(to)));
+            }
+            let history = client.get(&path).context("project usage history")?;
+            if is_json() {
+                return emit_json(history);
+            }
+            print_usage_history(&history);
             Ok(())
         }
         SharedProjectCommands::Create(args) => create(socket, args),
@@ -206,4 +227,63 @@ fn print_project(project: &serde_json::Value) {
     println!(
         "{name}  sandboxes={sandboxes} workspaces={workspaces} members={members} quotas={quotas}"
     );
+}
+
+/// Percent-encode a query value. RFC 3339 timestamps carry `+` for a numeric
+/// offset, which a query string would read as a space, so everything outside
+/// the unreserved set plus `:`/`/` goes through as `%XX`.
+fn url_encode(raw: &str) -> String {
+    let mut encoded = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b':' | b'/') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn print_usage_history(history: &serde_json::Value) {
+    let buckets = history.as_array().cloned().unwrap_or_default();
+    if buckets.is_empty() {
+        println!("no usage samples in range");
+        return;
+    }
+    println!("START  SAMPLES  WS_AVG  WS_MAX  MEM_MB_AVG  CPU_PCT_AVG  DISK_MB_AVG");
+    for bucket in buckets {
+        let start = bucket
+            .get("start")
+            .and_then(|value| value.as_str())
+            .unwrap_or("?");
+        let samples = bucket
+            .get("samples")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        let ws_avg = bucket
+            .get("workspaces_avg")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0);
+        let ws_max = bucket
+            .get("workspaces_max")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        let mem_mb = bucket
+            .get("memory_bytes_avg")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0)
+            / 1024.0
+            / 1024.0;
+        let cpu = bucket
+            .get("cpu_percent_avg")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0);
+        let disk_mb = bucket
+            .get("disk_bytes_avg")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0)
+            / 1024.0
+            / 1024.0;
+        println!("{start}  {samples}  {ws_avg:.1}  {ws_max}  {mem_mb:.1}  {cpu:.1}  {disk_mb:.1}");
+    }
 }

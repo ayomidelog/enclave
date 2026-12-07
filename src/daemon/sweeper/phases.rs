@@ -94,6 +94,9 @@ pub(crate) fn refresh_jobs(config: &DaemonConfig, services: &DaemonServices) -> 
     if let Err(error) = crate::project::accounting::sample(&config.state_dir, &draws, Utc::now()) {
         tracing::warn!("failed to sample usage accounting: {error:#}");
     }
+    if let Err(error) = crate::project::history::record(&config.state_dir, &draws, Utc::now()) {
+        tracing::warn!("failed to record usage history: {error:#}");
+    }
     Ok(())
 }
 

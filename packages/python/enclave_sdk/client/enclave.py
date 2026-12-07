@@ -16,6 +16,7 @@ from ._helpers import _idempotency_key, _sandbox
 from .leases import Leases
 from .network import Network
 from .operations import Operations
+from .projects import Projects
 from .sandbox import Sandbox
 from .templates import Templates
 
@@ -27,6 +28,7 @@ class Enclave:
         self.leases = Leases(transport)
         self.templates = Templates(transport)
         self.network = Network(transport)
+        self.projects = Projects(transport)
 
     @classmethod
     def connect(

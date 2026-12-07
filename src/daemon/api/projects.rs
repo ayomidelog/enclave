@@ -160,6 +160,62 @@ pub(super) fn usage(name: &str, env: &Env<'_>) -> Result<Value, ApiError> {
     serde_json::to_value(usage).map_err(serde_error)
 }
 
+pub(super) fn usage_history(
+    name: &str,
+    request: &enclave_protocol::http::HttpRequest,
+    env: &Env<'_>,
+) -> Result<Value, ApiError> {
+    get(name, env)?;
+    let now = chrono::Utc::now();
+    let to = match request.query.get("to") {
+        Some(raw) => parse_time(raw, "to")?,
+        None => now,
+    };
+    let from = match request.query.get("from") {
+        Some(raw) => parse_time(raw, "from")?,
+        None => to - chrono::Duration::hours(24),
+    };
+    if from >= to {
+        return Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "from must be before to".to_string(),
+        ));
+    }
+    let granularity = match request.query.get("granularity") {
+        Some(raw) => project::history::Granularity::parse(raw).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                "granularity must be one of raw, minute, hour, day".to_string(),
+            )
+        })?,
+        None => project::history::Granularity::Hour,
+    };
+    // Raw samples over a long range would be an enormous response; the caller
+    // asked for precision, so bound the range instead of silently bucketing.
+    if granularity == project::history::Granularity::Raw && (to - from).num_seconds() > 24 * 60 * 60
+    {
+        return Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "raw granularity covers at most 24 hours; use minute, hour, or day for longer ranges"
+                .to_string(),
+        ));
+    }
+    let buckets = project::history::query(&env.config.state_dir, name, from, to, granularity)
+        .map_err(internal)?;
+    serde_json::to_value(buckets).map_err(serde_error)
+}
+
+fn parse_time(raw: &str, name: &str) -> Result<chrono::DateTime<chrono::Utc>, ApiError> {
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|ts| ts.with_timezone(&chrono::Utc))
+        .map_err(|_| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("{name} must be RFC 3339, got {raw:?}"),
+            )
+        })
+}
+
 fn view(env: &Env<'_>, definition: project::SharedProject) -> Result<Value, ApiError> {
     let usage = project::project_usage(
         &env.config.state_dir,

@@ -193,6 +193,24 @@ class Handler(BaseHTTPRequestHandler):
                     "best_effort": True,
                 }
             )
+        elif method == "GET" and self.path == "/v1/projects/acme/usage":
+            self._envelope({"project": "acme", "running_workspaces": 2})
+        elif method == "GET" and self.path.startswith(
+            "/v1/projects/acme/usage/history"
+        ):
+            self._envelope(
+                [
+                    {
+                        "start": "2026-12-07T10:00:00Z",
+                        "samples": 2,
+                        "workspaces_avg": 1.5,
+                        "workspaces_max": 2,
+                        "memory_bytes_avg": 200.0,
+                        "cpu_percent_avg": 20.0,
+                        "disk_bytes_avg": 0.0,
+                    }
+                ]
+            )
         elif method == "GET" and self.path == "/v1/leases":
             self._envelope(
                 [

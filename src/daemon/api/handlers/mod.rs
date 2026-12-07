@@ -184,6 +184,7 @@ pub(super) fn execute(
         | Route::ProjectRemove(_)
         | Route::ProjectRole(_, _)
         | Route::ProjectUsage(_)
+        | Route::ProjectUsageHistory(_)
         | Route::ProjectCeilingGet(_)
         | Route::ProjectCeilingSet(_)
         | Route::Up

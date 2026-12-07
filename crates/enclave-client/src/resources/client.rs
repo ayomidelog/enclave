@@ -33,6 +33,13 @@ impl Client {
         }
     }
 
+    /// A handle for project usage and history.
+    pub fn projects(&self) -> Projects {
+        Projects {
+            client: self.clone(),
+        }
+    }
+
     /// A handle for workspace templates.
     pub fn templates(&self) -> Templates {
         Templates {

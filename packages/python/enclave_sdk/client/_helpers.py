@@ -17,6 +17,7 @@ from ..models import (
     OperationPhase,
     OperationTarget,
     SandboxInfo,
+    UsageBucket,
     WorkspaceInfo,
 )
 from typing import Any
@@ -125,3 +126,15 @@ def _error_from(status: int, payload: bytes) -> Exception:
 
 def _without_none(values: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in values.items() if value is not None}
+
+
+def _usage_bucket(data: dict[str, Any]) -> UsageBucket:
+    return UsageBucket(
+        cpu_percent_avg=float(data.get("cpu_percent_avg", 0.0)),
+        disk_bytes_avg=float(data.get("disk_bytes_avg", 0.0)),
+        memory_bytes_avg=float(data.get("memory_bytes_avg", 0.0)),
+        samples=int(data.get("samples", 0)),
+        start=str(data.get("start", "")),
+        workspaces_avg=float(data.get("workspaces_avg", 0.0)),
+        workspaces_max=int(data.get("workspaces_max", 0)),
+    )

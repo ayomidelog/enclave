@@ -21,6 +21,7 @@ pub(crate) mod client_actions;
 pub mod wire {
     pub use crate::daemon::lease_manager::{LeaseTarget, LeaseView, OnRelease};
     pub use crate::doctor::PreflightCheck;
+    pub use crate::project::history::UsageBucket;
 }
 mod config;
 mod daemon;

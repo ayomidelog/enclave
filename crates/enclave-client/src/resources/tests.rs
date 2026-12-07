@@ -413,3 +413,29 @@ fn retry_stops_on_success_and_on_fatal_errors() {
     assert!(result.is_err());
     assert_eq!(fatal_calls, 1);
 }
+
+#[test]
+fn projects_read_usage_and_history() {
+    let (path, requests, _server) = capture(&ok("[]"));
+    let client = Client::new(&path);
+    client.projects().usage("acme").expect("usage");
+    assert_eq!(
+        request_line(&requests.recv().expect("request")),
+        "GET /v1/projects/acme/usage HTTP/1.1"
+    );
+    client
+        .projects()
+        .usage_history(
+            "acme",
+            &UsageHistoryOptions {
+                from: Some("2026-12-07T00:00:00Z".to_string()),
+                to: None,
+                granularity: Some("hour".to_string()),
+            },
+        )
+        .expect("history");
+    assert_eq!(
+        request_line(&requests.recv().expect("request")),
+        "GET /v1/projects/acme/usage/history?from=2026-12-07T00%3A00%3A00Z&granularity=hour HTTP/1.1"
+    );
+}

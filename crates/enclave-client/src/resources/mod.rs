@@ -16,6 +16,7 @@ mod events;
 mod files;
 mod leases;
 mod operations;
+mod projects;
 mod retry;
 mod sandbox;
 mod snapshots;
@@ -27,6 +28,7 @@ pub use events::EventStream;
 pub use files::WorkspaceFiles;
 pub use leases::Leases;
 pub use operations::Operations;
+pub use projects::{Projects, UsageHistoryOptions};
 #[cfg(test)]
 pub(super) use retry::backoff_ms;
 pub use retry::with_retry;

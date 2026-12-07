@@ -128,6 +128,7 @@ What the phase does have is a fixed 5 s readiness deadline (`ENCLAVE_SESSION_REA
 | `ENCLAVE_DAEMON_CGROUP` | unset (protection on) | Set to `off` to leave the daemon in its launch cgroup instead of moving it into the protected `enclave-daemon` cgroup. Read once at startup. |
 | `ENCLAVE_JOB_RETENTION_SECS` | 86400 | How long a finished job record stays on disk before the sweep purges it. Unparseable and non-positive values fall back to the default. Read on every sweep. |
 | `ENCLAVE_JOB_RETENTION_COUNT` | 200 | How many finished job records per workspace the sweep keeps, newest first. `0` keeps running jobs only; an unparseable value falls back to the default. Read on every sweep. |
+| `ENCLAVE_USAGE_HISTORY_DAYS` | 30 | How many days of per-sweep usage samples are kept for `project usage --history`. Older day files are deleted when a sample is recorded. Unparseable and non-positive values fall back to the default. |
 
 Every lifecycle wait is bounded and each bound has a hard ceiling, so a value past the ceiling is clamped rather than honoured. A value that does not parse, or that is zero, is ignored with a warning and the default is used. Values are read when they are used, so an override applies to the next operation without a daemon restart, and `daemon.health` reports the whole table with each value's default, ceiling, and whether an operator set it. `enclave daemon status` prints the overrides, which is what makes a start that failed on a short deadline distinguishable from a start that failed on its own.
 

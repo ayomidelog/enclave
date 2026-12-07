@@ -21,7 +21,7 @@ pub enum SharedProjectCommands {
     Remove(ProjectNameArgs),
     SetRole(SharedProjectRoleArgs),
     RemoveRole(SharedProjectMemberArgs),
-    Usage(ProjectNameArgs),
+    Usage(SharedProjectUsageArgs),
     GetCeiling(ProjectNameArgs),
     SetCeiling(SharedProjectCeilingArgs),
 }
@@ -45,6 +45,23 @@ pub struct SharedProjectCeilingArgs {
 #[derive(Args, Debug)]
 pub struct ProjectNameArgs {
     pub name: String,
+}
+
+#[derive(Args, Debug)]
+pub struct SharedProjectUsageArgs {
+    pub name: String,
+    /// Show usage history instead of the current snapshot.
+    #[arg(long)]
+    pub history: bool,
+    /// History range start (RFC 3339). Defaults to 24h before --to.
+    #[arg(long, value_name = "RFC3339")]
+    pub from: Option<String>,
+    /// History range end (RFC 3339). Defaults to now.
+    #[arg(long, value_name = "RFC3339")]
+    pub to: Option<String>,
+    /// Bucket samples: raw, minute, hour, day.
+    #[arg(long, value_parser = ["raw", "minute", "hour", "day"], default_value = "hour")]
+    pub granularity: String,
 }
 
 #[derive(Args, Debug)]

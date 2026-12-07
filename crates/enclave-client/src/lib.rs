@@ -20,8 +20,8 @@ pub use exec_stream::{ExecStream, ExecStreamOptions};
 pub use lease::BoundLease;
 pub use resources::with_retry;
 pub use resources::{
-    CloneOptions, EventStream, Leases, Operations, Sandbox, Snapshots, Templates, Workspace,
-    WorkspaceFiles,
+    CloneOptions, EventStream, Leases, Operations, Projects, Sandbox, Snapshots, Templates,
+    UsageHistoryOptions, Workspace, WorkspaceFiles,
 };
 pub use stream::{FrameStream, SnapshotUploadTarget};
 pub use tls::TlsOptions;

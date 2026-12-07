@@ -47,6 +47,10 @@ fn main() {
         schema_for!(enclave::workspace::TemplateManifest),
     );
     schemas.insert("preflight", schema_for!(enclave::wire::PreflightCheck));
+    schemas.insert(
+        "usage-history",
+        schema_for!(Vec<enclave::wire::UsageBucket>),
+    );
 
     let mut components = serde_json::Map::new();
     for (name, schema) in &schemas {

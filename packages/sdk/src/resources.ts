@@ -7,5 +7,7 @@ export { OperationsResource } from "./resources/operations.js";
 export { LeasesResource, BoundLease } from "./resources/leases.js";
 export { NetworkResource } from "./resources/network.js";
 export { TemplatesResource } from "./resources/templates.js";
+export { ProjectsResource } from "./resources/projects.js";
+export type { UsageHistoryOptions } from "./resources/projects.js";
 export { Enclave, defaultSocketPath } from "./resources/enclave.js";
 export type { ConnectOptions } from "./resources/enclave.js";

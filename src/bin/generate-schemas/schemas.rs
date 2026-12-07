@@ -18,6 +18,7 @@ pub(crate) fn display_name(file: &str) -> &'static str {
         "lease" => "LeaseView",
         "template" => "TemplateManifest",
         "preflight" => "PreflightCheck",
+        "usage-history" => "UsageHistory",
         _ => unreachable!(),
     }
 }

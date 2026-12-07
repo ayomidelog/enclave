@@ -15,7 +15,9 @@ export {
   BoundLease,
   TemplatesResource,
   NetworkResource,
+  ProjectsResource,
 } from "./resources.js";
+export type { UsageHistoryOptions } from "./resources.js";
 export {
   EnclaveError,
   EnclaveConnectionError,

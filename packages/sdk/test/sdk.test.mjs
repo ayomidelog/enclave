@@ -1213,3 +1213,44 @@ test("manages network lists, profiles, layers, ca and stats", async () => {
     await daemon.close();
   }
 });
+
+test("reads project usage and history", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    seen.push({ method: request.method, url: request.url });
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/v1/projects/acme/usage") {
+      envelope({ res: response }, 200, { project: "acme", running_workspaces: 2 });
+      return;
+    }
+    if (
+      request.method === "GET" &&
+      request.url.startsWith("/v1/projects/acme/usage/history")
+    ) {
+      envelope({ res: response }, 200, [
+        { start: "2026-12-07T10:00:00Z", samples: 2, workspaces_avg: 1.5 },
+      ]);
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: request.url });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const usage = await enc.projects.usage("acme");
+    assert.equal(usage.running_workspaces, 2);
+    const history = await enc.projects.usageHistory("acme", {
+      from: "2026-12-07T00:00:00Z",
+      granularity: "hour",
+    });
+    assert.equal(history.length, 1);
+    assert.equal(history[0].samples, 2);
+    const query = seen.find((entry) => entry.url.startsWith("/v1/projects/acme/usage/history"));
+    assert.ok(query.url.includes("granularity=hour"));
+    assert.ok(query.url.includes("from=2026-12-07T00%3A00%3A00Z"));
+  } finally {
+    await daemon.close();
+  }
+});

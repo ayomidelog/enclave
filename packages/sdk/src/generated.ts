@@ -587,3 +587,15 @@ export interface PreflightCheck {
   remediation?: string | null;
   status: string;
 }
+
+export interface UsageBucket {
+  cpu_percent_avg: number;
+  disk_bytes_avg: number;
+  memory_bytes_avg: number;
+  samples: number;
+  start: string;
+  workspaces_avg: number;
+  workspaces_max: number;
+}
+
+export type UsageHistory = UsageBucket[];

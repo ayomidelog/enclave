@@ -28,6 +28,7 @@ ROOTS = [
     ("lease.schema.json", "LeaseView"),
     ("template.schema.json", "TemplateManifest"),
     ("preflight.schema.json", "PreflightCheck"),
+    ("usage-history.schema.json", "UsageHistory"),
 ]
 
 STRUCTURAL = (

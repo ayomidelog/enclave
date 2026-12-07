@@ -67,7 +67,7 @@ The event stream publishes operation start, phase, and finish; sandbox and works
 
 ## Projects
 
-`GET /v1/projects` lists projects visible to the caller, `POST /v1/projects` creates one in the default project, and `GET /v1/projects/{name}` and `GET /v1/projects/{name}/usage` read one project and its counts. Membership is
+`GET /v1/projects` lists projects visible to the caller, `POST /v1/projects` creates one in the default project, and `GET /v1/projects/{name}` and `GET /v1/projects/{name}/usage` read one project and its counts. `GET /v1/projects/{name}/usage/history?from=&to=&granularity=` returns bucketed history over `[from, to)` (RFC 3339, default last 24h; granularity `raw`, `minute`, `hour` (default), `day`; raw covers at most 24h). Samples are recorded every sweep and kept 30 days (`ENCLAVE_USAGE_HISTORY_DAYS`). Membership is
 managed with `PUT /v1/projects/{name}/members/{uid}` (`{"role": "viewer" |
 "operator" | "admin"}`) and `DELETE` on the same path. Cross-project resource
 access returns `PROJECT_FORBIDDEN`. A project request-rate quota returns `RATE_LIMITED` with `retry_after_ms`. Workspace, disk, memory, CPU, process, snapshot, and template capacities return `WORKSPACE_AT_CAPACITY` before the operation starts.

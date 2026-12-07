@@ -69,6 +69,7 @@ pub use plugin::{PluginCommands, PluginKeyCommands, PluginKeyNameArgs, PluginVal
 pub use project::{
     ProjectCommands, ProjectNameArgs, SharedProjectCeilingArgs, SharedProjectCommands,
     SharedProjectCreateArgs, SharedProjectMemberArgs, SharedProjectRoleArgs,
+    SharedProjectUsageArgs,
 };
 pub use runtime::{
     RuntimeCommands, RuntimeInstallArgs, RuntimeListArgs, RuntimePathArgs, RuntimeRemoveArgs,

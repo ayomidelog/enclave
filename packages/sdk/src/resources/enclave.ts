@@ -20,6 +20,7 @@ import { errorFromResponse } from "./common.js";
 import { LeasesResource } from "./leases.js";
 import { NetworkResource } from "./network.js";
 import { OperationsResource } from "./operations.js";
+import { ProjectsResource } from "./projects.js";
 import { SandboxResource, SandboxesResource } from "./sandboxes.js";
 import { TemplatesResource } from "./templates.js";
 
@@ -77,6 +78,7 @@ export class Enclave {
   readonly leases: LeasesResource;
   readonly templates: TemplatesResource;
   readonly network: NetworkResource;
+  readonly projects: ProjectsResource;
   readonly transport: Transport;
 
   constructor(transport: Transport) {
@@ -86,6 +88,7 @@ export class Enclave {
     this.leases = new LeasesResource(transport);
     this.templates = new TemplatesResource(transport);
     this.network = new NetworkResource(transport);
+    this.projects = new ProjectsResource(transport);
   }
 
   /** A handle for the named sandbox. */

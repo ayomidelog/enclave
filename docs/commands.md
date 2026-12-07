@@ -208,6 +208,7 @@ enclave project shared create alpha --max-workspaces 4 --max-running-workspaces 
 enclave project shared list
 enclave project shared show alpha
 enclave project shared usage alpha
+enclave project shared usage alpha --history --granularity day
 enclave project shared set-role alpha 1001 operator
 enclave project shared remove-role alpha 1001
 enclave project shared remove alpha

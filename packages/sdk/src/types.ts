@@ -36,6 +36,8 @@ export type {
   TemplateProvenance,
   TemplateSpec,
   TemplateWorkspace,
+  UsageBucket,
+  UsageHistory,
   WorkspaceLimits,
   WorkspaceList,
   WorkspaceListItem,

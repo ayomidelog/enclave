@@ -1946,6 +1946,58 @@
         ],
         "type": "object"
       },
+      "UsageBucket": {
+        "description": "One bucket of history: the average draw over the bucket plus the peak workspace count and how many raw samples the bucket holds.",
+        "properties": {
+          "cpu_percent_avg": {
+            "format": "double",
+            "type": "number"
+          },
+          "disk_bytes_avg": {
+            "format": "double",
+            "type": "number"
+          },
+          "memory_bytes_avg": {
+            "format": "double",
+            "type": "number"
+          },
+          "samples": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "start": {
+            "type": "string"
+          },
+          "workspaces_avg": {
+            "format": "double",
+            "type": "number"
+          },
+          "workspaces_max": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu_percent_avg",
+          "disk_bytes_avg",
+          "memory_bytes_avg",
+          "samples",
+          "start",
+          "workspaces_avg",
+          "workspaces_max"
+        ],
+        "type": "object"
+      },
+      "UsageHistory": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "items": {
+          "$ref": "#/components/schemas/UsageBucket"
+        },
+        "title": "Array_of_UsageBucket",
+        "type": "array"
+      },
       "WorkspaceLimits": {
         "properties": {
           "cpu_percent": {
@@ -4695,6 +4747,33 @@
     "/v1/projects/{name}/usage": {
       "get": {
         "operationId": "getProjectUsage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
+    "/v1/projects/{name}/usage/history": {
+      "get": {
+        "operationId": "getProjectUsageHistory",
         "parameters": [
           {
             "in": "path",

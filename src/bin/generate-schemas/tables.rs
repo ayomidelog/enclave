@@ -25,6 +25,10 @@ pub(crate) fn gets() -> Vec<(&'static str, &'static str)> {
         ("/v1/projects", "listProjects"),
         ("/v1/projects/{name}", "getProject"),
         ("/v1/projects/{name}/usage", "getProjectUsage"),
+        (
+            "/v1/projects/{name}/usage/history",
+            "getProjectUsageHistory",
+        ),
         ("/v1/templates/{name}/{version}", "getTemplate"),
         ("/v1/operations", "listOperations"),
         ("/v1/operations/{id}", "getOperation"),

@@ -51,6 +51,9 @@ impl Route {
                 Ok(Self::ProjectRole(decode(name), parse_pid(uid)?))
             }
             (Method::Get, ["projects", name, "usage"]) => Ok(Self::ProjectUsage(decode(name))),
+            (Method::Get, ["projects", name, "usage", "history"]) => {
+                Ok(Self::ProjectUsageHistory(decode(name)))
+            }
             (Method::Get, ["projects", name, "ceiling"]) => {
                 Ok(Self::ProjectCeilingGet(decode(name)))
             }

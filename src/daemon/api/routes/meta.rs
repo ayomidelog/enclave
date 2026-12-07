@@ -159,6 +159,7 @@ impl Route {
             Self::ProjectRole(_, _) => "project.role",
             Self::ProjectCeilingGet(_) | Self::ProjectCeilingSet(_) => "project.ceiling",
             Self::ProjectUsage(_) => "project.usage",
+            Self::ProjectUsageHistory(_) => "project.usage.history",
             Self::BuildTemplate | Self::BuildTemplateFile => "template.build",
             Self::InstantiateTemplate(_, _) => "template.instantiate",
             Self::RemoveTemplate(_, _) => "template.remove",

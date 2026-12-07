@@ -19,6 +19,9 @@ pub(super) fn execute(
             _ => super::super::projects::set_role(name, *uid, body, env),
         },
         Route::ProjectUsage(name) => super::super::projects::usage(name, env),
+        Route::ProjectUsageHistory(name) => {
+            super::super::projects::usage_history(name, request, env)
+        }
         Route::ProjectCeilingGet(name) => super::super::projects::get_ceiling(name, env),
         Route::ProjectCeilingSet(name) => super::super::projects::set_ceiling(name, body, env),
         Route::Up => super::super::project::up(body, env),

@@ -15,6 +15,7 @@ from .files import Files
 from .leases import BoundLease, Leases
 from .network import Network
 from .operations import Operations
+from .projects import Projects
 from .sandbox import Sandbox
 from .templates import Templates
 from .workspace import Workspace
@@ -34,6 +35,7 @@ __all__ = [
     "Leases",
     "Network",
     "Operations",
+    "Projects",
     "Sandbox",
     "Templates",
     "Workspace",

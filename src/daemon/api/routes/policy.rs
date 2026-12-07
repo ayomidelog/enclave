@@ -34,7 +34,9 @@ impl Route {
             Self::PluginDisable(_) => "plugin.disable",
             Self::PluginKey(_) => "plugin.key.remove",
             Self::Projects => "project.list",
-            Self::Project(_) | Self::ProjectUsage(_) => "project.get",
+            Self::Project(_) | Self::ProjectUsage(_) | Self::ProjectUsageHistory(_) => {
+                "project.get"
+            }
             Self::ProjectShutdown => "project.shutdown",
             Self::ProjectRemove(_) => "project.remove",
             Self::CreateProject => "project.create",

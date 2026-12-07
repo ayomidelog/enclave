@@ -15,6 +15,8 @@ from .generated import (
     OperationPhase,
     OperationTarget,
     PreflightCheck,
+    UsageBucket,
+    UsageHistory,
 )
 
 __all__ = [
@@ -34,6 +36,8 @@ __all__ = [
     "OperationTarget",
     "PreflightCheck",
     "SandboxInfo",
+    "UsageBucket",
+    "UsageHistory",
     "WorkspaceInfo",
 ]
 
