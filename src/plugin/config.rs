@@ -59,8 +59,3 @@ pub(crate) fn config_for(state_dir: &Path, plugin: &PluginView) -> Value {
         _ => Value::Null,
     }
 }
-
-#[allow(dead_code)]
-pub(crate) fn delete(state_dir: &Path, name: &str) {
-    let _ = fs::remove_file(config_path(state_dir, name));
-}

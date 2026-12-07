@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::cidr::normalize_ip;
+use super::cidr::{is_loopback, normalize_ip};
 use super::name::{normalize_name, NormalizedName};
 use super::policy::{DefaultAction, Layer, Policy};
 use super::rule::{Action, Protocol, Rule};
@@ -833,13 +833,6 @@ fn builtin_deny(ctx: &RequestCtx) -> Option<String> {
         return Some("builtin:host-local".to_string());
     }
     None
-}
-
-fn is_loopback(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => v4.octets()[0] == 127,
-        IpAddr::V6(v6) => v6.is_loopback(),
-    }
 }
 
 /// Whether an address sits in a hardcoded-protection range: cloud

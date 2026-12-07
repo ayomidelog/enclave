@@ -435,11 +435,6 @@ impl Snapshot {
         }
     }
 
-    /// Category names in table order.
-    pub fn category_names(&self) -> &[String] {
-        &self.categories
-    }
-
     /// Selection mask for `wanted`: unknown names match nothing, so
     /// they contribute no bits (the apply gate rejects them first).
     pub fn selection_mask(&self, wanted: &[String]) -> Option<u64> {
@@ -569,13 +564,6 @@ impl SnapshotStore {
                 std::sync::Arc::new(snapshot),
             );
         }
-    }
-
-    pub fn installed(&self, name: &str, version: &str) -> bool {
-        self.inner
-            .read()
-            .map(|guard| guard.contains_key(&(name.to_string(), version.to_string())))
-            .unwrap_or(false)
     }
 
     pub fn remove(&self, name: &str, version: &str) {

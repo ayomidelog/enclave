@@ -36,7 +36,6 @@ pub enum Peeked {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PeekInvalid {
     TlsRecordTooLong,
-    TruncatedTls,
     BadTls,
     HeadersTooLong,
     BadHttp,
@@ -307,7 +306,6 @@ impl fmt::Display for PeekInvalid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TlsRecordTooLong => write!(f, "TLS record exceeds 16 KiB"),
-            Self::TruncatedTls => write!(f, "truncated TLS handshake"),
             Self::BadTls => write!(f, "malformed TLS handshake"),
             Self::HeadersTooLong => write!(f, "HTTP headers exceed 64 KiB"),
             Self::BadHttp => write!(f, "malformed HTTP request"),

@@ -324,16 +324,6 @@ pub fn read_line(reader: &mut BufReader<UnixStream>) -> anyhow::Result<Option<St
     Ok(Some(line))
 }
 
-/// Split a connected stream into a writer and a buffered reader sharing it.
-///
-/// `UnixStream::try_clone` gives an independent handle to the same socket;
-/// the writer half sends `{op}` lines while the reader half consumes `{msg}`
-/// lines, each from its own thread.
-pub fn split(stream: UnixStream) -> anyhow::Result<(UnixStream, BufReader<UnixStream>)> {
-    let reader = BufReader::new(stream.try_clone()?);
-    Ok((stream, reader))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

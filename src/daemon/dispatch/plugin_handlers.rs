@@ -26,13 +26,10 @@ pub(super) fn logs(params: &Value, config: &DaemonConfig) -> Result<Value> {
 
 pub(super) fn config_dispatch(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let name = require_param_str(params, &["name", "plugin"])?;
-    if params.get("config").is_some() && params.get("config") != Some(&serde_json::Value::Null) {
+    if let Some(value) = params.get("config").filter(|value| !value.is_null()) {
         // set path
         let plugin = crate::plugin::permissions(&config.state_dir, name)?;
-        let value = params
-            .get("config")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
+        let value = value.clone();
         crate::plugin::config::validate(&plugin, &config.state_dir, &value)?;
         crate::plugin::config::save(&config.state_dir, name, &value)?;
         return Ok(serde_json::json!({ "name": name, "config": value }));

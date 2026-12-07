@@ -442,12 +442,6 @@ impl RequestUrl {
         Self::parse_impl(input)
     }
 
-    pub fn parse_bytes(input: &[u8]) -> Result<Self, UrlError> {
-        let text = std::str::from_utf8(input)
-            .map_err(|_| UrlError::MalformedEscape(String::from_utf8_lossy(input).into_owned()))?;
-        Self::parse_impl(text)
-    }
-
     fn parse_impl(input: &str) -> Result<Self, UrlError> {
         let (head, query) = split_query(input)?;
         if head.is_empty() {

@@ -86,15 +86,6 @@ impl Forwarder {
         Ok(())
     }
 
-    /// Bind and serve until shutdown. Returns the bound address (useful
-    /// when the port was 0).
-    pub fn serve(&self) -> anyhow::Result<SocketAddr> {
-        let (udp, tcp) = self.bind()?;
-        let bound = udp.local_addr()?;
-        self.serve_on(udp, tcp)?;
-        Ok(bound)
-    }
-
     fn shared_state(&self) -> Shared {
         Shared {
             upstreams: self.upstreams.clone(),

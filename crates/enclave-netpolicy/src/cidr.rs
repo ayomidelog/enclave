@@ -86,17 +86,6 @@ pub fn is_loopback(addr: IpAddr) -> bool {
     normalize_ip(addr).is_loopback()
 }
 
-pub fn is_private(addr: IpAddr) -> bool {
-    match normalize_ip(addr) {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CidrError(pub String);
 

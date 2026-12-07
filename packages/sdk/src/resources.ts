@@ -164,7 +164,7 @@ export class SandboxResource {
   }
 
   workspaces(): WorkspacesResource {
-    return new WorkspacesResource(this.transport, this, this.name);
+    return new WorkspacesResource(this.transport, this.name);
   }
 
   private async action(action: string, body: Record<string, unknown> = {}): Promise<unknown> {
@@ -180,7 +180,6 @@ export class SandboxResource {
 export class WorkspacesResource {
   constructor(
     private readonly transport: Transport,
-    private readonly sandbox: SandboxResource,
     private readonly sandboxName: string,
   ) {}
 

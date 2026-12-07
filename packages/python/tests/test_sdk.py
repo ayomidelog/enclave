@@ -245,10 +245,6 @@ class Handler(BaseHTTPRequestHandler):
             self._envelope({"name": "node", "version": "1"})
         elif method == "POST" and self.path == "/v1/templates/fetch":
             self._envelope({"name": "node", "version": "3"})
-        elif method == "POST" and self.path == "/v1/leases":
-            self._envelope({"lease_id": "lease-1"})
-        elif method == "DELETE" and self.path == "/v1/leases/lease-1":
-            self._envelope({"lease_id": "lease-1", "released": True})
         elif method == "GET" and self.path == "/v1/operations/op-1":
             self._envelope(
                 {
