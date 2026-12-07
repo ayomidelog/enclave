@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+import json
+import time
+
+from ..errors import EnclaveConnectionError, EnclaveError
+from ..models import Event, PreflightCheck, SandboxInfo
+from ..remote import RemoteOptions
+from ..transport import Transport, query
+from typing import Any, Iterator
+
+from ._helpers import _idempotency_key, _sandbox
+from .leases import Leases
+from .network import Network
+from .operations import Operations
+from .sandbox import Sandbox
+from .templates import Templates
+
+class Enclave:
+    def __init__(self, transport: Transport):
+        self.transport = transport
+        self.operations = Operations(transport)
+        self.leases = Leases(transport)
+        self.templates = Templates(transport)
+        self.network = Network(transport)
+
+    @classmethod
+    def connect(
+        cls,
+        socket_path: str | None = None,
+        timeout: float = 300.0,
+        client_name: str | None = None,
+        project: str | None = None,
+        remote: RemoteOptions | None = None,
+    ) -> "Enclave":
+        import os
+
+        if socket_path is not None and remote is not None:
+            raise ValueError("connect takes either socket_path or remote, not both")
+        path = (
+            socket_path
+            or os.environ.get("ENCLAVE_SOCKET")
+            or (
+                f"{os.environ['XDG_RUNTIME_DIR']}/enclave/manager.sock"
+                if os.environ.get("XDG_RUNTIME_DIR")
+                else "/run/enclave/manager.sock"
+            )
+        )
+        transport = Transport(
+            path,
+            timeout=timeout,
+            client_name=client_name or "enclave-sdk-python/0.1.0",
+            project=project,
+            tls=remote,
+            token=remote.token if remote is not None else None,
+        )
+        enclave = cls(transport)
+        enclave.info()
+        return enclave
+
+    def info(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/daemon")
+
+    def wait_ready(self, timeout: float = 30.0) -> None:
+        import time
+
+        started = time.monotonic()
+        while True:
+            try:
+                self.transport.request_json("GET", "/v1/daemon/wait-ready?timeout_ms=1000")
+                return
+            except EnclaveError:
+                raise
+            except EnclaveConnectionError:
+                pass
+            if time.monotonic() - started >= timeout:
+                raise EnclaveConnectionError(
+                    f"daemon did not become ready within {timeout} s"
+                )
+            time.sleep(0.1)
+
+    def health(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/daemon/health")
+
+    def stats(self) -> dict[str, Any]:
+        return self.transport.request_json("GET", "/v1/stats")
+
+    def shutdown_project(
+        self,
+        mode: str = "stop",
+        timeout_ms: int = 60_000,
+        wait: bool = True,
+        wait_for_leases_ms: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "mode": mode,
+            "timeout_ms": timeout_ms,
+            "wait": wait,
+        }
+        if wait_for_leases_ms is not None:
+            body["wait_for_leases_ms"] = wait_for_leases_ms
+        return self.transport.request_json(
+            "POST",
+            "/v1/project/shutdown",
+            body,
+            idempotency_key or _idempotency_key(),
+        )
+
+    def preflight(self) -> tuple[bool, list[PreflightCheck]]:
+        data = self.transport.request_json("GET", "/v1/host/preflight")
+        return bool(data.get("ok")), [
+            PreflightCheck(
+                check=str(check.get("check", "")),
+                status=str(check.get("status", "")),
+                message=str(check.get("message", "")),
+                remediation=check.get("remediation"),
+                capability_impact=check.get("capability_impact"),
+            )
+            for check in data.get("checks", [])
+        ]
+
+    def sandboxes(self) -> list[SandboxInfo]:
+        return [
+            _sandbox(item)
+            for item in self.transport.request_json("GET", "/v1/sandboxes")
+        ]
+
+    def sandbox(self, name: str) -> "Sandbox":
+        return Sandbox(self.transport, name)
+
+    def events(
+        self,
+        since: int | None = None,
+        sandbox: str | None = None,
+        workspace: str | None = None,
+        event_type: str | None = None,
+    ) -> Iterator[Event]:
+        path = (
+            "/v1/events"
+            + query(
+                {
+                    "since": since,
+                    "sandbox": sandbox,
+                    "workspace": workspace,
+                    "type": event_type,
+                }
+            )
+        )
+        data_lines: list[str] = []
+        for line in self.transport.stream("GET", path):
+            text = line.decode(errors="replace").rstrip("\r\n")
+            if not text:
+                if data_lines:
+                    payload = json.loads("\n".join(data_lines))
+                    yield Event(
+                        seq=payload["seq"],
+                        type=payload["type"],
+                        at=payload["at"],
+                        project=payload["project"],
+                        data=payload.get("data"),
+                        sandbox=payload.get("sandbox"),
+                        workspace=payload.get("workspace"),
+                        operation_id=payload.get("operation_id"),
+                    )
+                    data_lines = []
+                continue
+            if text.startswith("data:"):
+                data_lines.append(text[5:].lstrip())

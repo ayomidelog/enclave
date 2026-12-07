@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import json
+import uuid
+
+from ..errors import EnclaveError
+from ..models import (
+    Change,
+    Lease,
+    LeaseTarget,
+    LeaseView,
+    OnRelease,
+    Operation,
+    OperationActor,
+    OperationPhase,
+    OperationTarget,
+    SandboxInfo,
+    WorkspaceInfo,
+)
+from typing import Any
+
+def _idempotency_key() -> str:
+    return str(uuid.uuid4())
+
+
+def _sandbox(data: dict[str, Any]) -> SandboxInfo:
+    return SandboxInfo(
+        id=str(data.get("id", "")),
+        name=str(data.get("name", "")),
+        status=str(data.get("status", "")),
+        data=data,
+    )
+
+
+def _workspace(data: dict[str, Any]) -> WorkspaceInfo:
+    return WorkspaceInfo(
+        id=str(data.get("id", "")),
+        sandbox_id=str(data.get("sandbox_id", "")),
+        name=str(data.get("name", "")),
+        status=str(data.get("status", "")),
+        data=data,
+    )
+
+
+def _changes(data: dict[str, Any]) -> list[Change]:
+    return [
+        Change(
+            field=str(change.get("field", "")),
+            applied=str(change.get("applied", "")),
+            previous=change.get("from"),
+            current=change.get("to"),
+        )
+        for change in data.get("changes", [])
+        if isinstance(change, dict)
+    ]
+
+
+def _operation(data: dict[str, Any]) -> Operation:
+    target = data.get("target") or {}
+    actor = data.get("actor") or {}
+    return Operation(
+        operation_id=str(data.get("operation_id", "")),
+        kind=str(data.get("kind", "")),
+        state=str(data.get("state", "")),
+        project=str(data.get("project", "")),
+        target=OperationTarget(
+            project=target.get("project"),
+            sandbox=target.get("sandbox"),
+            workspace=target.get("workspace"),
+        ),
+        actor=OperationActor(
+            uid=int(actor.get("uid", 0)),
+            client=actor.get("client"),
+        ),
+        started_at=str(data.get("started_at", "")),
+        finished_at=data.get("finished_at"),
+        phases=[
+            OperationPhase(
+                name=str(phase.get("name", "")),
+                ms=int(phase.get("ms", 0)),
+            )
+            for phase in data.get("phases", [])
+        ],
+        result=data.get("result"),
+        error=data.get("error"),
+    )
+
+
+def _lease(data: dict[str, Any]) -> Lease:
+    target = data.get("target") or {}
+    release = data.get("on_release") or {}
+    return LeaseView(
+        lease_id=str(data.get("lease_id", "")),
+        holder=str(data.get("holder", "")),
+        target=LeaseTarget(
+            sandbox=target.get("sandbox"),
+            workspace=target.get("workspace"),
+            project=target.get("project"),
+        ),
+        expires_at=str(data.get("expires_at", "")),
+        ttl_ms=int(data.get("ttl_ms", 0)),
+        on_release=OnRelease(
+            workspaces=str(release.get("workspaces", "keep")),
+            if_last=release.get("if_last"),
+        ),
+        uid=int(data.get("uid", 0)),
+        connection_bound=bool(data.get("connection_bound", False)),
+        project=str(data.get("project", "")),
+        best_effort=bool(data.get("best_effort", False)),
+    )
+
+
+def _error_from(status: int, payload: bytes) -> Exception:
+    try:
+        envelope = json.loads(payload)
+        error = envelope.get("error")
+        if isinstance(error, dict):
+            return EnclaveError(error, envelope.get("operation_id"))
+    except json.JSONDecodeError:
+        pass
+    return ConnectionError(f"daemon returned HTTP {status}")
+
+
+def _without_none(values: dict[str, Any]) -> dict[str, Any]:
+    return {name: value for name, value in values.items() if value is not None}
