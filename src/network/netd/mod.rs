@@ -69,6 +69,7 @@ pub(super) use spawn::{ensure_netd_address, netd_upstreams};
 #[cfg(test)]
 pub use supervise::ensure_running_with;
 pub(crate) use supervise::is_ready;
+pub(crate) use supervise::netd_pid;
 pub use supervise::{ensure_running, shutdown};
 pub(super) use waits::{
     complete_snapshot_install, complete_stats_query, snapshot_waits_lock, stats_waits_lock,

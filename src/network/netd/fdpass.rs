@@ -6,6 +6,9 @@ use super::*;
 /// sockets back. One thread per connection, one request per
 /// connection: the handler thread joins the workspace netns itself
 /// and exits after replying, so the join cannot leak anywhere.
+const FD_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const MAX_FD_REQUESTS: usize = 32;
+
 pub(crate) fn serve_fd_channel(state_dir: &Path) -> Result<()> {
     let path = FdClient::channel_path(state_dir);
     if let Some(parent) = path.parent() {
@@ -16,15 +19,56 @@ pub(crate) fn serve_fd_channel(state_dir: &Path) -> Result<()> {
     }
     let listener = std::os::unix::net::UnixListener::bind(&path)
         .with_context(|| format!("failed to bind {}", path.display()))?;
+    // Owner-only socket: peer credentials below pin the one legitimate
+    // client (the supervised netd), but the socket file itself should not
+    // even be connectable by other uids.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("failed to secure {}", path.display()))?;
+    }
+    let active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     std::thread::Builder::new()
         .name("netd-fd-channel".to_string())
         .spawn(move || {
             for conn in listener.incoming() {
                 match conn {
                     Ok(stream) => {
+                        // Pin the peer to the supervised netd pid: this
+                        // channel dials arbitrary destinations from workspace
+                        // netns with the upstream mark (skipping T3), so any
+                        // other same-uid caller would get a policy bypass.
+                        let Some(expected_pid) = super::netd_pid() else {
+                            tracing::debug!("fd channel refused: no supervised netd");
+                            continue;
+                        };
+                        match peer_pid(&stream) {
+                            Ok(pid) if pid == i32::try_from(expected_pid).unwrap_or(-1) => {}
+                            Ok(pid) => {
+                                tracing::warn!(
+                                    "fd channel refused peer pid {pid} (netd is {expected_pid})"
+                                );
+                                continue;
+                            }
+                            Err(error) => {
+                                tracing::warn!("fd channel peer check failed: {error:#}");
+                                continue;
+                            }
+                        }
+                        if active.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                            >= MAX_FD_REQUESTS
+                        {
+                            active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                            tracing::warn!("fd channel refused: too many concurrent requests");
+                            continue;
+                        }
+                        let active = std::sync::Arc::clone(&active);
                         std::thread::Builder::new()
                             .name("netd-fd-request".to_string())
-                            .spawn(move || serve_fd_request(stream))
+                            .spawn(move || {
+                                let _slot = FdSlot(active);
+                                serve_fd_request(stream);
+                            })
                             .ok();
                     }
                     Err(error) => tracing::debug!("fd channel accept failed: {error:#}"),
@@ -35,7 +79,39 @@ pub(crate) fn serve_fd_channel(state_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+struct FdSlot(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for FdSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The connecting pid from SO_PEERCRED.
+fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Result<i32> {
+    use std::os::fd::AsRawFd;
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut cred as *mut libc::ucred as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error()).context("SO_PEERCRED failed");
+    }
+    Ok(cred.pid)
+}
+
 fn serve_fd_request(stream: std::os::unix::net::UnixStream) {
+    // Bounded reads/writes: a peer that connects and stalls must not hold a
+    // request slot (or this thread) forever.
+    let _ = stream.set_read_timeout(Some(FD_REQUEST_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(FD_REQUEST_TIMEOUT));
     let mut stream = stream;
     let reply = match recv_frame(&mut stream)
         .map_err(|error| error.to_string())

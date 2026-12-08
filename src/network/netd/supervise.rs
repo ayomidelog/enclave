@@ -230,3 +230,8 @@ fn reap_child() {
         }
     }
 }
+
+/// The supervised netd child's pid, for fd-channel peer pinning.
+pub(crate) fn netd_pid() -> Option<u32> {
+    lock().child.as_ref().map(|child| child.id())
+}
