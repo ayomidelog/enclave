@@ -52,8 +52,9 @@ pub fn idle_for_secs(workspace: &WorkspaceMetadata, now: DateTime<Utc>) -> Optio
     last_activity(workspace).map(|last| (now - last).num_seconds().max(0))
 }
 
-/// Update one workspace's activity timestamp, and persist both copies of its
-/// record. A missing workspace is an ordinary race with destroy, so it is not
+/// Update one workspace's activity timestamp, persisting the registry
+/// (Required) and the per-workspace projection (BestEffort; see touch_many).
+/// A missing workspace is an ordinary race with destroy, so it is not
 /// turned into an error here.
 pub fn touch(
     state_dir: &Path,
@@ -99,7 +100,15 @@ pub fn touch_many(state_dir: &Path, touches: &[(&str, &str, ActivityKind)]) -> R
                 .iter()
                 .map(|record| {
                     scope.spawn(move || {
-                        crate::workspace::control::persist_workspace_metadata(record)
+                        // BestEffort: the registry save closing this
+                        // mutation is Required; workspace.json is the
+                        // projection the next lifecycle mutation rewrites
+                        // (same trade touch_registry_only documents). Eight
+                        // serial fsyncs here cost most of the touch phase.
+                        crate::workspace::control::persist_workspace_metadata_with(
+                            record,
+                            crate::fsutil::Durability::BestEffort,
+                        )
                     })
                 })
                 .collect::<Vec<_>>()

@@ -229,10 +229,23 @@ pub(crate) fn prepare_workspace_create(
         fs::create_dir(&namespaces_dir)
             .with_context(|| format!("failed to create {}", namespaces_dir.display()))?;
 
-        crate::fsutil::write_file_atomic(&mount_ns_ref, b"unassigned\n", 0o600)
-            .with_context(|| format!("failed to write {}", mount_ns_ref.display()))?;
-        crate::fsutil::write_file_atomic(&pid_ns_ref, b"unassigned\n", 0o600)
-            .with_context(|| format!("failed to write {}", pid_ns_ref.display()))?;
+        // BestEffort placeholders: the session launch rewrites both refs
+        // with the real namespace paths before ready, so fsyncing the
+        // "unassigned" content here is pure latency on every create.
+        crate::fsutil::write_file_atomic_with(
+            &mount_ns_ref,
+            b"unassigned\n",
+            0o600,
+            crate::fsutil::Durability::BestEffort,
+        )
+        .with_context(|| format!("failed to write {}", mount_ns_ref.display()))?;
+        crate::fsutil::write_file_atomic_with(
+            &pid_ns_ref,
+            b"unassigned\n",
+            0o600,
+            crate::fsutil::Durability::BestEffort,
+        )
+        .with_context(|| format!("failed to write {}", pid_ns_ref.display()))?;
         let home_base = crate::fsutil::ensure_path_within(
             &sandbox_dir,
             Path::new(&sandbox.home_base_path),
@@ -309,13 +322,21 @@ pub(crate) fn prepare_workspace_create(
         }
         let metadata_path = workspace_dir.join("workspace.json");
         let metadata_raw = serde_json::to_string_pretty(&metadata)?;
-        crate::fsutil::write_file_atomic(&metadata_path, metadata_raw.as_bytes(), 0o600)
-            .with_context(|| {
-                format!(
-                    "failed to write workspace metadata {}",
-                    metadata_path.display()
-                )
-            })?;
+        // BestEffort: the registry commit that follows is the durable
+        // record (a crash before it sweeps this dir as unregistered);
+        // fsyncing the projection here costs a serial latency per create.
+        crate::fsutil::write_file_atomic_with(
+            &metadata_path,
+            metadata_raw.as_bytes(),
+            0o600,
+            crate::fsutil::Durability::BestEffort,
+        )
+        .with_context(|| {
+            format!(
+                "failed to write workspace metadata {}",
+                metadata_path.display()
+            )
+        })?;
         let storage_result = {
             let _timer = crate::perf::Timer::new("workspace.create.storage");
             crate::workspace::create_workspace_storage(&metadata)

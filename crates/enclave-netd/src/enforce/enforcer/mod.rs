@@ -30,13 +30,13 @@ mod records;
 mod upstream;
 mod verdict;
 
+pub use core::PolicyLookup;
 pub(super) use packet::{deny_response, has_additional, landed_answers, with_id};
 pub(super) use records::{
     answer_addresses, effective_ttl, https_hint_addresses, rebinding_excepted,
 };
 pub(super) use upstream::{select_upstreams, wait_flight};
 pub(super) use verdict::{enforce_deny, soft_verdict};
-pub use core::PolicyLookup;
 
 const NEGATIVE_DEFAULT_SECS: u64 = 60;
 /// How long a follower waits for the leader's upstream answer before

@@ -228,8 +228,8 @@ pub fn signal_process_group(
 
     let members = live_process_group_members(pgid)?;
     for pid in members {
-        let started_after_leader = read_stat(pid)
-            .is_ok_and(|stat| stat.starttime_ticks >= expected_starttime_ticks);
+        let started_after_leader =
+            read_stat(pid).is_ok_and(|stat| stat.starttime_ticks >= expected_starttime_ticks);
         if !started_after_leader {
             continue;
         }

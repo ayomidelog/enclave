@@ -139,16 +139,30 @@ pub(crate) fn record_auto_snapshot_at(
 }
 
 pub(crate) fn persist_workspace_metadata(workspace: &WorkspaceMetadata) -> Result<()> {
+    persist_workspace_metadata_with(workspace, crate::fsutil::Durability::Required)
+}
+
+/// Persist with an explicit durability. BestEffort suits projection writes
+/// whose registry counterpart is saved Required by the surrounding
+/// mutation (the file is rewritten by the next lifecycle mutation).
+pub(crate) fn persist_workspace_metadata_with(
+    workspace: &WorkspaceMetadata,
+    durability: crate::fsutil::Durability,
+) -> Result<()> {
     let metadata_path = PathBuf::from(&workspace.workspace_path).join("workspace.json");
     let metadata_raw = serde_json::to_string_pretty(workspace)?;
-    crate::fsutil::write_file_atomic(&metadata_path, metadata_raw.as_bytes(), 0o600).with_context(
-        || {
-            format!(
-                "failed to persist workspace metadata to {}",
-                metadata_path.display()
-            )
-        },
+    crate::fsutil::write_file_atomic_with(
+        &metadata_path,
+        metadata_raw.as_bytes(),
+        0o600,
+        durability,
     )
+    .with_context(|| {
+        format!(
+            "failed to persist workspace metadata to {}",
+            metadata_path.display()
+        )
+    })
 }
 
 pub(super) fn clear_workspace_namespace_refs(workspace: &mut WorkspaceMetadata) {
