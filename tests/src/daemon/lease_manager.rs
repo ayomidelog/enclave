@@ -46,7 +46,7 @@ fn renew_extends_a_lease() {
     });
     std::thread::sleep(Duration::from_millis(20));
     assert!(manager
-        .renew_for(&lease.lease_id, crate::project::DEFAULT_PROJECT)
+        .renew_for(&lease.lease_id, crate::project::DEFAULT_PROJECT, None)
         .is_some());
     std::thread::sleep(Duration::from_millis(20));
     assert!(manager.expire().is_empty());
@@ -113,10 +113,10 @@ fn lease_operations_are_scoped_to_the_owning_project() {
         connection_bound: false,
         project: "alpha".to_string(),
     });
-    assert!(manager.renew_for(&lease.lease_id, "default").is_none());
+    assert!(manager.renew_for(&lease.lease_id, "default", None).is_none());
     assert!(manager.release_for(&lease.lease_id, "default").is_none());
     assert_eq!(manager.list_for("alpha").len(), 1);
-    assert!(manager.renew_for(&lease.lease_id, "alpha").is_some());
+    assert!(manager.renew_for(&lease.lease_id, "alpha", None).is_some());
     assert!(manager.release_for(&lease.lease_id, "alpha").is_some());
     assert!(manager.list_for("alpha").is_empty());
 }
@@ -304,4 +304,33 @@ fn wait_until_free_returns_on_release_and_times_out() {
             Duration::from_secs(5),
         ));
     });
+}
+
+#[test]
+fn renew_with_a_ttl_restates_the_lifetime() {
+    let manager = LeaseManager::default();
+    let lease = manager.acquire(LeaseRequest {
+        uid: 0,
+        target: LeaseTarget {
+            sandbox: Some("demo".into()),
+            workspace: None,
+            project: None,
+        },
+        holder: "test".into(),
+        ttl: Some(Duration::from_millis(30)),
+        on_release: OnRelease::default(),
+        connection_bound: false,
+        project: crate::project::DEFAULT_PROJECT.to_string(),
+    });
+    let renewed = manager
+        .renew_for(
+            &lease.lease_id,
+            crate::project::DEFAULT_PROJECT,
+            Some(Duration::from_millis(5000)),
+        )
+        .expect("renew succeeds");
+    assert_eq!(renewed.ttl_ms, 5000);
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(manager.expire().is_empty(), "the restated TTL is still live");
+    assert!(manager.release(&lease.lease_id).is_some());
 }

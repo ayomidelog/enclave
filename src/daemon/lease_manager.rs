@@ -179,13 +179,18 @@ impl LeaseManager {
         view
     }
 
-    pub fn renew_for(&self, id: &str, project: &str) -> Option<LeaseView> {
+    pub fn renew_for(&self, id: &str, project: &str, ttl: Option<Duration>) -> Option<LeaseView> {
         let mut state = self.lock();
         let lease = state.leases.get_mut(id)?;
         if lease.view.project != project {
             return None;
         }
-        let ttl = Duration::from_millis(lease.view.ttl_ms);
+        // An explicit TTL restates the lease's lifetime from now, clamped and
+        // floored exactly like acquire. Omitted keeps the lease's own TTL.
+        let ttl = ttl
+            .map(|ttl| ttl.min(MAX_TTL).max(Duration::from_millis(1)))
+            .unwrap_or_else(|| Duration::from_millis(lease.view.ttl_ms));
+        lease.view.ttl_ms = ttl.as_millis() as u64;
         lease.expires = Instant::now() + ttl;
         lease.view.expires_at = (Utc::now() + chrono::Duration::from_std(ttl).unwrap_or_default())
             .to_rfc3339_opts(SecondsFormat::Millis, true);

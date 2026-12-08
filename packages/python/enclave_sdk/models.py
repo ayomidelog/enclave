@@ -32,6 +32,7 @@ __all__ = [
     "ExecResult",
     "FileEntry",
     "Lease",
+    "LeaseReleaseOutcome",
     "LeaseTarget",
     "LeaseView",
     "MeshLink",
@@ -97,3 +98,20 @@ class EnsureResult:
     value: Any
     changed: bool
     changes: list[Change]
+
+
+@dataclass(frozen=True)
+class LeaseReleaseOutcome:
+    """What releasing a lease returns: the outcome, not the lease."""
+
+    lease_id: str
+    released: bool
+    action: str
+    result: Any = None
+    error: Any = None
+    warning: str | None = None
+    if_last: str | None = None
+    if_last_result: Any = None
+    if_last_skipped: str | None = None
+    if_last_error: str | None = None
+    if_last_warning: str | None = None

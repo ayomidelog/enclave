@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-from ..models import Lease
+from ..models import Lease, LeaseReleaseOutcome
 from ..transport import Transport, segment
 from typing import Any
 
-from ._helpers import _idempotency_key, _lease, _without_none
+from ._helpers import _idempotency_key, _lease, _lease_release_outcome, _without_none
 
 class Leases:
     """TTL lease acquire, renew, release, and inspection."""
@@ -63,9 +63,9 @@ class Leases:
             )
         )
 
-    def release(self, lease_id: str) -> Lease:
+    def release(self, lease_id: str) -> LeaseReleaseOutcome:
         """Release a lease, applying its `on_release` policy."""
-        return _lease(
+        return _lease_release_outcome(
             self.transport.request_json(
                 "DELETE",
                 f"/v1/leases/{segment(lease_id)}",
@@ -103,19 +103,24 @@ class BoundLease:
         self.lease = lease
         self._connection = connection
         self._released = False
+        self._outcome: LeaseReleaseOutcome | None = None
 
     @property
     def lease_id(self) -> str:
         """This lease's id."""
         return self.lease.lease_id
 
-    def release(self) -> Lease:
+    def release(self) -> LeaseReleaseOutcome:
         """Release the bound lease explicitly."""
         if self._released:
-            return self.lease
+            if self._outcome is None:
+                self._outcome = LeaseReleaseOutcome(
+                    lease_id=self.lease_id, released=False, action="keep"
+                )
+            return self._outcome
         self._released = True
         try:
-            return _lease(
+            self._outcome = _lease_release_outcome(
                 self.transport.request_json(
                     "DELETE",
                     f"/v1/leases/{segment(self.lease_id)}",
@@ -123,6 +128,7 @@ class BoundLease:
                     _idempotency_key(),
                 )
             )
+            return self._outcome
         finally:
             self._connection.close()
 

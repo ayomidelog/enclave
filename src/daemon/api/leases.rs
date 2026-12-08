@@ -153,11 +153,15 @@ pub(super) fn get(id: &str, env: &Env<'_>) -> Result<Value, ApiError> {
     serde_json::to_value(lease).map_err(internal)
 }
 
-pub(super) fn renew(id: &str, env: &Env<'_>) -> Result<Value, ApiError> {
+pub(super) fn renew(id: &str, body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
+    let ttl = body
+        .get("ttl_ms")
+        .and_then(Value::as_u64)
+        .map(Duration::from_millis);
     let lease = env
         .services
         .lease_manager
-        .renew_for(id, &crate::project::current())
+        .renew_for(id, &crate::project::current(), ttl)
         .ok_or_else(|| not_found(id))?;
     serde_json::to_value(lease).map_err(internal)
 }

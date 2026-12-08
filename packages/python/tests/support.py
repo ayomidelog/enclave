@@ -263,16 +263,8 @@ class Handler(BaseHTTPRequestHandler):
             self._envelope(
                 {
                     "lease_id": "lease-1",
-                    "holder": "test",
-                    "target": {"sandbox": "demo"},
-                    "expires_at": "2026-01-01T00:01:00Z",
-                    "ttl_ms": 5000,
-                    "on_release": {"workspaces": "keep", "if_last": None},
-                    "uid": 1000,
-                    "connection_bound": False,
-                    "project": "default",
-                    "best_effort": True,
                     "released": True,
+                    "action": "keep",
                 }
             )
         elif method == "GET" and self.path == "/v1/templates":

@@ -11,7 +11,7 @@ pub(super) fn execute(
         Route::AcquireLease => super::super::leases::acquire(body, env),
         Route::Lease(id) => super::super::leases::get(id, env),
         Route::ReleaseLease(id) => super::super::leases::release(id, env),
-        Route::RenewLease(id) => super::super::leases::renew(id, env),
+        Route::RenewLease(id) => super::super::leases::renew(id, body, env),
         _ => Err(ApiError::new(
             ErrorCode::Internal,
             "route reached the wrong handler",

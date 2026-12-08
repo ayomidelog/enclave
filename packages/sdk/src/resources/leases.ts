@@ -1,5 +1,5 @@
 import { newIdempotencyKey, segment, Transport } from "../transport.js";
-import type { Lease, LeaseSpec } from "../types.js";
+import type { Lease, LeaseReleaseOutcome, LeaseSpec } from "../types.js";
 
 /** TTL lease acquire, renew, release, and inspection. */
 export class LeasesResource {
@@ -41,8 +41,8 @@ export class LeasesResource {
   }
 
   /** Release a lease, applying its `on_release` policy. */
-  async release(id: string): Promise<Lease> {
-    return this.transport.request<Lease>(
+  async release(id: string): Promise<LeaseReleaseOutcome> {
+    return this.transport.request<LeaseReleaseOutcome>(
       "DELETE",
       `/v1/leases/${segment(id)}`,
       undefined,

@@ -67,6 +67,21 @@ export type Lease = LeaseView;
 export type Template = TemplateManifest;
 export type NetworkPolicy = WorkspaceNetworkPolicy;
 
+/** What releasing a lease returns: the release outcome, not the lease. */
+export interface LeaseReleaseOutcome {
+  lease_id: string;
+  released: boolean;
+  action: string;
+  result?: unknown;
+  error?: { code: string; message: string };
+  warning?: string;
+  if_last?: string;
+  if_last_result?: unknown;
+  if_last_skipped?: string;
+  if_last_error?: string;
+  if_last_warning?: string;
+}
+
 export interface Envelope<T> {
   schema_version: number;
   ok: boolean;

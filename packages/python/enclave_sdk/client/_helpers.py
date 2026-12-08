@@ -9,6 +9,7 @@ from ..errors import EnclaveError
 from ..models import (
     Change,
     Lease,
+    LeaseReleaseOutcome,
     LeaseTarget,
     LeaseView,
     OnRelease,
@@ -169,4 +170,20 @@ def _usage_bucket(data: dict[str, Any]) -> UsageBucket:
         start=str(data.get("start", "")),
         workspaces_avg=float(data.get("workspaces_avg", 0.0)),
         workspaces_max=int(data.get("workspaces_max", 0)),
+    )
+
+
+def _lease_release_outcome(data: dict[str, Any]) -> LeaseReleaseOutcome:
+    return LeaseReleaseOutcome(
+        lease_id=str(data.get("lease_id", "")),
+        released=bool(data.get("released", False)),
+        action=str(data.get("action", "")),
+        result=data.get("result"),
+        error=data.get("error"),
+        warning=data.get("warning"),
+        if_last=data.get("if_last"),
+        if_last_result=data.get("if_last_result"),
+        if_last_skipped=data.get("if_last_skipped"),
+        if_last_error=data.get("if_last_error"),
+        if_last_warning=data.get("if_last_warning"),
     )
