@@ -104,7 +104,9 @@ impl Client {
                 Err(error) if error.code() == Some(enclave_protocol::ErrorCode::DaemonDraining) => {
                     return Err(error)
                 }
-                Err(error) if error.is_unreachable() => {}
+                Err(error)
+                    if error.is_unreachable()
+                        || error.code() == Some(enclave_protocol::ErrorCode::OperationTimeout) => {}
                 Err(error) => return Err(error),
             }
             if started.elapsed() >= timeout {

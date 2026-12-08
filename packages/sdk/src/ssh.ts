@@ -187,6 +187,11 @@ export class SshTunnel implements AsyncDisposable {
     }
     this.closed = true;
     this.child.kill("SIGKILL");
+    // Reap the child so it does not linger as a zombie until process exit.
+    await Promise.race([
+      new Promise<void>((resolve) => this.child.once("exit", () => resolve())),
+      new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+    ]);
     await fs.promises.rm(this.directory, { recursive: true, force: true });
   }
 

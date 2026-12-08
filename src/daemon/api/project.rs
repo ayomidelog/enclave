@@ -9,7 +9,7 @@ use super::error::Target;
 use super::handlers::{body_object, Env};
 
 pub(super) fn up(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
-    let enclavefile = load(body)?;
+    let enclavefile = load(body, env)?;
     let sandbox = enclavefile.sandbox.name.clone();
     let existing = match env.call(
         Target::Sandbox,
@@ -168,7 +168,7 @@ pub(super) fn up(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
 }
 
 pub(super) fn down(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
-    let enclavefile = load(body)?;
+    let enclavefile = load(body, env)?;
     let sandbox = enclavefile.sandbox.name;
     match env.call(
         Target::Sandbox,
@@ -191,9 +191,32 @@ pub(super) fn down(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
     }
 }
 
-fn load(body: &Value) -> Result<Enclavefile, ApiError> {
+fn load(body: &Value, env: &Env<'_>) -> Result<Enclavefile, ApiError> {
     if let Some(file) = body.get("file").and_then(Value::as_str) {
-        return enclavefile::load_enclavefile(&PathBuf::from(file))
+        // The daemon must not read arbitrary host paths on a caller's say-so
+        // (remote callers could probe the filesystem via parse errors):
+        // the file must live under the daemon's cwd or its state directory.
+        let requested = PathBuf::from(file);
+        let canonical = std::fs::canonicalize(&requested).map_err(|error| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("failed to read Enclavefile {file}: {error}"),
+            )
+        })?;
+        let allowed = [std::env::current_dir(), Ok(env.config.state_dir.clone())]
+            .into_iter()
+            .flatten()
+            .filter_map(|root| std::fs::canonicalize(&root).ok())
+            .any(|root| canonical.starts_with(&root));
+        if !allowed {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "Enclavefile path '{file}' is outside the daemon's working and state directories"
+                ),
+            ));
+        }
+        return enclavefile::load_enclavefile(&canonical)
             .map_err(|error| ApiError::new(ErrorCode::InvalidArgument, format!("{error:#}")));
     }
     if let Some(toml) = body.get("toml").and_then(Value::as_str) {

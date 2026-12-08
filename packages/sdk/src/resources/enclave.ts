@@ -155,7 +155,12 @@ export class Enclave {
         return;
       } catch (error) {
         if (error instanceof EnclaveError && error.code === "DAEMON_DRAINING") throw error;
-        if (!(error instanceof EnclaveConnectionError)) throw error;
+        // OPERATION_TIMEOUT is the daemon's own 1s wait expiring: keep
+        // polling until our deadline instead of surfacing it immediately.
+        const retryable =
+          error instanceof EnclaveConnectionError ||
+          (error instanceof EnclaveError && error.code === "OPERATION_TIMEOUT");
+        if (!retryable) throw error;
       }
       if (Date.now() - started >= timeoutMs) {
         throw new EnclaveConnectionError(

@@ -218,7 +218,12 @@ pub fn list(state_dir: &Path) -> Result<Vec<JobRecord>> {
         if entry.path().extension().and_then(|value| value.to_str()) != Some("json") {
             continue;
         }
-        let raw = fs::read_to_string(entry.path())?;
+        let raw = match fs::read_to_string(entry.path()) {
+            Ok(raw) => raw,
+            // Vanished between listing and reading: skip, do not fail list.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
         if let Ok(job) = serde_json::from_str::<JobRecord>(&raw) {
             jobs.push(job);
         }
@@ -402,6 +407,37 @@ pub fn purge_terminal_beyond_retention(
     retention: JobRetention,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<usize> {
+    let mut removed = 0usize;
+    // Corrupt records are invisible to list() and could never be purged;
+    // remove unparseable files once they age past the retention window.
+    if let Ok(entries) = fs::read_dir(jobs_dir(state_dir)) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                continue;
+            }
+            let raw = match fs::read_to_string(&path) {
+                Ok(raw) => raw,
+                Err(_) => continue,
+            };
+            if serde_json::from_str::<JobRecord>(&raw).is_ok() {
+                continue;
+            }
+            let aged = entry
+                .metadata()
+                .ok()
+                .and_then(|metadata| metadata.modified().ok())
+                .is_some_and(|modified| {
+                    let age = std::time::SystemTime::now()
+                        .duration_since(modified)
+                        .unwrap_or_default();
+                    age.as_secs() > retention.max_age_secs.max(0) as u64
+                });
+            if aged && fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
     let mut by_workspace: std::collections::BTreeMap<(String, String), Vec<JobRecord>> =
         std::collections::BTreeMap::new();
     for job in list(state_dir)? {
@@ -412,7 +448,6 @@ pub fn purge_terminal_beyond_retention(
                 .push(job);
         }
     }
-    let mut removed = 0usize;
     for jobs in by_workspace.values() {
         let mut jobs = jobs.clone();
         // Newest first; unparseable timestamps sort newest so they survive.

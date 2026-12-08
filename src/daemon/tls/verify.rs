@@ -112,7 +112,19 @@ pub(crate) fn inject_attribution(head: &[u8], peer: &str, subject: &str) -> Opti
                 .position(|window| window == b"\n\n")
                 .map(|at| at + 1)
         })?;
-    let extra = format!("Enclave-Remote-Addr: {peer}\r\nEnclave-Remote-Subject: {subject}\r\n");
+    // Peer/subject are spliced as header lines: strip CR/LF/control bytes
+    // from the certificate CN so it cannot inject forged headers.
+    let clean = |value: &str| -> String {
+        value
+            .chars()
+            .map(|ch| if ch.is_control() { '?' } else { ch })
+            .collect()
+    };
+    let extra = format!(
+        "Enclave-Remote-Addr: {}\r\nEnclave-Remote-Subject: {}\r\n",
+        clean(peer),
+        clean(subject)
+    );
     stamped.splice(at..at, extra.bytes());
     Some(stamped)
 }

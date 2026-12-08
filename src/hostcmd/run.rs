@@ -38,8 +38,7 @@ impl HostCommand {
         // daemon runs as root, so execvp over an inherited PATH would run
         // whatever a user-writable directory planted first. Unresolvable
         // names keep the bare form so the spawn failure names the program.
-        let resolved = super::command_on_path(&program)
-            .unwrap_or_else(|| std::path::PathBuf::from(&self.program));
+        let resolved = resolve_program_cached(&program, &self.program);
         let mut command = Command::new(&resolved);
         // Children inherit a standard PATH for any nested lookups they make,
         // for the same reason.
@@ -217,4 +216,25 @@ impl HostCommand {
         }
         .into())
     }
+}
+
+/// Positive PATH resolutions, cached for the process lifetime: scanning
+/// PATH (stat per directory) on every spawn cost two ENOENT probes per
+/// missed lookup, and the daemon's PATH does not change under it. Negative
+/// results are not cached, so a program installed later is found.
+fn resolve_program_cached(program: &str, raw: &std::ffi::OsString) -> std::path::PathBuf {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, std::path::PathBuf>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    if let Ok(hit) = cache.lock() {
+        if let Some(path) = hit.get(program) {
+            return path.clone();
+        }
+    }
+    let resolved = super::command_on_path(program).unwrap_or_else(|| std::path::PathBuf::from(raw));
+    if let Ok(mut map) = cache.lock() {
+        map.insert(program.to_string(), resolved.clone());
+    }
+    resolved
 }

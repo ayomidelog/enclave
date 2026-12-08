@@ -132,13 +132,17 @@ class Enclave:
             try:
                 self.transport.request_json("GET", "/v1/daemon/wait-ready?timeout_ms=1000")
                 return
-            except EnclaveError:
-                raise
+            except EnclaveError as error:
+                # OPERATION_TIMEOUT is the daemon's 1s wait expiring: keep
+                # polling until our deadline instead of surfacing it.
+                if error.code != "OPERATION_TIMEOUT":
+                    raise
             except EnclaveConnectionError:
                 pass
             if time.monotonic() - started >= timeout:
                 raise EnclaveConnectionError(
-                    f"daemon did not become ready within {timeout} s"
+                    self.transport.socket_path,
+                    TimeoutError(f"daemon did not become ready within {timeout} s"),
                 )
             time.sleep(0.1)
 
