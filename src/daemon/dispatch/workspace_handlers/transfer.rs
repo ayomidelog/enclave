@@ -143,13 +143,9 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
             ttl_secs,
             keep_running,
             Arc::clone(&services.activity),
+            true,
         )?;
-        workspace::touch_activity(
-            &config.state_dir,
-            &metadata.sandbox_id,
-            &metadata.id,
-            workspace::ActivityKind::Process,
-        )?;
+        // The spawn already stamped the workspace; no second touch.
         return Ok(serde_json::json!({
             "job_id": job.id,
             "status": job.status,

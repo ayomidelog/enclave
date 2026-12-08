@@ -110,6 +110,7 @@ pub fn setup_reserved_workspace_network(
     workspace_name: &str,
     workspace_path: &Path,
     policy: &policy::WorkspaceNetworkPolicy,
+    skip_anti_spoof: bool,
 ) -> Result<String> {
     // The bridge and the NAT rules are shared by every workspace, so this is a
     // no-op after the first start. It is timed because it is on the critical path
@@ -132,6 +133,7 @@ pub fn setup_reserved_workspace_network(
         workspace_name,
         workspace_path,
         policy,
+        skip_anti_spoof,
     )?;
     Ok(reserved_ip.to_string())
 }
@@ -146,6 +148,7 @@ fn attach_workspace_network(
     workspace_name: &str,
     workspace_path: &Path,
     policy: &policy::WorkspaceNetworkPolicy,
+    skip_anti_spoof: bool,
 ) -> Result<()> {
     let host_octet = ipam::parse_host_octet(ip).expect("allocate_ip returned invalid IP");
     let (veth_host, veth_peer) = veth::veth_names(host_octet, workspace_id);
@@ -197,10 +200,15 @@ fn attach_workspace_network(
             drop(policy_timer);
         }
 
-        let rules = crate::perf::Timer::new("network.rules");
-        nat::ensure_workspace_anti_spoofing(&veth_host, ip, workspace_id)
-            .with_context(|| format!("failed to install anti-spoofing rules for {}", veth_host))?;
-        drop(rules);
+        // The batch driver installs every target's rules in one combined pass
+        // before any interface exists, so the per-item install is skipped.
+        if !skip_anti_spoof {
+            let rules = crate::perf::Timer::new("network.rules");
+            nat::ensure_workspace_anti_spoofing(&veth_host, ip, workspace_id).with_context(
+                || format!("failed to install anti-spoofing rules for {}", veth_host),
+            )?;
+            drop(rules);
+        }
 
         let dns = crate::perf::Timer::new("network.dns");
         if doc.is_some() {

@@ -86,7 +86,7 @@ pub(super) fn dispatch_sandbox_resize(params: &Value, config: &DaemonConfig) -> 
     if limits.is_empty() {
         bail!("sandbox.resize requires at least one of 'memory_mb', 'disk_mb', or 'max_procs'");
     }
-    let before = sandbox::sandbox_status(&config.state_dir, selector)?;
+    let before = sandbox::sandbox_status_light(&config.state_dir, selector)?;
     let updated = sandbox::update_sandbox_limits(&config.state_dir, selector, &limits)?;
     // A memory or process limit is a cgroup value, so a running sandbox is brought
     // up to it without being restarted. The disk budget needs nothing at runtime: it
@@ -104,7 +104,7 @@ pub(super) fn dispatch_sandbox_resize(params: &Value, config: &DaemonConfig) -> 
 pub(super) fn dispatch_sandbox_start(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let selector = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let previous_state = sandbox_state_before(&config.state_dir, selector);
-    let status = sandbox::sandbox_status(&config.state_dir, selector)?;
+    let status = sandbox::sandbox_status_light(&config.state_dir, selector)?;
     if status.status == sandbox::SandboxStatus::Paused {
         let resumed = sandbox::resume_sandbox(&config.state_dir, selector)?;
         return Ok(with_transition(
@@ -128,7 +128,7 @@ pub(super) fn dispatch_sandbox_stop(
 ) -> Result<Value> {
     let selector = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let previous_state = sandbox_state_before(&config.state_dir, selector);
-    let status = sandbox::sandbox_status(&config.state_dir, selector)?;
+    let status = sandbox::sandbox_status_light(&config.state_dir, selector)?;
     if status.status == sandbox::SandboxStatus::Paused {
         sandbox::resume_sandbox(&config.state_dir, selector)?;
     }
@@ -240,7 +240,7 @@ pub(super) fn dispatch_sandbox_destroy(
     let selector = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let mode = parse_cleanup_mode(params)?;
     let previous_state = sandbox_state_before(&config.state_dir, selector);
-    let status = sandbox::sandbox_status(&config.state_dir, selector)?;
+    let status = sandbox::sandbox_status_light(&config.state_dir, selector)?;
     if status.status == sandbox::SandboxStatus::Paused {
         sandbox::resume_sandbox(&config.state_dir, selector)?;
     }

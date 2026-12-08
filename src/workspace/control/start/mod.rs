@@ -12,7 +12,9 @@ use super::*;
 
 pub use launch::launch_workspace_runtime;
 pub(crate) use transition::{
-    mark_workspace_start_failed, mark_workspace_starting, persist_started_workspace_runtime,
+    commit_one_started, commit_started_workspaces, mark_workspace_start_failed,
+    mark_workspace_starting, mark_workspaces_starting, persist_started_workspace_runtime,
+    reset_workspaces_to_stopped, StartedCommit,
 };
 
 pub fn start_workspace(
@@ -31,7 +33,7 @@ pub fn start_workspace(
 /// is exactly what the transitional states exist to prevent.
 mod target;
 
-use target::{refresh_live_runtime, release_dead_runtime, resolve_start_target};
+pub(crate) use target::{refresh_live_runtime, release_dead_runtime, resolve_start_target};
 
 pub fn start_workspace_with_security(
     state_dir: &std::path::Path,
@@ -69,6 +71,7 @@ pub fn start_workspace_with_security(
         apparmor_profile,
         selinux_label,
         &reserved_ip,
+        false,
     ) {
         Ok(started) => started,
         Err(error) => {
@@ -78,7 +81,11 @@ pub fn start_workspace_with_security(
         }
     };
 
-    journal.phase("commit_runtime_metadata")?;
+    if let Err(error) = journal.phase("commit_runtime_metadata") {
+        let _ = mark_workspace_start_failed(state_dir, &sandbox_id, &workspace_id);
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
     let commit_timer = crate::perf::Timer::new("workspace.start.commit");
     // The workspace's own files go down first, outside the lock. See the note on
     // this function for why that is the order the precedence rule asks for and why
@@ -252,6 +259,7 @@ pub(crate) fn begin_start_journal(
 
 /// Verify the rootfs preconditions and launch the runtime. The reservation is
 /// already recorded by this point; the caller gives it back on error.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn launch_started_runtime(
     state_dir: &std::path::Path,
     journal: &mut crate::operation::Journal,
@@ -260,6 +268,7 @@ pub(crate) fn launch_started_runtime(
     apparmor_profile: Option<&str>,
     selinux_label: Option<&str>,
     reserved_ip: &str,
+    skip_anti_spoof: bool,
 ) -> Result<WorkspaceRuntimeStart> {
     // The session mounts the workspace root overlay on top of the sandbox
     // rootfs, so a sandbox whose rootfs bind is missing would hand the workspace
@@ -277,6 +286,7 @@ pub(crate) fn launch_started_runtime(
         apparmor_profile,
         selinux_label,
         reserved_ip,
+        skip_anti_spoof,
     )
 }
 
@@ -290,32 +300,7 @@ pub(crate) fn commit_started_workspace(
 ) -> Result<WorkspaceMetadata> {
     let registry_commit = crate::perf::Timer::new("workspace.start.commit_registry");
     let commit = with_registry_mut(state_dir, |registry| {
-        let sandbox = registry
-            .sandboxes
-            .get_mut(sandbox_id)
-            .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-        let workspace = sandbox
-            .workspaces
-            .get_mut(workspace_id)
-            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
-        // `mark_workspace_starting` recorded the transition before the runtime
-        // was launched. Anything else means a competing operation touched the
-        // workspace while the launch was in flight, so the runtime identity
-        // captured above cannot be trusted as the current one.
-        if workspace.status != WorkspaceStatus::Starting {
-            bail!(
-                "workspace '{}' is {} while a start was in progress; refusing to commit runtime metadata",
-                workspace.id,
-                workspace.status.as_str()
-            );
-        }
-        workspace.sandbox_rootfs_path = prepared.sandbox_rootfs_path.clone();
-        workspace.status = WorkspaceStatus::Running;
-        workspace.runtime_pid = prepared.runtime_pid;
-        workspace.runtime_starttime_ticks = prepared.runtime_starttime_ticks;
-        workspace.assigned_ip = prepared.assigned_ip.clone();
-        workspace.namespace_refs = prepared.namespace_refs.clone();
-        Ok(workspace.clone())
+        commit_one_started(registry, sandbox_id, workspace_id, prepared)
     });
     drop(registry_commit);
     commit

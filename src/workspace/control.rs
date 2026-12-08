@@ -45,7 +45,11 @@ pub use query::{
     workspace_status,
 };
 pub(crate) use start::{
+    begin_start_journal, commit_started_workspaces, launch_started_runtime,
     launch_workspace_runtime, mark_workspace_start_failed, mark_workspace_starting,
+    mark_workspaces_starting, persist_started_workspace_runtime, refresh_live_runtime,
+    release_dead_runtime, reset_workspaces_to_stopped, resolve_start_target,
+    rollback_commit_failed_start, rollback_uncommitted_start, StartedCommit,
 };
 pub use start::{start_workspace, start_workspace_with_security};
 pub(crate) use stop::{

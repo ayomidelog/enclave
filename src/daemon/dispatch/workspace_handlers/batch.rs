@@ -34,99 +34,13 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many(
         specs.len(),
         crate::parallel::parallelism(),
     );
-    let project = crate::project::current();
-    // The workers inherit the request's cancellation and caller context: without
-    // the token a cancelled batch keeps launching, and without the actor the
-    // admission checks inside each item cannot tell who asked. The operation id
-    // itself is deliberately not inherited: each item journals under its own id,
-    // and sharing the request's would make every item overwrite one file.
-    let cancel_token = crate::operation::cancellation_token();
-    let actor = crate::operation::actor();
-    let peer = crate::operation::peer();
-    let connection = crate::operation::connection();
-    let results = crate::parallel::map_bounded(specs, workers, |spec| {
-        let _project = crate::project::ProjectScope::enter(Some(&project));
-        let _cancel = crate::operation::CancellationScope::enter(cancel_token.clone());
-        crate::operation::set_actor(actor);
-        crate::operation::set_peer(peer);
-        crate::operation::set_connection(connection);
-        dispatch_workspace_start_many_item(&spec, config, port_publisher, services)
-    });
-
-    let mut output = Vec::with_capacity(results.len());
-    for (index, result) in results.into_iter().enumerate() {
-        let result =
-            result.ok_or_else(|| anyhow::anyhow!("workspace batch item did not complete"))?;
-        output.push(match result {
-            Ok(value) => json!({ "index": index, "ok": true, "result": value }),
-            Err(error) => json!({
-                "index": index,
-                "ok": false,
-                "error": format!("{error:#}"),
-            }),
-        });
-    }
-    Ok(Value::Array(output))
-}
-
-pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_item(
-    spec: &Value,
-    config: &DaemonConfig,
-    port_publisher: &Arc<PortPublisher>,
-    services: &crate::daemon::services::DaemonServices,
-) -> Result<Value> {
-    let started = match dispatch_workspace_create(spec, config, port_publisher) {
-        Ok(result) => result,
-        Err(error) => {
-            let sandbox = require_param_str(spec, &["sandbox_id"])?;
-            let workspace = require_param_str(spec, &["name"])?;
-            let exists = workspace::list_workspaces(&config.state_dir, Some(sandbox))?
-                .iter()
-                .any(|item| item.name == workspace || item.id == workspace);
-            if !exists {
-                return Err(error);
-            }
-            let update = existing_workspace_update(spec, sandbox, workspace);
-            dispatch_workspace_update(&update, config, port_publisher)?;
-            dispatch_workspace_target(
-                &json!({ "sandbox": sandbox, "workspace": workspace }),
-                config,
-                "start",
-                port_publisher,
-                services,
-            )?
-        }
-    };
-
-    if let Some(run_command) = spec.get("run").and_then(Value::as_str) {
-        let _timer = crate::perf::Timer::new("workspace.start_many.run");
-        let metadata: workspace::WorkspaceMetadata = serde_json::from_value(started.clone())?;
-        let job = workspace::spawn_workspace_command_detached(
-            &config.state_dir,
-            &metadata,
-            "/home",
-            &["sh".to_string(), "-c".to_string(), run_command.to_string()],
-            spec.get("run_ttl_secs").and_then(Value::as_u64),
-            spec.get("run_keep_running")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            Arc::clone(&services.activity),
-        )
-        .with_context(|| {
-            format!(
-                "failed to launch run command for workspace '{}'",
-                metadata.name
-            )
-        })?;
-        workspace::touch_activity(
-            &config.state_dir,
-            &metadata.sandbox_id,
-            &metadata.id,
-            workspace::ActivityKind::Process,
-        )?;
-        services.activity.update_job(job);
-    }
-    Ok(started)
+    super::batch_driver::dispatch_workspace_start_many_phased(
+        specs,
+        config,
+        port_publisher,
+        services,
+        workers,
+    )
 }
 
 /// Translate a `workspace.start_many` item into a `workspace.update` request

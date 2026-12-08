@@ -63,7 +63,7 @@ fn reject_obvious_capacity_conflict(
     Ok(())
 }
 
-pub(super) fn resolve_start_target(
+pub(crate) fn resolve_start_target(
     state_dir: &std::path::Path,
     sandbox_selector: &str,
     workspace_selector: &str,
@@ -123,7 +123,7 @@ pub(super) fn resolve_start_target(
 ///
 /// `None` means the process the record names is gone, so the caller has to treat
 /// the record as a dead runtime instead.
-pub(super) fn refresh_live_runtime(
+pub(crate) fn refresh_live_runtime(
     state_dir: &std::path::Path,
     sandbox_id: &str,
     workspace_snapshot: &WorkspaceMetadata,
@@ -167,7 +167,7 @@ pub(super) fn refresh_live_runtime(
 /// than leaked to a later `doctor --repair`: a plain `workspace start` after a
 /// crash is the command an operator runs first, and it must not leave the host
 /// dirtier than it found it.
-pub(super) fn release_dead_runtime(
+pub(crate) fn release_dead_runtime(
     state_dir: &std::path::Path,
     sandbox_id: &str,
     workspace_id: &str,

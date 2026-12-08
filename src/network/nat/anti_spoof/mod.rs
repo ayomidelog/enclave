@@ -63,6 +63,73 @@ pub fn ensure_workspace_anti_spoofing(
     Ok(())
 }
 
+/// Install several workspaces' anti-spoofing rules with one listing and one
+/// batch insert.
+///
+/// The batch start path launches every workspace at once, and the single
+/// version above pays a listing plus a restore per workspace, serialized on
+/// the xtables lock. One listing proves presence for every target, and one
+/// restore inserts everything missing. A rejected batch falls back to the
+/// single version per target, which re-lists and so sees whatever changed
+/// under the batch.
+///
+/// iptables matches interfaces by name, so rules for veths that do not exist
+/// yet install fine: the batch driver applies them before any item creates
+/// its interface, which leaves no window with a live but unguarded veth.
+pub fn ensure_workspaces_anti_spoofing(targets: &[(&str, &str, &str)]) -> Result<()> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let iptables = detect_iptables()?;
+    let dump_timer = crate::perf::Timer::new("network.rules.dump_batch");
+    let dump = run_iptables_dump(&iptables)?;
+    drop(dump_timer);
+    // The rule texts own their storage up front; the presence pass below only
+    // borrows them into the reference form the batch insert wants.
+    let owned: Vec<Vec<String>> = targets
+        .iter()
+        .map(|(veth_host, assigned_ip, workspace_id)| {
+            recognize::anti_spoof_rule_args(veth_host, assigned_ip, Some(workspace_id))
+        })
+        .collect();
+    let refs: Vec<Vec<&str>> = owned
+        .iter()
+        .map(|rule| rule.iter().map(String::as_str).collect())
+        .collect();
+    let mut missing: Vec<(&str, &[&str], &str)> = Vec::new();
+    for (index, (veth_host, assigned_ip, _)) in targets.iter().enumerate() {
+        let present = recognize::chains_with_anti_spoof_rule(&dump, veth_host, assigned_ip);
+        if !present.contains(&"INPUT") {
+            missing.push((
+                "INPUT",
+                refs[index].as_slice(),
+                "block spoofed source addresses from workspace interface to host",
+            ));
+        }
+        if !present.contains(&"FORWARD") {
+            missing.push((
+                "FORWARD",
+                refs[index].as_slice(),
+                "block spoofed source addresses from workspace interface to forwarded destinations",
+            ));
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    if super::primitives::insert_filter_rules_first(&iptables, &missing).is_ok() {
+        return Ok(());
+    }
+    tracing::debug!(
+        "batched anti-spoofing rule installation for {} workspaces was rejected; installing workspace by workspace",
+        targets.len()
+    );
+    for (veth_host, assigned_ip, workspace_id) in targets {
+        ensure_workspace_anti_spoofing(veth_host, assigned_ip, workspace_id)?;
+    }
+    Ok(())
+}
+
 /// Whether the anti-spoofing rule for this interface is still installed.
 ///
 /// Used by destroy verification, which has to prove the rule is gone rather than

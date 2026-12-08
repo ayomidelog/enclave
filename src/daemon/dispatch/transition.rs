@@ -59,7 +59,7 @@ pub(super) fn workspace_state_before(state_dir: &Path, sandbox: &str, workspace:
 
 /// The sandbox's state before an operation.
 pub(super) fn sandbox_state_before(state_dir: &Path, sandbox: &str) -> String {
-    crate::sandbox::sandbox_status(state_dir, sandbox)
+    crate::sandbox::sandbox_status_light(state_dir, sandbox)
         .map(|report| report.status.as_str().to_string())
         .unwrap_or_else(|_| UNKNOWN.to_string())
 }

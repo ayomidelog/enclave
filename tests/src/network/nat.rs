@@ -315,3 +315,8 @@ fn stale_bridge_rules_retire_other_shapes_and_ignore_workspace_rules() {
     // An empty expected set retires every shared rule, which a teardown needs.
     assert_eq!(stale_bridge_rules(&[], &owned).len(), 2);
 }
+
+#[test]
+fn combined_ensure_of_nothing_is_a_noop() {
+    super::anti_spoof::ensure_workspaces_anti_spoofing(&[]).unwrap();
+}

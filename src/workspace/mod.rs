@@ -166,7 +166,7 @@ pub(crate) fn resolve_workspace_path(
 }
 pub use activity::{
     destroy_threshold, idle_for_secs, idle_threshold, is_idle, last_activity, mark_stopped,
-    now as activity_now, parse_timestamp, touch as touch_activity,
+    now as activity_now, parse_timestamp, touch as touch_activity, touch_many as touch_activities,
     touch_registry_only as touch_activity_registry_only, ActivityKind,
 };
 pub use activity_service::{ActivityService, CommandLease};
@@ -174,16 +174,20 @@ pub use control::resize_workspace_disk;
 pub use control::resize_workspace_memory;
 pub(crate) use control::start_workspace_with_security;
 pub use control::stop_workspace_with_certificate;
+pub(crate) use control::{
+    begin_start_journal, commit_started_workspaces, freeze_workspaces_in_sandbox,
+    launch_started_runtime, mark_workspace_start_failed, mark_workspaces_starting,
+    persist_started_workspace_runtime, reconcile_workspace_runtime_state, record_auto_snapshot_at,
+    refresh_live_runtime, release_dead_runtime, reset_workspaces_to_stopped,
+    resize_workspace_with_security, resolve_start_target, rollback_commit_failed_start,
+    rollback_uncommitted_start, stop_running_workspaces_in_sandbox, update_workspace_definition,
+    workspace_runtime_is_active, StartedCommit, WorkspaceDefinitionUpdate, WorkspaceRuntimeStart,
+};
 pub use control::{
     destroy_all_workspaces, destroy_workspace, destroy_workspace_with_mode, list_workspace_items,
     list_workspaces, pause_workspace, remove_workspace, resume_workspace, start_workspace,
     stop_workspace, workspace_metadata, workspace_status, BatchDestroyReport,
     WorkspaceDestroyReport,
-};
-pub(crate) use control::{
-    freeze_workspaces_in_sandbox, reconcile_workspace_runtime_state, record_auto_snapshot_at,
-    resize_workspace_with_security, stop_running_workspaces_in_sandbox,
-    update_workspace_definition, workspace_runtime_is_active, WorkspaceDefinitionUpdate,
 };
 pub use cp::copy_workspace_path;
 pub(crate) use cp::copy_workspace_path_with_connection;

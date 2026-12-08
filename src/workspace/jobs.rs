@@ -185,7 +185,12 @@ pub fn persist(state_dir: &Path, job: &JobRecord) -> Result<()> {
         .with_context(|| format!("failed to create {}", jobs_dir(state_dir).display()))?;
     let path = job_path(state_dir, &job.id)?;
     let raw = serde_json::to_vec_pretty(job)?;
-    crate::fsutil::write_file_atomic(&path, &raw, 0o600)
+    // Best-effort durability: a job record describes a live process, so a crash
+    // that loses the newest write leaves either no record or an older one for a
+    // job that is dead either way. Readers tolerate both (list skips, load
+    // errors cleanly), while an fsync here costs a full disk round trip on
+    // every spawn and every completion, twice per detached launch.
+    crate::fsutil::write_file_atomic_with(&path, &raw, 0o600, crate::fsutil::Durability::BestEffort)
         .with_context(|| format!("failed to persist job {}", path.display()))
 }
 

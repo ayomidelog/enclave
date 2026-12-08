@@ -14,6 +14,7 @@ pub fn launch_workspace_runtime(
     apparmor_profile: Option<&str>,
     selinux_label: Option<&str>,
     reserved_ip: &str,
+    skip_anti_spoof: bool,
 ) -> Result<WorkspaceRuntimeStart> {
     // Policy plugins may patch the start's limits. Patched limits persist like
     // an admission webhook's mutation, so later syncs enforce the same values
@@ -134,6 +135,7 @@ pub fn launch_workspace_runtime(
         &workspace_snapshot.name,
         std::path::Path::new(&workspace_snapshot.workspace_path),
         &network_policy,
+        skip_anti_spoof,
     );
     let assigned_ip = match assigned_ip {
         Ok(ip) => ip,

@@ -397,6 +397,7 @@ fn restart_workspace_after_resize(
         apparmor_profile,
         selinux_label,
         &reserved_ip,
+        false,
     ) {
         Ok(started) => started,
         Err(error) => {

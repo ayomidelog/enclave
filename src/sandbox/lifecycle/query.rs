@@ -72,6 +72,22 @@ fn list_sandbox_items_in(state_dir: &Path, project: Option<&str>) -> Result<Vec<
 }
 
 pub fn sandbox_status(state_dir: &Path, selector: &str) -> Result<SandboxStatusReport> {
+    sandbox_status_usage(state_dir, selector, true)
+}
+
+/// Like [`sandbox_status`], but the caller only needs the state fields: disk
+/// usage reports 0 instead of walking the rootfs tree. Internal before/after
+/// probes on the up/down path use this; the client-visible status keeps the
+/// measured value.
+pub fn sandbox_status_light(state_dir: &Path, selector: &str) -> Result<SandboxStatusReport> {
+    sandbox_status_usage(state_dir, selector, false)
+}
+
+fn sandbox_status_usage(
+    state_dir: &Path,
+    selector: &str,
+    include_usage: bool,
+) -> Result<SandboxStatusReport> {
     with_registry(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, selector)?;
         let entry = registry
@@ -81,7 +97,11 @@ pub fn sandbox_status(state_dir: &Path, selector: &str) -> Result<SandboxStatusR
         let mut metadata = entry.metadata.clone();
         normalize_sandbox_metadata(&mut metadata);
 
-        let usage = cached_dir_size(Path::new(&metadata.rootfs_path))?;
+        let usage = if include_usage {
+            cached_dir_size(Path::new(&metadata.rootfs_path))?
+        } else {
+            0
+        };
         Ok(SandboxStatusReport {
             id: metadata.id.clone(),
             name: metadata.name.clone(),

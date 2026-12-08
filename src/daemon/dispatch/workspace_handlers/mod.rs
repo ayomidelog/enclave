@@ -8,6 +8,7 @@ use super::*;
 use crate::workspace::WorkspaceStatus;
 
 mod batch;
+mod batch_driver;
 mod clone;
 mod create;
 mod definition;
