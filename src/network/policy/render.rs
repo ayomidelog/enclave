@@ -65,9 +65,16 @@ impl WorkspaceNetworkPolicy {
                 rule.to.iter().map(|target| Some(target.as_str())).collect()
             };
             for destination in destinations {
-                if rule.protocol.is_none() || rule.ports.is_empty() {
+                if rule.ports.is_empty() {
+                    // Protocol-only rules (legacy fallback) still constrain
+                    // the protocol; a bare match would widen them to any.
+                    let proto = rule
+                        .protocol
+                        .as_deref()
+                        .map(|protocol| format!(" -p {protocol}"))
+                        .unwrap_or_default();
                     script.push_str(&format!(
-                        "-A {chain}{} -j {target}\n",
+                        "-A {chain}{}{proto} -j {target}\n",
                         destination
                             .map(|destination| format!(" -d {destination}"))
                             .unwrap_or_default()

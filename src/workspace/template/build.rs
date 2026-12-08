@@ -57,15 +57,15 @@ pub fn build_from_spec(
         .iter()
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
+    let resolved_seed = match &spec.workspace.seed {
+        Some(seed) => Some(resolved_seed_identity(state_dir, &seed.from_snapshot)?),
+        None => None,
+    };
     let key = super::setup_cache::key_for(&super::setup_cache::SetupInputs {
         base_digests: &base_digests,
         setup: &spec.workspace.setup,
         env: &env,
-        seed: spec
-            .workspace
-            .seed
-            .as_ref()
-            .map(|seed| seed.from_snapshot.as_str()),
+        seed: resolved_seed.as_deref(),
         sandbox_name: &sandbox_meta.name,
         sandbox_suite: &sandbox_meta.suite,
         sandbox_mirror: &sandbox_meta.mirror,
@@ -82,6 +82,7 @@ pub fn build_from_spec(
             &sandbox_meta.name,
             &format!("setup-cache:{key}"),
             &bases,
+            None,
         );
         manifest.scope = scope.as_str().to_string();
         let staging = destination.with_file_name(format!(
@@ -127,7 +128,14 @@ pub fn build_from_spec(
             Some(&format!("template-{}-{}", spec.name, short_id())),
             crate::workspace::SnapshotOptions::default(),
         )?;
-        let mut manifest = manifest_for(&spec, &started.sandbox_id, &started.id, &bases);
+        let netpolicy_layer = super::captured_netpolicy_layer(Path::new(&started.workspace_path))?;
+        let mut manifest = manifest_for(
+            &spec,
+            &started.sandbox_id,
+            &started.id,
+            &bases,
+            netpolicy_layer,
+        );
         manifest.scope = scope.as_str().to_string();
         let staging = destination.with_file_name(format!(
             ".{}-{}-{}.staging",
@@ -312,6 +320,7 @@ fn manifest_for(
     source_sandbox: &str,
     source_workspace: &str,
     bases: &[LockedBase],
+    netpolicy_layer: Option<enclave_netpolicy::policy::RawLayerDocument>,
 ) -> TemplateManifest {
     let now = timestamp();
     TemplateManifest {
@@ -349,7 +358,7 @@ fn manifest_for(
             idle_stop_after_secs: spec.workspace.lifecycle.idle_stop_after_secs,
             destroy_after_secs: spec.workspace.lifecycle.destroy_after_secs,
             network_policy: spec.workspace.network.clone().unwrap_or_default(),
-            netpolicy_layer: None,
+            netpolicy_layer,
         },
     }
 }
@@ -407,4 +416,24 @@ fn kernel_release() -> String {
     std::fs::read_to_string("/proc/sys/kernel/osrelease")
         .map(|value| value.trim().to_string())
         .unwrap_or_default()
+}
+
+/// Resolve a seed reference to `name@version:digest` for cache keying,
+/// mirroring restore_seed's resolution (including the remote exact-version
+/// fetch fallback).
+fn resolved_seed_identity(state_dir: &Path, reference: &str) -> Result<String> {
+    let (name, requirement) = parse_template_ref(reference)?;
+    let requirement = requirement.to_string();
+    let (found, version) = match resolve_template_version(state_dir, &name, &requirement, None) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            super::ensure_exact_remote_version(state_dir, &name, &requirement);
+            resolve_template_version(state_dir, &name, &requirement, None).map_err(|_| error)?
+        }
+    };
+    let manifest = super::get(state_dir, &name, &version, Some(found))?;
+    Ok(format!(
+        "{name}@{version}:{}",
+        super::manifest_digest(&manifest)
+    ))
 }

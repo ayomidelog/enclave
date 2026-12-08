@@ -13,12 +13,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use sha2::Digest;
 
-const KEY_SCHEME: &str = "enclave-template-setup-v1";
+const KEY_SCHEME: &str = "enclave-template-setup-v2";
 
 pub struct SetupInputs<'a> {
     pub base_digests: &'a [String],
     pub setup: &'a [String],
     pub env: &'a [(String, String)],
+    /// Resolved seed identity (`name@version:digest`), computed by the
+    /// caller. The raw requirement string (`name@^1.0`) must never be keyed
+    /// directly: publishing a new in-range version would reuse stale trees.
     pub seed: Option<&'a str>,
     pub sandbox_name: &'a str,
     pub sandbox_suite: &'a str,
@@ -31,9 +34,9 @@ pub fn key_for(inputs: &SetupInputs<'_>) -> String {
         digest.update(field.as_bytes());
         digest.update([0]);
     }
-    let mut bases = inputs.base_digests.to_vec();
-    bases.sort();
-    for base in &bases {
+    // Base order is semantic (layer chain), so it feeds the key in order:
+    // sorting would collide different chains over the same digest set.
+    for base in inputs.base_digests {
         digest.update(base.as_bytes());
         digest.update([0]);
     }

@@ -60,7 +60,11 @@ pub(super) fn destroy_one(
         else {
             return Ok(None);
         };
-        if crate::workspace::clone::clone_source_busy(&sandbox.id, &workspace.id) {
+        if crate::workspace::clone::clone_source_busy(&sandbox.id, &workspace.id)
+            || crate::workspace::clone::clone_source_busy_at(std::path::Path::new(
+                &workspace.workspace_path,
+            ))
+        {
             return Err(crate::error::coded(
                 crate::error::ErrorCode::CloneSourceBusy,
                 format!(

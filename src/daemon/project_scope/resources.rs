@@ -191,32 +191,26 @@ fn replace_workspace(
         let new = required(proposed.disk_bytes, project, "disk", "disk_mb")? as i128;
         totals.disk = totals.disk - old + new;
     }
-    if quotas.max_memory_bytes.is_some() {
-        let old = if running {
-            current.limits.memory_bytes.unwrap_or(0) as i128
-        } else {
-            0
-        };
-        let new = required(proposed.memory_bytes, project, "memory", "memory_mb")? as i128;
-        totals.memory = totals.memory - old + new;
-    }
-    if quotas.max_cpu_percent.is_some() {
-        let old = if running {
-            current.limits.cpu_percent.unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        totals.cpu =
-            totals.cpu - old + required(proposed.cpu_percent, project, "CPU", "cpu_percent")?;
-    }
-    if quotas.max_processes.is_some() {
-        let old = if running {
-            current.limits.max_processes.unwrap_or(0) as i128
-        } else {
-            0
-        };
-        let new = required(proposed.max_processes, project, "process", "max_procs")? as i128;
-        totals.processes = totals.processes - old + new;
+    // Running totals only count running workspaces: a stopped workspace's
+    // update must not enter them (previously `new` was added unconditionally
+    // while `old` was subtracted only when running, inflating usage and
+    // causing false conflicts in both directions).
+    if running {
+        if quotas.max_memory_bytes.is_some() {
+            let old = current.limits.memory_bytes.unwrap_or(0) as i128;
+            let new = required(proposed.memory_bytes, project, "memory", "memory_mb")? as i128;
+            totals.memory = totals.memory - old + new;
+        }
+        if quotas.max_cpu_percent.is_some() {
+            let old = current.limits.cpu_percent.unwrap_or(0.0);
+            totals.cpu =
+                totals.cpu - old + required(proposed.cpu_percent, project, "CPU", "cpu_percent")?;
+        }
+        if quotas.max_processes.is_some() {
+            let old = current.limits.max_processes.unwrap_or(0) as i128;
+            let new = required(proposed.max_processes, project, "process", "max_procs")? as i128;
+            totals.processes = totals.processes - old + new;
+        }
     }
     Ok(())
 }

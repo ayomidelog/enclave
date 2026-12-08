@@ -100,7 +100,10 @@ fn is_fqdn(target: &str) -> bool {
 /// addresses so a refusal never depends on a live resolution.
 pub fn ruleset(policy: &WorkspaceNetworkPolicy, resolved: &WorkspaceNetworkPolicy) -> String {
     let use_sets = requires_proxy(policy);
-    let mut script = format!("flush table inet {TABLE}\ntable inet {TABLE} {{\n");
+    // destroy, not flush: flush keeps set definitions and their elements, so
+    // FQDN addresses admitted under a removed rule would survive every
+    // reapply and be inherited by a later rule reusing the set index.
+    let mut script = format!("destroy table inet {TABLE}\ntable inet {TABLE} {{\n");
     for (index, rule) in policy.egress.iter().enumerate() {
         if use_sets && rule.action == EgressAction::Allow && rule.to.iter().any(|t| is_fqdn(t)) {
             script.push_str(&format!(
@@ -267,7 +270,10 @@ fn egress_rule(
 
 fn transport_match(ports: &[u16], protocol: Option<&str>) -> String {
     if ports.is_empty() {
-        return String::new();
+        // Protocol-only rules (from the legacy fallback translator) must
+        // still constrain the protocol; returning empty here silently
+        // widened a TCP-only rule to any protocol.
+        return protocol.unwrap_or_default().to_string();
     }
     let protocol = protocol.unwrap_or("tcp");
     if ports.len() == 1 {

@@ -188,6 +188,7 @@ pub fn build(
     let workspace = workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
     let network_policy =
         crate::network::policy::WorkspaceNetworkPolicy::read(Path::new(&workspace.workspace_path))?;
+    let netpolicy_layer = captured_netpolicy_layer(Path::new(&workspace.workspace_path))?;
     let project = crate::project::current();
     let destination = scope_root(state_dir, scope).join(name).join(version);
     if destination.exists() {
@@ -240,7 +241,7 @@ pub fn build(
                 idle_stop_after_secs: workspace.idle_stop_after_secs,
                 destroy_after_secs: workspace.destroy_after_secs,
                 network_policy,
-                netpolicy_layer: None,
+                netpolicy_layer,
             },
         };
         manifest.scope = scope.as_str().to_string();
@@ -568,3 +569,18 @@ fn install_manifest(
 #[cfg(test)]
 #[path = "../../tests/src/workspace/template.rs"]
 mod tests;
+
+/// The workspace layer of the source workspace's applied network document,
+/// captured into the template so governance pinning sees the same layer the
+/// workspace was built under. None when the workspace has no document.
+pub(crate) fn captured_netpolicy_layer(
+    workspace_path: &Path,
+) -> Result<Option<enclave_netpolicy::policy::RawLayerDocument>> {
+    let doc = crate::network::policy_doc::read_doc(workspace_path)?;
+    Ok(doc.and_then(|doc| {
+        doc.bundle
+            .layers
+            .get(&enclave_netpolicy::policy::Layer::Workspace)
+            .cloned()
+    }))
+}

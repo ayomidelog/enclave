@@ -19,20 +19,41 @@ fn clone_sources() -> &'static Mutex<BTreeSet<(String, String)>> {
     CLONE_SOURCES.get_or_init(|| Mutex::new(BTreeSet::new()))
 }
 
+/// Cross-process clone-source marker: the in-process set cannot stop a
+/// destroy in another process from deleting the source mid-copy, so the
+/// guard also creates this file in the source workspace directory and
+/// destroy checks for it. Stale markers from a crashed clone are the
+/// operator-visible residue (same in-progress-creation marker family).
+const CLONE_SOURCE_MARKER: &str = ".clone-source-active";
+
 struct CloneSourceGuard {
     sandbox_id: String,
     workspace_id: String,
+    marker_path: Option<PathBuf>,
 }
 
 impl CloneSourceGuard {
-    fn register(sandbox_id: &str, workspace_id: &str) -> Self {
+    fn register(source: &WorkspaceMetadata) -> Self {
         clone_sources()
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .insert((sandbox_id.to_string(), workspace_id.to_string()));
+            .insert((source.sandbox_id.clone(), source.id.clone()));
+        let marker_path = Path::new(&source.workspace_path).join(CLONE_SOURCE_MARKER);
+        // Best-effort: create_new so a racing clone in another process does
+        // not clobber; failure to write the marker only weakens the guard
+        // to process-local, never fails the clone.
+        let marker_path = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&marker_path)
+        {
+            Ok(_) => Some(marker_path),
+            Err(_) => None,
+        };
         Self {
-            sandbox_id: sandbox_id.to_string(),
-            workspace_id: workspace_id.to_string(),
+            sandbox_id: source.sandbox_id.clone(),
+            workspace_id: source.id.clone(),
+            marker_path,
         }
     }
 }
@@ -43,6 +64,9 @@ impl Drop for CloneSourceGuard {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&(self.sandbox_id.clone(), self.workspace_id.clone()));
+        if let Some(marker) = &self.marker_path {
+            let _ = std::fs::remove_file(marker);
+        }
     }
 }
 
@@ -51,6 +75,12 @@ pub(crate) fn clone_source_busy(sandbox_id: &str, workspace_id: &str) -> bool {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     sources.contains(&(sandbox_id.to_string(), workspace_id.to_string()))
+}
+
+/// Cross-process busy check by workspace directory (marker file), for
+/// destroy paths that run outside this process's clone registry.
+pub(crate) fn clone_source_busy_at(workspace_path: &Path) -> bool {
+    workspace_path.join(CLONE_SOURCE_MARKER).exists()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -70,7 +100,7 @@ pub fn clone_workspace(
     crate::operation::check_cancelled()?;
     let from_snapshot = options.from_snapshot.as_deref();
     let source = workspace_metadata(state_dir, sandbox_selector, source_selector)?;
-    let _source_guard = CloneSourceGuard::register(&source.sandbox_id, &source.id);
+    let _source_guard = CloneSourceGuard::register(&source);
     if new_name.is_empty() {
         bail!("clone target name must not be empty");
     }
