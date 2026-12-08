@@ -56,16 +56,29 @@ pub(crate) fn detach_old_root(old_root: &Path) -> Result<()> {
 /// most expensive step of session readiness) for no effect: remount in
 /// place instead.
 fn bind_remount_read_only(path: &Path) -> Result<()> {
-    if !mount_is_private(path) {
-        mount(
-            Some(path),
+    // Fast path for already-private mounts: remount in place. Some mounts
+    // refuse it (/proc/sys is a proc subset mount and EINVALs a bare
+    // remount); fall back to the bind-first sequence for those.
+    if mount_is_private(path) {
+        match mount(
+            Option::<&str>::None,
             path,
             Option::<&str>::None,
-            MsFlags::MS_BIND | MsFlags::MS_REC,
+            MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY | MsFlags::MS_REC,
             Option::<&str>::None,
-        )
-        .with_context(|| format!("failed to bind-mount {}", path.display()))?;
+        ) {
+            Ok(()) => return Ok(()),
+            Err(_) => {}
+        }
     }
+    mount(
+        Some(path),
+        path,
+        Option::<&str>::None,
+        MsFlags::MS_BIND | MsFlags::MS_REC,
+        Option::<&str>::None,
+    )
+    .with_context(|| format!("failed to bind-mount {}", path.display()))?;
     mount(
         Option::<&str>::None,
         path,
