@@ -193,7 +193,12 @@ struct MonitorEntry {
     config: crate::daemon::DaemonConfig,
     services: crate::daemon::services::DaemonServices,
     stream: UnixStream,
+    /// Insert generation: a poll snapshot taken for a previous entry under
+    /// the same lease id must not release the replacement entry.
+    generation: u64,
 }
+
+static NEXT_MONITOR_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 static MONITORS: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, MonitorEntry>>,
@@ -219,6 +224,8 @@ pub(super) fn spawn_connection_monitor(
                 config,
                 services,
                 stream,
+                generation: NEXT_MONITOR_GENERATION
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             },
         );
     }
@@ -236,12 +243,22 @@ pub(super) fn spawn_connection_monitor(
 fn watcher_loop() {
     use std::os::fd::AsRawFd;
     loop {
-        let fds: Vec<(String, std::os::fd::RawFd)> = monitors()
+        // Snapshot dup'd fds (owned) plus the entry generation: polling a
+        // bare fd number after unlocking races fd reuse (a closed entry's
+        // number can be recycled by an unrelated socket), and a stale
+        // snapshot must never release a replacement entry under the same id.
+        let fds: Vec<(String, u64, UnixStream)> = monitors()
             .lock()
             .map(|monitors| {
                 monitors
                     .iter()
-                    .map(|(id, entry)| (id.clone(), entry.stream.as_raw_fd()))
+                    .filter_map(|(id, entry)| {
+                        entry
+                            .stream
+                            .try_clone()
+                            .ok()
+                            .map(|dup| (id.clone(), entry.generation, dup))
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -251,14 +268,12 @@ fn watcher_loop() {
         }
         let mut pollfds: Vec<libc::pollfd> = fds
             .iter()
-            .map(|(_, fd)| libc::pollfd {
-                fd: *fd,
+            .map(|(_, _, fd)| libc::pollfd {
+                fd: fd.as_raw_fd(),
                 events: 0,
                 revents: 0,
             })
             .collect();
-        // SAFETY: fds borrowed for the call only; entries live in the
-        // registry until released below.
         let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as _, 1000) };
         if ready <= 0 {
             continue;
@@ -267,15 +282,19 @@ fn watcher_loop() {
             if pollfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) == 0 {
                 continue;
             }
-            let lease_id = fds[index].0.clone();
-            let entry = monitors()
-                .lock()
-                .ok()
-                .and_then(|mut monitors| monitors.remove_entry(&lease_id).map(|(_, entry)| entry));
+            let (lease_id, generation, _) = &fds[index];
+            let entry = monitors().lock().ok().and_then(|mut monitors| {
+                let current = monitors.get(lease_id).map(|entry| entry.generation);
+                if current == Some(*generation) {
+                    monitors.remove_entry(lease_id).map(|(_, entry)| entry)
+                } else {
+                    None
+                }
+            });
             let Some(entry) = entry else {
                 continue;
             };
-            release_disconnected(entry.config, entry.services, &lease_id);
+            release_disconnected(entry.config, entry.services, lease_id);
         }
     }
 }

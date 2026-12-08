@@ -34,9 +34,17 @@ pub(super) fn spawn(
         .name("enclave-idle-sweeper".to_string())
         .spawn(move || {
             let interval = services.policy.sweep_interval;
+            let enabled = services.policy.sweep_enabled;
             while !shutdown.load(Ordering::SeqCst) {
-                if let Err(error) = sweep(&config, &services) {
-                    tracing::warn!("idle sweep failed: {error:#}");
+                if enabled {
+                    if let Err(error) = sweep(&config, &services) {
+                        tracing::warn!("idle sweep failed: {error:#}");
+                    }
+                } else {
+                    // Sweeping disabled stops idle eviction, not lease
+                    // expiry: TTL leases still lapse on schedule and their
+                    // on_release actions still run.
+                    expire_leases(&config, &services);
                 }
                 wait_or_shutdown(interval, &shutdown);
             }

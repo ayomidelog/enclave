@@ -344,15 +344,14 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     // Created before the accept loop and before any worker can request a shutdown,
     // so the pipe the signal handler writes to always exists by the time it runs.
     let shutdown_wait = shutdown::install_shutdown_wait()?;
-    let sweeper = if services.policy.sweep_enabled {
-        Some(sweeper::spawn(
-            config.clone(),
-            services.clone(),
-            Arc::clone(&shutdown),
-        )?)
-    } else {
-        None
-    };
+    // Always spawned: with sweeping disabled the thread still expires TTL
+    // leases (and runs their on_release actions); without it, leases would
+    // outlive their TTL forever and their release policy would never apply.
+    let sweeper = Some(sweeper::spawn(
+        config.clone(),
+        services.clone(),
+        Arc::clone(&shutdown),
+    )?);
     // The interception CA exists from boot (created once, then
     // reused), so `netd` can issue leaves the moment a Url policy
     // applies and `network ca` works with no policy at all.
