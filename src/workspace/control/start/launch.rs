@@ -19,12 +19,15 @@ pub fn launch_workspace_runtime(
     // an admission webhook's mutation, so later syncs enforce the same values
     // the start applied instead of silently restoring the pre-policy ones.
     let mut workspace_snapshot = workspace_snapshot.clone();
-    let admission = crate::plugin::authorize_workspace_start(
-        state_dir,
-        crate::operation::current().as_deref(),
-        sandbox_snapshot,
-        &workspace_snapshot,
-    )?;
+    let admission = {
+        let _timer = crate::perf::Timer::new("workspace.start.plugin_admission");
+        crate::plugin::authorize_workspace_start(
+            state_dir,
+            crate::operation::current().as_deref(),
+            sandbox_snapshot,
+            &workspace_snapshot,
+        )?
+    };
     if admission.limits != workspace_snapshot.limits {
         super::super::update::set_workspace_limits(
             state_dir,

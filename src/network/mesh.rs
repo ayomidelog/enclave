@@ -238,9 +238,15 @@ fn resolve_workspace_id(
 }
 
 /// One compiled flow: source and destination bridge IPs plus the served port.
+///
+/// The veth names bind each direction to its physical bridge port. IPs alone
+/// do not prove the sender: a workspace can assign itself any bridge address,
+/// so a rule that matches only addresses lets one workspace speak as another.
 struct Flow {
     from_ip: String,
     to_ip: String,
+    from_veth: String,
+    to_veth: String,
     port: u16,
     protocol: String,
     comment: String,
@@ -278,9 +284,19 @@ fn desired_state(state_dir: &Path) -> Result<DesiredState> {
                 ) else {
                     continue;
                 };
+                let (Some(from_octet), Some(to_octet)) = (
+                    ipam::parse_host_octet(from_ip),
+                    ipam::parse_host_octet(to_ip),
+                ) else {
+                    continue;
+                };
+                let from_veth = veth::veth_names(from_octet, &link.from_workspace).0;
+                let to_veth = veth::veth_names(to_octet, &link.to_workspace).0;
                 flows.push(Flow {
                     from_ip: from_ip.to_string(),
                     to_ip: to_ip.to_string(),
+                    from_veth: from_veth.clone(),
+                    to_veth: to_veth.clone(),
                     port: link.port,
                     protocol: link.protocol.clone(),
                     comment: format!(
@@ -288,15 +304,8 @@ fn desired_state(state_dir: &Path) -> Result<DesiredState> {
                         sandbox.metadata.name, link.from_workspace, link.to_workspace
                     ),
                 });
-                for workspace_id in [&link.from_workspace, &link.to_workspace] {
-                    if let Some(workspace) = sandbox.workspaces.get(workspace_id) {
-                        if let Some(ip) = workspace.assigned_ip.as_deref() {
-                            if let Some(octet) = ipam::parse_host_octet(ip) {
-                                participants.insert(veth::veth_names(octet, workspace_id).0);
-                            }
-                        }
-                    }
-                }
+                participants.insert(from_veth);
+                participants.insert(to_veth);
             }
         }
         Ok(DesiredState {
@@ -334,13 +343,19 @@ fn render_script(table: &str, flows: &[Flow], veths: &BTreeSet<String>) -> Strin
     script.push_str("\t\ttype filter hook forward priority 0; policy accept;\n");
     script.push_str("\t\tether type arp accept comment \"enclave-mesh: neighbour discovery\";\n");
     for flow in flows {
+        // Each direction is bound to its bridge port: the forward rule only
+        // matches packets that entered through the sender's veth, so a
+        // workspace cannot speak as another by assigning itself its address.
         script.push_str(&format!(
-            "\t\tether type ip ip saddr {} ip daddr {} {} dport {} accept comment \"enclave-mesh: {}\";\n",
-            flow.from_ip, flow.to_ip, flow.protocol, flow.port, flow.comment
+            "\t\tiifname \"{}\" ether type ip ip saddr {} ip daddr {} {} dport {} accept comment \"enclave-mesh: {}\";\n",
+            flow.from_veth, flow.from_ip, flow.to_ip, flow.protocol, flow.port, flow.comment
         ));
+        // Replies must belong to a connection the forward rule admitted. Without
+        // the conntrack match this rule also accepts fresh connections opened in
+        // the reverse direction, which the link never allowed.
         script.push_str(&format!(
-            "\t\tether type ip ip saddr {} ip daddr {} {} sport {} accept comment \"enclave-mesh: {} reply\";\n",
-            flow.to_ip, flow.from_ip, flow.protocol, flow.port, flow.comment
+            "\t\tiifname \"{}\" ether type ip ip saddr {} ip daddr {} {} sport {} ct state established,related accept comment \"enclave-mesh: {} reply\";\n",
+            flow.to_veth, flow.to_ip, flow.from_ip, flow.protocol, flow.port, flow.comment
         ));
     }
     if !veths.is_empty() {
@@ -435,6 +450,8 @@ mod tests {
         let flows = vec![Flow {
             from_ip: "10.200.0.60".to_string(),
             to_ip: "10.200.0.61".to_string(),
+            from_veth: "veth-60-aaaaaa".to_string(),
+            to_veth: "veth-61-bbbbbb".to_string(),
             port: 5432,
             protocol: "tcp".to_string(),
             comment: "shop api -> db".to_string(),
@@ -447,14 +464,15 @@ mod tests {
         );
         assert!(script.contains("ether type arp accept"), "{script}");
         assert!(
-            script.contains("ip saddr 10.200.0.60 ip daddr 10.200.0.61 tcp dport 5432 accept"),
+            script.contains("iifname \"veth-60-aaaaaa\" ether type ip ip saddr 10.200.0.60 ip daddr 10.200.0.61 tcp dport 5432 accept"),
             "{script}"
         );
+        // Replies are port-bound and conntrack-gated: no reverse connects, no
+        // spoofed sources.
         assert!(
-            script.contains("ip saddr 10.200.0.61 ip daddr 10.200.0.60 tcp sport 5432 accept"),
+            script.contains("iifname \"veth-61-bbbbbb\" ether type ip ip saddr 10.200.0.61 ip daddr 10.200.0.60 tcp sport 5432 ct state established,related accept"),
             "{script}"
         );
-        assert!(script.contains("iifname"), "{script}");
         assert!(script.contains("oifname"), "{script}");
         assert!(script.contains("counter drop"), "{script}");
     }
