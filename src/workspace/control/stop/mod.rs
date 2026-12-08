@@ -225,18 +225,27 @@ pub fn stop_workspace_with_certificate(
                     workspace_id
                 );
             }
-            journal.succeed()?;
-            if let Err(error) =
-                crate::workspace::services::refresh_sandbox_services(state_dir, &sandbox_id)
             {
-                tracing::warn!(
-                    "failed to refresh service discovery for sandbox '{sandbox_id}': {error:#}"
-                );
+                let _timer = crate::perf::Timer::new("workspace.stop.journal_succeed");
+                journal.succeed()?;
+            }
+            {
+                let _timer = crate::perf::Timer::new("workspace.stop.services_refresh");
+                if let Err(error) =
+                    crate::workspace::services::refresh_sandbox_services(state_dir, &sandbox_id)
+                {
+                    tracing::warn!(
+                        "failed to refresh service discovery for sandbox '{sandbox_id}': {error:#}"
+                    );
+                }
             }
             // A stopped endpoint drops out of its links at once, so its
             // address never inherits an old flow if it is reused.
-            if let Err(error) = crate::network::mesh::reconcile(state_dir) {
-                tracing::warn!("failed to reconcile mesh links: {error:#}");
+            {
+                let _timer = crate::perf::Timer::new("workspace.stop.mesh_reconcile");
+                if let Err(error) = crate::network::mesh::reconcile_if_linked(state_dir) {
+                    tracing::warn!("failed to reconcile mesh links: {error:#}");
+                }
             }
             Ok((metadata, certificate))
         }

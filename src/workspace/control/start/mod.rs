@@ -224,20 +224,30 @@ pub fn start_workspace_with_security(
 
     match commit {
         Ok(metadata) => {
-            journal.succeed()?;
+            {
+                let _timer = crate::perf::Timer::new("workspace.start.journal_succeed");
+                journal.succeed()?;
+            }
             // Discovery is best-effort: a sibling whose hosts file cannot be
             // written must not fail a start that already committed.
-            if let Err(error) =
-                crate::workspace::services::refresh_sandbox_services(state_dir, &sandbox_id)
             {
-                tracing::warn!(
-                    "failed to refresh service discovery for sandbox '{sandbox_id}': {error:#}"
-                );
+                let _timer = crate::perf::Timer::new("workspace.start.services_refresh");
+                if let Err(error) =
+                    crate::workspace::services::refresh_sandbox_services(state_dir, &sandbox_id)
+                {
+                    tracing::warn!(
+                        "failed to refresh service discovery for sandbox '{sandbox_id}': {error:#}"
+                    );
+                }
             }
             // A new endpoint may complete mesh links; a failure leaves the
-            // previous enforcement, which is deny by default.
-            if let Err(error) = crate::network::mesh::reconcile(state_dir) {
-                tracing::warn!("failed to reconcile mesh links: {error:#}");
+            // previous enforcement, which is deny by default. The fast path
+            // costs one registry read when no links exist anywhere.
+            {
+                let _timer = crate::perf::Timer::new("workspace.start.mesh_reconcile");
+                if let Err(error) = crate::network::mesh::reconcile_if_linked(state_dir) {
+                    tracing::warn!("failed to reconcile mesh links: {error:#}");
+                }
             }
             Ok(metadata)
         }

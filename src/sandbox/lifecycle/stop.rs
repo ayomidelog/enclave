@@ -1,6 +1,7 @@
 use super::*;
 
 pub fn stop_sandbox(state_dir: &Path, selector: &str) -> Result<SandboxMetadata> {
+    let _timer = crate::perf::Timer::new("sandbox.stop");
     let mut journal =
         crate::operation::Journal::begin(state_dir, "sandbox.stop", selector.to_string())?;
     if let Err(error) = journal.check_cancelled() {

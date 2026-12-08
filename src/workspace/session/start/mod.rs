@@ -53,7 +53,10 @@ pub fn start_session(
     let staging = crate::perf::Timer::new("session.staging");
     ensure_runtime_layout(workspace)?;
     let userns = detect_user_namespace_mode()?;
-    let current_exe = prepare_session_helper(workspace)?;
+    let current_exe = {
+        let _timer = crate::perf::Timer::new("workspace.start.helper_install");
+        prepare_session_helper(workspace)?
+    };
     drop(staging);
     let workspace_source = workspace
         .home_mount_source_path
@@ -196,15 +199,18 @@ pub fn start_session(
     // caller has no pid to stop it by, so the launch is one fallible step whose
     // error path reaps what it started. Without that, a launch that timed out while
     // the session was still setting up becomes a live runtime that nothing records.
-    let outcome = launch_until_ready(
-        workspace,
-        &mut command,
-        &log_file,
-        &pid_file,
-        &ready_file,
-        &stdout,
-        &stderr,
-    );
+    let outcome = {
+        let _timer = crate::perf::Timer::new("workspace.start.session_launch");
+        launch_until_ready(
+            workspace,
+            &mut command,
+            &log_file,
+            &pid_file,
+            &ready_file,
+            &stdout,
+            &stderr,
+        )
+    };
     match outcome {
         Ok(info) => Ok(info),
         Err(error) => {

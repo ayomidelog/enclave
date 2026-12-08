@@ -137,6 +137,27 @@ pub fn prune_workspace(state_dir: &Path, sandbox_id: &str, workspace_id: &str) -
     reconcile(state_dir)
 }
 
+/// Whether this process has an enforced mesh table it owns.
+///
+/// Lets the per-start/per-stop hook skip every subprocess when no links exist
+/// anywhere: without links there is nothing to enforce, and the steady state
+/// (all ports isolated, no table) is already correct. Set after a successful
+/// apply, cleared after a successful destroy.
+static MESH_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Reconcile only if links could exist. Hot-path entry for start/stop hooks:
+/// one registry read when no sandbox defines any link, versus a dozen host
+/// commands for the full pass.
+pub fn reconcile_if_linked(state_dir: &Path) -> Result<()> {
+    if !nft::available() {
+        return Ok(());
+    }
+    if !has_any_links(state_dir)? && !MESH_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(());
+    }
+    reconcile(state_dir)
+}
+
 /// Rebuild nftables enforcement and port flags from the registry.
 pub fn reconcile(state_dir: &Path) -> Result<()> {
     if !nft::available() {
@@ -148,11 +169,22 @@ pub fn reconcile(state_dir: &Path) -> Result<()> {
     if desired.flows.is_empty() {
         restore_isolation(&desired.my_veths)?;
         destroy_table(state_dir)?;
+        MESH_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
         return Ok(());
     }
     apply_table(state_dir, &desired)?;
+    MESH_ACTIVE.store(true, std::sync::atomic::Ordering::Release);
     set_participant_flags(&desired)?;
     Ok(())
+}
+
+fn has_any_links(state_dir: &Path) -> Result<bool> {
+    crate::registry::with_registry(state_dir, |registry| {
+        Ok(registry
+            .sandboxes
+            .values()
+            .any(|sandbox| !sandbox.metadata.mesh_links.is_empty()))
+    })
 }
 
 /// Destroy this daemon's mesh table, ignoring the case where it never existed.
@@ -445,5 +477,41 @@ mod tests {
         assert_eq!(normalize_protocol("udp").unwrap(), "udp");
         assert!(normalize_protocol("sctp").is_err());
         assert!(normalize_protocol("").is_err());
+    }
+
+    #[test]
+    fn link_probe_sees_only_sandboxes_with_links() {
+        let state_dir = std::env::temp_dir().join(format!(
+            "enclave-mesh-probe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&state_dir).unwrap();
+        crate::registry::ensure_registry(&state_dir).unwrap();
+        assert!(!has_any_links(&state_dir).unwrap());
+        crate::registry::with_registry_mut(&state_dir, |registry| {
+            registry.sandboxes.insert(
+                "sb".to_string(),
+                crate::registry::RegistrySandbox {
+                    metadata: crate::sandbox::SandboxMetadata {
+                        mesh_links: vec![crate::sandbox::MeshLink {
+                            from_workspace: "a".to_string(),
+                            to_workspace: "b".to_string(),
+                            port: 5432,
+                            protocol: "tcp".to_string(),
+                        }],
+                        ..Default::default()
+                    },
+                    workspaces: std::collections::BTreeMap::new(),
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert!(has_any_links(&state_dir).unwrap());
+        std::fs::remove_dir_all(&state_dir).unwrap();
     }
 }
