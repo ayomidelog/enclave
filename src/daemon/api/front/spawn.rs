@@ -49,7 +49,7 @@ pub(crate) fn serve_async(
             let fingerprint = idempotency::fingerprint(
                 project,
                 request.method.as_str(),
-                &request.path,
+                &request.target,
                 &request.body,
             );
             idempotency::execute(
@@ -58,7 +58,7 @@ pub(crate) fn serve_async(
                     uid: peer_uid,
                     project,
                     method: request.method.as_str(),
-                    path: &request.path,
+                    path: &request.target,
                     key,
                     fingerprint: &fingerprint,
                 },

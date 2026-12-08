@@ -98,7 +98,7 @@ pub(crate) fn build_response(
             let fingerprint = idempotency::fingerprint(
                 &project,
                 request.method.as_str(),
-                &request.path,
+                &request.target,
                 &request.body,
             );
             idempotency::execute(
@@ -107,7 +107,7 @@ pub(crate) fn build_response(
                     uid: peer_uid,
                     project: &project,
                     method: request.method.as_str(),
-                    path: &request.path,
+                    path: &request.target,
                     key,
                     fingerprint: &fingerprint,
                 },

@@ -15,34 +15,37 @@ pub(crate) fn restore_directory_snapshot(paths: SnapshotRestorePaths<'_>) -> Res
     let backup_fs = paths.backup_root.join("fs");
     let backup_upper = paths.backup_root.join("home-upper");
 
-    if paths.fs_path.exists() {
-        fs::rename(paths.fs_path, &backup_fs).with_context(|| {
-            format!(
-                "failed to move {} to backup {}",
-                paths.fs_path.display(),
-                backup_fs.display()
-            )
-        })?;
-    }
-    if paths.upper_path.exists() {
-        fs::rename(paths.upper_path, &backup_upper).with_context(|| {
-            format!(
-                "failed to move {} to backup {}",
-                paths.upper_path.display(),
-                backup_upper.display()
-            )
-        })?;
-    }
-    if paths.work_path.exists() {
-        fs::remove_dir_all(paths.work_path)
-            .with_context(|| format!("failed to remove {}", paths.work_path.display()))?;
-    }
-    if paths.merged_path.exists() {
-        fs::remove_dir_all(paths.merged_path)
-            .with_context(|| format!("failed to remove {}", paths.merged_path.display()))?;
-    }
-
+    // The renames and removals are inside the rollback-protected closure:
+    // a failure after the live directories moved aside must put them back,
+    // because the caller deletes backup_root once this returns an error -
+    // a failure outside the closure would lose the workspace filesystem.
     let restore_result = (|| {
+        if paths.fs_path.exists() {
+            fs::rename(paths.fs_path, &backup_fs).with_context(|| {
+                format!(
+                    "failed to move {} to backup {}",
+                    paths.fs_path.display(),
+                    backup_fs.display()
+                )
+            })?;
+        }
+        if paths.upper_path.exists() {
+            fs::rename(paths.upper_path, &backup_upper).with_context(|| {
+                format!(
+                    "failed to move {} to backup {}",
+                    paths.upper_path.display(),
+                    backup_upper.display()
+                )
+            })?;
+        }
+        if paths.work_path.exists() {
+            fs::remove_dir_all(paths.work_path)
+                .with_context(|| format!("failed to remove {}", paths.work_path.display()))?;
+        }
+        if paths.merged_path.exists() {
+            fs::remove_dir_all(paths.merged_path)
+                .with_context(|| format!("failed to remove {}", paths.merged_path.display()))?;
+        }
         reset_path(paths.fs_path)?;
         reset_path(paths.upper_path)?;
         reset_path(paths.work_path)?;
