@@ -219,7 +219,11 @@ impl Enforcer {
             }
         }
         let answer_strings: Vec<String> = addrs.iter().map(ToString::to_string).collect();
-        if let Some(key) = cache_key {
+        // Only cache NOERROR/NXDOMAIN: an empty SERVFAIL/REFUSED answer
+        // cached for the clamped negative TTL would be served from cache
+        // for a minute instead of retrying upstream.
+        let cacheable = matches!(dns_wire::rcode(&relayed), Some(0 | 3));
+        if let Some(key) = cache_key.filter(|_| cacheable) {
             self.cache.put(
                 key.clone(),
                 relayed.clone(),

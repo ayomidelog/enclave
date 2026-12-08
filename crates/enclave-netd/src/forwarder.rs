@@ -22,6 +22,11 @@ const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PACKET: usize = 4096;
 const MAX_TCP_MESSAGE: usize = 65535;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Concurrent DNS-over-TCP connections per forwarder, and their maximum
+/// lifetime. Without both, trickle-held connections accumulate one
+/// blocked thread each without bound.
+const MAX_TCP_CONNS: usize = 128;
+const TCP_CONN_LIFETIME: Duration = Duration::from_secs(120);
 /// Records buffered while the daemon catches up; past this, DNS keeps
 /// working and the drops are counted in [`ForwarderStats`].
 pub const RECORD_CHANNEL_CAP: usize = 4096;
@@ -33,6 +38,7 @@ pub struct Forwarder {
     stats: Arc<Mutex<ForwarderStats>>,
     shutdown: Arc<AtomicBool>,
     enforcer: Option<Arc<super::enforce::Enforcer>>,
+    tcp_conns: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Forwarder {
@@ -50,6 +56,7 @@ impl Forwarder {
             stats,
             shutdown,
             enforcer: None,
+            tcp_conns: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
@@ -93,6 +100,7 @@ impl Forwarder {
             stats: Arc::clone(&self.stats),
             shutdown: Arc::clone(&self.shutdown),
             enforcer: self.enforcer.clone(),
+            tcp_conns: Arc::clone(&self.tcp_conns),
         }
     }
 
@@ -113,7 +121,12 @@ impl Forwarder {
                 Err(error)
                     if error.kind() == std::io::ErrorKind::WouldBlock
                         || error.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(error) => eprintln!("netd: UDP receive failed: {error}"),
+                Err(error) => {
+                    eprintln!("netd: UDP receive failed: {error}");
+                    // Persistent errors (e.g. EMFILE) would otherwise spin
+                    // this loop logging at full speed.
+                    std::thread::sleep(POLL_INTERVAL);
+                }
             }
         }
     }
@@ -126,6 +139,7 @@ struct Shared {
     stats: Arc<Mutex<ForwarderStats>>,
     shutdown: Arc<AtomicBool>,
     enforcer: Option<Arc<super::enforce::Enforcer>>,
+    tcp_conns: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Shared {
@@ -134,11 +148,34 @@ impl Shared {
             match listener.accept() {
                 Ok((stream, peer)) => {
                     let shared = self.clone();
+                    if shared
+                        .tcp_conns
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                        >= MAX_TCP_CONNS
+                    {
+                        shared
+                            .tcp_conns
+                            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                        eprintln!("netd: too many concurrent TCP connections; refusing {peer}");
+                        continue;
+                    }
+                    let counter = Arc::clone(&shared.tcp_conns);
+                    let counter_on_error = Arc::clone(&shared.tcp_conns);
                     if std::thread::Builder::new()
                         .name("netd-dns-conn".to_string())
-                        .spawn(move || shared.serve_tcp_conn(stream, peer))
+                        .spawn(move || {
+                            struct Slot(Arc<std::sync::atomic::AtomicUsize>);
+                            impl Drop for Slot {
+                                fn drop(&mut self) {
+                                    self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                                }
+                            }
+                            let _slot = Slot(counter);
+                            shared.serve_tcp_conn(stream, peer)
+                        })
                         .is_err()
                     {
+                        counter_on_error.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                         eprintln!("netd: failed to spawn TCP connection thread");
                     }
                 }
@@ -156,7 +193,8 @@ impl Shared {
     fn serve_tcp_conn(&self, mut stream: TcpStream, peer: SocketAddr) {
         stream.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok();
         let mut length = [0u8; 2];
-        while !self.shutdown.load(Ordering::Relaxed) {
+        let deadline = Instant::now() + TCP_CONN_LIFETIME;
+        while !self.shutdown.load(Ordering::Relaxed) && Instant::now() < deadline {
             if stream.read_exact(&mut length).is_err() {
                 return;
             }
@@ -191,8 +229,18 @@ impl Shared {
     ) -> Option<Vec<u8>> {
         self.bump(|stats| stats.queries += 1);
         if let Some(enforcer) = self.enforcer.as_ref() {
-            if let Some(policy) = enforcer.policy_for(&peer.ip()) {
-                return enforcer.handle(packet, peer, transport, &self.upstreams, &policy);
+            match enforcer.policy_for(&peer.ip()) {
+                Ok(Some(policy)) => {
+                    return enforcer.handle(packet, peer, transport, &self.upstreams, &policy);
+                }
+                Ok(None) => {}
+                Err(()) => {
+                    // Poisoned policy table: fail closed with SERVFAIL
+                    // instead of forwarding unfiltered in monitor mode.
+                    eprintln!("netd: policy table poisoned; SERVFAIL for {peer}");
+                    self.bump(|stats| stats.upstream_errors += 1);
+                    return dns_wire::server_failure(packet);
+                }
             }
         }
         let Some(query) = dns_wire::parse_query(packet) else {
@@ -288,8 +336,10 @@ pub(crate) fn forward_udp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>
     let length = socket.recv(&mut buffer).ok()?;
     let response = &buffer[..length];
     // The ephemeral port already demultiplexes, but a stray packet must not
-    // be relayed as this query's answer.
-    if response.len() >= 2 && packet.len() >= 2 && response[0..2] == packet[0..2] {
+    // be relayed as this query's answer: validate id, flags, and question
+    // against the query we sent (dns_wire::is_response_to).
+    let query = dns_wire::parse_query(packet)?;
+    if dns_wire::is_response_to(response, &query) {
         Some(response.to_vec())
     } else {
         None
@@ -311,7 +361,14 @@ pub(crate) fn forward_tcp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>
     }
     let mut response = vec![0u8; length];
     stream.read_exact(&mut response).ok()?;
-    Some(response)
+    // Same validation as UDP: never trust a reply merely for arriving
+    // first on this connection.
+    let query = dns_wire::parse_query(packet)?;
+    if dns_wire::is_response_to(&response, &query) {
+        Some(response)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

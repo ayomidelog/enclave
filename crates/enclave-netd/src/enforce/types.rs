@@ -114,6 +114,19 @@ impl ObservedTable {
         if guard.len() > OBSERVED_PRUNE_LEN {
             let now = Self::now_secs();
             guard.retain(|_, expires| *expires > now);
+            // Hard cap after expiry pruning: a flood of distinct
+            // unexpired observations within their TTL would otherwise
+            // grow the map without bound.
+            while guard.len() > OBSERVED_PRUNE_LEN {
+                let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, expires)| **expires)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                guard.remove(&oldest);
+            }
         }
         for addr in addrs {
             guard.insert((workspace, name.to_string(), *addr), deadline);

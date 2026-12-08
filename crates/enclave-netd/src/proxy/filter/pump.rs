@@ -17,16 +17,25 @@ impl FilterPump {
         upstream: Box<dyn FilterStream>,
         prefix: Vec<u8>,
         idle: Duration,
-    ) -> Self {
-        let _ = client.set_read_timeout(Some(idle));
-        let _ = upstream.set_read_timeout(Some(idle));
-        Self {
+    ) -> Option<Self> {
+        // A failed timeout arm means reads can block indefinitely past
+        // the configured idle timeout, holding threads and proxy slots:
+        // refuse the pump instead of proceeding unarmed.
+        if let Err(error) = client.set_read_timeout(Some(idle)) {
+            eprintln!("netd: cannot arm client read timeout: {error}");
+            return None;
+        }
+        if let Err(error) = upstream.set_read_timeout(Some(idle)) {
+            eprintln!("netd: cannot arm upstream read timeout: {error}");
+            return None;
+        }
+        Some(Self {
             client,
             upstream,
             cbuf: prefix,
             ubuf: Vec::new(),
             idle,
-        }
+        })
     }
 
     /// Answer on the client leg (denials) and close it. TLS legs
@@ -78,7 +87,13 @@ impl FilterPump {
                         return if self.cbuf.is_empty() {
                             Ok(None)
                         } else {
-                            Err(std::io::Error::other("truncated head"))
+                            // Kind matters: the filter loop treats
+                            // UnexpectedEof (disconnect mid-head) quietly,
+                            // unlike malformed heads which deny.
+                            Err(std::io::Error::new(
+                                std::io::ErrorKind::UnexpectedEof,
+                                "truncated head",
+                            ))
                         };
                     }
                 }

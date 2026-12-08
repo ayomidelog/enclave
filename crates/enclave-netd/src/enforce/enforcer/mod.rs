@@ -40,7 +40,6 @@ pub(super) use verdict::{enforce_deny, soft_verdict};
 const NEGATIVE_DEFAULT_SECS: u64 = 60;
 /// How long a follower waits for the leader's upstream answer before
 /// querying itself. Covers the upstream timeout plus post-processing.
-const FLIGHT_WAIT: Duration = Duration::from_secs(8);
 /// Longest CNAME chain followed before the scan stops (loops).
 const MAX_CNAME_HOPS: usize = 16;
 /// Upstream list for policies without explicit upstreams comes from the

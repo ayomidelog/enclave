@@ -215,7 +215,8 @@ pub(crate) fn pump_with_stub(
         Box::new(upstream_side),
         Vec::new(),
         Duration::from_secs(5),
-    );
+    )
+    .expect("test pump constructor");
     (pump, test, seen)
 }
 

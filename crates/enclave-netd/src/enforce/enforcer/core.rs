@@ -32,7 +32,13 @@ impl Enforcer {
     }
 
     /// The enforcing policy for a querier, if the daemon pushed one.
-    pub fn policy_for(&self, querier: &IpAddr) -> Option<Arc<WorkspacePolicy>> {
-        self.policies.lock().ok()?.get(querier).cloned()
+    /// `Err(())` means the table lock is poisoned: callers must fail
+    /// closed (SERVFAIL) rather than treating it as "no policy", which
+    /// would silently downgrade enforcement to unfiltered forwarding.
+    pub fn policy_for(&self, querier: &IpAddr) -> Result<Option<Arc<WorkspacePolicy>>, ()> {
+        match self.policies.lock() {
+            Ok(table) => Ok(table.get(querier).cloned()),
+            Err(_) => Err(()),
+        }
     }
 }

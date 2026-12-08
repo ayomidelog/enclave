@@ -104,7 +104,31 @@ pub fn recv_fd(stream: &mut UnixStream) -> io::Result<OwnedFd> {
     if received < 0 {
         return Err(io::Error::last_os_error());
     }
+    // Close every fd the kernel installed from the cmsg buffer before
+    // failing: error returns previously leaked one fd per malformed
+    // reply toward exhaustion.
+    unsafe fn close_installed_fds(header: &libc::msghdr) {
+        let mut control = libc::CMSG_FIRSTHDR(header);
+        while !control.is_null() {
+            if (*control).cmsg_level == libc::SOL_SOCKET && (*control).cmsg_type == libc::SCM_RIGHTS
+            {
+                let count = (*control)
+                    .cmsg_len
+                    .saturating_sub(libc::CMSG_LEN(0) as usize)
+                    / std::mem::size_of::<libc::c_int>();
+                let data = libc::CMSG_DATA(control) as *const libc::c_int;
+                for index in 0..count {
+                    let fd = *data.add(index as usize);
+                    if fd >= 0 {
+                        libc::close(fd);
+                    }
+                }
+            }
+            control = libc::CMSG_NXTHDR(header, control);
+        }
+    }
     if received != 1 || marker[0] != FD_MARKER {
+        unsafe { close_installed_fds(&header) };
         return Err(io::Error::new(io::ErrorKind::InvalidData, "bad fd marker"));
     }
     unsafe {
@@ -113,9 +137,11 @@ pub fn recv_fd(stream: &mut UnixStream) -> io::Result<OwnedFd> {
             || (*control).cmsg_level != libc::SOL_SOCKET
             || (*control).cmsg_type != libc::SCM_RIGHTS
         {
+            unsafe { close_installed_fds(&header) };
             return Err(io::Error::new(io::ErrorKind::InvalidData, "fd missing"));
         }
         if !libc::CMSG_NXTHDR(&header, control).is_null() {
+            unsafe { close_installed_fds(&header) };
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "extra fd refused",

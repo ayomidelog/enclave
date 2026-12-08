@@ -41,13 +41,22 @@ impl Enforcer {
         if let Some((template, answers)) = self.cache.get(&key) {
             self.bump(|stats| stats.cache_hits += 1);
             let decision = self.decide_name(policy, &name);
+            // The cache can hold an answer the CURRENT policy denies
+            // (install-before-evict window, same-generation swap): a hit
+            // must not relay what decide_name would now refuse.
+            if decision.verdict == Verdict::Deny
+                && enforce_deny(policy.compiled.policy.mode, decision.reason)
+            {
+                return self
+                    .answer_denied(packet, peer, transport, &query, &name, policy, &decision);
+            }
             let response = with_id(&template, query.id);
             self.emit_cached(policy, peer, transport, &query, &name, &decision, answers);
             return Some(response);
         }
         if let Some(flight) = self.flights.join(&key) {
             let waited = Instant::now();
-            if let Some(landed) = wait_flight(&flight) {
+            if let Some(landed) = wait_flight(&flight, upstreams.len(), transport) {
                 self.bump(|stats| stats.cache_hits += 1);
                 let decision = self.decide_name(policy, &name);
                 let waited_ms = waited.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
@@ -99,7 +108,7 @@ impl Enforcer {
         if decision.verdict == Verdict::Deny
             && enforce_deny(policy.compiled.policy.mode, decision.reason)
         {
-            return self.answer_denied(packet, peer, transport, query, name, policy, &decision);
+            return self.answer_denied(packet, peer, transport, &query, &name, policy, &decision);
         }
         let would_deny = decision.verdict == Verdict::Deny;
         let started = Instant::now();

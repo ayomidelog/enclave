@@ -47,6 +47,10 @@ impl DnsCache {
         let entry = inner.map.get(key)?;
         if entry.expires <= Instant::now() {
             inner.map.remove(key);
+            // Keep the order queue in step: a stale queue entry would let
+            // the next put of this key push a duplicate (defeating the
+            // dedupe there) and grow the queue per expiry-refresh.
+            inner.order.retain(|queued| queued != key);
             return None;
         }
         Some((entry.response.clone(), entry.answers.clone()))

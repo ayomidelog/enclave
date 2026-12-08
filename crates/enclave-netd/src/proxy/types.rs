@@ -241,11 +241,24 @@ impl Proxy {
                     listeners.insert(workspace_ip, handle);
                 }
                 let shared = self.shared();
+                let flag_check = Arc::clone(&flag);
                 if std::thread::Builder::new()
                     .name(format!("netd-proxy-{workspace_ip}"))
                     .spawn(move || accept_loop(shared, listener, flag, workspace_ip))
                     .is_err()
                 {
+                    // The listener is dropped with the failed closure, so
+                    // remove the just-inserted handle too: a stale handle
+                    // for a dead listener would suppress every retry for
+                    // this pid until it changed or was removed.
+                    if let Ok(mut listeners) = self.listeners.lock() {
+                        if listeners
+                            .get(&workspace_ip)
+                            .is_some_and(|handle| Arc::ptr_eq(&handle.shutdown, &flag_check))
+                        {
+                            listeners.remove(&workspace_ip);
+                        }
+                    }
                     eprintln!("netd: failed to spawn proxy accept thread for {workspace_ip}");
                 }
             }

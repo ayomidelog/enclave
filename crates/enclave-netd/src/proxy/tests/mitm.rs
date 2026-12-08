@@ -124,7 +124,8 @@ fn mitm_bridge_filters_decrypted_requests_per_url() {
             }),
             Vec::new(),
             Duration::from_secs(5),
-        );
+        )
+        .expect("test pump constructor");
         proxy.filter_loop(
             pump,
             &workspace,

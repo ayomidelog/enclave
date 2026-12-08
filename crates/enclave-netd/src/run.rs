@@ -69,6 +69,15 @@ pub fn run(
             .try_clone()
             .context("netd: cannot clone control stream")?,
     ));
+    // A stalled daemon must not wedge every control writer forever: the
+    // insert path blocks on this mutex + a blocking write, and the op
+    // thread sends acks on the same socket. A write timeout fails sends
+    // closed (inserts refuse) instead of hanging the UDP loop.
+    writer
+        .lock()
+        .map_err(|_| anyhow::anyhow!("netd: control writer poisoned"))?
+        .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+        .context("netd: cannot set control write timeout")?;
     {
         let mut writer = writer
             .lock()
@@ -175,6 +184,36 @@ fn spawn_op_thread(
     stats: Arc<Mutex<ForwarderStats>>,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
     let mut reader = BufReader::new(control);
+    // Proxy ensures run on a serial executor thread, not inline here:
+    // ensure_workspace can block up to the 10s fd-channel bind, which
+    // starved InsertResult delivery on this loop (pending inserts hit
+    // their timeout and SERVFAIL during proxy (re)binds). The channel
+    // preserves op ordering (ensure/remove stay in arrival order).
+    enum ProxyOp {
+        Ensure(
+            std::net::IpAddr,
+            Option<u32>,
+            Arc<super::enforce::WorkspacePolicy>,
+        ),
+        Remove(std::net::IpAddr),
+    }
+    let (proxy_tx, proxy_rx) = std::sync::mpsc::channel::<ProxyOp>();
+    let proxy = Arc::new(proxy);
+    {
+        let proxy = Arc::clone(&proxy);
+        let _ = std::thread::Builder::new()
+            .name("netd-proxy-ensure".to_string())
+            .spawn(move || {
+                while let Ok(op) = proxy_rx.recv() {
+                    match op {
+                        ProxyOp::Ensure(ip, pid, policy) => {
+                            proxy.ensure_workspace(ip, pid, &policy)
+                        }
+                        ProxyOp::Remove(ip) => proxy.remove_workspace(ip),
+                    }
+                }
+            });
+    }
     std::thread::Builder::new()
         .name("netd-control".to_string())
         .spawn(move || loop {
@@ -217,14 +256,21 @@ fn spawn_op_thread(
                             .ok()
                             .and_then(|table| table.get(&workspace_ip).cloned())
                         {
-                            proxy.ensure_workspace(workspace_ip, runtime_pid, &installed);
+                            if proxy_tx
+                                .send(ProxyOp::Ensure(workspace_ip, runtime_pid, installed))
+                                .is_err()
+                            {
+                                eprintln!("netd: proxy executor gone for {workspace_ip}");
+                            }
                         }
                     }
                     Ok(DaemonToNetd::RemovePolicy { workspace_ip }) => {
                         if let Ok(mut table) = policies.lock() {
                             table.remove(&workspace_ip);
                         }
-                        proxy.remove_workspace(workspace_ip);
+                        if proxy_tx.send(ProxyOp::Remove(workspace_ip)).is_err() {
+                            eprintln!("netd: proxy executor gone for {workspace_ip} removal");
+                        }
                         cache.evict_workspace(workspace_ip);
                         eprintln!("netd: policy removed for {workspace_ip}");
                     }
@@ -242,6 +288,9 @@ fn spawn_op_thread(
                         // the previous snapshot until the swap lands.
                         let snapshots = Arc::clone(&snapshots);
                         let writer = Arc::clone(&writer);
+                        let ack_writer = Arc::clone(&writer);
+                        let ack_name = name.clone();
+                        let ack_version = version.clone();
                         let label = format!("{name}@{version}");
                         let thread = format!("netd-snapshot-{label}");
                         if std::thread::Builder::new()
@@ -260,7 +309,29 @@ fn spawn_op_thread(
                             })
                             .is_err()
                         {
+                            // Ack the failure now: without it the daemon
+                            // blocks for the full SNAPSHOT_INSTALL_TIMEOUT
+                            // before the apply fails.
                             eprintln!("netd: cannot spawn snapshot install for {label}");
+                            match ack_writer.lock() {
+                                Ok(mut stream) => {
+                                    let _ = send_line(
+                                        &mut stream,
+                                        &NetdToDaemon::SnapshotInstalled {
+                                            id,
+                                            name: ack_name.clone(),
+                                            version: ack_version.clone(),
+                                            ok: false,
+                                            error: Some(
+                                                "failed to spawn snapshot install thread".to_string(),
+                                            ),
+                                        },
+                                    );
+                                }
+                                Err(_) => {
+                                    eprintln!("netd: control writer poisoned; install ack lost for {label}");
+                                }
+                            }
                         }
                     }
                     Ok(DaemonToNetd::SnapshotRemove { name, version }) => {

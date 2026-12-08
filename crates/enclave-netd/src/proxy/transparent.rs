@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::os::unix::io::AsRawFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,26 +25,46 @@ use super::types::{
 /// means REDIRECTed. `None` only on query failure.
 pub(crate) fn original_dst(stream: &TcpStream) -> Option<SocketAddr> {
     const SO_ORIGINAL_DST: libc::c_int = 80;
+    const SOL_IPV6: libc::c_int = 41;
     unsafe {
         let mut addr: libc::sockaddr_storage = std::mem::zeroed();
         let mut length = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+        // v4 first (the common REDIRECT shape); a non-AF_INET result on a
+        // v6 socket falls through to the v6 query below instead of
+        // misclassifying the flow as an explicit direct dial.
         if libc::getsockopt(
             stream.as_raw_fd(),
             libc::SOL_IP,
             SO_ORIGINAL_DST,
             &mut addr as *mut libc::sockaddr_storage as *mut libc::c_void,
             &mut length,
+        ) == 0
+            && addr.ss_family as libc::c_int == libc::AF_INET
+        {
+            let sin = &*(&addr as *const libc::sockaddr_storage as *const libc::sockaddr_in);
+            let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+            let port = u16::from_be(sin.sin_port);
+            return Some(SocketAddr::new(IpAddr::V4(ip), port));
+        }
+        let mut addr6: libc::sockaddr_storage = std::mem::zeroed();
+        let mut length6 = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+        if libc::getsockopt(
+            stream.as_raw_fd(),
+            SOL_IPV6,
+            SO_ORIGINAL_DST,
+            &mut addr6 as *mut libc::sockaddr_storage as *mut libc::c_void,
+            &mut length6,
         ) != 0
         {
             return None;
         }
-        if addr.ss_family as libc::c_int != libc::AF_INET {
+        if addr6.ss_family as libc::c_int != libc::AF_INET6 {
             return None;
         }
-        let sin = &*(&addr as *const libc::sockaddr_storage as *const libc::sockaddr_in);
-        let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
-        let port = u16::from_be(sin.sin_port);
-        Some(SocketAddr::new(IpAddr::V4(ip), port))
+        let sin6 = &*(&addr6 as *const libc::sockaddr_storage as *const libc::sockaddr_in6);
+        let ip = Ipv6Addr::from(sin6.sin6_addr.s6_addr);
+        let port = u16::from_be(sin6.sin6_port);
+        Some(SocketAddr::new(IpAddr::V6(ip), port))
     }
 }
 
@@ -427,14 +447,17 @@ impl Shared {
         match self.fd.dial(workspace, dst, CONNECT_TIMEOUT) {
             Ok(upstream) => {
                 self.observe_handshake(workspace, ProxyMode::Splice, dial_started.elapsed());
-                let _flow = FlowGuard::register(
+                let Some(_flow) = FlowGuard::register(
                     &self.flows,
                     &self.flow_ids,
                     workspace,
                     ProxyMode::Splice,
                     &client,
                     &upstream,
-                );
+                ) else {
+                    eprintln!("netd: flow registration failed for {workspace}; refusing splice");
+                    return;
+                };
                 splice(
                     client,
                     upstream,
@@ -460,14 +483,17 @@ impl Shared {
         match self.fd.dial(workspace, dst, CONNECT_TIMEOUT) {
             Ok(upstream) => {
                 self.observe_handshake(workspace, ProxyMode::Splice, dial_started.elapsed());
-                let _flow = FlowGuard::register(
+                let Some(_flow) = FlowGuard::register(
                     &self.flows,
                     &self.flow_ids,
                     workspace,
                     ProxyMode::Splice,
                     &client,
                     &upstream,
-                );
+                ) else {
+                    eprintln!("netd: flow registration failed for {workspace}; refusing splice");
+                    return;
+                };
                 splice(
                     client,
                     upstream,

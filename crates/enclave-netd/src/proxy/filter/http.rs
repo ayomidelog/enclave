@@ -36,7 +36,9 @@ impl Shared {
             &client,
             &upstream,
         );
-        let pump = FilterPump::new(Box::new(client), Box::new(upstream), prefix, idle);
+        let Some(pump) = FilterPump::new(Box::new(client), Box::new(upstream), prefix, idle) else {
+            return;
+        };
         self.filter_loop(pump, policy, peer, original, RequestScheme::Http);
     }
 
@@ -55,6 +57,18 @@ impl Shared {
         for _ in 0..MAX_FILTERED_REQUESTS {
             match pump.next_request() {
                 Ok(None) => return,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::UnexpectedEof
+                    ) =>
+                {
+                    // Idle keep-alive timeout or the client went away
+                    // mid-head: normal connection lifecycle, not a deny.
+                    return;
+                }
                 Err(error) => {
                     eprintln!("netd: filter read for {peer} failed: {error}");
                     self.emit(self.record(

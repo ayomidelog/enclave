@@ -11,7 +11,8 @@ fn filter_urls_judge_origin_absolute_and_hostless_forms() {
         Box::new(upstream),
         Vec::new(),
         Duration::from_secs(5),
-    );
+    )
+    .expect("test pump constructor");
     let original: SocketAddr = "93.184.216.34:80".parse().unwrap();
     let peer: SocketAddr = "10.200.0.9:40000".parse().unwrap();
     // Origin-form with Host: name and full URL.

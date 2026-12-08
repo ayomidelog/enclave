@@ -227,10 +227,12 @@ fn jump(code: u16, k: u32, jt: u8, jf: u8) -> libc::sock_filter {
 /// either succeeding aborts startup instead of serving exposed.
 fn prove_confinement() -> Result<()> {
     use std::os::unix::io::AsRawFd;
-    if let Ok(ns) = std::fs::File::open("/proc/self/ns/net") {
-        if unsafe { libc::setns(ns.as_raw_fd(), 0) } == 0 {
-            anyhow::bail!("confinement broken: setns succeeded after lockdown");
-        }
+    // An unreadable self-netns skips the setns proof entirely, which
+    // would let startup proceed half-proven: fail startup instead.
+    let ns = std::fs::File::open("/proc/self/ns/net")
+        .context("confinement self-check: cannot open /proc/self/ns/net")?;
+    if unsafe { libc::setns(ns.as_raw_fd(), 0) } == 0 {
+        anyhow::bail!("confinement broken: setns succeeded after lockdown");
     }
     let socket = socket2::Socket::new(
         socket2::Domain::IPV4,

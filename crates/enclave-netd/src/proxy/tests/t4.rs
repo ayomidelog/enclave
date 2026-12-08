@@ -42,7 +42,8 @@ fn t4_scopes_covered_hosts_to_their_url_rules() {
             Box::new(upstream_side),
             Vec::new(),
             Duration::from_secs(5),
-        );
+        )
+        .expect("test pump constructor");
         test.write_all(
             format!("GET {target} HTTP/1.1\r\nHost: files.test\r\nConnection: close\r\n\r\n")
                 .as_bytes(),

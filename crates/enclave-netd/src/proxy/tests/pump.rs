@@ -126,7 +126,8 @@ fn pump_closes_on_tokens_and_unframed_bodies() {
         Box::new(upstream),
         Vec::new(),
         Duration::from_secs(5),
-    );
+    )
+    .expect("test pump constructor");
     test.write_all(b"GET / HTTP/1.1\r\nHost: h.test\r\n\r\n")
         .expect("write");
     let (head, bytes) = pump.next_request().expect("head").expect("some");

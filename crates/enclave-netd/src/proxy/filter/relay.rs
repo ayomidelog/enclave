@@ -44,7 +44,14 @@ pub(crate) fn relay_opaque(
         // Client to upstream.
         if client_open && fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
             match client.read(&mut chunk) {
-                Ok(0) | Err(_) => {
+                Ok(0) => {
+                    client_open = false;
+                    // Half-close: upstream sees EOF after buffered bytes,
+                    // but its reply still reaches the client. Both would
+                    // discard that reply.
+                    let _ = upstream.shutdown_write();
+                }
+                Err(_) => {
                     client_open = false;
                     let _ = upstream.shutdown_both();
                 }
@@ -59,7 +66,11 @@ pub(crate) fn relay_opaque(
         // Upstream to client.
         if upstream_open && fds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
             match upstream.read(&mut chunk) {
-                Ok(0) | Err(_) => {
+                Ok(0) => {
+                    upstream_open = false;
+                    let _ = client.shutdown_write();
+                }
+                Err(_) => {
                     upstream_open = false;
                     let _ = client.shutdown_both();
                 }
@@ -105,13 +116,24 @@ pub(crate) fn splice(
             // `Both` would discard it.
             let _ = upstream_writer.shutdown(std::net::Shutdown::Write);
         });
+    let feeder = match feeder {
+        Ok(thread) => thread,
+        Err(error) => {
+            // Without the feeder, client-to-upstream bytes black-hole
+            // until idle timeout: abort the splice instead.
+            eprintln!("netd: splice feeder spawn failed: {error}; closing splice");
+            return;
+        }
+    };
     let mut upstream_reader = upstream;
     let mut client_writer = client;
     copy_until_end(&mut upstream_reader, &mut client_writer, shutdown, idle);
-    let _ = client_writer.shutdown(std::net::Shutdown::Write);
-    if let Ok(thread) = feeder {
-        let _ = thread.join();
-    }
+    // Shutting down only the write side does not wake the feeder blocked
+    // reading the client clone, so the join below would linger to the
+    // idle timeout. Downstream already ended; close both directions on
+    // this socket to wake the feeder's read at once.
+    let _ = client_writer.shutdown(std::net::Shutdown::Both);
+    let _ = feeder.join();
 }
 
 fn copy_until_end(

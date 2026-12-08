@@ -411,19 +411,9 @@ impl Shared {
         let addrs = self.stub_resolve(&policy, workspace, &name, target.port);
         if addrs.is_empty() {
             // T2 refused (collapse, CNAME deny, rebinding): its own
-            // record carries the true reason; here, fall through.
-            self.emit(self.record(
-                &policy,
-                RecordVerdict::Deny,
-                Reason::Default,
-                Some("default".to_string()),
-                None,
-                Some(target.host.clone()),
-                Some(request.method.clone()),
-                None,
-                workspace,
-            ));
-            self.bump(|stats| stats.proxy_denied += 1);
+            // record carries the true reason, so no second Default deny
+            // record here - it would misattribute the refusal. Just
+            // answer the deny.
             answer_deny(
                 client,
                 explicit_deny_how(
@@ -480,14 +470,17 @@ impl Shared {
             match self.fd.dial(workspace, *dst, EXPLICIT_DIAL_TIMEOUT) {
                 Ok(upstream) => {
                     self.observe_handshake(workspace, ProxyMode::Splice, dial_started.elapsed());
-                    let _flow = FlowGuard::register(
+                    let Some(_flow) = FlowGuard::register(
                         &self.flows,
                         &self.flow_ids,
                         workspace,
                         ProxyMode::Splice,
                         &client,
                         &upstream,
-                    );
+                    ) else {
+                        eprintln!("netd: flow registration failed for {workspace}; skipping dial");
+                        continue;
+                    };
                     let idle = policy.compiled.policy.tls.resolve_idle_timeout();
                     if connect {
                         let mut client = client;

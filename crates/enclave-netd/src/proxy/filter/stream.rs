@@ -6,6 +6,9 @@ use super::*;
 pub(crate) trait FilterStream: Read + Write + Send {
     fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()>;
     fn shutdown_both(&self) -> std::io::Result<()>;
+    /// Half-close: shut the write side only, so the peer sees EOF after
+    /// buffered bytes while replies can still arrive on this side.
+    fn shutdown_write(&self) -> std::io::Result<()>;
     /// Abortive close (RST): TCP sets linger-zero; TLS legs can only
     /// shut down (no RST inside a session).
     fn shutdown_reset(&self);
@@ -19,6 +22,10 @@ impl FilterStream for TcpStream {
 
     fn shutdown_both(&self) -> std::io::Result<()> {
         self.shutdown(std::net::Shutdown::Both)
+    }
+
+    fn shutdown_write(&self) -> std::io::Result<()> {
+        self.shutdown(std::net::Shutdown::Write)
     }
 
     fn shutdown_reset(&self) {

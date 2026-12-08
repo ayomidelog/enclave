@@ -30,6 +30,14 @@ pub fn parse_query(packet: &[u8]) -> Option<Query> {
     Some(Query { id, name, qtype })
 }
 
+/// The rcode of a response packet (low 4 bits of flags), when the packet
+/// is at least a header long.
+pub fn rcode(packet: &[u8]) -> Option<u16> {
+    packet
+        .get(2..4)
+        .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]) & 0x000F)
+}
+
 /// Build a minimal query for `name` with recursion desired. Used by
 /// the explicit proxy's stub resolver: the query runs through the
 /// real T2 in-process, so policy decides, collapses, and grants

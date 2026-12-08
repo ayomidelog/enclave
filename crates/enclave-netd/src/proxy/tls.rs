@@ -74,11 +74,28 @@ impl HandshakeDrive for rustls::ClientConnection {
     }
 }
 
+/// Overall budget for one TLS handshake leg, enforced absolutely: the
+/// socket read timeout is re-armed to the remaining budget before every
+/// pump iteration, so a byte-trickling peer cannot extend the handshake
+/// indefinitely one read at a time (mirrors the peek deadline).
+pub(crate) const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
+
 pub(crate) fn drive_handshake(
     conn: &mut dyn HandshakeDrive,
     sock: &mut TcpStream,
+    deadline: Instant,
 ) -> std::io::Result<()> {
     while conn.handshaking() {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "TLS handshake deadline exceeded",
+                )
+            })?;
+        sock.set_read_timeout(Some(remaining))?;
         conn.pump_io(sock)?;
     }
     Ok(())
@@ -130,6 +147,14 @@ impl FilterStream for TlsServerStream {
         self.inner.sock.shutdown(std::net::Shutdown::Both)
     }
 
+    fn shutdown_write(&self) -> std::io::Result<()> {
+        // Half-close at the TCP layer: a trait &self shutdown cannot
+        // drive close-notify (rustls connections are not Clone and need
+        // &mut). The peer sees EOF after buffered plaintext; the reply
+        // direction on the other leg is unaffected.
+        self.inner.sock.shutdown(std::net::Shutdown::Write)
+    }
+
     fn shutdown_reset(&self) {
         // No RST inside a TLS session: shut down cleanly.
         let _ = self.inner.sock.shutdown(std::net::Shutdown::Both);
@@ -168,6 +193,12 @@ impl FilterStream for TlsClientStream {
 
     fn shutdown_both(&self) -> std::io::Result<()> {
         self.inner.sock.shutdown(std::net::Shutdown::Both)
+    }
+
+    fn shutdown_write(&self) -> std::io::Result<()> {
+        // TCP-layer half-close (see TlsServerStream for why close-notify
+        // is not reachable through this &self trait method).
+        self.inner.sock.shutdown(std::net::Shutdown::Write)
     }
 
     fn shutdown_reset(&self) {
@@ -237,10 +268,17 @@ impl Shared {
             Err(error) => {
                 eprintln!("netd: intercept dial to {original} for {peer} failed: {error}");
                 self.bump(|stats| stats.upstream_errors += 1);
+                // Like every sibling leg failure here, record the deny;
+                // the bump alone left the attempt invisible in the log.
+                deny(self, Reason::UnknownProtocol);
                 return;
             }
         };
-        let _ = upstream.set_read_timeout(Some(idle));
+        if let Err(error) = upstream.set_read_timeout(Some(idle)) {
+            eprintln!("netd: cannot arm upstream read timeout for {peer}: {error}");
+            deny(self, Reason::UnknownProtocol);
+            return;
+        }
         let server_name = match rustls::pki_types::ServerName::try_from(sni.as_str().to_string()) {
             Ok(name) => name,
             Err(_) => {
@@ -258,7 +296,11 @@ impl Shared {
                 }
             };
         let upstream_handshake_started = Instant::now();
-        if let Err(error) = drive_handshake(&mut upstream_conn, &mut upstream) {
+        if let Err(error) = drive_handshake(
+            &mut upstream_conn,
+            &mut upstream,
+            Instant::now() + HANDSHAKE_DEADLINE,
+        ) {
             if is_cert_failure(&error) {
                 eprintln!("netd: upstream certificate rejected for {peer}: {error}");
                 deny(self, Reason::UpstreamCertInvalid);
@@ -291,7 +333,11 @@ impl Shared {
             }
         };
         let mut client = client;
-        let _ = client.set_read_timeout(Some(idle));
+        if let Err(error) = client.set_read_timeout(Some(idle)) {
+            eprintln!("netd: cannot arm client read timeout for {peer}: {error}");
+            deny(self, Reason::UnknownProtocol);
+            return;
+        }
         if let Err(error) = client_conn.read_tls(&mut &prefix[..]) {
             eprintln!("netd: client flight for {peer} failed: {error}");
             deny(self, Reason::UnknownProtocol);
@@ -309,7 +355,11 @@ impl Shared {
             return;
         }
         let client_handshake_started = Instant::now();
-        if let Err(error) = drive_handshake(&mut client_conn, &mut client) {
+        if let Err(error) = drive_handshake(
+            &mut client_conn,
+            &mut client,
+            Instant::now() + HANDSHAKE_DEADLINE,
+        ) {
             eprintln!("netd: client handshake for {peer} failed: {error}");
             deny(self, Reason::UnknownProtocol);
             return;
@@ -319,15 +369,20 @@ impl Shared {
             ProxyMode::Intercept,
             client_handshake_started.elapsed(),
         );
-        let _flow = FlowGuard::register(
+        // Untracked flows would survive policy revocation: refuse to
+        // splice when registration itself fails.
+        let Some(_flow) = FlowGuard::register(
             &self.flows,
             &self.flow_ids,
             workspace,
             ProxyMode::Intercept,
             &client,
             &upstream,
-        );
-        let pump = FilterPump::new(
+        ) else {
+            eprintln!("netd: flow registration failed for {workspace}; refusing intercept splice");
+            return;
+        };
+        let Some(pump) = FilterPump::new(
             Box::new(TlsServerStream {
                 inner: rustls::StreamOwned::new(client_conn, client),
             }),
@@ -336,7 +391,10 @@ impl Shared {
             }),
             Vec::new(),
             idle,
-        );
+        ) else {
+            deny(self, Reason::UnknownProtocol);
+            return;
+        };
         self.filter_loop(pump, policy, peer, original, RequestScheme::Https);
     }
 }
