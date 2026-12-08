@@ -30,6 +30,35 @@ pub(in crate::network) fn list_owned_rules_across_tables(iptables: &str) -> Resu
     Ok(rules)
 }
 
+/// Every rule in the shared tables as `(table, chain, args)`, tagged or not.
+///
+/// One listing proves presence for the whole desired set (tagged shapes and
+/// untagged legacy shapes alike), so a steady-state ensure pays two dumps
+/// instead of one spawn per rule.
+pub(in crate::network) fn list_all_rules_across_tables(
+    iptables: &str,
+) -> Result<Vec<(String, String, Vec<String>)>> {
+    let mut rules = Vec::new();
+    for table in RULE_TABLES {
+        let output = HostCommand::new(iptables)
+            .args(["-t", table, "-S"])
+            .output_cap(RULE_DUMP_CAP)
+            .run_checked()
+            .with_context(|| format!("failed to list {table} rules via {iptables}"))?;
+        for line in output.stdout_text().lines() {
+            let line = line.trim();
+            let Some(rest) = line.strip_prefix("-A ") else {
+                continue;
+            };
+            let Some((chain, rule)) = rest.split_once(' ') else {
+                continue;
+            };
+            rules.push((table.to_string(), chain.to_string(), split_rule_args(rule)));
+        }
+    }
+    Ok(rules)
+}
+
 pub(in crate::network) fn list_owned_rules_in_table(
     iptables: &str,
     table: &str,

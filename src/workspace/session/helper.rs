@@ -12,13 +12,19 @@ fn prepare_session_helper_from(
     workspace: &WorkspaceMetadata,
     source_exe: &Path,
 ) -> Result<PathBuf> {
+    let helper_path = session_helper_path(workspace);
+    // Replacing an already-running executable can fail with ETXTBSY on Linux.
+    // Reuse the sandbox-local helper for the lifetime of the sandbox. The
+    // existence check runs before the lock: parallel starts of one sandbox
+    // otherwise queue behind the first install (and each other's recheck)
+    // for no reason, since the link below is atomic.
+    if helper_path.is_file() {
+        return Ok(helper_path);
+    }
     let _guard = SESSION_HELPER_PREPARE_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
         .map_err(|_| anyhow::anyhow!("session helper preparation lock poisoned"))?;
-    let helper_path = session_helper_path(workspace);
-    // Replacing an already-running executable can fail with ETXTBSY on Linux.
-    // Reuse the sandbox-local helper for the lifetime of the sandbox.
     if helper_path.is_file() {
         return Ok(helper_path);
     }

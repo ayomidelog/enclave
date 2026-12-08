@@ -273,22 +273,44 @@ pub fn ensure_nat() -> Result<()> {
             retired.join("; ")
         );
     }
+    // One listing proves which shapes are present: on a steady host every
+    // rule is already installed, so the per-rule check/delete spawns below
+    // would all be no-ops. Presence semantics match ensure_rule's check.
+    let present = super::inventory::list_all_rules_across_tables(&iptables)?;
+    let contains = |table: &str, chain: &str, args: &[String]| {
+        present
+            .iter()
+            .any(|(t, c, a)| t == table && c == chain && a.as_slice() == args)
+    };
+    let mut changed = !retired.is_empty();
     for rule in &rules {
-        let args = rule.args.iter().map(String::as_str).collect::<Vec<_>>();
-        ensure_rule(
-            &iptables,
-            rule.table,
-            rule.chain,
-            &args,
-            rule.insert_first,
-            rule.description,
-        )?;
+        if !contains(rule.table, rule.chain, &rule.args) {
+            let args = rule.args.iter().map(String::as_str).collect::<Vec<_>>();
+            ensure_rule(
+                &iptables,
+                rule.table,
+                rule.chain,
+                &args,
+                rule.insert_first,
+                rule.description,
+            )?;
+            changed = true;
+        }
         // The untagged shape older releases installed has the same match, so
         // leaving it in place would duplicate this rule. It goes second so the
         // chain never loses the match while the tagged copy is being added.
-        remove_legacy_bridge_rule(&iptables, rule)?;
+        if contains(rule.table, rule.chain, &rule.legacy_args) {
+            remove_legacy_bridge_rule(&iptables, rule)?;
+            changed = true;
+        }
     }
-    verify_bridge_rules(&iptables, &rules)
+    // Nothing moved: the listing above already proved the desired set, so the
+    // verification listing would only re-read the same tables.
+    if changed {
+        verify_bridge_rules(&iptables, &rules)
+    } else {
+        Ok(())
+    }
 }
 
 pub fn remove_nat() -> Result<()> {

@@ -46,7 +46,12 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
-const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(25);
+/// Poll interval while another holder has the lock. Holds are one fsync
+/// (~10 ms), so a 25 ms poll quantized every waiter to a full extra interval
+/// (measured: 96 ms median commit wait at eight workers). 2 ms keeps the
+/// wakeup latency below one hold; the only cost is spinning for the rare
+/// genuinely wedged holder, bounded by LOCK_TIMEOUT.
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(2);
 
 #[derive(Debug)]
 pub struct LockTimeout {
