@@ -449,7 +449,7 @@ fn match_list(
 /// [`decide`] with name and IP lets an unlisted SNI ride any admitted
 /// address; the proxy gates on this too. Deny rules and lists match by
 /// domain first, then allow rules and lists (most specific wins, as in
-/// [`first_match`]), else the highest default: default-allow admits
+/// `first_match`), else the highest default: default-allow admits
 /// unlisted names (deny rules still block), default-deny refuses them.
 /// Returns the admitting rule or `list:<reference>` (`"default"` for
 /// the fall-through) with its layer. URL-rule hosts admit the

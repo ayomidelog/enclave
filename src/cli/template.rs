@@ -106,7 +106,7 @@ pub struct TemplateFetchArgs {
     /// Archive path inside the repository.
     #[arg(long, value_name = "PATH", requires = "git")]
     pub path: Option<String>,
-    /// Required archive digest as sha256:<hex>.
+    /// Required archive digest as `sha256:<hex>`.
     #[arg(long, value_name = "DIGEST")]
     pub digest: Option<String>,
     /// Template scope: project, user, or system.
