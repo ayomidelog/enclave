@@ -109,6 +109,74 @@ pub fn remove_workspace_anti_spoofing(veth_host: &str, assigned_ip: &str) -> Res
     verified
 }
 
+/// Remove several workspaces' anti-spoofing rules with one listing, one batch
+/// delete, and one verification listing.
+///
+/// The batch stop path tears down every workspace at once, and the single
+/// version above pays two listings plus a restore per workspace, serialized on
+/// the xtables lock. One listing recognizes every target's rules, one restore
+/// deletes them all, and one more listing proves them all absent. A rejected
+/// batch falls back to the single version per target, which re-lists and so
+/// sees whatever changed under the batch.
+pub fn remove_workspaces_anti_spoofing(targets: &[(&str, &str)]) -> Result<()> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let iptables = detect_iptables()?;
+    let dump_timer = crate::perf::Timer::new("network.rules.dump_batch");
+    let dump = run_iptables_dump(&iptables)?;
+    drop(dump_timer);
+    let mut batch_owned: Vec<(&str, Vec<String>)> = Vec::new();
+    for (veth_host, assigned_ip) in targets {
+        for (chain, rule) in recognize::anti_spoof_rules(&dump, veth_host, assigned_ip) {
+            batch_owned.push((chain, split_rule_args(&rule)));
+        }
+    }
+    if batch_owned.is_empty() {
+        return verify_workspaces_anti_spoofing_absent(&iptables, targets);
+    }
+    let batch_refs = batch_owned
+        .iter()
+        .map(|(chain, args)| (*chain, args.iter().map(String::as_str).collect::<Vec<_>>()))
+        .collect::<Vec<_>>();
+    let batch_refs = batch_refs
+        .iter()
+        .map(|(chain, args)| (*chain, args.as_slice()))
+        .collect::<Vec<_>>();
+    if super::primitives::delete_filter_rules(&iptables, &batch_refs).is_ok() {
+        return verify_workspaces_anti_spoofing_absent(&iptables, targets);
+    }
+    tracing::debug!(
+        "batched anti-spoofing rule deletion for {} workspaces was rejected; deleting workspace by workspace",
+        targets.len()
+    );
+    for (veth_host, assigned_ip) in targets {
+        remove_workspace_anti_spoofing(veth_host, assigned_ip)?;
+    }
+    Ok(())
+}
+
+/// Prove every target's rules absent from a single fresh listing.
+fn verify_workspaces_anti_spoofing_absent(iptables: &str, targets: &[(&str, &str)]) -> Result<()> {
+    let verify_timer = crate::perf::Timer::new("network.rules.verify_batch");
+    let dump = run_iptables_dump(iptables)?;
+    drop(verify_timer);
+    let mut leftovers = Vec::new();
+    for (veth_host, assigned_ip) in targets {
+        let remaining = recognize::chains_with_anti_spoof_rule(&dump, veth_host, assigned_ip);
+        if !remaining.is_empty() {
+            leftovers.push(format!("{} ({})", veth_host, remaining.join(",")));
+        }
+    }
+    if leftovers.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "anti-spoofing rules still exist after removal for: {}",
+        leftovers.join("; ")
+    )
+}
+
 /// Delete the listed rules in one process, falling back to one at a time.
 ///
 /// The batch is the common case: the listing proved every rule exists, so the
