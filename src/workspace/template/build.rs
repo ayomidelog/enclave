@@ -159,8 +159,22 @@ pub fn build_from_spec(
         stored
     })();
 
-    let _ = stop_workspace(state_dir, &scratch.sandbox_id, &scratch.id);
-    let _ = destroy_workspace(state_dir, &scratch.sandbox_id, &scratch.id);
+    // A successful build must not silently leak its scratch workspace:
+    // warn with the scratch id so the leak is operator-visible.
+    if let Err(error) = stop_workspace(state_dir, &scratch.sandbox_id, &scratch.id) {
+        tracing::warn!(
+            "template build scratch workspace {} in sandbox {} was not stopped: {error:#}",
+            scratch.id,
+            scratch.sandbox_id
+        );
+    }
+    if let Err(error) = destroy_workspace(state_dir, &scratch.sandbox_id, &scratch.id) {
+        tracing::warn!(
+            "template build scratch workspace {} in sandbox {} was not destroyed: {error:#}",
+            scratch.id,
+            scratch.sandbox_id
+        );
+    }
     result
 }
 
@@ -378,8 +392,12 @@ fn store(
     copy_dir_recursive(snapshot_path, staging, None)?;
     crate::workspace::snapshot::seal_snapshot_payloads(staging)?;
     crate::operation::check_cancelled()?;
-    std::fs::rename(staging, destination)
-        .with_context(|| format!("failed to install {}", destination.display()))?;
+    if let Err(error) = std::fs::rename(staging, destination) {
+        // Rename failed (possibly a concurrent build won the name): clean
+        // our staging, but never touch destination here.
+        let _ = std::fs::remove_dir_all(staging);
+        return Err(error).with_context(|| format!("failed to install {}", destination.display()));
+    }
     let result = (|| {
         super::install_manifest(destination, manifest, bases)?;
         crate::plugin::storage::put_template(
@@ -392,6 +410,9 @@ fn store(
         Ok(manifest.clone())
     })();
     if result.is_err() {
+        // The rename above succeeded, so destination is ours to remove.
+        // (A rename failure returns earlier via `?` and must NOT delete
+        // the destination: a concurrent build may have won it.)
         let _ = crate::plugin::storage::delete_template(
             state_dir,
             project,

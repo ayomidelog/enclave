@@ -7,7 +7,7 @@
 
 use super::*;
 
-pub(in crate::workspace::session) fn send_signal(pid: u32, signal: i32) -> Result<()> {
+pub(crate) fn send_signal(pid: u32, signal: i32) -> Result<()> {
     let rc = unsafe { libc::kill(pid as i32, signal) };
     if rc == 0 {
         return Ok(());

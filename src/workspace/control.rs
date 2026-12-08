@@ -53,7 +53,8 @@ pub(crate) use start::{
 };
 pub use start::{start_workspace, start_workspace_with_security};
 pub(crate) use stop::{
-    freeze_workspaces_in_sandbox, mark_workspace_stopping, stop_running_workspaces_in_sandbox,
+    freeze_workspaces_in_sandbox, mark_workspace_stopping, rollback_workspace_stopping,
+    stop_running_workspaces_in_sandbox,
 };
 pub use stop::{stop_workspace, stop_workspace_with_certificate};
 pub use update::resize_workspace_disk;

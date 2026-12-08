@@ -210,6 +210,7 @@ pub fn build(
         ".{name}-{version}-{}.staging",
         &uuid::Uuid::new_v4().to_string()[..8]
     ));
+    let mut installed_by_me = false;
     let result = (|| {
         std::fs::create_dir_all(destination.parent().expect("template parent"))
             .with_context(|| format!("failed to create {}", destination.display()))?;
@@ -219,6 +220,7 @@ pub fn build(
         crate::operation::check_cancelled()?;
         std::fs::rename(&staging, &destination)
             .with_context(|| format!("failed to install {}", destination.display()))?;
+        installed_by_me = true;
         let mut manifest = TemplateManifest {
             name: name.to_string(),
             version: version.to_string(),
@@ -253,7 +255,12 @@ pub fn build(
     if result.is_err() {
         let _ = crate::plugin::storage::delete_template(state_dir, &project, name, version);
         let _ = std::fs::remove_dir_all(&staging);
-        let _ = std::fs::remove_dir_all(&destination);
+        // Only remove the destination when this call installed it: a
+        // rename failure here can mean a concurrent build of the same
+        // name@version won, and deleting it would destroy the winner.
+        if installed_by_me {
+            let _ = std::fs::remove_dir_all(&destination);
+        }
     }
     result
 }
@@ -367,8 +374,15 @@ pub fn get(
     version: &str,
     scope: Option<TemplateScope>,
 ) -> Result<TemplateManifest> {
-    ensure_exact_remote_version(state_dir, name, version);
-    let (found, version) = resolve_template_version(state_dir, name, version, scope)?;
+    let fetch_error = ensure_exact_remote_version(state_dir, name, version);
+    let (found, version) = resolve_template_version(state_dir, name, version, scope).map_err(
+        |error| match fetch_error {
+            Some(fetch) => error.context(format!(
+                "template {name}@{version} not found locally and remote fetch failed: {fetch:#}"
+            )),
+            None => error,
+        },
+    )?;
     let path = scope_root(state_dir, found)
         .join(name)
         .join(&version)
@@ -380,19 +394,26 @@ pub fn get(
     Ok(manifest)
 }
 
-fn ensure_exact_remote_version(state_dir: &Path, name: &str, selector: &str) {
+fn ensure_exact_remote_version(
+    state_dir: &Path,
+    name: &str,
+    selector: &str,
+) -> Option<anyhow::Error> {
     if selector.contains(['^', '~', '>', '<', '=', '*', ',']) {
-        return;
+        return None;
     }
     if current_root(state_dir).join(name).join(selector).is_dir() {
-        return;
+        return None;
     }
-    let _ = crate::plugin::storage::ensure_template_local(
+    // Returned so callers can distinguish "not found anywhere" from
+    // "the remote fetch itself failed" (auth/network/404 in the store).
+    crate::plugin::storage::ensure_template_local(
         state_dir,
         &crate::project::current(),
         name,
         selector,
-    );
+    )
+    .err()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -416,8 +437,15 @@ pub fn instantiate(
     {
         Ok(resolved) => resolved,
         Err(error) => {
-            ensure_exact_remote_version(state_dir, template_name, version);
-            resolve_template_version(state_dir, template_name, version, scope).map_err(|_| error)?
+            let fetch_error = ensure_exact_remote_version(state_dir, template_name, version);
+            resolve_template_version(state_dir, template_name, version, scope).map_err(|_| {
+                match fetch_error {
+                    Some(fetch) => error.context(format!(
+                        "remote fetch for {template_name}@{version} also failed: {fetch:#}"
+                    )),
+                    None => error,
+                }
+            })?
         }
     };
     let manifest = get(state_dir, template_name, &version, scope)?;

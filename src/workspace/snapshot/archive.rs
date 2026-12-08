@@ -111,6 +111,29 @@ pub fn import_workspace_snapshot_archive(
                 workspace.name
             );
         }
+        // Claim the name atomically before the long staging copy (like
+        // snapshot create's create_dir): without it, two concurrent
+        // imports of the same name both pass the exists check and the
+        // second silently replaces the first. The placeholder dir is
+        // swapped out by the install rename below.
+        let claimed = if replace {
+            false
+        } else {
+            match fs::create_dir(&destination) {
+                Ok(()) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    bail!(
+                        "snapshot '{}' already exists for workspace '{}'; pass --replace to overwrite it",
+                        target_name,
+                        workspace.name
+                    );
+                }
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("failed to claim {}", destination.display()));
+                }
+            }
+        };
         let staging = snapshots_dir.join(format!(
             ".import-{}-{}",
             target_name,
@@ -185,6 +208,12 @@ pub fn import_workspace_snapshot_archive(
         let _ = fs::remove_dir_all(&staging);
         if install.is_err() && backup.exists() && !destination.exists() {
             let _ = fs::rename(&backup, &destination);
+        }
+        if claimed && install.is_err() && !destination.join("snapshot.json").exists() {
+            // Our claim placeholder (or its restored backup form): remove
+            // it so a retry is not blocked by an empty claimed directory.
+            let _ = fs::remove_dir_all(&destination);
+            let _ = fs::remove_dir_all(&backup);
         }
         install
     })();

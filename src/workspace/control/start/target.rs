@@ -74,13 +74,8 @@ pub(crate) fn resolve_start_target(
             .sandboxes
             .get(&sandbox_id)
             .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-        if sandbox.metadata.status != SandboxStatus::Running {
-            bail!(
-                "sandbox '{}' is stopped; start sandbox first",
-                sandbox.metadata.id
-            );
-        }
-        let workspace_id = resolve_workspace_id(sandbox, workspace_selector)?;
+        // Transitional first: a Starting/Stopping sandbox is not "stopped",
+        // and checking != Running first made this branch unreachable.
         if sandbox.metadata.status.is_transitional() {
             bail!(
                 "sandbox '{}' is {:?}; wait for it to settle before starting workspaces",
@@ -88,6 +83,13 @@ pub(crate) fn resolve_start_target(
                 sandbox.metadata.status
             );
         }
+        if sandbox.metadata.status != SandboxStatus::Running {
+            bail!(
+                "sandbox '{}' is stopped; start sandbox first",
+                sandbox.metadata.id
+            );
+        }
+        let workspace_id = resolve_workspace_id(sandbox, workspace_selector)?;
         let mut workspace_snapshot = sandbox
             .workspaces
             .get(&workspace_id)

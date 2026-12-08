@@ -243,12 +243,14 @@ pub(crate) fn prepare_workspace_create(
     })();
     if let Err(err) = create_result {
         if workspace_dir.exists() {
-            fs::remove_dir_all(&workspace_dir).with_context(|| {
-                format!(
-                    "failed to clean up partial workspace at {}",
+            // Preserve the original create error: a cleanup failure here
+            // would mask the root cause behind a secondary message.
+            if let Err(cleanup) = fs::remove_dir_all(&workspace_dir) {
+                tracing::warn!(
+                    "failed to clean up partial workspace at {}: {cleanup:#}",
                     workspace_dir.display()
-                )
-            })?;
+                );
+            }
         }
         return Err(err);
     }

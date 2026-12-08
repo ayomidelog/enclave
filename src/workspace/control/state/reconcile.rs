@@ -51,6 +51,15 @@ fn release_orphaned_workspace_resources(
     workspace: &WorkspaceMetadata,
     reason: &str,
 ) -> bool {
+    // A crashed runtime never went through stop_session, so its persistent
+    // helper pool entry and namespace cache would otherwise leak for the
+    // daemon's lifetime (idle helper children never reaped). Evict both
+    // here, while the record still names the dead runtime.
+    if let (Some(pid), Some(starttime)) = (workspace.runtime_pid, workspace.runtime_starttime_ticks)
+    {
+        session::persistent_invalidate(pid, starttime);
+        session::namespace_cache_invalidate(pid, Some(starttime));
+    }
     let mut workspace = workspace.clone();
     // An address outside the Enclave subnet cannot own an Enclave interface, so
     // there is nothing to release for it. Treating it as a release failure would

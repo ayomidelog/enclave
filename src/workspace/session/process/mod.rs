@@ -6,7 +6,8 @@ use anyhow::{anyhow, bail, Context, Result};
 
 mod signal;
 
-pub(super) use signal::{kill_process_tree, send_signal, verify_signal_target, SignalTarget};
+pub(crate) use signal::send_signal;
+pub(super) use signal::{kill_process_tree, verify_signal_target, SignalTarget};
 
 pub fn process_alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
@@ -195,12 +196,21 @@ pub fn signal_process_group(
     // process, the group id may have been reused and is no longer ours. A
     // zombie is the leader we are still waiting to reap, so it is safe to
     // inspect the remaining members.
-    if let Ok(stat) = read_stat(leader_pid) {
-        if !stat.has_exited() {
+    match read_stat(leader_pid) {
+        Ok(stat) if !stat.has_exited() => {
             bail!("refusing to signal process group {pgid}: leader {leader_pid} changed identity");
         }
-        if stat.starttime_ticks != expected_starttime_ticks {
+        Ok(stat) if stat.starttime_ticks != expected_starttime_ticks => {
             bail!("refusing to signal process group {pgid}: leader {leader_pid} changed identity");
+        }
+        Ok(_) => {}
+        Err(error) => {
+            // Leader fully reaped and stat unreadable: the pgid may have
+            // been reused by an unrelated group, and nothing proves the
+            // members are ours. Fail closed instead of signalling them.
+            bail!(
+                "refusing to signal process group {pgid}: leader {leader_pid} stat unreadable: {error}"
+            );
         }
     }
 

@@ -140,7 +140,13 @@ fn create_workspace_snapshot_inner(
         }
     }
     if options.quiesce {
-        super::consistency::run_quiesce_hook(state_dir, &workspace)?;
+        if let Err(error) = super::consistency::run_quiesce_hook(state_dir, &workspace) {
+            // The claimed snapshot dir would otherwise leak empty and
+            // block reuse of the name (the later cleanup only covers the
+            // mounted-copy result).
+            let _ = fs::remove_dir_all(&snapshot_dir);
+            return Err(error);
+        }
     }
     let snapshot_result = crate::workspace::with_workspace_storage_mounted(&workspace, || {
         let snapshot_fs = snapshot_dir.join("fs");

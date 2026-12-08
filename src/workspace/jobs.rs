@@ -244,22 +244,6 @@ pub fn list_for_workspace(
         .collect())
 }
 
-/// Mark a job finished and persist the result.
-pub fn finish(
-    state_dir: &Path,
-    job_id: &str,
-    status: JobStatus,
-    exit_code: Option<i32>,
-    error: Option<String>,
-) -> Result<()> {
-    let mut job = load(state_dir, job_id)?;
-    job.status = status;
-    job.exit_code = exit_code;
-    job.error = error;
-    job.finished_at = Some(now());
-    persist(state_dir, &job)
-}
-
 /// Finish a job only if it is still running.
 ///
 /// A TTL cancellation and the supervisor thread that observes the resulting
@@ -349,23 +333,41 @@ pub fn cancel(state_dir: &Path, job_id: &str, reason: &str) -> Result<(JobRecord
             signal(libc::SIGKILL)?;
             survivors = !wait_group_gone(&job, CANCEL_KILL_GRACE);
         }
+    } else if let (Some(pid), Some(starttime)) = (job.pid, job.starttime_ticks) {
+        // No process group (detached helpers tracked by pid, or identity
+        // not yet persisted): signal the pid itself, identity-checked,
+        // instead of falsely recording Cancelled while it keeps running.
+        let alive = || super::session::process_matches(pid, Some(starttime));
+        if alive() {
+            super::session::send_signal(pid, libc::SIGTERM)?;
+            let deadline = std::time::Instant::now() + CANCEL_TERM_GRACE;
+            while alive() && std::time::Instant::now() < deadline {
+                std::thread::sleep(CANCEL_POLL);
+            }
+            if alive() {
+                super::session::send_signal(pid, libc::SIGKILL)?;
+                let deadline = std::time::Instant::now() + CANCEL_KILL_GRACE;
+                while alive() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(CANCEL_POLL);
+                }
+                survivors = alive();
+            }
+        }
     }
     job.status = JobStatus::Cancelled;
     job.finished_at = Some(now());
+    let survivor_desc = match job.process_group {
+        Some(pgid) => format!("process group {pgid}"),
+        None => format!("process pid {:?}", job.pid),
+    };
     job.error = Some(if survivors {
-        format!(
-            "{reason}; process group {} survived SIGKILL",
-            job.process_group.unwrap_or(0)
-        )
+        format!("{reason}; {survivor_desc} survived SIGKILL")
     } else {
         reason.to_string()
     });
     persist(state_dir, &job)?;
     if survivors {
-        bail!(
-            "job {job_id} process group {} survived SIGKILL; recorded cancelled with survivors noted",
-            job.process_group.unwrap_or(0)
-        );
+        bail!("job {job_id} {survivor_desc} survived SIGKILL; recorded cancelled with survivors noted");
     }
     Ok((job, true))
 }
@@ -452,9 +454,17 @@ pub fn purge_terminal_beyond_retention(
         let mut jobs = jobs.clone();
         // Newest first; unparseable timestamps sort newest so they survive.
         jobs.sort_by(|a, b| {
-            record_finished_at(b)
-                .cmp(&record_finished_at(a))
-                .then_with(|| b.started_at.cmp(&a.started_at))
+            // Descending, with unparseable (None) timestamps first: Option's
+            // own Ord ranks None below Some, which under descending order
+            // deleted the undateable records first - the opposite of the
+            // policy stated above. Map None to the newest position.
+            let ord = match (record_finished_at(a), record_finished_at(b)) {
+                (None, None) => std::cmp::Ordering::Equal,
+                (None, Some(_)) => std::cmp::Ordering::Less,
+                (Some(_), None) => std::cmp::Ordering::Greater,
+                (Some(a_finished), Some(b_finished)) => b_finished.cmp(&a_finished),
+            };
+            ord.then_with(|| b.started_at.cmp(&a.started_at))
         });
         for (index, job) in jobs.iter().enumerate() {
             let too_old = record_finished_at(job).is_some_and(|finished| {

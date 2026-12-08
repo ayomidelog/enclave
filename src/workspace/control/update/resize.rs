@@ -110,17 +110,20 @@ pub fn resize_workspace_with_security(
                 "auto-pre-resize-{}",
                 chrono::Utc::now().format("%Y%m%d%H%M%S")
             );
-            if let Err(error) = crate::workspace::create_workspace_snapshot(
+            // Abort the shrink when the protective snapshot fails:
+            // proceeding would discard exactly the data it exists to save.
+            crate::workspace::create_workspace_snapshot(
                 state_dir,
                 sandbox_selector,
                 workspace_selector,
                 Some(&snapshot_name),
-            ) {
-                tracing::warn!(
-                    workspace = %plan.workspace.id,
-                    "automatic pre-resize snapshot failed: {error:#}"
-                );
-            }
+            )
+            .with_context(|| {
+                format!(
+                    "automatic pre-resize snapshot for workspace '{}' failed; refusing to shrink",
+                    plan.workspace.id
+                )
+            })?;
         }
         // This checks the floor, the image, and whether anything still holds it.
         crate::workspace::storage::plan_workspace_disk_resize(&plan.workspace, new_disk_bytes)?;
@@ -294,13 +297,33 @@ fn read_resize_plan(
 
 fn stop_workspace_for_resize(state_dir: &std::path::Path, plan: &ResizePlan) -> Result<()> {
     mark_workspace_stopping(state_dir, &plan.sandbox_id, &plan.workspace_id)?;
+    // A frozen (Paused) runtime must be thawed before it can be signalled,
+    // mirroring the stop path; a frozen group would otherwise linger.
+    if plan.workspace.status == WorkspaceStatus::Paused {
+        let cgroup = crate::workspace::workspace_cgroup_path(&plan.sandbox_id, &plan.workspace_id);
+        if let Err(error) = crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, false) {
+            rollback_workspace_stopping(
+                state_dir,
+                &plan.sandbox_id,
+                &plan.workspace_id,
+                &plan.workspace.status,
+            );
+            return Err(error).context("failed to thaw paused workspace before resize");
+        }
+    }
     if let Some(pid) = plan.workspace.runtime_pid {
-        session::stop_session(pid, plan.workspace.runtime_starttime_ticks).with_context(|| {
-            format!(
+        if let Err(error) = session::stop_session(pid, plan.workspace.runtime_starttime_ticks) {
+            rollback_workspace_stopping(
+                state_dir,
+                &plan.sandbox_id,
+                &plan.workspace_id,
+                &plan.workspace.status,
+            );
+            return Err(error).context(format!(
                 "failed to stop workspace '{}' before resizing",
                 plan.workspace.name
-            )
-        })?;
+            ));
+        }
     }
     with_registry_mut(state_dir, |registry| {
         let sandbox = registry

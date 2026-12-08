@@ -38,7 +38,11 @@ pub fn set_workspace_limits(
             .get_mut(workspace_id)
             .ok_or_else(|| anyhow::anyhow!("workspace '{workspace_id}' not found"))?;
         workspace.limits = limits;
-        Ok(())
+        // Validate and persist like every other limits mutation: plugin-
+        // patched values must not reach a launch unvalidated, and the
+        // workspace file must not diverge from the registry.
+        workspace.limits.validate()?;
+        persist_workspace_metadata(workspace)
     })
 }
 

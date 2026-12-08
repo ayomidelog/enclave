@@ -106,6 +106,15 @@ pub fn store(state_dir: &Path, key: &str, snapshot_path: &Path) {
         let _ = std::fs::remove_dir_all(&staging);
         return;
     }
-    let _ = crate::workspace::snapshot::seal_snapshot_payloads(&staging);
-    let _ = std::fs::rename(&staging, &entry);
+    if let Err(error) = crate::workspace::snapshot::seal_snapshot_payloads(&staging) {
+        tracing::warn!("setup cache seal failed for {key}: {error:#}");
+        let _ = std::fs::remove_dir_all(&staging);
+        return;
+    }
+    if let Err(error) = std::fs::rename(&staging, &entry) {
+        // A concurrent store may have created the entry first: remove our
+        // staging tree instead of leaking it in the cache root.
+        tracing::warn!("setup cache store for {key} failed to install: {error:#}");
+        let _ = std::fs::remove_dir_all(&staging);
+    }
 }

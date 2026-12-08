@@ -82,9 +82,17 @@ pub fn start_workspace_with_security(
     };
 
     if let Err(error) = journal.phase("commit_runtime_metadata") {
-        let _ = mark_workspace_start_failed(state_dir, &sandbox_id, &workspace_id);
-        let _ = journal.fail(format!("{error:#}"));
-        return Err(error);
+        // The runtime is already launched but its pid is in no record yet:
+        // failing the journal alone would orphan a live session under a
+        // Stopped record. Tear it down like the persist failure below.
+        return Err(rollback_uncommitted_start(
+            state_dir,
+            journal,
+            &sandbox_snapshot,
+            &workspace_snapshot,
+            &started,
+            error,
+        ));
     }
     let commit_timer = crate::perf::Timer::new("workspace.start.commit");
     // The workspace's own files go down first, outside the lock. See the note on
@@ -353,17 +361,31 @@ pub(crate) fn rollback_uncommitted_start(
     error: anyhow::Error,
 ) -> anyhow::Error {
     let _ = session::stop_session(started.pid, Some(started.starttime_ticks));
-    let _ = cleanup::remove_workspace_cgroups(
+    let cgroup_cleanup = cleanup::remove_workspace_cgroups(
         sandbox_snapshot,
         &workspace_snapshot.id,
         Some(started.pid),
     );
-    let _ = network::teardown_workspace_network(&started.assigned_ip, &workspace_snapshot.id);
-    let _ = crate::workspace::ensure_workspace_storage_unmounted(workspace_snapshot);
+    let network_report =
+        network::teardown_workspace_network(&started.assigned_ip, &workspace_snapshot.id);
+    let storage_cleanup = crate::workspace::ensure_workspace_storage_unmounted(workspace_snapshot);
+    // Widen like rollback_commit_failed_start: discarding every teardown
+    // result here hid incomplete rollbacks behind the persist error.
+    let failure =
+        if !network_report.is_complete() || cgroup_cleanup.is_err() || storage_cleanup.is_err() {
+            error.context(format!(
+                "workspace startup rollback incomplete: network={:?}, cgroup={:?}, storage={:?}",
+                network_report.failures,
+                cgroup_cleanup.err(),
+                storage_cleanup.err()
+            ))
+        } else {
+            error
+        };
     let _ = mark_workspace_start_failed(state_dir, &sandbox_snapshot.id, &workspace_snapshot.id);
     sweep_directory_of_unregistered_workspace(state_dir, sandbox_snapshot, workspace_snapshot);
-    let _ = journal.fail(format!("{error:#}"));
-    error.context("failed to record the launched workspace runtime")
+    let _ = journal.fail(format!("{failure:#}"));
+    failure.context("failed to record the launched workspace runtime")
 }
 
 /// Tear down a runtime whose registry commit was refused, and fail its

@@ -127,6 +127,24 @@ pub fn pause_workspace(
         let _ = journal.fail(format!("{error:#}"));
         return Err(error);
     }
+    if let Err(error) = journal.check_cancelled() {
+        // Cancelled after freezing: thaw back so a cancelled pause does
+        // not leave the runtime frozen, like the start/stop paths check.
+        if let Err(rollback) = freeze_workspace_runtime(
+            &sandbox_id,
+            &workspace_id,
+            &current.name,
+            runtime_pid,
+            false,
+        ) {
+            tracing::error!(
+                "failed to thaw workspace '{}' after pause cancellation: {rollback:#}",
+                workspace_id
+            );
+        }
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
     let commit = with_registry_mut(state_dir, |registry| {
         let workspace = registry
             .sandboxes
@@ -249,6 +267,18 @@ pub fn resume_workspace(
         )
     });
     if let Err(error) = thaw {
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
+    if let Err(error) = journal.check_cancelled() {
+        if let Err(rollback) =
+            freeze_workspace_runtime(&sandbox_id, &workspace_id, &current.name, runtime_pid, true)
+        {
+            tracing::error!(
+                "failed to re-freeze workspace '{}' after resume cancellation: {rollback:#}",
+                workspace_id
+            );
+        }
         let _ = journal.fail(format!("{error:#}"));
         return Err(error);
     }

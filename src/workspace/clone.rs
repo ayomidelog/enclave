@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -12,10 +12,10 @@ use super::{
     list_workspaces, workspace_metadata, WorkspaceCreateOptions, WorkspaceMetadata,
 };
 
-static CLONE_SOURCES: OnceLock<Mutex<BTreeSet<(String, String)>>> = OnceLock::new();
+static CLONE_SOURCES: OnceLock<Mutex<BTreeMap<(String, String), usize>>> = OnceLock::new();
 
-fn clone_sources() -> &'static Mutex<BTreeSet<(String, String)>> {
-    CLONE_SOURCES.get_or_init(|| Mutex::new(BTreeSet::new()))
+fn clone_sources() -> &'static Mutex<BTreeMap<(String, String), usize>> {
+    CLONE_SOURCES.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
 /// Cross-process clone-source marker: the in-process set cannot stop a
@@ -28,27 +28,27 @@ const CLONE_SOURCE_MARKER: &str = ".clone-source-active";
 struct CloneSourceGuard {
     sandbox_id: String,
     workspace_id: String,
-    marker_path: Option<PathBuf>,
+    marker_path: PathBuf,
 }
 
 impl CloneSourceGuard {
     fn register(source: &WorkspaceMetadata) -> Self {
-        clone_sources()
+        // Refcounted: concurrent clones of the same source must not let
+        // the first finisher unregister the guard while the second is
+        // still copying - a destroy could then delete the source mid-clone.
+        *clone_sources()
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .insert((source.sandbox_id.clone(), source.id.clone()));
+            .entry((source.sandbox_id.clone(), source.id.clone()))
+            .or_insert(0) += 1;
         let marker_path = Path::new(&source.workspace_path).join(CLONE_SOURCE_MARKER);
         // Best-effort: create_new so a racing clone in another process does
         // not clobber; failure to write the marker only weakens the guard
         // to process-local, never fails the clone.
-        let marker_path = match std::fs::OpenOptions::new()
+        let _ = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&marker_path)
-        {
-            Ok(_) => Some(marker_path),
-            Err(_) => None,
-        };
+            .open(&marker_path);
         Self {
             sandbox_id: source.sandbox_id.clone(),
             workspace_id: source.id.clone(),
@@ -59,12 +59,23 @@ impl CloneSourceGuard {
 
 impl Drop for CloneSourceGuard {
     fn drop(&mut self) {
-        clone_sources()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&(self.sandbox_id.clone(), self.workspace_id.clone()));
-        if let Some(marker) = &self.marker_path {
-            let _ = std::fs::remove_file(marker);
+        let key = (self.sandbox_id.clone(), self.workspace_id.clone());
+        let mut sources = clone_sources().lock().unwrap_or_else(|e| e.into_inner());
+        let drained = match sources.get_mut(&key) {
+            Some(count) => {
+                *count -= 1;
+                *count == 0
+            }
+            None => true,
+        };
+        if drained {
+            sources.remove(&key);
+            drop(sources);
+            // Only the last guard removes the marker: an earlier finisher
+            // must leave it for the clones still running. The path is
+            // always known (not creator-only) so the last dropper can
+            // remove it even if another guard created it.
+            let _ = std::fs::remove_file(&self.marker_path);
         }
     }
 }
@@ -73,7 +84,7 @@ pub(crate) fn clone_source_busy(sandbox_id: &str, workspace_id: &str) -> bool {
     let sources = clone_sources()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    sources.contains(&(sandbox_id.to_string(), workspace_id.to_string()))
+    sources.contains_key(&(sandbox_id.to_string(), workspace_id.to_string()))
 }
 
 /// Cross-process busy check by workspace directory (marker file), for

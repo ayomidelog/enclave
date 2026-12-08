@@ -151,12 +151,17 @@ pub fn stop_workspace_with_certificate(
         if let Err(error) = session::stop_session(pid, starttime_ticks) {
             drop(stop_runtime);
             let _ = journal.fail(format!("{error:#}"));
+            rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
             return Err(error);
         }
     }
     drop(stop_runtime);
 
-    journal.phase("cleanup_resources")?;
+    if let Err(error) = journal.phase("cleanup_resources") {
+        let _ = journal.fail(format!("{error:#}"));
+        rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
+        return Err(error);
+    }
     let cleanup_phase = crate::perf::Timer::new("workspace.stop.cleanup");
     // The host cleanup runs before the registry lock is taken. It unmounts
     // storage, tears down the network, and removes cgroups: none of that reads or
@@ -175,6 +180,7 @@ pub fn stop_workspace_with_certificate(
         Err(error) => {
             drop(cleanup_phase);
             let _ = journal.fail(format!("{error:#}"));
+            rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
             return Err(error);
         }
     };
@@ -284,7 +290,7 @@ pub(crate) fn mark_workspace_stopping(
 /// transition that has already moved the workspace on is not clobbered. The rollback
 /// is best effort: the caller is already returning the error that stopped the stop,
 /// and a failure to write the rollback is reported rather than replacing it.
-fn rollback_workspace_stopping(
+pub(crate) fn rollback_workspace_stopping(
     state_dir: &std::path::Path,
     sandbox_id: &str,
     workspace_id: &str,
