@@ -354,7 +354,18 @@ fn refresh_fetch(
         &String::from_utf8_lossy(&body),
     )?;
     lists::set_channel(state_dir, name, &config.channel, &record.version)?;
-    let _ = lists::prune_versions(state_dir, name, PRUNE_KEEP);
+    match lists::prune_versions(state_dir, name, PRUNE_KEEP) {
+        Ok(dropped) if !dropped.is_empty() => {
+            // The gate's snapshot store and issuer union must forget the
+            // pruned versions too, or they grow without bound and keep
+            // pruned hosts in CA name constraints forever.
+            crate::network::netd::remove_snapshots(name, &dropped);
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!("feed '{name}' prune failed: {error:#}");
+        }
+    }
     Ok(RefreshAttempt::Accepted {
         version: record.version,
         entries,
@@ -419,15 +430,31 @@ fn fetch_url(
                 if response.status().is_redirection() {
                     anyhow::bail!("feed '{url}' redirects outside https/loopback; refusing");
                 }
-                let response = response
-                    .error_for_status()
-                    .with_context(|| format!("feed '{url}' answered an error status"))?;
+                // 429/5xx are transient like transport errors: the retry
+                // loop exists for them too, not just connect failures.
+                let retryable_status = response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+                    || response.status().is_server_error();
+                let response = match response.error_for_status() {
+                    Ok(response) => response,
+                    Err(error) if retryable_status && attempt < FETCH_ATTEMPTS => {
+                        std::thread::sleep(Duration::from_secs(2u64.pow(attempt)));
+                        tracing::warn!(
+                            "feed '{url}' attempt {attempt} failed: {error:#}; retrying"
+                        );
+                        continue;
+                    }
+                    Err(error) => {
+                        return Err(error)
+                            .with_context(|| format!("feed '{url}' answered an error status"));
+                    }
+                };
                 let etag = header_value(&response, reqwest::header::ETAG);
                 let last_modified = header_value(&response, reqwest::header::LAST_MODIFIED);
                 let mut body = Vec::new();
                 let mut stream = response;
                 let mut chunk = [0u8; 64 * 1024];
                 use std::io::Read;
+                let mut read_error: Option<std::io::Error> = None;
                 loop {
                     match stream.read(&mut chunk) {
                         Ok(0) => break,
@@ -438,9 +465,20 @@ fn fetch_url(
                             }
                         }
                         Err(error) => {
-                            anyhow::bail!("feed '{url}' body read failed: {error}");
+                            read_error = Some(error);
+                            break;
                         }
                     }
+                }
+                if let Some(error) = read_error {
+                    if attempt < FETCH_ATTEMPTS {
+                        std::thread::sleep(Duration::from_secs(2u64.pow(attempt)));
+                        tracing::warn!(
+                            "feed '{url}' attempt {attempt} body read failed: {error}; retrying"
+                        );
+                        continue;
+                    }
+                    anyhow::bail!("feed '{url}' body read failed: {error}");
                 }
                 return Ok(Fetched {
                     body: Some(body),
@@ -508,8 +546,13 @@ pub fn refresh_due(
         if !lists::valid_name(&name) {
             continue;
         }
-        let Ok(Some(manifest)) = lists::read_manifest(state_dir, &name) else {
-            continue;
+        let manifest = match lists::read_manifest(state_dir, &name) {
+            Ok(Some(manifest)) => manifest,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!("feed '{name}' manifest unreadable, skipping refresh: {error:#}");
+                continue;
+            }
         };
         let Some(config) = manifest.feed.clone() else {
             continue;

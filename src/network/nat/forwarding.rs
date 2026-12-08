@@ -36,6 +36,17 @@ struct BridgeRuleSpec {
 /// matches in the order they were given and always places the target last, so
 /// building the expected shape the same way keeps it comparable with a dump.
 pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
+    bridge_rules_inner(!super::super::allow_host_local())
+}
+
+/// Every bridge rule shape regardless of the host-local policy: teardown
+/// must retire protection rules even when the operator currently allows
+/// host-local access, or untagged legacy rules survive NAT removal.
+pub(in crate::network) fn all_bridge_rules() -> Vec<BridgeRule> {
+    bridge_rules_inner(true)
+}
+
+fn bridge_rules_inner(include_host_local_protection: bool) -> Vec<BridgeRule> {
     let specs = [
         BridgeRuleSpec {
             table: "filter",
@@ -229,10 +240,9 @@ pub(in crate::network) fn bridge_rules() -> Vec<BridgeRule> {
         },
     ];
 
-    let allow_host_local = super::super::allow_host_local();
     specs
         .into_iter()
-        .filter(|spec| !spec.host_local_protection || !allow_host_local)
+        .filter(|spec| !spec.host_local_protection || include_host_local_protection)
         .map(|spec| {
             let matches = spec
                 .matches
@@ -318,7 +328,7 @@ pub fn remove_nat() -> Result<()> {
     // Retire every tagged bridge rule whatever shape installed it, then the
     // untagged shapes older releases used.
     retire_stale_bridge_rules(&iptables, &[])?;
-    for rule in bridge_rules() {
+    for rule in all_bridge_rules() {
         remove_legacy_bridge_rule(&iptables, &rule)?;
     }
     Ok(())

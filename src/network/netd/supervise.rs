@@ -61,6 +61,10 @@ pub fn ensure_running_with(state_dir: &Path, options: NetdOptions) -> Result<()>
     })();
     if started.is_err() {
         let mut guard = lock();
+        // Signal the supervisor thread to stop: clearing running alone
+        // leaves it retrying orphan generations whose netd children fight
+        // the next ensure's generation over the listen port.
+        guard.shutdown.store(true, Ordering::Relaxed);
         guard.running = false;
         guard.ready = false;
     }
@@ -122,7 +126,12 @@ fn supervise(state_dir: PathBuf, options: NetdOptions) {
         std::thread::sleep(backoff);
         backoff = (backoff * 2).min(MAX_BACKOFF);
     }
-    lock().running = false;
+    // A successor generation may already be running in-process (ensure
+    // after a timeout); only the current generation clears the flag.
+    let mut guard = lock();
+    if Arc::ptr_eq(&guard.shutdown, &shutdown) {
+        guard.running = false;
+    }
 }
 
 /// Record a failed generation: the first failure publishes
@@ -185,9 +194,17 @@ fn run_generation(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit());
-    let child = command
+    let mut child = command
         .spawn()
         .with_context(|| format!("failed to spawn {}", options.binary.display()))?;
+    if !Arc::ptr_eq(&lock().shutdown, shutdown) {
+        // Superseded by a newer ensure while spawning: publishing this
+        // child would overwrite the successor's handle (and a later reap
+        // would kill the successor). Kill ours and stand down.
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!("netd supervision superseded by a newer generation");
+    }
     lock().child = Some(child);
     let stream = connect_control(&options.control, shutdown)?;
     stream.set_read_timeout(Some(READY_TIMEOUT)).ok();
@@ -201,7 +218,7 @@ fn run_generation(
         bail!("enclave-netd did not report ready (got {first:?})");
     }
     lock().ready = true;
-    lock().control_write = stream.try_clone().ok();
+    lock().control_write = Some(stream.try_clone().context("clone control write")?);
     tracing::info!("enclave-netd is ready");
     mark_enforcer_recovered();
     // The pump runs first: repush installs snapshots synchronously and
@@ -215,12 +232,18 @@ fn run_generation(
         .context("spawn netd pump")?;
     repush_all_policies(state_dir);
     let _ = pump_thread.join();
-    reap_child();
+    reap_child(shutdown);
     Ok(())
 }
 
-fn reap_child() {
+fn reap_child(shutdown: &Arc<AtomicBool>) {
     let mut guard = lock();
+    // Only the current generation clears shared state and fails waiters:
+    // a superseded generation reaping here would unregister and kill its
+    // successor.
+    if !Arc::ptr_eq(&guard.shutdown, shutdown) {
+        return;
+    }
     guard.control_write = None;
     // A dead child answers no acks: fail install waiters now instead
     // of hanging them to the timeout.

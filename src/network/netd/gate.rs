@@ -348,6 +348,10 @@ pub(crate) fn resolve_project(state_dir: &Path, workspace_ip: IpAddr) -> String 
         }
         Ok(hit)
     })
+    .map_err(|error| {
+        tracing::warn!("project resolution for {workspace_ip} failed, defaulting: {error:#}");
+        error
+    })
     .ok()
     .flatten()
     .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string())
@@ -360,11 +364,14 @@ pub(crate) fn resolve_insertion_target(
     workspace_ip: IpAddr,
 ) -> Option<InsertTarget> {
     let wanted = workspace_ip.to_string();
-    crate::registry::with_registry(state_dir, |registry| {
+    match crate::registry::with_registry(state_dir, |registry| {
         let mut hit = None;
         for sandbox in registry.sandboxes.values() {
             for workspace in sandbox.workspaces.values() {
                 if workspace.assigned_ip.as_deref() == Some(wanted.as_str()) {
+                    // A stale duplicate-IP record with no runtime must not
+                    // shadow the live holder: keep scanning for a
+                    // pid-bearing match (HashMap order is arbitrary).
                     if let Some(pid) = workspace.runtime_pid {
                         hit = Some(InsertTarget {
                             sandbox: sandbox.metadata.name.clone(),
@@ -372,13 +379,20 @@ pub(crate) fn resolve_insertion_target(
                             pid,
                         });
                     }
-                    break;
                 }
+            }
+            if hit.is_some() {
+                break;
             }
         }
         Ok(hit)
-    })
-    .ok()?
+    }) {
+        Ok(hit) => hit,
+        Err(error) => {
+            tracing::warn!("insertion target resolution for {workspace_ip} failed: {error:#}");
+            None
+        }
+    }
 }
 
 /// Execute one admitted insertion against the workspace netns.

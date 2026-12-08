@@ -63,13 +63,21 @@ pub(crate) fn serve_fd_channel(state_dir: &Path) -> Result<()> {
                             continue;
                         }
                         let active = std::sync::Arc::clone(&active);
-                        std::thread::Builder::new()
+                        let counter = std::sync::Arc::clone(&active);
+                        if let Err(error) = std::thread::Builder::new()
                             .name("netd-fd-request".to_string())
                             .spawn(move || {
                                 let _slot = FdSlot(active);
                                 serve_fd_request(stream);
                             })
-                            .ok();
+                        {
+                            // The FdSlot that decrements on drop was never
+                            // created: hand the slot back explicitly or the
+                            // channel leaks one of MAX_FD_REQUESTS per
+                            // spawn failure until it refuses everything.
+                            counter.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                            tracing::warn!("fd channel thread spawn failed: {error:#}");
+                        }
                     }
                     Err(error) => tracing::debug!("fd channel accept failed: {error:#}"),
                 }
@@ -133,7 +141,22 @@ fn serve_fd_request(stream: std::os::unix::net::UnixStream) {
                 Err(error) => (id, fd_pass_result(id, false, Some(error)), None),
             }
         }
-        Ok(_) => return,
+        Ok(other) => {
+            let name = match &other {
+                NetdToDaemon::Ready { .. } => "ready",
+                NetdToDaemon::Record(_) => "record",
+                NetdToDaemon::Stats(_) => "stats",
+                NetdToDaemon::InsertAddrs { .. } => "insert_addrs",
+                NetdToDaemon::InsertDoh { .. } => "insert_doh",
+                NetdToDaemon::PolicyRejected { .. } => "policy_rejected",
+                NetdToDaemon::SnapshotInstalled { .. } => "snapshot_installed",
+                NetdToDaemon::StatsSnapshot { .. } => "stats_snapshot",
+                NetdToDaemon::DialRequest { .. } => "dial_request",
+                NetdToDaemon::BindRequest { .. } => "bind_request",
+            };
+            tracing::warn!("fd channel received unexpected message from netd: {name}");
+            return;
+        }
         Err(error) => {
             tracing::debug!("fd channel bad request: {error}");
             return;
@@ -151,7 +174,11 @@ fn serve_fd_request(stream: std::os::unix::net::UnixStream) {
         return;
     }
     if let Some(fd) = fd {
-        let _ = send_fd(&stream, fd.as_raw_fd());
+        if let Err(error) = send_fd(&stream, fd.as_raw_fd()) {
+            // The ok=true frame already went out; without this log the
+            // failure is invisible here and netd stalls to its timeout.
+            tracing::warn!("fd channel failed to send fd for request {id}: {error:#}");
+        }
     }
 }
 
@@ -209,8 +236,13 @@ fn dial_for_workspace(
     socket
         .set_nonblocking(true)
         .map_err(|error| error.to_string())?;
+    // The peer supplies timeout_ms; an unbounded value would pin this
+    // request slot (and netd's dial) indefinitely. Clamp to [1ms, 30s].
+    let timeout = timeout
+        .max(Duration::from_millis(1))
+        .min(Duration::from_secs(30));
     socket
-        .connect_timeout(&dst.into(), timeout.max(Duration::from_millis(1)))
+        .connect_timeout(&dst.into(), timeout)
         .map_err(|error| error.to_string())?;
     socket
         .set_nonblocking(false)

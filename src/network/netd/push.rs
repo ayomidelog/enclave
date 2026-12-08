@@ -39,7 +39,18 @@ pub fn set_policy(
     // live: the pid and starttime are the daemon's own metadata, so a
     // failed pin means a dead runtime and dials refuse until re-push.
     let netns = runtime_pid.and_then(|pid| {
-        enclave_netd::enforce::pin_netns(pid, runtime_starttime_ticks.flatten()).map(Arc::new)
+        match enclave_netd::enforce::pin_netns(pid, runtime_starttime_ticks.flatten()) {
+            Ok(file) => Some(Arc::new(file)),
+            Err(error) => {
+                // Without the log, later privileged dials fail with a
+                // generic no-live-workspace error and the pin root cause
+                // (dead runtime vs pid reuse) is invisible.
+                tracing::warn!(
+                    "failed to pin netns for {workspace_ip} pid {pid}                      starttime {runtime_starttime_ticks:?}: {error}"
+                );
+                None
+            }
+        }
     });
     let project = resolve_project(state_dir, workspace_ip);
     let ca_dir = crate::project::project_root(state_dir, &project);

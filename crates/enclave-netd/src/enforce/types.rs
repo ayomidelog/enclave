@@ -39,30 +39,35 @@ pub struct WorkspacePolicy {
 /// different process. `None` expected skips validation (the attach path's
 /// pid is a just-spawned child); any open failure refuses. Used by the
 /// daemon's privileged helper; `netd` itself never pins namespaces.
-pub fn pin_netns(pid: u32, expected: Option<u64>) -> Option<std::fs::File> {
+pub fn pin_netns(pid: u32, expected: Option<u64>) -> Result<std::fs::File, String> {
     if let Some(want) = expected {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map_err(|error| format!("cannot read stat for pid {pid}: {error}"))?;
         // Field 22 is the starttime; the comm (field 2) may hold spaces
         // and parens, so split after its closing paren.
-        let after_comm = stat.rsplit_once(')')?.1;
+        let after_comm = stat
+            .rsplit_once(')')
+            .map(|(_, rest)| rest)
+            .ok_or_else(|| format!("unparseable stat for pid {pid}"))?;
         let mut fields = after_comm.split_whitespace();
         // Fields 3..=21 precede the starttime.
         for _ in 3..22 {
-            fields.next()?;
+            fields
+                .next()
+                .ok_or_else(|| format!("unparseable stat for pid {pid}"))?;
         }
-        let starttime: u64 = fields.next()?.parse().ok()?;
+        let starttime: u64 = fields
+            .next()
+            .and_then(|field| field.parse().ok())
+            .ok_or_else(|| format!("unparseable starttime for pid {pid}"))?;
         if starttime != want {
-            eprintln!("netd: refusing netns for pid {pid}: starttime {starttime} != {want}");
-            return None;
+            return Err(format!(
+                "refusing netns for pid {pid}: starttime {starttime} != {want}"
+            ));
         }
     }
-    match std::fs::File::open(format!("/proc/{pid}/ns/net")) {
-        Ok(file) => Some(file),
-        Err(error) => {
-            eprintln!("netd: cannot open netns for pid {pid}: {error}");
-            None
-        }
-    }
+    std::fs::File::open(format!("/proc/{pid}/ns/net"))
+        .map_err(|error| format!("cannot open netns for pid {pid}: {error}"))
 }
 
 /// Enforcing policies by workspace source IP. Values are shared so the

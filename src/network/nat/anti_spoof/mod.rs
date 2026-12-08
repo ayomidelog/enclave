@@ -117,8 +117,11 @@ pub fn ensure_workspaces_anti_spoofing(targets: &[(&str, &str, &str)]) -> Result
     if missing.is_empty() {
         return Ok(());
     }
-    if super::primitives::insert_filter_rules_first(&iptables, &missing).is_ok() {
-        return Ok(());
+    match super::primitives::insert_filter_rules_first(&iptables, &missing) {
+        Ok(()) => return Ok(()),
+        Err(error) => {
+            tracing::warn!("batched anti-spoofing rule installation failed: {error:#}");
+        }
     }
     tracing::debug!(
         "batched anti-spoofing rule installation for {} workspaces was rejected; installing workspace by workspace",
@@ -210,8 +213,11 @@ pub fn remove_workspaces_anti_spoofing(targets: &[(&str, &str)]) -> Result<()> {
         .iter()
         .map(|(chain, args)| (*chain, args.as_slice()))
         .collect::<Vec<_>>();
-    if super::primitives::delete_filter_rules(&iptables, &batch_refs).is_ok() {
-        return verify_workspaces_anti_spoofing_absent(&iptables, targets);
+    match super::primitives::delete_filter_rules(&iptables, &batch_refs) {
+        Ok(()) => return verify_workspaces_anti_spoofing_absent(&iptables, targets),
+        Err(error) => {
+            tracing::warn!("batched anti-spoofing rule deletion failed: {error:#}");
+        }
     }
     tracing::debug!(
         "batched anti-spoofing rule deletion for {} workspaces was rejected; deleting workspace by workspace",
@@ -279,8 +285,11 @@ fn remove_listed_anti_spoof_rules(
         .iter()
         .map(|(chain, args)| (*chain, args.as_slice()))
         .collect::<Vec<_>>();
-    if super::primitives::delete_filter_rules(iptables, &batch_refs).is_ok() {
-        return Ok(());
+    match super::primitives::delete_filter_rules(iptables, &batch_refs) {
+        Ok(()) => return Ok(()),
+        Err(error) => {
+            tracing::warn!("batched anti-spoofing rule deletion for {veth_host} failed: {error:#}");
+        }
     }
 
     tracing::debug!(

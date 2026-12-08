@@ -123,11 +123,29 @@ fn revoke_in_netns(
         entries_seen: entries.len() as u64,
         deleted: 0,
     };
+    // A hard destroy failure must not abandon the remaining condemned
+    // flows: collect failures and report them aggregated at the end, with
+    // the count already deleted in the message.
+    let mut failures: Vec<String> = Vec::new();
     for entry in &entries {
         if condemn(entry.dst) {
-            socket.destroy(entry)?;
-            report.deleted += 1;
+            match socket.destroy(entry) {
+                Ok(()) => report.deleted += 1,
+                Err(error) => {
+                    tracing::warn!("failed to destroy conntrack flow {}: {error:#}", entry.dst);
+                    failures.push(format!("{}: {error:#}", entry.dst));
+                }
+            }
         }
+    }
+    if !failures.is_empty() {
+        bail!(
+            "failed to destroy {} of {} condemned conntrack flows ({} deleted): {}",
+            failures.len(),
+            failures.len() + report.deleted as usize,
+            report.deleted,
+            failures.join("; ")
+        );
     }
     Ok(report)
 }
@@ -168,7 +186,10 @@ impl Netlink {
             tv_sec: 5,
             tv_usec: 0,
         };
-        unsafe {
+        // The timeout is the only thing keeping a stalled dump from
+        // hanging the revocation thread forever; if setting it fails,
+        // fail loud here instead of blocking indefinitely later.
+        let option = unsafe {
             libc::setsockopt(
                 fd.as_raw_fd(),
                 libc::SOL_SOCKET,
@@ -177,6 +198,12 @@ impl Netlink {
                 std::mem::size_of::<libc::timeval>() as libc::socklen_t,
             )
         };
+        if option != 0 {
+            bail!(
+                "failed to set netlink receive timeout: {}",
+                std::io::Error::last_os_error()
+            );
+        }
         Ok(Self { fd, seq: 0 })
     }
 

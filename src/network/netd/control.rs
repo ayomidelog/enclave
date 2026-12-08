@@ -176,6 +176,10 @@ pub(crate) fn pump(
                 // admitting for the workspace; the nft layer still holds
                 // whatever it was last told, and the error is loud.
                 gate_lock().clear(workspace_ip);
+                // remove_policy refreshes the union after clearing; a
+                // rejection must too, or the workspace's hosts stay in
+                // the CA name constraints until an unrelated mutation.
+                super::refresh_issuer_union();
                 tracing::error!("enclave-netd rejected the policy for {workspace_ip}: {error}");
             }
             Ok(NetdToDaemon::SnapshotInstalled { id, ok, error, .. }) => {

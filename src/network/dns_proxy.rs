@@ -177,14 +177,38 @@ fn serve_udp(socket: UdpSocket) {
     }
 }
 
+/// Concurrent DNS-over-TCP connections served at once. Stalled workspace
+/// clients otherwise accumulate one blocked thread each without bound
+/// (the fd channel caps at 32 for the same reason).
+const MAX_TCP_CONNS: usize = 64;
+
 fn serve_tcp(listener: std::net::TcpListener) {
+    static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                std::thread::Builder::new()
+                if ACTIVE.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= MAX_TCP_CONNS {
+                    ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    tracing::warn!("DNS proxy TCP refused: too many concurrent connections");
+                    continue;
+                }
+                if std::thread::Builder::new()
                     .name("enclave-dns-proxy-conn".to_string())
-                    .spawn(move || serve_tcp_conn(stream))
-                    .ok();
+                    .spawn(move || {
+                        struct Slot;
+                        impl Drop for Slot {
+                            fn drop(&mut self) {
+                                ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                        let _slot = Slot;
+                        serve_tcp_conn(stream)
+                    })
+                    .is_err()
+                {
+                    ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    tracing::warn!("DNS proxy TCP thread spawn failed");
+                }
             }
             Err(error) => tracing::warn!("DNS proxy TCP accept failed: {error}"),
         }
@@ -192,6 +216,11 @@ fn serve_tcp(listener: std::net::TcpListener) {
 }
 
 fn serve_tcp_conn(mut stream: std::net::TcpStream) {
+    // Per-read/write timeouts so a trickling or stalled client cannot
+    // hold the connection thread forever.
+    let io_timeout = std::time::Duration::from_secs(10);
+    let _ = stream.set_read_timeout(Some(io_timeout));
+    let _ = stream.set_write_timeout(Some(io_timeout));
     let peer = stream.peer_addr().map(|peer| peer.ip()).ok();
     let mut length = [0u8; 2];
     while stream.read_exact(&mut length).is_ok() {
@@ -551,7 +580,9 @@ fn record(observed: VerdictRecord<'_>) {
         };
         entry.mode = enclave_netpolicy::policy::Mode::Enforce;
         entry.answers = observed.addresses;
-        let _ = super::decision_log::ingest(&state_dir, entry);
+        if let Err(error) = super::decision_log::ingest(&state_dir, entry) {
+            tracing::warn!("failed to record DNS decision: {error:#}");
+        }
     }
     let mut guard = lock();
     if observed.verdict == Verdict::Deny {

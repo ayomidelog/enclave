@@ -61,7 +61,7 @@ pub fn set_channel(state_dir: &Path, name: &str, channel: &str, version: &str) -
 /// never breaks live enforcement — but a pruned pin would fail its
 /// next resolve (repush, re-apply), so pins stay on disk like channel
 /// targets.
-pub fn prune_versions(state_dir: &Path, name: &str, keep: usize) -> Result<usize> {
+pub fn prune_versions(state_dir: &Path, name: &str, keep: usize) -> Result<Vec<String>> {
     let manifest =
         read_manifest(state_dir, name)?.ok_or_else(|| anyhow::anyhow!("unknown list '{name}'"))?;
     let mut pinned: std::collections::HashSet<String> =
@@ -76,16 +76,16 @@ pub fn prune_versions(state_dir: &Path, name: &str, keep: usize) -> Result<usize
             pinned.insert(version.clone());
         }
     }
-    let mut dropped = 0usize;
+    let mut dropped: Vec<String> = Vec::new();
     for version in manifest.versions.keys() {
         if pinned.contains(version) {
             continue;
         }
         let _ = std::fs::remove_file(snap_path(state_dir, name, version));
         let _ = std::fs::remove_file(source_path(state_dir, name, version));
-        dropped += 1;
+        dropped.push(version.clone());
     }
-    if dropped > 0 {
+    if !dropped.is_empty() {
         let mut manifest = manifest;
         manifest
             .versions

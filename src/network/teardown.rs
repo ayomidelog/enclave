@@ -29,7 +29,9 @@ pub fn remove_veth(veth_host: &str) -> Result<()> {
     // deleted: the name is derivable, so holding it is not evidence of ownership.
     if !interface_is_workspace_veth(veth_host) {
         if veth_is_present(veth_host) {
-            tracing::warn!(
+            // Not absent: reporting Ok here let cleanup mark veth_absent
+            // (and is_complete pass) while the interface still exists.
+            anyhow::bail!(
                 "refusing to delete interface {veth_host}: it is not a workspace veth attached to {}",
                 super::bridge::BRIDGE_NAME
             );

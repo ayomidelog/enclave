@@ -145,6 +145,10 @@ pub fn teardown_workspace_networks(workspaces: &[(String, String)]) -> Vec<Netwo
     }
     // Targets whose IP parses contribute to the combined removal; the rest
     // keep their per-workspace failure report from the parallel pass.
+    // Dedupe by (veth, ip): a duplicated target would emit duplicate -D
+    // lines in one iptables-restore script, the second delete is rejected,
+    // and the whole batch (and its fast path) is abandoned.
+    let mut seen_targets = std::collections::HashSet::new();
     let combined_targets = workspaces
         .iter()
         .filter_map(|(ip, id)| {
@@ -153,6 +157,7 @@ pub fn teardown_workspace_networks(workspaces: &[(String, String)]) -> Vec<Netwo
                 (veth_host, ip.clone())
             })
         })
+        .filter(|target| seen_targets.insert(target.clone()))
         .collect::<Vec<_>>();
     let combined_refs = combined_targets
         .iter()
@@ -173,6 +178,13 @@ pub fn teardown_workspace_networks(workspaces: &[(String, String)]) -> Vec<Netwo
     // When the combined removal fails, the parallel pass runs the single
     // teardown per workspace, which is exactly today's behavior including its
     // per-workspace retry and report. The combined pass is only a fast path.
+    if let Err(error) = &combined {
+        // Without this, a systemic failure (e.g. iptables missing) is only
+        // visible indirectly through repeated per-workspace failures.
+        tracing::warn!(
+            "combined anti-spoofing removal failed, falling back per workspace: {error:#}"
+        );
+    }
     let rules_removed = combined.is_ok();
     crate::parallel::map_bounded(workspaces.to_vec(), workers, move |(ip, id)| {
         if rules_removed {

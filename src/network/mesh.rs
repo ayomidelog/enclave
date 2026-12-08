@@ -94,11 +94,14 @@ pub fn remove_link(
             .sandboxes
             .get_mut(&sandbox_id)
             .ok_or_else(|| anyhow::anyhow!("sandbox '{sandbox_id}' not found"))?;
-        let from = resolve_workspace_id(sandbox, from_selector).ok();
-        let to = resolve_workspace_id(sandbox, to_selector).ok();
+        // Unknown endpoints are an error, like add_link: silently
+        // removing nothing hid typos. Removing a nonexistent *link*
+        // between known workspaces stays a no-op Ok.
+        let from = resolve_workspace_id(sandbox, from_selector)?;
+        let to = resolve_workspace_id(sandbox, to_selector)?;
         sandbox.metadata.mesh_links.retain(|link| {
-            !(Some(link.from_workspace.as_str()) == from.as_deref()
-                && Some(link.to_workspace.as_str()) == to.as_deref()
+            !(link.from_workspace == from
+                && link.to_workspace == to
                 && link.port == port
                 && link.protocol == protocol)
         });

@@ -316,7 +316,7 @@ fn prune_spares_pins_channels_and_keep() {
     set_channel(&dir, "ads", "stable", "3").expect("channel");
     registry_with_doc(&dir, "one", &["ads@1"]);
     let dropped = prune_versions(&dir, "ads", 1).expect("prune");
-    assert_eq!(dropped, 1);
+    assert_eq!(dropped, vec!["2".to_string()]);
     // v1 survives on its pin (a pruned pin would fail its next
     // resolve), v3 on channel and keep; only v2 drops.
     let manifest = read_manifest(&dir, "ads").expect("read").expect("manifest");
