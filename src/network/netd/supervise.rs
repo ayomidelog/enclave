@@ -34,27 +34,37 @@ pub fn ensure_running_with(state_dir: &Path, options: NetdOptions) -> Result<()>
         guard.ready = false;
         guard.shutdown = Arc::new(AtomicBool::new(false));
     }
-    if let Some(parent) = options.control.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let state_dir = state_dir.to_path_buf();
-    serve_fd_channel(&state_dir)?;
-    std::thread::Builder::new()
-        .name("netd-supervisor".to_string())
-        .spawn(move || supervise(state_dir, options))
-        .context("failed to spawn netd supervisor")?;
-    // The supervisor retries forever, so the timeout here is the failure
-    // signal: no Ready in time means every generation failed fast.
-    let deadline = Instant::now() + ENSURE_TIMEOUT;
-    loop {
-        if lock().ready {
-            return Ok(());
+    // From here, failure must unpublish running: leaving it set would make
+    // later ensure calls return Ok against a supervisor that never started.
+    let started = (|| -> Result<()> {
+        if let Some(parent) = options.control.parent() {
+            std::fs::create_dir_all(parent)?;
         }
-        if Instant::now() >= deadline {
-            bail!("enclave-netd did not become ready within 15s; see daemon log");
+        let state_dir = state_dir.to_path_buf();
+        serve_fd_channel(&state_dir)?;
+        std::thread::Builder::new()
+            .name("netd-supervisor".to_string())
+            .spawn(move || supervise(state_dir, options))
+            .context("failed to spawn netd supervisor")?;
+        // The supervisor retries forever, so the timeout here is the failure
+        // signal: no Ready in time means every generation failed fast.
+        let deadline = Instant::now() + ENSURE_TIMEOUT;
+        loop {
+            if lock().ready {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                bail!("enclave-netd did not become ready within 15s; see daemon log");
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
-        std::thread::sleep(Duration::from_millis(50));
+    })();
+    if started.is_err() {
+        let mut guard = lock();
+        guard.running = false;
+        guard.ready = false;
     }
+    started
 }
 
 /// Whether supervision has a ready generation. The scrape reads

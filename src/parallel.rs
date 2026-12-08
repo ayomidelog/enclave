@@ -57,7 +57,14 @@ where
                 let Some((index, item)) = next else {
                     return;
                 };
-                let result = job(item);
+                // A panicking job loses its slot (callers read None as
+                // "did not complete") instead of killing the whole batch
+                // and every sibling item with it.
+                let result =
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(item))) {
+                        Ok(result) => result,
+                        Err(_) => continue,
+                    };
                 let mut results = results
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());

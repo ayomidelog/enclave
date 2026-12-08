@@ -52,7 +52,10 @@ impl EventBroker {
                 tracing::warn!("failed to trim the event log: {error:#}");
             }
         }
-        let next_seq = kept.back().map(|event| event.seq + 1).unwrap_or(1);
+        let next_seq = kept
+            .back()
+            .map(|event| event.seq.saturating_add(1))
+            .unwrap_or(1);
         let persisted = kept.len() as u64;
         Arc::new(Self {
             state: Mutex::new(State {
@@ -102,7 +105,7 @@ impl EventBroker {
         let (event, trim_to) = {
             let mut state = self.lock();
             let seq = state.next_seq;
-            state.next_seq += 1;
+            state.next_seq = state.next_seq.saturating_add(1);
             let event = Event {
                 seq,
                 event_type,
@@ -174,7 +177,7 @@ fn has_newer(state: &State, since: u64) -> bool {
 
 fn snapshot(state: &State, since: u64) -> Batch {
     let oldest = state.events.front().map(|event| event.seq);
-    let gap_from = oldest.filter(|oldest| since != 0 && since + 1 < *oldest);
+    let gap_from = oldest.filter(|oldest| since != 0 && since.saturating_add(1) < *oldest);
     Batch {
         events: state
             .events

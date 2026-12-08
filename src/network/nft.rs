@@ -474,6 +474,9 @@ fn quote_comment(comment: &str) -> String {
                 quoted.push('\\');
                 quoted.push(byte as char);
             }
+            // Control bytes (incl. newlines from unvalidated names) would
+            // break out of the one-line element literal.
+            0x00..=0x1f | 0x7f => quoted.push('?'),
             _ => quoted.push(byte as char),
         }
     }

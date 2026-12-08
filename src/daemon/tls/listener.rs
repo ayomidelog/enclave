@@ -181,7 +181,13 @@ impl TlsListener {
     /// completes the handshake, authenticates the head, submits the bridged
     /// request, and spawns the relay; the accept loop returns immediately.
     pub(crate) fn accept(&self, workers: &Arc<RequestWorkerPool>) -> Result<()> {
-        let (tcp, peer) = self.listener.accept()?;
+        // Nonblocking listener: WouldBlock just means "no connection yet"
+        // (the serve loop polls accept), not a failure to report.
+        let (tcp, peer) = match self.listener.accept() {
+            Ok(pair) => pair,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
         if !self.handshakes.try_acquire() {
             tracing::warn!(
                 client = %peer,

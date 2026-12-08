@@ -71,9 +71,10 @@ pub fn count_project_snapshots(state_dir: &Path, project: &str) -> Result<usize>
                 total += entries
                     .flatten()
                     .filter(|entry| {
-                        entry
-                            .file_type()
-                            .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+                        !entry.file_name().to_string_lossy().starts_with('.')
+                            && entry
+                                .file_type()
+                                .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
                     })
                     .count();
             }
@@ -212,8 +213,16 @@ pub(crate) fn scan_snapshot_metadata(
         }
         let metadata_path = path.join("snapshot.json");
         let snapshot = if metadata_path.exists() {
-            let raw = fs::read_to_string(&metadata_path)
-                .with_context(|| format!("failed to read {}", metadata_path.display()))?;
+            let raw = match fs::read_to_string(&metadata_path) {
+                Ok(raw) => raw,
+                // Vanished between listing and reading (concurrent delete):
+                // skip it instead of failing the whole list call.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("failed to read {}", metadata_path.display()));
+                }
+            };
             serde_json::from_str::<SnapshotMetadata>(&raw)
                 .with_context(|| format!("failed to parse {}", metadata_path.display()))?
         } else {

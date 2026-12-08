@@ -239,7 +239,13 @@ impl InsertionGate {
         if now.duration_since(slot.started) >= Duration::from_secs(MAX_INSERT_TTL_SECS) {
             *slot = CountWindow::new(now);
         }
+        // One insertion batch counts each address once: duplicates in the
+        // same request refresh the kernel TTL but must not double-charge.
+        let mut seen = std::collections::HashSet::new();
         for addr in addrs {
+            if !seen.insert(*addr) {
+                continue;
+            }
             match addr {
                 IpAddr::V4(_) => slot.v4 += 1,
                 IpAddr::V6(_) => slot.v6 += 1,
