@@ -44,7 +44,40 @@ pub(crate) fn run_workspace_session_launch(args: WorkspaceSessionLaunchArgs) -> 
                 ForkResult::Parent { .. } => {
                     std::process::exit(0);
                 }
-                ForkResult::Child => exec_workspace_session_init(&args),
+                ForkResult::Child => {
+                    if args.apparmor_profile.is_empty() && args.selinux_label.is_empty() {
+                        // No LSM label to apply: an execve would only re-map the
+                        // same binary into the same process state, so run the
+                        // init step in-process and save that exec on the start
+                        // critical path. With a label the exec path below stays,
+                        // because the label transition happens at execve.
+                        run_workspace_session_init(WorkspaceSessionInitArgs {
+                            rootfs: args.rootfs.clone(),
+                            workspace_fs: args.workspace_fs.clone(),
+                            workspace_id: args.workspace_id.clone(),
+                            mount_target: args.mount_target.clone(),
+                            mount_ref: args.mount_ref.clone(),
+                            pid_ref: args.pid_ref.clone(),
+                            pid_file: args.pid_file.clone(),
+                            ready_file: args.ready_file.clone(),
+                            cpu_limit: args.cpu_limit.clone(),
+                            memory_limit_kb: args.memory_limit_kb.clone(),
+                            proc_limit: args.proc_limit.clone(),
+                            nofile_limit: args.nofile_limit.clone(),
+                            workspace_hostname: args.workspace_hostname.clone(),
+                            session_helper: args.session_helper.clone(),
+                            apparmor_profile: args.apparmor_profile.clone(),
+                            selinux_label: args.selinux_label.clone(),
+                            workspace_idmap_option: args.workspace_idmap_option.clone(),
+                            disk_backed_tmp: args.disk_backed_tmp,
+                            root_overlay_upper: args.root_overlay_upper.clone(),
+                            root_overlay_work: args.root_overlay_work.clone(),
+                            root_overlay_merged: args.root_overlay_merged.clone(),
+                        })
+                    } else {
+                        exec_workspace_session_init(&args)
+                    }
+                }
             }
         }
     }

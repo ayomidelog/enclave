@@ -71,7 +71,9 @@ pub fn restore_workspace_snapshot(
         workspace_selector,
         snapshot_name,
     )?;
-    with_registry_mut(state_dir, |registry| {
+    // Phase 1 (locked): resolve, stop any runtime, and mark the workspace
+    // transitional so a competing start is refused while the copy runs.
+    let (workspace_id, workspace) = with_registry_mut(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
         let sandbox = registry
             .sandboxes
@@ -91,16 +93,41 @@ pub fn restore_workspace_snapshot(
             }
             set_workspace_stopped(sandbox, &workspace_id)?;
         }
-
-        restore_snapshot_filesystem(&workspace, snapshot_name)?;
-
-        let result = sandbox
+        let record = sandbox
             .workspaces
-            .get(&workspace_id)
-            .cloned()
+            .get_mut(&workspace_id)
             .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
-        Ok(result)
-    })
+        record.status = crate::workspace::types::WorkspaceStatus::Stopping;
+        Ok((workspace_id, workspace))
+    })?;
+    // Phase 2 (unlocked): the filesystem copy is content-sized and must not
+    // hold the registry lock; the transitional status above is the guard
+    // against a competing start meanwhile.
+    // Either way the transitional mark comes off under the lock; the stop
+    // cleanup for a workspace that had a runtime already ran in phase 1.
+    let finish = |state_dir: &Path,
+                  sandbox_selector: &str,
+                  workspace_id: &str|
+     -> Result<WorkspaceMetadata> {
+        with_registry_mut(state_dir, |registry| {
+            let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
+            let sandbox = registry
+                .sandboxes
+                .get_mut(&sandbox_id)
+                .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+            let record = sandbox
+                .workspaces
+                .get_mut(workspace_id)
+                .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
+            record.status = crate::workspace::types::WorkspaceStatus::Stopped;
+            Ok(record.clone())
+        })
+    };
+    if let Err(error) = restore_snapshot_filesystem(&workspace, snapshot_name) {
+        let _ = finish(state_dir, sandbox_selector, &workspace_id);
+        return Err(error);
+    }
+    finish(state_dir, sandbox_selector, &workspace_id)
 }
 
 pub fn restore_workspace_snapshot_from(
@@ -119,9 +146,12 @@ pub fn restore_workspace_snapshot_from(
         source_workspace_selector,
         snapshot_name,
     )?;
-    with_registry_mut(state_dir, |registry| {
-        let (sandbox_id, workspace_id, workspace, target_project) = {
-            let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
+    // Phase 1 (locked): resolve both sides, stop the target runtime, and
+    // mark the target transitional so a competing start is refused while
+    // the copy runs unlocked in phase 2.
+    let (workspace_id, workspace, source) = with_registry_mut(state_dir, |registry| {
+        let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
+        let (workspace_id, workspace, target_project) = {
             let sandbox = registry
                 .sandboxes
                 .get(&sandbox_id)
@@ -133,7 +163,7 @@ pub fn restore_workspace_snapshot_from(
                 .cloned()
                 .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
             let target_project = crate::project::sandbox_project(&sandbox.metadata);
-            (sandbox_id, workspace_id, workspace, target_project)
+            (workspace_id, workspace, target_project)
         };
         let source = {
             let source_sandbox_id = resolve_sandbox_id(registry, source_sandbox_selector)?;
@@ -154,6 +184,25 @@ pub fn restore_workspace_snapshot_from(
         };
         crate::plugin::storage::ensure_snapshot_local(state_dir, &source, snapshot_name)?;
 
+        let sandbox = registry
+            .sandboxes
+            .get_mut(&sandbox_id)
+            .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+        if workspace.status.may_have_runtime() {
+            if let Some(pid) = workspace.runtime_pid {
+                session::stop_session(pid, workspace.runtime_starttime_ticks)?;
+            }
+            set_workspace_stopped(sandbox, &workspace_id)?;
+        }
+        let record = sandbox
+            .workspaces
+            .get_mut(&workspace_id)
+            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
+        record.status = crate::workspace::types::WorkspaceStatus::Stopping;
+        Ok((workspace_id, workspace, source))
+    })?;
+    // Phase 2 (unlocked): source checks and the filesystem copy.
+    let copy = || -> Result<()> {
         let source_dir = crate::fsutil::ensure_path_within(
             Path::new(&source.workspace_path),
             &snapshot_path(&source, snapshot_name),
@@ -173,27 +222,31 @@ pub fn restore_workspace_snapshot_from(
                 );
             }
         }
-
-        let sandbox = registry
-            .sandboxes
-            .get_mut(&sandbox_id)
-            .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-        if workspace.status.may_have_runtime() {
-            if let Some(pid) = workspace.runtime_pid {
-                session::stop_session(pid, workspace.runtime_starttime_ticks)?;
-            }
-            set_workspace_stopped(sandbox, &workspace_id)?;
-        }
-
-        restore_snapshot_filesystem_from(&workspace, &source_dir, snapshot_name)?;
-
-        let result = sandbox
-            .workspaces
-            .get(&workspace_id)
-            .cloned()
-            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
-        Ok(result)
-    })
+        restore_snapshot_filesystem_from(&workspace, &source_dir, snapshot_name)
+    };
+    let finish = |state_dir: &Path,
+                  sandbox_selector: &str,
+                  workspace_id: &str|
+     -> Result<WorkspaceMetadata> {
+        with_registry_mut(state_dir, |registry| {
+            let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
+            let sandbox = registry
+                .sandboxes
+                .get_mut(&sandbox_id)
+                .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+            let record = sandbox
+                .workspaces
+                .get_mut(workspace_id)
+                .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
+            record.status = crate::workspace::types::WorkspaceStatus::Stopped;
+            Ok(record.clone())
+        })
+    };
+    if let Err(error) = copy() {
+        let _ = finish(state_dir, sandbox_selector, &workspace_id);
+        return Err(error);
+    }
+    finish(state_dir, sandbox_selector, &workspace_id)
 }
 
 mod directory;

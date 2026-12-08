@@ -188,6 +188,23 @@ fn write_host_pid(pid_file: &str) -> Result<()> {
 /// it is the last thing this process does. When an LSM profile is configured the
 /// helper is entered through setpriv, which is the only way to apply it at exec.
 fn exec_bootstrap_helper(args: &WorkspaceSessionInitArgs) -> Result<()> {
+    if args.apparmor_profile.is_empty() && args.selinux_label.is_empty() {
+        // No LSM label to apply and the plain exec path set no no_new_privs,
+        // so running the bootstrap step in-process is the same process state
+        // without the execve. With a label, setpriv must apply it at execve.
+        return run_workspace_session_bootstrap(WorkspaceSessionBootstrapArgs {
+            rootfs: args.rootfs.clone(),
+            workspace_fs: args.workspace_fs.clone(),
+            workspace_id: args.workspace_id.clone(),
+            mount_target: args.mount_target.clone(),
+            workspace_idmap_option: args.workspace_idmap_option.clone(),
+            disk_backed_tmp: args.disk_backed_tmp,
+            root_overlay_upper: args.root_overlay_upper.clone(),
+            root_overlay_work: args.root_overlay_work.clone(),
+            root_overlay_merged: args.root_overlay_merged.clone(),
+            ready_file: args.ready_file.clone(),
+        });
+    }
     let mut command = if args.apparmor_profile.is_empty() && args.selinux_label.is_empty() {
         Command::new(&args.session_helper)
     } else {
