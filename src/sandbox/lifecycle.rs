@@ -166,7 +166,7 @@ pub use stop::{pause_sandbox, resume_sandbox, stop_sandbox};
 pub use update::update_sandbox_limits;
 
 // Shared between the sandbox lifecycle modules above.
-pub(crate) use update::persist_sandbox_metadata;
+pub(crate) use update::{persist_sandbox_metadata, persist_sandbox_metadata_with};
 
 #[cfg(test)]
 #[path = "../../tests/src/sandbox/lifecycle/mod.rs"]

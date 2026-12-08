@@ -29,25 +29,53 @@ pub fn start_sandbox(state_dir: &Path, selector: &str) -> Result<SandboxMetadata
                 );
             }
             entry.metadata.status = SandboxStatus::Starting;
-            persist_sandbox_metadata(&entry.metadata)?;
+            // BestEffort: the durable evidence is this mutation's registry
+            // save; sandbox.json is rewritten Required at the commit below.
+            persist_sandbox_metadata_with(&entry.metadata, crate::fsutil::Durability::BestEffort)?;
             Ok(sandbox_id)
         })?
     };
     journal.phase("mount_rootfs")?;
     let metadata = {
         let _timer = crate::perf::Timer::new("sandbox.start.mount_commit");
-        match with_registry_mut(state_dir, |registry| {
+        // Mount outside the registry lock (it can take tens of ms under
+        // load and stalled every other lifecycle op): snapshot the record,
+        // layout+mount unlocked, then commit Running under the lock with
+        // an identity recheck. The durable Starting mark above is what
+        // makes the unlocked window crash-safe.
+        let snapshot = with_registry(state_dir, |registry| {
             let entry = registry
                 .sandboxes
-                .get_mut(&sandbox_id)
+                .get(&sandbox_id)
                 .ok_or_else(|| anyhow!("sandbox '{}' not found", selector))?;
-            normalize_sandbox_metadata(&mut entry.metadata);
-            ensure_sandbox_layout(&entry.metadata)?;
-            mounts::ensure_rootfs_mounted(&entry.metadata)?;
-            entry.metadata.status = SandboxStatus::Running;
-            persist_sandbox_metadata(&entry.metadata)?;
             Ok(entry.metadata.clone())
-        }) {
+        });
+        let mounted = snapshot.and_then(|mut metadata| {
+            normalize_sandbox_metadata(&mut metadata);
+            ensure_sandbox_layout(&metadata)?;
+            mounts::ensure_rootfs_mounted(&metadata)?;
+            Ok(metadata)
+        });
+        let committed = mounted.and_then(|_| {
+            with_registry_mut(state_dir, |registry| {
+                let entry = registry
+                    .sandboxes
+                    .get_mut(&sandbox_id)
+                    .ok_or_else(|| anyhow!("sandbox '{}' not found", selector))?;
+                if entry.metadata.status != SandboxStatus::Starting {
+                    bail!(
+                        "sandbox '{}' changed state while starting (now {:?})",
+                        entry.metadata.id,
+                        entry.metadata.status
+                    );
+                }
+                normalize_sandbox_metadata(&mut entry.metadata);
+                entry.metadata.status = SandboxStatus::Running;
+                persist_sandbox_metadata(&entry.metadata)?;
+                Ok(entry.metadata.clone())
+            })
+        });
+        match committed {
             Ok(metadata) => metadata,
             Err(error) => {
                 rollback_failed_start(state_dir, &sandbox_id);
