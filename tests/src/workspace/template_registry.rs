@@ -121,3 +121,37 @@ fn fetch_accepts_file_urls_with_a_digest_pin() {
     assert!(format!("{error:#}").contains("https://"), "{error:#}");
     let _ = std::fs::remove_dir_all(state);
 }
+
+#[test]
+fn git_fetch_refuses_command_transports_and_option_like_revs() {
+    for url in [
+        "ext::sh -c id",
+        "fd::0",
+        "-oProxyCommand=id",
+        "http://example.test/repo.git",
+        "https://example.test/repo.git\nid",
+    ] {
+        assert!(validate_git_url(url).is_err(), "must refuse {url:?}");
+    }
+    for url in [
+        "https://example.test/repo.git",
+        "ssh://git@example.test/repo.git",
+        "git@example.test:org/repo.git",
+        "file:///srv/repos/node.git",
+    ] {
+        assert!(validate_git_url(url).is_ok(), "must admit {url:?}");
+    }
+    assert!(validate_git_rev("--upload-pack=touch pwned").is_err());
+    assert!(validate_git_rev("").is_err());
+    assert!(validate_git_rev("v1.2.3").is_ok());
+}
+
+#[test]
+fn fetch_staging_dirs_are_created_unique() {
+    let first = temporary_dir("template-fetch-test");
+    let second = temporary_dir("template-fetch-test");
+    assert_ne!(first, second);
+    assert!(first.is_dir() && second.is_dir());
+    let _ = std::fs::remove_dir_all(&first);
+    let _ = std::fs::remove_dir_all(&second);
+}

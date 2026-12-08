@@ -95,7 +95,7 @@ impl CountWindow {
             // counts until the window fully elapses.
             let numerator = count as u128 * remaining.as_nanos();
             let denominator = window.as_nanos();
-            ((numerator + denominator - 1) / denominator) as u64
+            numerator.div_ceil(denominator) as u64
         };
         (decayed(self.v4), decayed(self.v6))
     }

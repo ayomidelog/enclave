@@ -44,6 +44,9 @@ impl HostCommand {
         // Children inherit a standard PATH for any nested lookups they make,
         // for the same reason.
         command.env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
+        for (key, value) in &self.envs {
+            command.env(key, value);
+        }
         command.args(&self.args);
         command.stdin(if self.stdin.is_some() {
             Stdio::piped()

@@ -10,7 +10,6 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -320,13 +319,18 @@ fn download_url(url: &str, staging: &Path) -> Result<PathBuf> {
     let file_name = url
         .rsplit('/')
         .next()
-        .filter(|name| !name.is_empty())
+        .filter(|name| !name.is_empty() && *name != "." && *name != "..")
         .unwrap_or("template.tar.gz");
     let destination = staging.join(file_name);
-    let output = Command::new("curl")
+    // --proto-redir pins redirect targets to the same schemes as the initial
+    // URL: without it an https URL can redirect-downgrade to plain http (or
+    // to file://) and the archive arrives unauthenticated.
+    let output = crate::hostcmd::HostCommand::new("curl")
         .args([
             "-fsSL",
             "--proto",
+            "=https,file",
+            "--proto-redir",
             "=https,file",
             "--retry",
             "3",
@@ -336,20 +340,20 @@ fn download_url(url: &str, staging: &Path) -> Result<PathBuf> {
         ])
         .arg(&destination)
         .arg(url)
-        .output()
+        .timeout(ARCHIVE_TIMEOUT)
+        .run()
         .with_context(|| format!("failed to run curl for {url}"))?;
-    if !output.status.success() {
-        bail!(
-            "download failed for {url}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+    if !output.success() {
+        bail!("download failed for {url}: {}", output.stderr_text().trim());
     }
     let signature_destination =
         destination.with_extension(format!("{}.minisig", destination_extension(&destination)));
-    let _ = Command::new("curl")
+    let _ = crate::hostcmd::HostCommand::new("curl")
         .args([
             "-fsSL",
             "--proto",
+            "=https,file",
+            "--proto-redir",
             "=https,file",
             "--retry",
             "0",
@@ -359,7 +363,8 @@ fn download_url(url: &str, staging: &Path) -> Result<PathBuf> {
         ])
         .arg(&signature_destination)
         .arg(format!("{url}.minisig"))
-        .output();
+        .timeout(Duration::from_secs(120))
+        .run();
     Ok(destination)
 }
 
@@ -371,21 +376,62 @@ fn destination_extension(destination: &Path) -> String {
         .to_string()
 }
 
-fn clone_git(url: &str, rev: Option<&str>, path: Option<&str>, staging: &Path) -> Result<PathBuf> {
-    let checkout = staging.join("repo");
-    let mut command = Command::new("git");
-    command.arg("clone").arg("--depth").arg("1");
-    if let Some(rev) = rev {
-        command.arg("--branch").arg(rev);
+/// Admit only transports that cannot execute a command: https, ssh, git,
+/// file, and scp-like `user@host:path`. Everything else (`ext::`, `fd::`,
+/// local paths starting with `-`) is refused before git sees it, because
+/// git's own transport handling would happily run an ext:: command line as
+/// the daemon user.
+fn validate_git_url(url: &str) -> Result<()> {
+    let has_control = url.chars().any(|ch| ch.is_whitespace() || ch.is_control());
+    let scp_like = url
+        .split_once(':')
+        .is_some_and(|(host, _)| host.contains('@') && !host.contains('/'));
+    let admitted = !has_control
+        && (url.starts_with("https://")
+            || url.starts_with("ssh://")
+            || url.starts_with("git://")
+            || url.starts_with("file://")
+            || scp_like);
+    if !admitted {
+        bail!("template git fetch supports https, ssh, git, file, and scp-like URLs, not '{url}'");
     }
-    command.arg(url).arg(&checkout);
+    Ok(())
+}
+
+fn validate_git_rev(rev: &str) -> Result<()> {
+    if rev.is_empty()
+        || rev.starts_with('-')
+        || rev.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        bail!("invalid git revision '{rev}'");
+    }
+    Ok(())
+}
+
+fn clone_git(url: &str, rev: Option<&str>, path: Option<&str>, staging: &Path) -> Result<PathBuf> {
+    validate_git_url(url)?;
+    if let Some(rev) = rev {
+        validate_git_rev(rev)?;
+    }
+    let checkout = staging.join("repo");
+    let mut command = crate::hostcmd::HostCommand::new("git")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["clone", "--depth", "1"]);
+    if let Some(rev) = rev {
+        command = command.args(["--branch", rev]);
+    }
+    command = command.arg(url).arg(&checkout);
+    // Bounded by the host-command deadline (with the archive timeout as the
+    // budget): a hung remote must not wedge the daemon request forever, and
+    // credential prompts are disabled outright via the env above.
     let output = command
-        .output()
+        .timeout(ARCHIVE_TIMEOUT)
+        .run()
         .with_context(|| format!("failed to run git clone for {url}"))?;
-    if !output.status.success() {
+    if !output.success() {
         bail!(
             "git clone failed for {url}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            output.stderr_text().trim()
         );
     }
     if let Some(path) = path {
@@ -448,12 +494,36 @@ fn verify_digest_pin(archive: &Path, pin: &str) -> Result<()> {
     Ok(())
 }
 
+/// Create a fresh staging directory under the system temp dir.
+///
+/// The name carries a random suffix and is created with `create_dir` (which
+/// fails rather than following a pre-planted symlink), retrying on collision:
+/// under a predictable name an attacker could pre-place a symlink and steer
+/// the extraction — which runs as the daemon user — wherever it points.
 fn temporary_dir(label: &str) -> PathBuf {
+    for _ in 0..16 {
+        let candidate = std::env::temp_dir().join(format!(
+            "enclave-{label}-{}-{}",
+            std::process::id(),
+            short_id()
+        ));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return candidate,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => continue,
+        }
+    }
+    // Unreachable in practice; callers create_dir_all the result and fail
+    // there if the temp dir itself is unusable.
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("enclave-{label}-{}-{nanos}", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "enclave-{label}-{}-{nanos}-{}",
+        std::process::id(),
+        short_id()
+    ))
 }
 
 fn short_id() -> String {

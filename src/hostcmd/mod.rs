@@ -67,6 +67,7 @@ pub(crate) struct HostCommand {
     /// same thing with no extra process, and keeps the deadline and output
     /// handling identical to every other host command.
     pub(super) netns_pid: Option<u32>,
+    pub(super) envs: Vec<(OsString, OsString)>,
 }
 
 impl HostCommand {
@@ -79,7 +80,15 @@ impl HostCommand {
             output_cap: DEFAULT_OUTPUT_CAP,
             capture_output: true,
             netns_pid: None,
+            envs: Vec::new(),
         }
+    }
+
+    /// Set one environment variable for the child.
+    pub(crate) fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
+        self.envs
+            .push((key.as_ref().to_os_string(), value.as_ref().to_os_string()));
+        self
     }
 
     /// Run the command inside the network namespace of this pid.
