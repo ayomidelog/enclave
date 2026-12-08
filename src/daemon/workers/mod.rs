@@ -165,6 +165,14 @@ impl RequestWorkerPool {
         }
     }
 
+    /// Close every queue without joining workers (the held-pool shutdown
+    /// fallback: workers observe the closure/shutdown flag and exit).
+    pub(super) fn close_queues(&self) {
+        self.control_queue.close();
+        self.transfer_queue.close();
+        self.exec_queue.close();
+    }
+
     pub(super) fn finish_within(self, grace: Duration) -> usize {
         let Self {
             control_queue,

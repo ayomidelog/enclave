@@ -463,7 +463,7 @@ fn destroy_all_for_ephemeral_shutdown(config: &DaemonConfig) {
 /// is what makes that visible now.
 fn finish_shutdown(
     services: &services::DaemonServices,
-    workers: Option<workers::RequestWorkerPool>,
+    workers: Option<Arc<workers::RequestWorkerPool>>,
 ) {
     notify::stopping();
     let grace = shutdown::shutdown_grace();
@@ -471,12 +471,23 @@ fn finish_shutdown(
     shutdown::report_incomplete_operations(&remaining, grace);
 
     if let Some(workers) = workers {
-        let unfinished = workers.finish_within(shutdown::WORKER_JOIN_GRACE);
-        if unfinished > 0 {
-            tracing::error!(
-                "daemon shutdown left {} request worker(s) still running",
-                unfinished
-            );
+        match Arc::try_unwrap(workers) {
+            Ok(workers) => {
+                let unfinished = workers.finish_within(shutdown::WORKER_JOIN_GRACE);
+                if unfinished > 0 {
+                    tracing::error!(
+                        "daemon shutdown left {} request worker(s) still running",
+                        unfinished
+                    );
+                }
+            }
+            Err(workers) => {
+                // A handshake thread still holds the pool (drain timed out):
+                // close the queues so workers exit, and do not block shutdown
+                // on threads the process exit is about to reap.
+                workers.close_queues();
+                tracing::warn!("daemon shutdown detached a still-held request worker pool");
+            }
         }
     }
     crate::network::netd::shutdown();
@@ -489,11 +500,11 @@ fn serve(
     shutdown: &Arc<AtomicBool>,
     services: &services::DaemonServices,
     shutdown_wait: &OwnedFd,
-) -> Result<workers::RequestWorkerPool> {
+) -> Result<Arc<workers::RequestWorkerPool>> {
     listener
         .set_nonblocking(true)
         .context("failed to make daemon listener nonblocking")?;
-    let workers = workers::RequestWorkerPool::new(config, shutdown, services)?;
+    let workers = Arc::new(workers::RequestWorkerPool::new(config, shutdown, services)?);
     loop {
         if shutdown_requested(shutdown) {
             break;
@@ -526,6 +537,9 @@ fn serve(
         workers.submit(stream)?;
     }
 
+    if let Some(tls_listener) = &tls_listener {
+        tls_listener.wait_handshakes_drained(Duration::from_secs(5));
+    }
     Ok(workers)
 }
 
