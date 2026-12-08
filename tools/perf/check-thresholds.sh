@@ -32,8 +32,13 @@ minimum_speedup=1.05
 check_speedup() {
   local benchmark=$1
   local output
-  output=$(cargo test --test perf_suite "$benchmark" -- --ignored --nocapture 2>&1)
+  local status=0
+  output=$(cargo test --test perf_suite "$benchmark" -- --ignored --nocapture 2>&1) || status=$?
   printf '%s\n' "$output"
+  if [[ $status -ne 0 ]]; then
+    printf 'performance gate: %s benchmark test failed (exit %s)\n' "$benchmark" "$status" >&2
+    return 1
+  fi
 
   local speedup
   speedup=$(printf '%s\n' "$output" | awk -F= '/speedup=/{gsub(/x/, "", $2); print $2; exit}')
@@ -56,8 +61,13 @@ check_speedup single_file_archive_benchmark
 check_floor() {
   local benchmark=$1 metric=$2 floor=$3
   local output value
-  output=$(cargo test --test perf_suite "$benchmark" -- --ignored --nocapture 2>&1)
+  local status=0
+  output=$(cargo test --test perf_suite "$benchmark" -- --ignored --nocapture 2>&1) || status=$?
   printf '%s\n' "$output"
+  if [[ $status -ne 0 ]]; then
+    printf 'performance gate: %s benchmark test failed (exit %s)\n' "$benchmark" "$status" >&2
+    return 1
+  fi
   value=$(printf '%s\n' "$output" | awk -F= -v metric="$metric" '$1 == metric { print $2; exit }')
   if [[ -z $value ]]; then
     printf 'performance gate: %s reported no %s\n' "$benchmark" "$metric" >&2

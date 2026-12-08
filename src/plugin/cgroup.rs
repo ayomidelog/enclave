@@ -67,8 +67,10 @@ pub(crate) fn ensure_plugin_cgroup(
         write("cpu.weight", &cpu_shares.clamp(1, 10000).to_string())?;
         Ok(())
     })() {
-        tracing::debug!("cannot tune plugin cgroup for {name}: {error:#}");
-        return Ok(None);
+        // The cgroup directory exists, so tuning failures are real: running
+        // the plugin without limits on rlimits alone would silently break
+        // the module's contract. Fail the spawn instead.
+        return Err(error).with_context(|| format!("failed to tune plugin cgroup for {name}"));
     }
     Ok(Some(path))
 }

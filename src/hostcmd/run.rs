@@ -145,9 +145,12 @@ impl HostCommand {
         let status = child
             .wait()
             .with_context(|| format!("failed to reap host command {}", self.describe()))?;
-        if let Some(writer) = stdin_writer {
-            let _ = writer.join();
-        }
+        // Detach the stdin writer instead of joining: a descendant that
+        // inherited the stdin read-end after the child was killed would
+        // block join() forever past the deadline. Dropping the handle
+        // detaches the thread; its write fails with EPIPE once the pipe
+        // closes and the thread exits on its own.
+        drop(stdin_writer);
         let (stdout, stderr) = match readers {
             Some((stdout_receiver, stderr_receiver)) => (
                 stdout_receiver
@@ -232,9 +235,15 @@ fn resolve_program_cached(program: &str, raw: &std::ffi::OsString) -> std::path:
             return path.clone();
         }
     }
-    let resolved = super::command_on_path(program).unwrap_or_else(|| std::path::PathBuf::from(raw));
-    if let Ok(mut map) = cache.lock() {
-        map.insert(program.to_string(), resolved.clone());
+    match super::command_on_path(program) {
+        Some(resolved) => {
+            if let Ok(mut map) = cache.lock() {
+                map.insert(program.to_string(), resolved.clone());
+            }
+            resolved
+        }
+        // Negative results are NOT cached (per the comment above): a
+        // program installed later must be found without a daemon restart.
+        None => std::path::PathBuf::from(raw),
     }
-    resolved
 }

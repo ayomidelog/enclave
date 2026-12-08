@@ -35,6 +35,17 @@ pub(crate) fn init(state_dir: &Path) -> Result<()> {
     if HUB.get().is_some() {
         return Ok(());
     }
+    // Serialize init: concurrent callers previously both spawned workers
+    // and the losing hub (discarded by HUB.set) kept running forever,
+    // duplicating delivery and escaping shutdown().
+    static INIT_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    let _init_guard = INIT_LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if HUB.get().is_some() {
+        return Ok(());
+    }
     let (sender, receiver) = sync_channel(QUEUE_DEPTH);
     let hub = Arc::new(Hub {
         sender,
@@ -48,6 +59,8 @@ pub(crate) fn init(state_dir: &Path) -> Result<()> {
         .spawn(move || run(state_dir, receiver, worker))
         .context("failed to start the plugin sink thread")?;
     let _ = HUB.set(hub);
+    // The lock above guarantees we are the only initializer racing to
+    // set, so the set must have won; the thread just spawned is the hub's.
     Ok(())
 }
 

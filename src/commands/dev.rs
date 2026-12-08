@@ -344,10 +344,12 @@ fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
-            collect_dir_files(&path, out);
-        } else {
-            out.push(path);
+        // DirEntry::file_type does not follow symlinks: a symlinked dir
+        // (or a symlink cycle) must not recurse the watch snapshot forever.
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => collect_dir_files(&path, out),
+            Ok(kind) if kind.is_symlink() => {}
+            _ => out.push(path),
         }
     }
 }

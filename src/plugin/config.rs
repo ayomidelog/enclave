@@ -9,12 +9,15 @@ use serde_json::Value;
 
 use super::manifest::PluginView;
 
-pub(crate) fn config_path(state_dir: &Path, name: &str) -> PathBuf {
-    state_dir.join("plugin-config").join(format!("{name}.json"))
+pub(crate) fn config_path(state_dir: &Path, name: &str) -> Result<PathBuf> {
+    // Same name validation as state.rs/logs.rs: an unsanitized name here
+    // traversed out of plugin-config to any JSON-parseable .json file.
+    super::manifest::validate_name(name)?;
+    Ok(state_dir.join("plugin-config").join(format!("{name}.json")))
 }
 
 pub(crate) fn load(state_dir: &Path, name: &str) -> Result<Option<Value>> {
-    let path = config_path(state_dir, name);
+    let path = config_path(state_dir, name)?;
     match fs::read(&path) {
         Ok(raw) => {
             let value: Value = serde_json::from_slice(&raw)
@@ -27,7 +30,7 @@ pub(crate) fn load(state_dir: &Path, name: &str) -> Result<Option<Value>> {
 }
 
 pub(crate) fn save(state_dir: &Path, name: &str, value: &Value) -> Result<()> {
-    let path = config_path(state_dir, name);
+    let path = config_path(state_dir, name)?;
     let parent = path.parent().expect("config path has a parent");
     fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;
     let encoded = serde_json::to_vec_pretty(value).context("failed to encode plugin config")?;
@@ -56,6 +59,15 @@ pub(crate) fn validate(plugin: &PluginView, _state_dir: &Path, value: &Value) ->
 pub(crate) fn config_for(state_dir: &Path, plugin: &PluginView) -> Value {
     match load(state_dir, &plugin.name) {
         Ok(Some(value)) => value,
-        _ => Value::Null,
+        Ok(None) => Value::Null,
+        Err(error) => {
+            // A corrupt config must not silently become a null config the
+            // plugin then trusts: warn loudly with the plugin name.
+            tracing::warn!(
+                "plugin {} config unreadable, handing it null config: {error:#}",
+                plugin.name
+            );
+            Value::Null
+        }
     }
 }

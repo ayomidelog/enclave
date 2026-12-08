@@ -64,7 +64,7 @@ run_timed_iterations() {
   shift
   local samples
   samples=$(mktemp)
-  trap 'rm -f "$samples"' RETURN
+  trap 'rm -f "$samples" "$samples.sorted"' RETURN
   for _ in $(seq 1 "$iterations"); do
     /usr/bin/time -f '%e' "$@" >/dev/null 2>>"$samples"
   done
@@ -73,5 +73,6 @@ run_timed_iterations() {
   printf 'p50_seconds=%s\n' "$(percentile 50 <"$samples.sorted")"
   printf 'p95_seconds=%s\n' "$(percentile 95 <"$samples.sorted")"
   printf 'max_seconds=%s\n' "$(tail -n1 "$samples.sorted")"
+  trap - RETURN
   rm -f "$samples" "$samples.sorted"
 }

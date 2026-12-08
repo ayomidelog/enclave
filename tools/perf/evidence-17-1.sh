@@ -54,7 +54,9 @@ ln -sf busybox "$cache/bin/true"
 ln -sf ../../bin/busybox "$cache/usr/bin/env"
 
 api() {
-  curl -s --unix-socket "$sock" -H 'Enclave-Protocol: 1' \
+  # -f: HTTP 4xx/5xx must fail the call (clone_failed detection relies
+  # on the exit status; without it failures were timed as successes).
+  curl -fsS --unix-socket "$sock" -H 'Enclave-Protocol: 1' \
     -H 'Enclave-Client: perf-evidence/1' "$@"
 }
 

@@ -19,11 +19,14 @@ pub(super) struct RemoteSource {
 }
 
 impl RemoteSource {
-    fn scheme(&self) -> &str {
+    /// Lowercased scheme: URL schemes are case-insensitive, and the raw
+    /// spelling must not bypass the loopback-plaintext check below
+    /// (`HTTP://...` is still plain HTTP).
+    fn scheme(&self) -> String {
         self.url
             .split_once("://")
-            .map(|(scheme, _)| scheme)
-            .unwrap_or("")
+            .map(|(scheme, _)| scheme.to_ascii_lowercase())
+            .unwrap_or_default()
     }
 
     fn is_loopback(&self) -> bool {
@@ -144,8 +147,15 @@ pub(super) fn download(state_dir: &Path, source: &RemoteSource) -> Result<(PathB
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    let metadata = fs::metadata(&destination)
-        .with_context(|| format!("failed to inspect {}", destination.display()))?;
+    let metadata = match fs::metadata(&destination)
+        .with_context(|| format!("failed to inspect {}", destination.display()))
+    {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
+    };
     if !metadata.is_file() || metadata.len() > MAX_ARCHIVE_BYTES {
         let _ = fs::remove_dir_all(&staging);
         bail!(
@@ -154,7 +164,13 @@ pub(super) fn download(state_dir: &Path, source: &RemoteSource) -> Result<(PathB
         );
     }
     if let Some(expected) = source.digest.as_deref() {
-        let actual = hash_file(&destination)?;
+        let actual = match hash_file(&destination) {
+            Ok(actual) => actual,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(error);
+            }
+        };
         if actual != expected {
             let _ = fs::remove_dir_all(&staging);
             bail!("plugin archive SHA-256 {actual} does not match the pinned digest {expected}");

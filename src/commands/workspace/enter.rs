@@ -364,11 +364,42 @@ fn is_executable_in_rootfs(rootfs: &str, absolute_binary_path: &str) -> bool {
     if !absolute_binary_path.starts_with('/') {
         return false;
     }
-    let full_path = Path::new(rootfs).join(absolute_binary_path.trim_start_matches('/'));
-    match full_path.symlink_metadata() {
-        Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111 != 0),
-        Err(_) => false,
+    let rootfs_path = Path::new(rootfs);
+    let mut current = rootfs_path.join(absolute_binary_path.trim_start_matches('/'));
+    // Follow symlinks (/bin/sh -> dash is the common case the metadata
+    // check rejected): absolute targets re-root inside the rootfs,
+    // relative targets resolve against the link's directory. The final
+    // target must still canonicalize inside the rootfs.
+    for _ in 0..8 {
+        let Ok(meta) = current.symlink_metadata() else {
+            return false;
+        };
+        if !meta.file_type().is_symlink() {
+            if !meta.is_file() || (meta.permissions().mode() & 0o111 == 0) {
+                return false;
+            }
+            return match (current.canonicalize(), rootfs_path.canonicalize()) {
+                (Ok(resolved), Ok(root)) => resolved.starts_with(&root),
+                _ => false,
+            };
+        }
+        let Ok(target) = std::fs::read_link(&current) else {
+            return false;
+        };
+        current = if target.is_absolute() {
+            let relative: std::path::PathBuf = target
+                .components()
+                .filter(|component| !matches!(component, std::path::Component::RootDir))
+                .collect();
+            rootfs_path.join(relative)
+        } else {
+            match current.parent() {
+                Some(parent) => parent.join(target),
+                None => return false,
+            }
+        };
     }
+    false
 }
 
 #[cfg(test)]

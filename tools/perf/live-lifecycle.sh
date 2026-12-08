@@ -97,9 +97,6 @@ printf 'binary=%s workers=%s cleanup_workers=%s fixture=%s rootfs_source=%s\n' \
 host_metadata
 printf 'binary=%s workers=%s cleanup_workers=%s fixture=%s iterations=%s rootfs_source=%s\n' \
   "$binary" "$workers" "$cleanup_workers" "$fixture" "$iterations" "$rootfs_source"
-# The host the numbers came from, so a saved result can be compared with
-# another one rather than only read.
-host_metadata
 
 # The p-th percentile of the samples given, by the nearest-rank method.
 sample_percentile() {

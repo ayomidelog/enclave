@@ -148,6 +148,11 @@ pub(super) fn start_daemon(socket: &Path, mut args: StartArgs) -> Result<()> {
         }
     }
 
+    // Kill the still-starting child before reporting failure: leaving it
+    // running lets it become ready right after an error that says it did
+    // not, with a pid nobody was told about.
+    let _ = child.kill();
+    let _ = child.wait();
     bail!(
         "daemon did not become ready on {} within {}s; see {} (raise --wait-secs on slow hosts)",
         socket.display(),

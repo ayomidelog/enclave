@@ -46,12 +46,14 @@ pub fn install(state_dir: &Path, source: &Path) -> Result<PluginView> {
     let id = uuid::Uuid::new_v4().to_string();
     let staging = staging_root.join(&id);
     let backup = staging_root.join(format!("{id}.backup"));
+    let mut plugin_name: Option<String> = None;
     let result = (|| {
         copy_tree(&source, &staging)?;
         let trust = TrustStore::load(state_dir)?;
         let view = load_manifest(&staging.join("plugin.toml"), trust.as_ref())
             .context("installed plugin is invalid")?;
         validate_name(&view.name)?;
+        plugin_name = Some(view.name.clone());
         crate::operation::check_cancelled()?;
 
         let destination = root.join(&view.name);
@@ -99,7 +101,19 @@ pub fn install(state_dir: &Path, source: &Path) -> Result<PluginView> {
                 return Err(error).context("installed plugin failed verification");
             }
         };
-        view.enabled = super::state::effective_enabled(state_dir, &view.name, view.enabled)?;
+        // Validate enabled-state BEFORE declaring success: after the swap,
+        // an error here previously returned Err with the new plugin in
+        // place and the backup deleted below, destroying rollback.
+        match super::state::effective_enabled(state_dir, &view.name, view.enabled) {
+            Ok(enabled) => view.enabled = enabled,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&destination);
+                if backup.exists() {
+                    let _ = fs::rename(&backup, &destination);
+                }
+                return Err(error).context("installed plugin failed validation");
+            }
+        }
         super::auth::clear_cache();
         super::sink::invalidate();
         let _ = crate::plugin::logs::append(state_dir, &view.name, "installed");
@@ -110,8 +124,23 @@ pub fn install(state_dir: &Path, source: &Path) -> Result<PluginView> {
     if let Some(extracted) = extracted {
         let _ = fs::remove_dir_all(extracted);
     }
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&backup);
+    if result.is_err() && backup.exists() {
+        // Only discard the backup once something valid occupies the
+        // destination; if the restore renames above failed, keep the
+        // backup for manual recovery instead of deleting the only copy.
+        let Some(plugin_name) = &plugin_name else {
+            return result;
+        };
+        let destination = root.join(plugin_name);
+        let _ = &plugin_name;
+        if destination.exists() {
+            let _ = fs::remove_dir_all(&backup);
+        } else if let Err(error) = fs::rename(&backup, &destination) {
+            tracing::warn!(
+                "failed to restore plugin backup {} after install error: {error:#}; backup kept for manual recovery",
+                backup.display()
+            );
+        }
     }
     result
 }

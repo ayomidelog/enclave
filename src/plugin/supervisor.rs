@@ -16,6 +16,11 @@ const MAX_BACKOFF: Duration = Duration::from_secs(5);
 
 pub(crate) struct Supervisor {
     processes: Mutex<BTreeMap<String, Arc<Mutex<ProcessState>>>>,
+    // Live child pid per plugin path, recorded outside the per-plugin
+    // state lock so shutdown() can kill busy plugins whose lock is held
+    // across an in-flight request (try_lock would otherwise skip them
+    // forever and the static supervisor would never drop them).
+    pids: Mutex<BTreeMap<String, u32>>,
     closed: AtomicBool,
 }
 
@@ -68,6 +73,10 @@ impl Supervisor {
         let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
         if state.identity != identity {
             state.process = None;
+            self.pids
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&plugin.path);
             state.identity = identity;
             state.failures = 0;
             state.retry_after = Instant::now();
@@ -75,6 +84,14 @@ impl Supervisor {
         if let Some(process) = state.process.as_mut() {
             if process.exited()? {
                 state.process = None;
+                self.pids
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .remove(&plugin.path);
+                self.pids
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .remove(&plugin.path);
                 state.record_failure();
             }
         }
@@ -91,7 +108,13 @@ impl Supervisor {
                 ));
             }
             match LongLivedProcess::spawn(state_dir, plugin) {
-                Ok(process) => state.process = Some(process),
+                Ok(process) => {
+                    self.pids
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .insert(plugin.path.clone(), process.pid());
+                    state.process = Some(process);
+                }
                 Err(error) => {
                     if crate::error::code_of(&error) == ErrorCode::Cancelled {
                         state.failures = 0;
@@ -127,6 +150,14 @@ impl Supervisor {
             }
             Err(error) => {
                 state.process = None;
+                self.pids
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .remove(&plugin.path);
+                self.pids
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .remove(&plugin.path);
                 if crate::error::code_of(&error) == ErrorCode::Cancelled {
                     state.failures = 0;
                     state.retry_after = Instant::now();
@@ -146,12 +177,34 @@ impl Supervisor {
             .processes
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        for state in processes.values() {
-            let Ok(mut state) = state.try_lock() else {
-                continue;
-            };
-            if let Some(process) = state.process.as_mut() {
-                process.kill();
+        let mut busy_pids: Vec<u32> = Vec::new();
+        for (path, state) in processes.iter() {
+            match state.try_lock() {
+                Ok(mut state) => {
+                    if let Some(process) = state.process.as_mut() {
+                        process.kill();
+                    }
+                }
+                Err(_) => {
+                    // Busy with an in-flight request: kill the recorded
+                    // process group directly instead of skipping forever.
+                    let pid = self
+                        .pids
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .get(path)
+                        .copied();
+                    if let Some(pid) = pid {
+                        busy_pids.push(pid);
+                    }
+                }
+            }
+        }
+        drop(processes);
+        for pid in busy_pids {
+            // Plugins spawn as process-group leaders, so -pid is the group.
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGKILL);
             }
         }
     }
@@ -177,6 +230,7 @@ impl Default for Supervisor {
     fn default() -> Self {
         Self {
             processes: Mutex::new(BTreeMap::new()),
+            pids: Mutex::new(BTreeMap::new()),
             closed: AtomicBool::new(false),
         }
     }

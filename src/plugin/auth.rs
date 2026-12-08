@@ -96,11 +96,14 @@ fn token_for(
         owner.unwrap_or_default()
     );
     {
-        let cache = cache().lock().unwrap_or_else(|error| error.into_inner());
+        let mut cache = cache().lock().unwrap_or_else(|error| error.into_inner());
         if let Some(entry) = cache.get(&key) {
             if entry.expires > Instant::now() {
                 return Ok(Some(entry.token.clone()));
             }
+            // Expired entries are evicted on sight: the cache previously
+            // grew without bound keyed by plugin+provider+owner.
+            cache.remove(&key);
         }
     }
 
@@ -130,6 +133,8 @@ fn token_for(
         .unwrap_or(DEFAULT_CACHE_SECS)
         .clamp(1, MAX_CACHE_SECS);
     let mut cache = cache().lock().unwrap_or_else(|error| error.into_inner());
+    let now = Instant::now();
+    cache.retain(|_, entry| entry.expires > now);
     cache.insert(
         key,
         CachedToken {

@@ -33,6 +33,9 @@ pub(crate) fn run_stop(socket: &Path, force: bool) -> Result<()> {
     // Every pid here is proven to belong to this socket (or its sibling
     // pid file), so every one of them is safe to signal.
     let pid = resolve_daemon_pid(socket);
+    // Captured once at resolve time: terminate() re-verifies this exact
+    // string before every signal (same identity wait_gone compares).
+    let expected_identity = pid.and_then(process_identity);
     match probe(socket) {
         Liveness::Dead => match pid {
             None => return report("not_running", false, "daemon is not running"),
@@ -48,7 +51,12 @@ pub(crate) fn run_stop(socket: &Path, force: bool) -> Result<()> {
                         "daemon socket is gone but pid {pid} is still alive; retry with --force to terminate it"
                     );
                 }
-                return terminate(socket, pid, "socket was already gone");
+                return terminate(
+                    socket,
+                    pid,
+                    "socket was already gone",
+                    expected_identity.as_deref(),
+                );
             }
         },
         Liveness::Unknown if force => {
@@ -57,7 +65,12 @@ pub(crate) fn run_stop(socket: &Path, force: bool) -> Result<()> {
             let pid = pid.with_context(|| {
                 "daemon is not responding and no pid could be proven; kill it manually"
             })?;
-            return terminate(socket, pid, "daemon was not responding to requests");
+            return terminate(
+                socket,
+                pid,
+                "daemon was not responding to requests",
+                expected_identity.as_deref(),
+            );
         }
         _ => {}
     }
@@ -71,7 +84,12 @@ pub(crate) fn run_stop(socket: &Path, force: bool) -> Result<()> {
             let pid = pid.with_context(|| {
                 format!("shutdown request failed ({err:#}) and no pid could be proven; kill the daemon manually")
             })?;
-            return terminate(socket, pid, "shutdown request failed");
+            return terminate(
+                socket,
+                pid,
+                "shutdown request failed",
+                expected_identity.as_deref(),
+            );
         }
     }
     let budget = crate::daemon::shutdown::stop_budget() + EXIT_MARGIN;
@@ -80,7 +98,12 @@ pub(crate) fn run_stop(socket: &Path, force: bool) -> Result<()> {
     }
     if force {
         return match pid {
-            Some(pid) => terminate(socket, pid, "daemon did not exit in time"),
+            Some(pid) => terminate(
+                socket,
+                pid,
+                "daemon did not exit in time",
+                expected_identity.as_deref(),
+            ),
             None => bail!(
                 "daemon did not exit within {}s and no pid could be proven; kill it manually",
                 budget.as_secs(),
@@ -294,17 +317,22 @@ fn deadline(after: Duration) -> Instant {
     Instant::now() + after
 }
 
-fn terminate(socket: &Path, pid: u32, why: &str) -> Result<()> {
+fn terminate(socket: &Path, pid: u32, why: &str, expected_identity: Option<&str>) -> Result<()> {
     for (signal, name, grace) in [
         (libc::SIGTERM, "SIGTERM", TERM_GRACE),
         (libc::SIGKILL, "SIGKILL", KILL_GRACE),
     ] {
-        // Re-verify identity immediately before each signal: never kill a
-        // stranger on a reused pid.
+        // Re-verify the EXACT identity captured at resolve time (the same
+        // string wait_gone compares) immediately before each signal:
+        // looks_like_enclave alone would still signal a different enclave
+        // process that recycled the pid.
         let identity = process_identity(pid);
         match identity {
             None => return report("stopped", true, &format!("daemon exited ({why})")),
-            Some(current) if !looks_like_enclave(&current) => {
+            Some(current)
+                if expected_identity.is_some_and(|expected| current != expected)
+                    || !looks_like_enclave(&current) =>
+            {
                 return report(
                     "stopped",
                     true,

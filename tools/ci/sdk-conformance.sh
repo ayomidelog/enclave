@@ -5,6 +5,20 @@
 # Usage: sdk-conformance.sh
 set -euo pipefail
 
+# Always stop the iteration daemon and remove its root, even when an
+# adapter or daemon-stop failure exits the loop under set -e.
+root=""
+cleanup() {
+  if [[ -n "${root:-}" && -d "${root:-}" ]]; then
+    "$enclave_bin" --socket "$root/manager.sock" daemon stop >/dev/null 2>&1 || true
+    if [[ -f "$root/manager.pid" ]]; then
+      kill "$(cat "$root/manager.pid")" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$root"
+  fi
+}
+trap cleanup EXIT
+
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo_dir=$(cd "$script_dir/../.." && pwd)
 cd "$repo_dir"

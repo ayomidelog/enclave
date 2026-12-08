@@ -213,6 +213,7 @@ pub(crate) struct LongLivedProcess {
     buffer: Vec<u8>,
     finished: bool,
     plugin: String,
+    stderr_thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl LongLivedProcess {
@@ -266,10 +267,11 @@ impl LongLivedProcess {
                 return Err(error);
             }
         };
+        let mut stderr_thread = None;
         if let Some(stderr) = child.stderr.take() {
             let name = plugin.name.clone();
             let state_dir = state_dir.to_path_buf();
-            std::thread::Builder::new()
+            let handle = std::thread::Builder::new()
                 .name("enclave-plugin-stderr".to_string())
                 .spawn(move || {
                     let mut reader = BufReader::new(stderr);
@@ -290,6 +292,7 @@ impl LongLivedProcess {
                     }
                 })
                 .context("failed to start the plugin stderr reader")?;
+            stderr_thread = Some(handle);
         }
         let mut process = Self {
             child,
@@ -298,6 +301,7 @@ impl LongLivedProcess {
             buffer: Vec::new(),
             finished: false,
             plugin: plugin.name.clone(),
+            stderr_thread,
         };
         let hello = process.request(
             "plugin.hello",
@@ -419,12 +423,27 @@ impl LongLivedProcess {
         Ok(false)
     }
 
+    /// The child pid (its process-group id; plugins spawn as group leaders).
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub(crate) fn kill(&mut self) {
         if self.finished {
             return;
         }
         kill_group(&mut self.child);
         self.finished = true;
+        // Join the stderr reader with a bound: a helper inheriting stderr
+        // keeps the pipe (and the detached thread + fd) alive past the
+        // kill otherwise. Detach after the grace instead of blocking.
+        if let Some(handle) = self.stderr_thread.take() {
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while !handle.is_finished() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            drop(handle);
+        }
     }
 
     fn take_line(&mut self) -> Result<Option<Vec<u8>>> {

@@ -23,16 +23,17 @@ pub(crate) fn run_plugin_command(socket: &Path, command: PluginCommands) -> Resu
             Ok(())
         }
         PluginCommands::Install(args) => {
-            let source =
-                if args.source.starts_with("http://") || args.source.starts_with("https://") {
-                    args.source
-                } else {
-                    std::path::Path::new(&args.source)
-                        .canonicalize()
-                        .with_context(|| format!("failed to resolve {}", args.source))?
-                        .to_string_lossy()
-                        .to_string()
-                };
+            let source = if args.source.to_ascii_lowercase().starts_with("http://")
+                || args.source.to_ascii_lowercase().starts_with("https://")
+            {
+                args.source
+            } else {
+                std::path::Path::new(&args.source)
+                    .canonicalize()
+                    .with_context(|| format!("failed to resolve {}", args.source))?
+                    .to_string_lossy()
+                    .to_string()
+            };
             let response = send_managed(
                 socket,
                 "plugin.install",
