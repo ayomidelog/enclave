@@ -96,9 +96,9 @@ if pytest is not None:
         import uuid
 
         sandbox_name = request.config.getoption("--enclave-sandbox")
-        workspace = enclave_daemon.enclave.sandbox(sandbox_name).workspace(
-            f"test-{uuid.uuid4().hex[:8]}"
-        )
+        sandbox = enclave_daemon.enclave.sandbox(sandbox_name)
+        sandbox.ensure()
+        workspace = sandbox.workspace(f"test-{uuid.uuid4().hex[:8]}")
         workspace.ensure()
         yield workspace
         try:

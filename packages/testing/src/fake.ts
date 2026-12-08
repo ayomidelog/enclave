@@ -94,22 +94,19 @@ export class FakeWorkspace {
   }
 
   async ensure(spec: WorkspaceSpec = {}): Promise<EnsureResult<WorkspaceInfo>> {
-    let sandbox = this.state.sandboxes.get(this.sandboxName);
+    // Mirror the daemon: creating a workspace requires an existing
+    // (running) sandbox. Auto-creating one here made tests pass against
+    // the fake while failing against the real daemon.
+    const sandbox = this.state.sandboxes.get(this.sandboxName);
     if (!sandbox) {
-      sandbox = {
-        info: {
-          id: this.sandboxName,
-          name: this.sandboxName,
-          created_at: new Date(0).toISOString(),
-          status: "running",
-          rootfs_path: `/fake/${this.sandboxName}/rootfs`,
-          rootfs_tier: "copied",
-          rootfs_disk_usage_bytes: 0,
-          workspace_count: 0,
+      throw new EnclaveError(
+        {
+          code: "SANDBOX_NOT_FOUND",
+          message: `sandbox ${this.sandboxName} not found`,
+          retryable: false,
         },
-        workspaces: new Map(),
-      };
-      this.state.sandboxes.set(this.sandboxName, sandbox);
+        "fake",
+      );
     }
     const existing = sandbox.workspaces.get(this.name);
     if (existing) {

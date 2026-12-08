@@ -33,12 +33,21 @@ export interface ConnectOptions {
   remote?: RemoteOptions;
 }
 
+function userSocketPath(): string {
+  const xdg = process.env["XDG_RUNTIME_DIR"];
+  if (xdg) {
+    return `${xdg}/enclave/manager.sock`;
+  }
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  return `/run/user/${uid}/enclave/manager.sock`;
+}
+
 export function defaultSocketPath(): string {
   return (
     process.env["ENCLAVE_SOCKET"] ??
     connectionFileSocket() ??
-    (process.env["XDG_RUNTIME_DIR"]
-      ? `${process.env["XDG_RUNTIME_DIR"]}/enclave/manager.sock`
+    (typeof process.getuid === "function" && process.getuid() !== 0
+      ? userSocketPath()
       : "/run/enclave/manager.sock")
   );
 }
@@ -56,12 +65,7 @@ function connectionFileSocket(): string | undefined {
     if (mode === "system") {
       // Falls through to socket-or-default below.
     } else if (mode === "user") {
-      return (
-        file.socket ??
-        (process.env["XDG_RUNTIME_DIR"]
-          ? `${process.env["XDG_RUNTIME_DIR"]}/enclave/manager.sock`
-          : "/run/enclave/manager.sock")
-      );
+      return file.socket ?? userSocketPath();
     } else if (mode === "ephemeral") {
       throw new Error(
         "connection.mode 'ephemeral' is a daemon mode, not a connection: spawn one with SpawnedEnclave",

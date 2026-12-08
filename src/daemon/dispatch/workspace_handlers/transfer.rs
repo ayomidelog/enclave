@@ -93,7 +93,14 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
     // Scrubbing is on unless the caller turns it off, so a caller that says
     // nothing gets the safe behaviour.
     let scrub = params.get("scrub").and_then(Value::as_bool).unwrap_or(true);
-    let ttl_secs = params.get("ttl_secs").and_then(Value::as_u64);
+    // SDKs send `timeout_ms`; honor it as the job TTL (second granularity,
+    // enforced by the job reaper) when ttl_secs is not set explicitly.
+    let ttl_secs = params.get("ttl_secs").and_then(Value::as_u64).or_else(|| {
+        params
+            .get("timeout_ms")
+            .and_then(Value::as_u64)
+            .map(|ms| ms.div_ceil(1000))
+    });
     let background = params
         .get("background")
         .and_then(Value::as_bool)

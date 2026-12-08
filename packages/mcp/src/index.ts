@@ -252,6 +252,8 @@ export class McpServer {
 
     switch (name) {
       case "workspace_create": {
+        // The daemon requires an existing running sandbox for creates.
+        await enclave.sandbox(sandbox).ensure({});
         const limits: { memoryMb?: number; diskMb?: number } = {};
         if (typeof args["memory_mb"] === "number") {
           limits.memoryMb = args["memory_mb"];

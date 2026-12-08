@@ -21,6 +21,19 @@ from .projects import Projects
 from .sandbox import Sandbox
 from .templates import Templates
 
+def _default_socket_path() -> str:
+    """The CLI's built-in default: XDG or /run/user/<uid> for non-root
+    callers, /run/enclave for root."""
+    import os
+
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime_dir:
+        return f"{runtime_dir}/enclave/manager.sock"
+    if os.geteuid() != 0:
+        return f"/run/user/{os.geteuid()}/enclave/manager.sock"
+    return "/run/enclave/manager.sock"
+
+
 def _connection_file_socket(connection_file: ConnectionFile | None) -> str | None:
     """The ``enclave.toml`` socket, honouring ``connection.mode`` like the CLI."""
     if connection_file is None:
@@ -35,7 +48,7 @@ def _connection_file_socket(connection_file: ConnectionFile | None) -> str | Non
                 return connection_file.socket
             if runtime_dir:
                 return f"{runtime_dir}/enclave/manager.sock"
-            return "/run/enclave/manager.sock"
+            return f"/run/user/{os.geteuid()}/enclave/manager.sock"
         if mode == "ephemeral":
             raise ValueError(
                 "connection.mode 'ephemeral' is a daemon mode, not a "
@@ -87,11 +100,7 @@ class Enclave:
             socket_path
             or os.environ.get("ENCLAVE_SOCKET")
             or file_socket
-            or (
-                f"{os.environ['XDG_RUNTIME_DIR']}/enclave/manager.sock"
-                if os.environ.get("XDG_RUNTIME_DIR")
-                else "/run/enclave/manager.sock"
-            )
+            or _default_socket_path()
         )
         resolved_project = (
             project

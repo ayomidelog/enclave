@@ -178,7 +178,16 @@ fn resolve_socket_path(
     if let Some(socket) = connection_file_socket(file, runtime_dir)? {
         return Ok(socket);
     }
-    Ok("/run/enclave/manager.sock".to_string())
+    // Mirror the CLI's built-in default runtime dir: root uses
+    // /run/enclave; non-root uses XDG_RUNTIME_DIR or /run/user/<uid>.
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 {
+        return Ok("/run/enclave/manager.sock".to_string());
+    }
+    if let Some(runtime) = runtime_dir.filter(|dir| !dir.is_empty()) {
+        return Ok(format!("{runtime}/enclave/manager.sock"));
+    }
+    Ok(format!("/run/user/{uid}/enclave/manager.sock"))
 }
 
 /// The `enclave.toml` socket, honouring `connection.mode` like the CLI.
@@ -200,7 +209,10 @@ fn connection_file_socket(
         if let Some(runtime) = runtime_dir.filter(|dir| !dir.is_empty()) {
             return Ok(Some(format!("{runtime}/enclave/manager.sock")));
         }
-        return Ok(Some("/run/enclave/manager.sock".to_string()));
+        // Mirror the CLI: without XDG_RUNTIME_DIR the user socket lives
+        // under /run/user/<uid>, not the root daemon's /run/enclave.
+        let uid = unsafe { libc::geteuid() };
+        return Ok(Some(format!("/run/user/{uid}/enclave/manager.sock")));
     }
     if mode == "ephemeral" {
         return Err(
@@ -294,10 +306,14 @@ mod tests {
             resolve_socket_path(None, Some(&file), None).unwrap(),
             "/tmp/file.sock"
         );
-        assert_eq!(
-            resolve_socket_path(None, None, None).unwrap(),
-            "/run/enclave/manager.sock"
-        );
+        // Built-in default mirrors the CLI runtime dir for this uid.
+        let uid = unsafe { libc::geteuid() };
+        let expected = if uid == 0 {
+            "/run/enclave/manager.sock".to_string()
+        } else {
+            format!("/run/user/{uid}/enclave/manager.sock")
+        };
+        assert_eq!(resolve_socket_path(None, None, None).unwrap(), expected);
     }
 
     #[test]

@@ -15,8 +15,10 @@ const auto = await Enclave.connect();
 // Or start an ephemeral daemon that is stopped and removed on dispose:
 await using spawned = await SpawnedEnclave.spawn();
 const tmp = spawned.enclave;
-const sandbox = await enc.sandbox("devbox").ensure({ suite: "bookworm" });
-const ws = await sandbox.workspace("app").ensure({
+const sandbox = enc.sandbox("devbox");
+await sandbox.ensure({ suite: "bookworm" }); // EnsureResult: { value, changed, changes }
+const ws = sandbox.workspace("app");
+await ws.ensure({
   limits: { memoryMb: 1024 },
   workspaceDir: "./project",
 });

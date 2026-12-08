@@ -34,8 +34,9 @@ python -m enclave.runtime doctor
 GitHub downloads verify against the pinned release key before extraction.
 ```python
 sandbox = enc.sandbox("devbox")
-sandbox.ensure(suite="bookworm")
-workspace = sandbox.workspace("app").ensure(memory_mb=1024)
+sandbox.ensure(suite="bookworm")  # EnsureResult: .value, .changed, .changes
+workspace = sandbox.workspace("app")
+workspace.ensure(memory_mb=1024)
 
 result = workspace.exec(["python", "--version"])
 print(result.stdout.decode(), result.exit_code)
@@ -51,7 +52,7 @@ workspace.kill_all(1000)
 workspace.cancel_job("job-id")
 
 lease = enc.leases.acquire(target={"sandbox": "devbox"}, ttl_ms=60_000)
-enc.leases.release(lease["lease_id"])
+enc.leases.release(lease.lease_id)
 
 template = enc.templates.build("devbox", "app", "node")
 enc.templates.instantiate(template["name"], template["version"], "devbox", "app-copy")

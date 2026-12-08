@@ -35,6 +35,8 @@ test("sandbox and workspace CRUD round-trips in memory", async () => {
 test("exec returns a default result, scripted results, and injected errors", async () => {
   const fake = new FakeEnclave();
   const ws = fake.sandbox("demo").workspace("app");
+  await assert.rejects(() => ws.ensure({}), /sandbox demo not found/);
+  await fake.sandbox("demo").ensure({});
   await ws.ensure({});
 
   const def = await ws.exec(["uname"]);

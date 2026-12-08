@@ -85,7 +85,7 @@ impl Client {
         .map_err(|error| ClientError::Protocol(format!("invalid request body: {error}")))?;
         let mut stream = self.connect_stream()?;
         let request = format!(
-            "{} {} HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\n{}\
+            "{} {} HTTP/1.1\r\nHost: enclave\r\n{}: {}\r\n{}: {}\r\n{}{}\
              Upgrade: {}\r\nConnection: Upgrade\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
             Method::Post.as_str(),
@@ -95,6 +95,7 @@ impl Client {
             CLIENT_HEADER,
             self.config.client_name,
             self.project_header(),
+            self.authorization_header(),
             UPGRADE_PROTOCOL,
             payload.len()
         );

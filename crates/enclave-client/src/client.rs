@@ -67,6 +67,16 @@ impl Client {
         Self { config }
     }
 
+    /// Authorization header line for hand-rolled requests (stream upgrades,
+    /// bound-lease acquire) that bypass `send()`'s own header assembly.
+    pub(crate) fn authorization_header(&self) -> String {
+        self.config
+            .token
+            .as_deref()
+            .map(|token| format!("Authorization: Bearer {token}\r\n"))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn project_header(&self) -> String {
         self.config
             .project
