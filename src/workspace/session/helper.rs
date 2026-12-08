@@ -21,6 +21,30 @@ fn prepare_session_helper_from(
     if helper_path.is_file() {
         return Ok(helper_path);
     }
+    if let Some(parent) = helper_path.parent() {
+        // Concurrent starts race create_dir_all here; an AlreadyExists (or a
+        // now-existing parent) is success, not failure.
+        if !parent.exists() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    // Lock-free fast path: link(2) is atomic create-or-EEXIST, so parallel
+    // starts can all attempt it and exactly one wins; the rest see the
+    // finished helper. Only usable when the source already carries the
+    // helper mode (a link shares the inode; chmod would hit the source).
+    let source_mode_ok = fs::metadata(source_exe)
+        .is_ok_and(|metadata| metadata.permissions().mode() & 0o777 == 0o755);
+    if source_mode_ok {
+        match fs::hard_link(source_exe, &helper_path) {
+            Ok(()) => return Ok(helper_path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if helper_path.is_file() {
+                    return Ok(helper_path);
+                }
+            }
+            Err(_) => {}
+        }
+    }
     let _guard = SESSION_HELPER_PREPARE_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
