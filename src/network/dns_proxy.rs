@@ -269,6 +269,29 @@ fn handle_query(packet: &[u8], source: IpAddr, via_tcp: bool) -> Option<Vec<u8>>
     let upstreams = upstreams_for(&view.policy);
     let response = forward(packet, &upstreams, via_tcp)?;
     let records = dns_codec::sniff_a_records(&response);
+    // Rebinding guard, mirroring the netd enforcer: unusable answers always
+    // drop, private answers drop unless an egress rule explicitly lists
+    // that address or a covering CIDR. Without it, a name we allowed could
+    // install loopback/link-local/CGNAT addresses (e.g. cloud metadata)
+    // into the workspace's allow sets.
+    if records.iter().any(|record| {
+        let addr = IpAddr::V4(record.address);
+        dns_codec::is_unusable_answer_ip(&addr)
+            || (dns_codec::is_private_answer_ip(&addr)
+                && !legacy_rebinding_excepted(&view.policy, &addr))
+    }) {
+        record(VerdictRecord {
+            sandbox: Some(&view.sandbox),
+            workspace: Some(&view.workspace),
+            name: &query.name,
+            qtype: query.qtype,
+            verdict: Verdict::Deny,
+            addresses: Vec::new(),
+            source,
+            via_tcp,
+        });
+        return dns_codec::server_failure(packet);
+    }
     if !records.is_empty() {
         let ttl = records
             .iter()
@@ -582,3 +605,36 @@ fn record(observed: VerdictRecord<'_>) {
 #[cfg(test)]
 #[path = "../../tests/src/network/dns_proxy.rs"]
 mod tests;
+
+/// Whether any egress allow rule explicitly lists `addr` (exact or CIDR),
+/// which excepts it from the private-answer rebinding drop.
+fn legacy_rebinding_excepted(policy: &WorkspaceNetworkPolicy, addr: &IpAddr) -> bool {
+    policy.egress.iter().any(|rule| {
+        rule.action == EgressAction::Allow
+            && rule.to.iter().any(|target| addr_in_target(addr, target))
+    })
+}
+
+fn addr_in_target(addr: &IpAddr, target: &str) -> bool {
+    if let Ok(exact) = target.parse::<IpAddr>() {
+        return exact == *addr;
+    }
+    let Some((network, prefix)) = target.split_once('/') else {
+        return false;
+    };
+    let (Ok(network), Ok(prefix)) = (network.parse::<Ipv4Addr>(), prefix.parse::<u32>()) else {
+        return false;
+    };
+    let IpAddr::V4(addr) = addr else {
+        return false;
+    };
+    if prefix > 32 {
+        return false;
+    }
+    let mask: u32 = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
+    u32::from(*addr) & mask == u32::from(network) & mask
+}

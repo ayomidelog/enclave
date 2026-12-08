@@ -479,6 +479,18 @@ fn validate_permissions(info: &PluginInfo) -> Result<()> {
     if permissions.run_as_uid.is_none() && permissions.run_as_gid.is_some() {
         bail!("plugin permissions.run_as_gid needs run_as_uid");
     }
+    // The manifest must name real accounts: an arbitrary numeric uid the
+    // host does not know (setup mistake or another user's uid number)
+    // would otherwise run the plugin under that identity unchecked.
+    if let Some(uid) = permissions.run_as_uid {
+        let gid = permissions.run_as_gid.unwrap_or(uid);
+        if !account_exists("/etc/passwd", uid) {
+            bail!("plugin permissions.run_as_uid {uid} does not exist in /etc/passwd");
+        }
+        if !account_exists("/etc/group", gid) {
+            bail!("plugin permissions.run_as_gid {gid} does not exist in /etc/group");
+        }
+    }
     validate_filesystem_paths("filesystem_read", &permissions.filesystem_read)?;
     validate_filesystem_paths("filesystem_write", &permissions.filesystem_write)?;
     let mut seen = BTreeSet::new();
@@ -644,4 +656,20 @@ fn resolve_command_paths(
         });
     }
     Ok(views)
+}
+
+/// Whether `id` appears as the uid/gid field of a line in a passwd/group
+/// file (`name:x:id:...`).
+fn account_exists(path: &str, id: u32) -> bool {
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    contents.lines().any(|line| {
+        let mut fields = line.split(':');
+        let _name = fields.next();
+        let _x = fields.next();
+        fields
+            .next()
+            .is_some_and(|field| field.parse::<u32>() == Ok(id))
+    })
 }

@@ -21,6 +21,9 @@ pub(crate) struct PluginSandbox {
     seccomp: Option<Vec<libc::sock_filter>>,
     run_as: Option<(u32, u32)>,
     cgroup: Option<PathBuf>,
+    /// Prebuilt `cgroup.procs` path for the child's own pre-exec join:
+    /// building it there would allocate between fork and exec.
+    cgroup_procs: Option<std::ffi::CString>,
 }
 
 impl PluginSandbox {
@@ -37,7 +40,7 @@ impl PluginSandbox {
         if mode == PluginMode::LongLived {
             permissions.max_cpu_seconds = 0;
         }
-        let seccomp = permissions.seccomp.then(|| build_deny_filter(true));
+        let seccomp = permissions.seccomp.then(|| build_deny_filter(true, true));
         let run_as = match (permissions.run_as_uid, permissions.run_as_gid) {
             (Some(uid), gid) => Some((uid, gid.unwrap_or(uid))),
             (None, None) => None,
@@ -66,12 +69,21 @@ impl PluginSandbox {
             permissions.max_processes,
             permissions.cpu_shares,
         )?;
+        let cgroup_procs = cgroup
+            .as_deref()
+            .map(|dir| dir.join("cgroup.procs"))
+            .map(|path| {
+                std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+                    .context("plugin cgroup path is not NUL-free")
+            })
+            .transpose()?;
         Ok(Self {
             permissions,
             filesystem,
             seccomp,
             run_as,
             cgroup,
+            cgroup_procs,
         })
     }
 
@@ -90,6 +102,45 @@ impl PluginSandbox {
     /// the set); `no_new_privs` precedes the seccomp filter, which precedes
     /// the rlimits and the Landlock ruleset.
     pub(crate) fn apply(&mut self) -> std::io::Result<()> {
+        // Join the cgroup BEFORE exec, from inside the child: the parent
+        // writing cgroup.procs after spawn races the child's own forks,
+        // and anything forked in that window escapes pids.max/memory.max
+        // permanently (only the leader gets migrated by the parent write).
+        if let Some(procs) = &self.cgroup_procs {
+            let fd = unsafe { libc::open(procs.as_ptr(), libc::O_WRONLY) };
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let pid = unsafe { libc::getpid() };
+            let mut buf = [0u8; 16];
+            let mut len = 0usize;
+            let mut value = pid as u32;
+            let mut digits = [0u8; 10];
+            let mut ndigits = 0usize;
+            loop {
+                digits[ndigits] = b'0' + (value % 10) as u8;
+                ndigits += 1;
+                value /= 10;
+                if value == 0 {
+                    break;
+                }
+            }
+            while ndigits > 0 {
+                ndigits -= 1;
+                buf[len] = digits[ndigits];
+                len += 1;
+            }
+            let written = unsafe { libc::write(fd, buf.as_ptr() as *const libc::c_void, len) };
+            let error = if written < 0 {
+                Some(std::io::Error::last_os_error())
+            } else {
+                None
+            };
+            unsafe { libc::close(fd) };
+            if let Some(error) = error {
+                return Err(error);
+            }
+        }
         if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 {
             return Err(std::io::Error::last_os_error());
         }

@@ -171,14 +171,17 @@ fn set_no_new_privs() -> Result<()> {
 /// syscall number against the denied list, return `EPERM` for a match, and allow
 /// everything else.
 fn install_seccomp_filter(allow_clone3: bool) -> Result<()> {
-    let mut filter = build_deny_filter(allow_clone3);
+    let mut filter = build_deny_filter(allow_clone3, false);
     install_raw_filter(&mut filter).context("failed to install seccomp filter")?;
     Ok(())
 }
 
 /// Build the deny-list filter without installing it, so callers that must not
 /// allocate after `fork` (a plugin `pre_exec` hook) can build it beforehand.
-pub(crate) fn build_deny_filter(allow_clone3: bool) -> Vec<libc::sock_filter> {
+pub(crate) fn build_deny_filter(
+    allow_clone3: bool,
+    deny_signals_and_ns_clone: bool,
+) -> Vec<libc::sock_filter> {
     let deny_action = SECCOMP_RET_ERRNO | libc::EPERM as u32;
     let mut filter = vec![
         stmt((libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16, 4),
@@ -195,12 +198,48 @@ pub(crate) fn build_deny_filter(allow_clone3: bool) -> Vec<libc::sock_filter> {
         stmt((libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16, 0),
     ];
 
-    for syscall in denied_syscalls(allow_clone3) {
+    for syscall in denied_syscalls(allow_clone3, deny_signals_and_ns_clone) {
         filter.push(jump(
             (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
             syscall,
             0,
             1,
+        ));
+        filter.push(stmt((libc::BPF_RET | libc::BPF_K) as u16, deny_action));
+    }
+
+    if deny_signals_and_ns_clone {
+        // clone() with namespace flags creates namespaces the unshare/setns
+        // denials cannot see. Inspect arg0's low word: any CLONE_NEW* bit
+        // (NS, UTS, IPC, USER, PID, NET, CGROUP) is refused. Plain clone
+        // (thread/process creation) passes through to ALLOW below.
+        const CLONE_NS_MASK: u32 = 0x0002_0000
+            | 0x0400_0000
+            | 0x0800_0000
+            | 0x1000_0000
+            | 0x2000_0000
+            | 0x4000_0000
+            | 0x0200_0000;
+        filter.push(stmt((libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16, 0));
+        filter.push(jump(
+            (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
+            libc::SYS_clone as u32,
+            0,
+            4,
+        ));
+        filter.push(stmt(
+            (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16,
+            16,
+        ));
+        filter.push(stmt(
+            (libc::BPF_ALU | libc::BPF_AND | libc::BPF_K) as u16,
+            CLONE_NS_MASK,
+        ));
+        filter.push(jump(
+            (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
+            0,
+            1,
+            0,
         ));
         filter.push(stmt((libc::BPF_RET | libc::BPF_K) as u16, deny_action));
     }
@@ -238,7 +277,7 @@ pub(crate) fn install_raw_filter(filter: &mut [libc::sock_filter]) -> std::io::R
 /// manipulation, kernel modules, keys, tracing another process, the block layer,
 /// the newer mount API, io_uring, and the syslog. `clone3` is excluded from an
 /// exec because a user command may still start a runtime that uses it.
-pub(super) fn denied_syscalls(allow_clone3: bool) -> Vec<u32> {
+pub(super) fn denied_syscalls(allow_clone3: bool, deny_signals_and_ns_clone: bool) -> Vec<u32> {
     let mut syscalls = vec![
         libc::SYS_acct as u32,
         libc::SYS_add_key as u32,
@@ -283,6 +322,14 @@ pub(super) fn denied_syscalls(allow_clone3: bool) -> Vec<u32> {
     ];
     if !allow_clone3 {
         syscalls.push(libc::SYS_clone3 as u32);
+    }
+    if deny_signals_and_ns_clone {
+        // A plugin running as the daemon's uid could otherwise SIGKILL the
+        // daemon or sibling plugins. Workspace sessions keep kill: shells
+        // and job control signal their own children legitimately.
+        syscalls.push(libc::SYS_kill as u32);
+        syscalls.push(libc::SYS_tkill as u32);
+        syscalls.push(libc::SYS_tgkill as u32);
     }
     syscalls
 }
