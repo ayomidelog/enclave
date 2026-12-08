@@ -14,7 +14,14 @@ fn ruleset_opens_with_an_atomic_replace() {
     let resolved = policy.clone();
     let script = ruleset(&policy, &resolved);
     assert!(
-        script.starts_with("flush table inet enclave_ws\n"),
+        script.starts_with("destroy table inet enclave_ws\n"),
+        "{script}"
+    );
+    // Restrictive policies drop IPv6 (legacy backend is v4-only) and the
+    // cloud metadata address unless explicitly allowed.
+    assert!(script.contains("ip6 daddr ::/0 counter drop"), "{script}");
+    assert!(
+        script.contains("ip daddr 169.254.169.254 counter drop"),
         "{script}"
     );
     assert!(

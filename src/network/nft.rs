@@ -7,7 +7,7 @@
 //! tag comment, so the summary endpoint reads allowed/denied packets and
 //! bytes out of `nft --json`.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
 use std::sync::OnceLock;
 
@@ -128,6 +128,29 @@ pub fn ruleset(policy: &WorkspaceNetworkPolicy, resolved: &WorkspaceNetworkPolic
     dns_rules(&mut script, policy);
     for (index, rule) in policy.egress.iter().enumerate() {
         egress_rule(&mut script, use_sets, resolved, index, rule);
+    }
+    // The legacy backend matches IPv4 only. When the policy restricts egress
+    // at all, IPv6 must not fall through the v4 rules to the default verdict:
+    // drop it here (workspaces receive no IPv6 addressing, and the bridge
+    // has IPv6 disabled, so no legitimate v6 flow exists to break).
+    if !policy.egress.is_empty() || policy.default == PolicyDefault::Deny {
+        script.push_str(&format!(
+            "\t\tip6 daddr ::/0 counter drop comment \"{DENY_TAG}\"\n"
+        ));
+    }
+    // Cloud metadata is never a legitimate egress target unless an allow
+    // rule names it explicitly; drop it ahead of the default verdict so
+    // default-allow policies do not admit it by omission.
+    if !policy.egress.iter().any(|rule| {
+        rule.action == EgressAction::Allow
+            && rule
+                .to
+                .iter()
+                .any(|target| addr_in_target(&IpAddr::V4(METADATA_IPV4), target))
+    }) {
+        script.push_str(&format!(
+            "\t\tip daddr {METADATA_IPV4} counter drop comment \"{DENY_TAG}\"\n"
+        ));
     }
     if let Some(max) = policy.limits.max_connections {
         script.push_str(&format!(
@@ -625,3 +648,30 @@ fn add_chain_counters(counters: &mut Counters, rendered: &str) -> Result<()> {
 #[cfg(test)]
 #[path = "../../tests/src/network/nft.rs"]
 mod tests;
+
+const METADATA_IPV4: Ipv4Addr = Ipv4Addr::new(169, 254, 169, 254);
+
+/// Whether a legacy rule target (exact IP or CIDR) covers `addr`.
+fn addr_in_target(addr: &IpAddr, target: &str) -> bool {
+    if let Ok(exact) = target.parse::<IpAddr>() {
+        return exact == *addr;
+    }
+    let Some((network, prefix)) = target.split_once('/') else {
+        return false;
+    };
+    let (Ok(network), Ok(prefix)) = (network.parse::<Ipv4Addr>(), prefix.parse::<u32>()) else {
+        return false;
+    };
+    let IpAddr::V4(addr) = addr else {
+        return false;
+    };
+    if prefix > 32 {
+        return false;
+    }
+    let mask: u32 = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
+    u32::from(*addr) & mask == u32::from(network) & mask
+}
