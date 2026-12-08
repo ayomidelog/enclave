@@ -19,11 +19,13 @@ pub(crate) struct InsertionGate {
     pub(crate) state_dir: Option<PathBuf>,
     pub(crate) buckets: HashMap<IpAddr, Bucket>,
     /// Entries admitted per IP since the policy was (re)applied, split
-    /// by family for the ipset gauges. Monotonic within a generation:
-    /// the kernel expires entries the counter cannot see, so this
-    /// over-counts (fail-closed) until the reconciler reads the kernel
-    /// truth back.
-    pub(crate) counts: HashMap<IpAddr, (u64, u64)>,
+    /// by family for the ipset gauges, decaying over one max-TTL window:
+    /// kernel entries expire unseen by this counter, so a monotonic count
+    /// would refuse every insertion after 65k lifetime admissions until
+    /// the next apply. Decay is fail-closed early (full count at window
+    /// start) and reaches zero only once every entry in the window must
+    /// have expired (insertion TTLs clamp to MAX_INSERT_TTL_SECS).
+    pub(crate) counts: HashMap<IpAddr, CountWindow>,
     capacity_events: HashMap<IpAddr, Instant>,
 }
 
@@ -56,6 +58,47 @@ enum InsertSets {
 pub(crate) struct Bucket {
     pub(crate) tokens: f64,
     pub(crate) last: Instant,
+}
+
+/// Admission counts within one decay window, split by family.
+#[derive(Debug, Clone)]
+pub(crate) struct CountWindow {
+    pub(crate) v4: u64,
+    pub(crate) v6: u64,
+    pub(crate) started: Instant,
+}
+
+impl CountWindow {
+    fn new(now: Instant) -> Self {
+        Self {
+            v4: 0,
+            v6: 0,
+            started: now,
+        }
+    }
+
+    /// Counts still chargeable at `now`: linear decay over the max-TTL
+    /// window. Entries admitted late in the window may be decayed early
+    /// (their TTL could be the max), which errs toward admitting; the
+    /// kernel's own set size caps the true held set regardless.
+    pub(crate) fn held_at(&self, now: Instant) -> u64 {
+        self.decayed_at(now).0 + self.decayed_at(now).1
+    }
+
+    fn decayed_at(&self, now: Instant) -> (u64, u64) {
+        let window = Duration::from_secs(MAX_INSERT_TTL_SECS);
+        let elapsed = now.duration_since(self.started).min(window);
+        let remaining = window - elapsed;
+        let decayed = |count: u64| -> u64 {
+            // ceil(count * remaining / window), overflow-safe via u128: at
+            // window start the full count is chargeable, and any remainder
+            // counts until the window fully elapses.
+            let numerator = count as u128 * remaining.as_nanos();
+            let denominator = window.as_nanos();
+            ((numerator + denominator - 1) / denominator) as u64
+        };
+        (decayed(self.v4), decayed(self.v6))
+    }
 }
 
 impl InsertionGate {
@@ -178,16 +221,28 @@ impl InsertionGate {
         Ok(())
     }
 
-    pub(crate) fn held(counts: &HashMap<IpAddr, (u64, u64)>, workspace: IpAddr) -> u64 {
-        counts.get(&workspace).map(|(v4, v6)| v4 + v6).unwrap_or(0)
+    pub(crate) fn held(counts: &HashMap<IpAddr, CountWindow>, workspace: IpAddr) -> u64 {
+        counts
+            .get(&workspace)
+            .map(|window| window.held_at(Instant::now()))
+            .unwrap_or(0)
     }
 
     pub(crate) fn commit(&mut self, workspace: IpAddr, addrs: &[IpAddr]) {
-        let slot = self.counts.entry(workspace).or_insert((0, 0));
+        let now = Instant::now();
+        let slot = self
+            .counts
+            .entry(workspace)
+            .or_insert_with(|| CountWindow::new(now));
+        // A fully decayed window restarts from zero instead of carrying a
+        // long-dead attribution into the next hour.
+        if now.duration_since(slot.started) >= Duration::from_secs(MAX_INSERT_TTL_SECS) {
+            *slot = CountWindow::new(now);
+        }
         for addr in addrs {
             match addr {
-                IpAddr::V4(_) => slot.0 += 1,
-                IpAddr::V6(_) => slot.1 += 1,
+                IpAddr::V4(_) => slot.v4 += 1,
+                IpAddr::V6(_) => slot.v6 += 1,
             }
         }
     }
@@ -401,9 +456,13 @@ pub(crate) fn project_url_hosts(project: &str) -> Vec<String> {
 /// ipset gauges. Over-counts like the gate (fail-closed); entries the
 /// kernel expired still read until the next apply resets the counter.
 pub(crate) fn insertion_counts() -> Vec<(IpAddr, u64, u64)> {
+    let now = Instant::now();
     gate_lock()
         .counts
         .iter()
-        .map(|(ip, (v4, v6))| (*ip, *v4, *v6))
+        .map(|(ip, window)| {
+            let (v4, v6) = window.decayed_at(now);
+            (*ip, v4, v6)
+        })
         .collect()
 }

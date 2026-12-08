@@ -50,6 +50,8 @@ pub(super) use doh::{doh_uncovered_addrs, handle_insert_doh};
 pub(super) use fdpass::serve_fd_channel;
 #[cfg(test)]
 pub(super) use gate::Bucket;
+#[cfg(test)]
+pub(super) use gate::CountWindow;
 pub(super) use gate::{
     exec_insertion, gate_lock, handle_insert, publish_capacity_event, resolve_insertion_target,
     resolve_project, AppliedInfo, InsertExec, InsertTarget, InsertionGate, Refusal,

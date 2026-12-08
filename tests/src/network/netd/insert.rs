@@ -110,10 +110,11 @@ fn admissions_reach_exec_with_clamped_ttl_and_attribution() {
     assert_eq!(seen[0].2, "allowed_v6_0");
     assert_eq!(seen[0].4, MAX_INSERT_TTL_SECS);
     assert_eq!(seen[0].5, "registry.npmjs.org npm");
-    assert_eq!(
-        gate.counts.get(&"10.200.9.13".parse().unwrap()).copied(),
-        Some((1, 0))
-    );
+    let window = gate
+        .counts
+        .get(&"10.200.9.13".parse().unwrap())
+        .expect("counts recorded");
+    assert_eq!((window.v4, window.v6), (1, 0));
 }
 
 #[test]

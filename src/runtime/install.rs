@@ -45,7 +45,7 @@ fn install_into(
             if !path.is_file() {
                 bail!("runtime source {} is not a file", path.display());
             }
-            let checksum = local_checksum(&path);
+            let checksum = local_checksum(&path)?;
             let version = version
                 .map(|version| download::normalize_version(&version))
                 .unwrap_or_else(|| {
@@ -252,9 +252,21 @@ fn parse_checksum(raw: &str) -> Result<String> {
     Ok(value)
 }
 
-fn local_checksum(path: &Path) -> Option<String> {
+fn local_checksum(path: &Path) -> Result<Option<String>> {
     let sidecar = PathBuf::from(format!("{}.sha256", path.display()));
-    fs::read_to_string(sidecar)
-        .ok()
-        .and_then(|value| parse_checksum(&value).ok())
+    let raw = match fs::read_to_string(&sidecar) {
+        Ok(raw) => raw,
+        // No sidecar: a local archive without a pinned hash installs on its
+        // signature check alone, as before.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to read checksum sidecar {}", sidecar.display()));
+        }
+    };
+    // A sidecar that exists but does not parse must not silently disable the
+    // hash check: corrupt it and any archive installs unchecked.
+    parse_checksum(&raw)
+        .map(Some)
+        .with_context(|| format!("invalid checksum sidecar {}", sidecar.display()))
 }

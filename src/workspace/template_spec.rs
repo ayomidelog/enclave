@@ -227,8 +227,16 @@ impl TemplateSpec {
 
     pub fn to_limits(&self) -> WorkspaceLimits {
         WorkspaceLimits {
-            memory_bytes: self.workspace.limits.memory_mb.map(|mb| mb * 1024 * 1024),
-            disk_bytes: self.workspace.limits.disk_mb.map(|mb| mb * 1024 * 1024),
+            memory_bytes: self
+                .workspace
+                .limits
+                .memory_mb
+                .map(|mb| mb.checked_mul(1024 * 1024).unwrap_or(u64::MAX)),
+            disk_bytes: self
+                .workspace
+                .limits
+                .disk_mb
+                .map(|mb| mb.checked_mul(1024 * 1024).unwrap_or(u64::MAX)),
             cpu_percent: self.workspace.limits.cpu_percent,
             max_processes: self.workspace.limits.max_procs,
             max_open_files: self.workspace.limits.max_open_files,
@@ -247,6 +255,16 @@ impl WorkspaceSpec {
         ] {
             if value.is_some_and(|value| value == 0) {
                 bail!("template workspace limits.{field} must be greater than zero");
+            }
+        }
+        // MiB-to-bytes conversion must not wrap: an overflowing value would
+        // silently become a tiny limit in release builds.
+        for (field, value) in [
+            ("memory_mb", self.limits.memory_mb),
+            ("disk_mb", self.limits.disk_mb),
+        ] {
+            if value.is_some_and(|mb| mb > u64::MAX / (1024 * 1024)) {
+                bail!("template workspace limits.{field} exceeds the maximum representable size");
             }
         }
         if self

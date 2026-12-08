@@ -49,7 +49,14 @@ fn rate_limit_trips_on_an_empty_bucket_and_refills() {
 fn capacity_refuses_past_the_cap() {
     let mut gate = applied_gate("10.200.9.17", 1, &["npm", "r"]);
     let ip: IpAddr = "10.200.9.17".parse().unwrap();
-    gate.counts.insert(ip, (SET_CAP_PER_WORKSPACE, 0));
+    gate.counts.insert(
+        ip,
+        CountWindow {
+            v4: SET_CAP_PER_WORKSPACE,
+            v6: 0,
+            started: std::time::Instant::now(),
+        },
+    );
     let (admitted, reason) = handle_insert(
         &mut gate,
         ip,
@@ -159,4 +166,30 @@ fn insertion_targets_resolve_from_the_registry() {
     assert_eq!(target.workspace, "ws");
     assert!(resolve_insertion_target(&dir, "10.200.9.200".parse().unwrap()).is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn counts_decay_over_the_max_ttl_window() {
+    let ip: IpAddr = "10.200.9.18".parse().unwrap();
+    let started = std::time::Instant::now() - Duration::from_secs(MAX_INSERT_TTL_SECS / 2);
+    let mut counts = std::collections::HashMap::new();
+    counts.insert(
+        ip,
+        CountWindow {
+            v4: 1000,
+            v6: 0,
+            started,
+        },
+    );
+    let held = InsertionGate::held(&counts, ip);
+    assert!(
+        (450..=550).contains(&held),
+        "half-decayed window reports about half, got {held}"
+    );
+    let expired = CountWindow {
+        v4: 1000,
+        v6: 0,
+        started: std::time::Instant::now() - Duration::from_secs(MAX_INSERT_TTL_SECS + 60),
+    };
+    assert_eq!(expired.held_at(std::time::Instant::now()), 0);
 }
