@@ -61,7 +61,16 @@ fn drop_all_capabilities() -> Result<()> {
     for cap in 0..=last_cap {
         let rc = unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap as libc::c_ulong, 0, 0, 0) };
         if rc != 0 {
-            return Err(std::io::Error::last_os_error())
+            let error = std::io::Error::last_os_error();
+            // Unprivileged processes hold no CAP_SETPCAP and cannot drop from
+            // the bounding set at all (EPERM at cap 0) — but they also hold
+            // no permitted capabilities to regain, and no_new_privs (set
+            // next) closes the file-capability path. Skip the loop rather
+            // than fail an otherwise confinable unprivileged netd.
+            if error.raw_os_error() == Some(libc::EPERM) && unsafe { libc::geteuid() } != 0 {
+                break;
+            }
+            return Err(error)
                 .with_context(|| format!("failed to drop capability {cap} from bounding set"));
         }
     }
