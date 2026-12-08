@@ -150,17 +150,21 @@ where
     let lock_path = registry_lock_path(state_dir);
     crate::fsutil::with_file_lock(&lock_path, || {
         let mut registry = load_registry_unlocked(state_dir)?;
-        let before_generation = registry.generation;
         let before = serde_json::to_vec(&registry)?;
+        // Raw on-disk bytes: a load-time migration changes the in-memory
+        // record without touching the file, and the next mutation must
+        // persist it even when the operation itself changes nothing.
+        let on_disk = std::fs::read(registry_path(state_dir)).ok();
         let out = operation(&mut registry)?;
         // Skip the save (and the generation bump) when the operation changed
-        // nothing: touch/update paths that rewrite identical records were
-        // paying a full serialize + two fsyncs per call for a no-op. The
-        // comparison ignores generation itself, which only moves on change.
-        registry.generation = before_generation;
+        // nothing and the disk already holds exactly this record:
+        // touch/update paths that rewrite identical records were paying a
+        // full serialize + two fsyncs per call for a no-op. An operation
+        // that itself moves generation counts as a change.
         let after = serde_json::to_vec(&registry)?;
-        if after != before {
-            registry.generation = before_generation.saturating_add(1);
+        let changed = after != before || on_disk.as_deref() != Some(after.as_slice());
+        if changed {
+            registry.generation = registry.generation.saturating_add(1);
             save_registry_unlocked(state_dir, &registry)?;
         }
         update_cache(state_dir, registry);
