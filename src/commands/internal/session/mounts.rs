@@ -238,24 +238,67 @@ pub(crate) fn mount_runtime_tmpfs_if_needed(target: &Path) -> Result<()> {
 }
 
 pub(crate) fn is_mountpoint(path: &Path) -> Result<bool> {
+    // Cache the parsed mount table keyed by mountinfo's mtime+size: the
+    // bootstrap sequence probes ~7 mountpoints per session, and re-reading
+    // and re-parsing the whole host mount table for each was a measurable
+    // slice of session readiness. Any mount change (ours included) bumps
+    // the stamp and forces a refill, so answers stay exact.
+    thread_local! {
+        static MOUNTINFO_CACHE: std::cell::RefCell<
+            Option<(std::time::SystemTime, u64, std::collections::HashSet<String>)>,
+        > = const { std::cell::RefCell::new(None) };
+    }
+    let stamp = match fs::metadata("/proc/self/mountinfo") {
+        Ok(meta) => match meta.modified() {
+            Ok(modified) => (modified, meta.len()),
+            Err(_) => return is_mountpoint_uncached(path),
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err).context("failed to stat /proc/self/mountinfo"),
+    };
+    let needle = path.to_string_lossy().into_owned();
+    let found = MOUNTINFO_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache
+            .as_ref()
+            .is_some_and(|(at, len, _)| *at == stamp.0 && *len == stamp.1)
+        {
+            return cache
+                .as_ref()
+                .is_some_and(|(_, _, set)| set.contains(&needle));
+        }
+        match read_mountpoints() {
+            Ok(set) => {
+                let found = set.contains(&needle);
+                *cache = Some((stamp.0, stamp.1, set));
+                found
+            }
+            Err(_) => false,
+        }
+    });
+    Ok(found)
+}
+
+fn read_mountpoints() -> Result<std::collections::HashSet<String>> {
     let raw = match fs::read_to_string("/proc/self/mountinfo") {
         Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(err) => return Err(err).context("failed to read /proc/self/mountinfo"),
     };
-    let needle = path.to_string_lossy();
+    let mut set = std::collections::HashSet::new();
     for line in raw.lines() {
         let mut fields = line.split_whitespace();
         let _mount_id = fields.next();
         let _parent_id = fields.next();
         let _major_minor = fields.next();
         let _root = fields.next();
-        let Some(mount_point) = fields.next() else {
-            continue;
-        };
-        if mount_point == needle {
-            return Ok(true);
+        if let Some(mount_point) = fields.next() {
+            set.insert(mount_point.to_string());
         }
     }
-    Ok(false)
+    Ok(set)
+}
+
+fn is_mountpoint_uncached(path: &Path) -> Result<bool> {
+    Ok(read_mountpoints()?.contains(&path.to_string_lossy().into_owned()))
 }
