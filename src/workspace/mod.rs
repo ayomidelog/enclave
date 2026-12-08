@@ -193,7 +193,9 @@ pub use cp::copy_workspace_path;
 pub(crate) use cp::copy_workspace_path_with_connection;
 pub(crate) use cp::CopyOptions;
 pub(crate) use create::sandbox_workspace_disk_bytes;
-pub(crate) use create::{commit_prepared_creates, prepare_workspace_create};
+pub(crate) use create::{
+    commit_prepared_creates, prepare_workspace_create, prepare_workspace_create_resolved,
+};
 pub use create::{create_workspace, create_workspace_with_options, WorkspaceCreateOptions};
 pub(crate) use exec::spawn_workspace_command_detached;
 pub(crate) use exec::{

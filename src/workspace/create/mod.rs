@@ -115,6 +115,31 @@ pub(crate) fn prepare_workspace_create(
     options: WorkspaceCreateOptions,
 ) -> Result<WorkspaceMetadata> {
     validate_name(name)?;
+    let sandbox_entry = with_registry(state_dir, |registry| {
+        let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
+        let sandbox_entry = registry
+            .sandboxes
+            .get(&sandbox_id)
+            .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+        Ok(sandbox_entry.clone())
+    })?;
+    prepare_workspace_create_resolved(state_dir, &sandbox_entry, name, options)
+}
+
+/// Prepare a create against an already-resolved sandbox snapshot.
+///
+/// The batch driver resolves each distinct sandbox once and shares the
+/// snapshot across items instead of a registry lock acquisition (and
+/// fingerprint check) per item. The snapshot's status/collision/budget
+/// answers may be stale by commit time; commit_one_create rechecks name
+/// and budget authoritatively under the lock, so a stale pass here fails
+/// at commit rather than over-committing.
+pub(crate) fn prepare_workspace_create_resolved(
+    state_dir: &Path,
+    sandbox_entry: &crate::registry::RegistrySandbox,
+    name: &str,
+    options: WorkspaceCreateOptions,
+) -> Result<WorkspaceMetadata> {
     let WorkspaceCreateOptions {
         mut limits,
         home_mount_source,
@@ -133,9 +158,6 @@ pub(crate) fn prepare_workspace_create(
         netpolicy,
     } = options;
     limits = limits.with_daemon_defaults();
-    // The daemon defaults are part of the effective definition, not a fallback
-    // applied only by the cgroup writer. Validate the merged limits before any
-    // storage or runtime is created so a bad default fails a create cleanly.
     limits.validate()?;
     network_policy.validate()?;
     let auth_providers = normalize_auth_providers(auth_providers)?;
@@ -147,47 +169,36 @@ pub(crate) fn prepare_workspace_create(
         limits.disk_bytes,
     )?;
 
-    let sandbox = with_registry(state_dir, |registry| {
-        let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
-        let sandbox_entry = registry
-            .sandboxes
-            .get(&sandbox_id)
-            .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-
-        if sandbox_entry.metadata.status != SandboxStatus::Running {
-            bail!(
-                "sandbox '{}' is stopped; start it before creating workspaces",
-                sandbox_entry.metadata.id
-            );
+    if sandbox_entry.metadata.status != SandboxStatus::Running {
+        bail!(
+            "sandbox '{}' is stopped; start it before creating workspaces",
+            sandbox_entry.metadata.id
+        );
+    }
+    for existing in sandbox_entry.workspaces.values() {
+        if existing.name == name {
+            // Coded rather than plain: a name collision is a conflict, and the
+            // caller that turns it into a suggestion has to be able to tell it
+            // apart from a create that failed for another reason after it had
+            // already recorded the workspace.
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::Conflict,
+                format!(
+                    "workspace name '{}' already exists in sandbox '{}' (id: {}); \
+                     choose a different name or use the existing workspace",
+                    name, sandbox_entry.metadata.id, existing.id
+                ),
+            ));
         }
-
-        for existing in sandbox_entry.workspaces.values() {
-            if existing.name == name {
-                // Coded rather than plain: a name collision is a conflict, and the
-                // caller that turns it into a suggestion has to be able to tell it
-                // apart from a create that failed for another reason after it had
-                // already recorded the workspace.
-                return Err(crate::error::coded(
-                    crate::error::ErrorCode::Conflict,
-                    format!(
-                        "workspace name '{}' already exists in sandbox '{}' (id: {}); \
-                         choose a different name or use the existing workspace",
-                        name, sandbox_entry.metadata.id, existing.id
-                    ),
-                ));
-            }
-        }
-
-        // A sandbox disk budget is enforced here, where the allocation is granted,
-        // rather than checked later: a workspace that is created and only then found
-        // to be over budget would have to be deleted to fix it.
-        sandbox_entry.metadata.limits.check_disk_budget(
-            sandbox_workspace_disk_bytes(sandbox_entry),
-            limits.disk_bytes.unwrap_or(0),
-        )?;
-
-        Ok(sandbox_entry.metadata.clone())
-    })?;
+    }
+    // A sandbox disk budget is enforced here, where the allocation is granted,
+    // rather than checked later: a workspace that is created and only then found
+    // to be over budget would have to be deleted to fix it.
+    sandbox_entry.metadata.limits.check_disk_budget(
+        sandbox_workspace_disk_bytes(sandbox_entry),
+        limits.disk_bytes.unwrap_or(0),
+    )?;
+    let sandbox = &sandbox_entry.metadata;
 
     let workspace_id = generate_workspace_id(name);
     let sandbox_dir = PathBuf::from(&sandbox.sandbox_path);

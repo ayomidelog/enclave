@@ -124,6 +124,16 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_phased(
     // mutation. The start half of the single path runs in the phases below.
     {
         let _timer = crate::perf::Timer::new("workspace.start_many.ensure");
+        // One registry snapshot per distinct sandbox for the whole batch:
+        // prepare only reads it (commit rechecks name/budget under the
+        // lock), so eight items no longer take eight lock acquisitions
+        // and fingerprint checks to read the same sandbox record.
+        let sandbox_snapshots: std::sync::Arc<
+            std::sync::Mutex<
+                std::collections::HashMap<String, std::sync::Arc<crate::registry::RegistrySandbox>>,
+            >,
+        > = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let state_dir = config.state_dir.clone();
         items = crate::parallel::map_bounded(items, workers, |mut item| {
             let _project = crate::project::ProjectScope::enter(Some(&project));
             let _cancel = crate::operation::CancellationScope::enter(cancel_token.clone());
@@ -134,9 +144,36 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_phased(
                 return item;
             }
             let prepared = parse_workspace_create(&item.spec).and_then(|parsed| {
-                workspace::prepare_workspace_create(
-                    &config.state_dir,
-                    &parsed.sandbox_id,
+                let entry = {
+                    let mut snapshots = sandbox_snapshots
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    match snapshots.get(&parsed.sandbox_id) {
+                        Some(entry) => std::sync::Arc::clone(entry),
+                        None => {
+                            let resolved =
+                                crate::registry::with_registry(&state_dir, |registry| {
+                                    let sandbox_id = crate::sandbox::resolve_sandbox_id(
+                                        registry,
+                                        &parsed.sandbox_id,
+                                    )?;
+                                    let entry =
+                                        registry.sandboxes.get(&sandbox_id).ok_or_else(|| {
+                                            anyhow::anyhow!("sandbox '{}' not found", sandbox_id)
+                                        })?;
+                                    Ok(std::sync::Arc::new(entry.clone()))
+                                })?;
+                            snapshots.insert(parsed.sandbox_id.clone(), resolved);
+                            snapshots
+                                .get(&parsed.sandbox_id)
+                                .cloned()
+                                .expect("just inserted")
+                        }
+                    }
+                };
+                workspace::prepare_workspace_create_resolved(
+                    &state_dir,
+                    &entry,
                     &parsed.name,
                     parsed.options,
                 )
