@@ -102,7 +102,15 @@ fn drop_bounding_through(last: u32, keep: &BTreeSet<u32>) -> std::io::Result<()>
         }
         let rc = unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap as libc::c_ulong, 0, 0, 0) };
         if rc != 0 {
-            return Err(std::io::Error::last_os_error());
+            let error = std::io::Error::last_os_error();
+            // Capabilities are contiguous: EINVAL means `cap` is past this
+            // kernel's ceiling (older kernels lack the newest capabilities
+            // the hardcoded range assumes), so nothing above it exists to
+            // drop either. Any other failure is real.
+            if error.raw_os_error() == Some(libc::EINVAL) {
+                return Ok(());
+            }
+            return Err(error);
         }
     }
     Ok(())

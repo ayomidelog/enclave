@@ -27,6 +27,7 @@ impl WorkspaceNetworkPolicy {
         if !self.requires_rules() {
             return Ok(());
         }
+        ensure_iptables_limits_supported(resolved)?;
         let script = resolved.restore_script();
         let output = HostCommand::new("iptables-restore")
             .arg("--noflush")
@@ -83,7 +84,18 @@ impl WorkspaceNetworkPolicy {
     }
 }
 
+/// The iptables backend cannot rate-limit bytes (xt_limit/hashlimit count
+/// packets). Refuse rather than silently unenforce an egress_bps limit the
+/// operator believes is active; max_connections renders via connlimit.
+fn ensure_iptables_limits_supported(policy: &WorkspaceNetworkPolicy) -> Result<()> {
+    if policy.limits.egress_bps.is_some() {
+        bail!("limits.egress_bps requires the nftables backend; iptables has no byte-rate limiter");
+    }
+    Ok(())
+}
+
 fn apply_iptables_splice(resolved: &WorkspaceNetworkPolicy, pid: u32) -> Result<()> {
+    ensure_iptables_limits_supported(resolved)?;
     let saved = HostCommand::new("iptables-save")
         .args(["-t", "filter"])
         .netns(pid)

@@ -68,3 +68,34 @@ fn build_query(name: &str, id: u16, qtype: u16) -> Option<Vec<u8>> {
     packet.extend_from_slice(&1u16.to_be_bytes());
     Some(packet)
 }
+
+/// Whether `packet` is a response to `query`: QR bit set, same transaction
+/// id, and the first question identical (name case-insensitively, type).
+/// Forwarders must not trust a datagram merely for arriving first.
+pub fn is_response_to(packet: &[u8], query: &Query) -> bool {
+    if packet.len() < 12 {
+        return false;
+    }
+    if u16::from_be_bytes([packet[0], packet[1]]) != query.id {
+        return false;
+    }
+    let flags = u16::from_be_bytes([packet[2], packet[3]]);
+    if flags & 0x8000 == 0 {
+        return false;
+    }
+    if u16::from_be_bytes([packet[4], packet[5]]) == 0 {
+        return false;
+    }
+    let mut offset = 12;
+    let Some(name) = read_name(packet, &mut offset) else {
+        return false;
+    };
+    if offset + 4 > packet.len() {
+        return false;
+    }
+    let qtype = u16::from_be_bytes([packet[offset], packet[offset + 1]]);
+    qtype == query.qtype
+        && name
+            .trim_end_matches('.')
+            .eq_ignore_ascii_case(query.name.trim_end_matches('.'))
+}

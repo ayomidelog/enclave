@@ -305,3 +305,18 @@ fn chain_section_is_empty_without_rules() {
     let none = WorkspaceNetworkPolicy::from_preset("none").expect("none");
     assert!(none.chain_section().contains("-A OUTPUT -j ENCLAVE_EGRESS"));
 }
+
+#[test]
+fn disabled_dns_drops_port_53_and_connlimit_renders() {
+    let policy: WorkspaceNetworkPolicy = serde_json::from_value(serde_json::json!({
+        "default": "deny",
+        "dns": {"mode": "none"},
+        "egress": [{"to": ["203.0.113.1"], "ports": [443], "protocol": "tcp"}],
+        "limits": {"max_connections": 42}
+    }))
+    .expect("policy");
+    let script = policy.restore_script();
+    assert!(script.contains("-p udp --dport 53 -j DROP"), "{script}");
+    assert!(script.contains("-p tcp --dport 53 -j DROP"), "{script}");
+    assert!(script.contains("--connlimit-above 42"), "{script}");
+}

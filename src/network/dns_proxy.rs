@@ -40,6 +40,7 @@ struct View {
     workspace: String,
     workspace_id: String,
     pid: u32,
+    pid_starttime_ticks: Option<u64>,
     policy: WorkspaceNetworkPolicy,
     sets: Vec<(String, String)>,
     deny_patterns: Vec<String>,
@@ -101,6 +102,15 @@ pub fn set_event_broker(broker: Arc<crate::daemon::events::EventBroker>) {
 /// that needs the proxy cannot be enforced without it, so the apply that led
 /// here must fail rather than run unfiltered.
 pub fn ensure_running(state_dir: &std::path::Path) -> anyhow::Result<()> {
+    // Serialize first-time starts so concurrent applies cannot double-bind,
+    // and only publish running=true after both threads exist: a spawn
+    // failure must error the apply, never leave a dead proxy marked live
+    // (that would silently disable DNS filtering for every later policy).
+    static ENSURE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _ensure = ENSURE_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     {
         let mut guard = lock();
         if guard.running {
@@ -109,28 +119,26 @@ pub fn ensure_running(state_dir: &std::path::Path) -> anyhow::Result<()> {
         guard.state_dir = Some(state_dir.to_path_buf());
     }
     let address = SocketAddr::new(IpAddr::V4(gateway()), 53);
-    let udp = UdpSocket::bind(address).map_err(|error| {
-        crate::error::coded(
-            crate::error::ErrorCode::NetworkPolicyUnsupported,
-            format!("DNS proxy cannot bind {address}: {error}"),
-        )
-    })?;
-    let tcp = std::net::TcpListener::bind(address).map_err(|error| {
-        crate::error::coded(
-            crate::error::ErrorCode::NetworkPolicyUnsupported,
-            format!("DNS proxy cannot bind {address}: {error}"),
-        )
-    })?;
-    lock().running = true;
+    let udp = UdpSocket::bind(address).map_err(|error| dns_bind_error(address, error))?;
+    let tcp =
+        std::net::TcpListener::bind(address).map_err(|error| dns_bind_error(address, error))?;
     std::thread::Builder::new()
         .name("enclave-dns-proxy-udp".to_string())
         .spawn(move || serve_udp(udp))
-        .expect("spawn DNS proxy");
+        .map_err(|error| dns_bind_error(address, error))?;
     std::thread::Builder::new()
         .name("enclave-dns-proxy-tcp".to_string())
         .spawn(move || serve_tcp(tcp))
-        .expect("spawn DNS proxy");
+        .map_err(|error| dns_bind_error(address, error))?;
+    lock().running = true;
     Ok(())
+}
+
+fn dns_bind_error(address: SocketAddr, error: std::io::Error) -> anyhow::Error {
+    crate::error::coded(
+        crate::error::ErrorCode::NetworkPolicyUnsupported,
+        format!("DNS proxy cannot bind {address}: {error}"),
+    )
 }
 
 /// Whether the proxy sockets are bound and serving.
@@ -239,8 +247,12 @@ fn handle_query(packet: &[u8], source: IpAddr, via_tcp: bool) -> Option<Vec<u8>>
         });
         return dns_codec::refused_response(packet);
     }
-    let allowed = matches_sets(&view.sets, &query.name)
-        || (view.policy.default == PolicyDefault::Allow && view.sets.is_empty());
+    // Default-allow admits unlisted names (deny patterns already refused
+    // above); refusing them here because FQDN sets exist contradicted the
+    // T1 default for direct-IP traffic. Sniffed addresses still install
+    // only into the sets a name matches.
+    let allowed =
+        matches_sets(&view.sets, &query.name) || view.policy.default == PolicyDefault::Allow;
     if !allowed {
         record(VerdictRecord {
             sandbox: Some(&view.sandbox),
@@ -306,7 +318,12 @@ fn handle_query(packet: &[u8], source: IpAddr, via_tcp: bool) -> Option<Vec<u8>>
 fn view_for(source: IpAddr) -> Option<View> {
     let state_dir = lock().state_dir.clone()?;
     if let Some(view) = lock().views.get(&source) {
-        if view.fetched_at.elapsed() < VIEW_TTL {
+        // A cached view is only valid while the recorded runtime is still
+        // the live process at that pid: an IP reused within the TTL must
+        // not inherit the previous workspace's policy or pid.
+        let pid_live =
+            crate::workspace::session::process_matches(view.pid, view.pid_starttime_ticks);
+        if view.fetched_at.elapsed() < VIEW_TTL && pid_live {
             return Some(view.clone());
         }
     }
@@ -327,6 +344,7 @@ fn lookup_view(state_dir: &std::path::Path, source: IpAddr) -> Option<View> {
                         workspace.id.clone(),
                         workspace.workspace_path.clone(),
                         workspace.runtime_pid,
+                        workspace.runtime_starttime_ticks,
                     ));
                     break;
                 }
@@ -335,7 +353,7 @@ fn lookup_view(state_dir: &std::path::Path, source: IpAddr) -> Option<View> {
         Ok(hit)
     })
     .ok()??;
-    let (sandbox, workspace, workspace_id, workspace_path, pid) = found;
+    let (sandbox, workspace, workspace_id, workspace_path, pid, pid_starttime_ticks) = found;
     let pid = pid?;
     let policy = WorkspaceNetworkPolicy::read(std::path::Path::new(&workspace_path)).ok()?;
     let sets = nft::fqdn_sets(&policy);
@@ -356,6 +374,7 @@ fn lookup_view(state_dir: &std::path::Path, source: IpAddr) -> Option<View> {
         workspace,
         workspace_id,
         pid,
+        pid_starttime_ticks,
         policy,
         sets,
         deny_patterns,
@@ -396,12 +415,28 @@ fn forward(packet: &[u8], upstreams: &[IpAddr], via_tcp: bool) -> Option<Vec<u8>
 }
 
 fn forward_udp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
+    let query = dns_codec::parse_query(packet)?;
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
-    socket.send_to(packet, upstream).ok()?;
+    // Connected UDP: the kernel drops datagrams from any other sender, so a
+    // forged answer cannot win the race to be "first". The TXID/question
+    // check then binds the response to this query specifically.
+    socket.connect(upstream).ok()?;
+    socket.send(packet).ok()?;
+    let deadline = Instant::now() + UPSTREAM_TIMEOUT;
     let mut buffer = vec![0u8; MAX_PACKET];
-    let (length, _) = socket.recv_from(&mut buffer).ok()?;
-    Some(buffer[..length].to_vec())
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        socket.set_read_timeout(Some(remaining)).ok()?;
+        let length = socket.recv(&mut buffer).ok()?;
+        let response = &buffer[..length];
+        if dns_codec::is_response_to(response, &query) {
+            return Some(response.to_vec());
+        }
+        tracing::debug!("DNS proxy discarded non-matching upstream datagram from {upstream}");
+    }
 }
 
 fn forward_tcp(packet: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {

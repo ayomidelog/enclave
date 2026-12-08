@@ -59,6 +59,9 @@ struct PersistentCommandResponse {
 pub(crate) fn run_workspace_session_persistent_helper(
     args: WorkspaceSessionPersistentHelperArgs,
 ) -> Result<()> {
+    // The token arrived via the environment (see spawn); drop it from the
+    // inherited environment so commands forked from this helper never see it.
+    std::env::remove_var("ENCLAVE_HELPER_AUTH_TOKEN");
     if !crate::workspace::session_process_matches(
         args.runtime_pid,
         Some(args.runtime_starttime_ticks),

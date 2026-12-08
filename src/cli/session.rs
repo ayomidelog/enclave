@@ -154,7 +154,9 @@ pub struct WorkspaceSessionPersistentHelperArgs {
     pub sandbox_id: String,
     #[arg(long)]
     pub workspace_id: String,
-    #[arg(long)]
+    /// Delivered via environment, never argv: cmdline is world-readable in
+    /// /proc, environ is owner-only, and the helper unsets it before serving.
+    #[arg(long, env = "ENCLAVE_HELPER_AUTH_TOKEN")]
     pub auth_token: String,
     #[arg(long, default_value = "")]
     pub cgroup_path: String,

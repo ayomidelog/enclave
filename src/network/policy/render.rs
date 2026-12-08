@@ -16,21 +16,42 @@ impl WorkspaceNetworkPolicy {
              -A {chain} -o lo -j ACCEPT\n\
              -A {chain} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n"
         );
-        if !self.egress.is_empty() {
-            let mut resolvers = vec![ipam::GATEWAY_IP.to_string()];
-            resolvers.extend(crate::network::dns::resolver_ips().into_iter().filter_map(
-                |address| match address {
-                    IpAddr::V4(address) => Some(address.to_string()),
-                    IpAddr::V6(_) => None,
-                },
-            ));
-            resolvers.sort();
-            resolvers.dedup();
-            for resolver in resolvers {
+        // DNS handling mirrors the nft backend: Disabled drops port 53
+        // outright, Proxy with FQDN rules admits only the gateway resolver
+        // (the proxy owns resolution), otherwise configured resolvers pass.
+        match self.dns.mode {
+            DnsMode::Disabled => {
                 script.push_str(&format!(
-                    "-A {chain} -d {resolver} -p udp --dport 53 -j ACCEPT\n\
-                     -A {chain} -d {resolver} -p tcp --dport 53 -j ACCEPT\n"
+                    "-A {chain} -p udp --dport 53 -j DROP\n\
+                     -A {chain} -p tcp --dport 53 -j DROP\n"
                 ));
+            }
+            DnsMode::Proxy if self.has_fqdn() => {
+                script.push_str(&format!(
+                    "-A {chain} -d {} -p udp --dport 53 -j ACCEPT\n\
+                     -A {chain} -d {} -p tcp --dport 53 -j ACCEPT\n",
+                    ipam::GATEWAY_IP,
+                    ipam::GATEWAY_IP
+                ));
+            }
+            DnsMode::Proxy | DnsMode::Host => {
+                if !self.egress.is_empty() {
+                    let mut resolvers = vec![ipam::GATEWAY_IP.to_string()];
+                    resolvers.extend(crate::network::dns::resolver_ips().into_iter().filter_map(
+                        |address| match address {
+                            IpAddr::V4(address) => Some(address.to_string()),
+                            IpAddr::V6(_) => None,
+                        },
+                    ));
+                    resolvers.sort();
+                    resolvers.dedup();
+                    for resolver in resolvers {
+                        script.push_str(&format!(
+                            "-A {chain} -d {resolver} -p udp --dport 53 -j ACCEPT\n\
+                             -A {chain} -d {resolver} -p tcp --dport 53 -j ACCEPT\n"
+                        ));
+                    }
+                }
             }
         }
         for rule in &self.egress {
@@ -63,6 +84,15 @@ impl WorkspaceNetworkPolicy {
                     ));
                 }
             }
+        }
+        if let Some(max) = self.limits.max_connections {
+            // Per-source concurrent NEW connections (the workspace IP inside
+            // its netns). The nft backend counts per destination instead;
+            // connlimit is the iptables-native form of the same ceiling and
+            // errs stricter.
+            script.push_str(&format!(
+                "-A {chain} -m conntrack --ctstate NEW -m connlimit --connlimit-above {max} --connlimit-mask 32 -j DROP\n"
+            ));
         }
         if self.default == PolicyDefault::Deny {
             script.push_str(&format!("-A {chain} -j DROP\n"));

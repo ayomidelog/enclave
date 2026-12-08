@@ -24,7 +24,7 @@ pub use error::{
     empty_noerror, formerr_response, nxdomain_response, question_count, refused_response,
     server_failure, sinkhole_response,
 };
-pub use query::{build_a_query, build_aaaa_query, parse_query, Query};
+pub use query::{build_a_query, build_aaaa_query, is_response_to, parse_query, Query};
 pub use rewrite::{clamp_answer_ttls, strip_ech};
 pub use sniff::{sniff_a_records, sniff_addresses, AddressRecord};
 pub use stub::parse_stub_response_addrs;

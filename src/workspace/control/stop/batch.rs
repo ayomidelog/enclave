@@ -118,6 +118,13 @@ pub(crate) fn stop_running_workspaces_in_sandbox(
         }
     }
 
+    // Drop cached DNS proxy views for stopped workspaces now, not at TTL
+    // expiry: an address reused within the window must not inherit the
+    // stopped workspace's policy (the single-stop path already does this).
+    for workspace_id in &stopped_ids {
+        crate::network::dns_proxy::invalidate_workspace(workspace_id);
+    }
+
     if !stopped_ids.is_empty() {
         cleanup_jobs = with_registry(state_dir, |registry| {
             let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
