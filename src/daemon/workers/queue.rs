@@ -165,7 +165,23 @@ impl FairQueue {
         let mut state = self.lock();
         state.closed = true;
         let removed = state.queued;
-        for (project, count) in project_counts(&state) {
+        // Per-project queued counts by map key (no per-job scan): ready and
+        // project-pending queues are keyed by project; workspace-pending
+        // jobs count by their own project field.
+        let mut counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        for (project, queue) in &state.projects {
+            *counts.entry(project.clone()).or_insert(0) += queue.len();
+        }
+        for (project, queue) in &state.project_pending {
+            *counts.entry(project.clone()).or_insert(0) += queue.len();
+        }
+        for queue in state.pending.values() {
+            for job in queue {
+                *counts.entry(job.project.clone()).or_insert(0) += 1;
+            }
+        }
+        for (project, count) in counts {
             crate::metrics::project_queue_removed(&project, self.class, count);
         }
         state.projects.clear();
@@ -217,11 +233,20 @@ fn pop_ready(state: &mut QueueState) -> Option<RequestJob> {
 /// Drop queued requests whose clients have gone away.
 fn discard_disconnected(state: &mut QueueState, class: &'static str) -> usize {
     let before = state.queued;
-    let before_projects = project_counts(state);
+    // Count drops per project as they happen instead of scanning every
+    // queued job twice to diff project_counts snapshots (which also cloned
+    // every job's project string on every enqueue/finish).
+    let mut dropped_projects: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    let note_drop = |dropped_projects: &mut std::collections::BTreeMap<String, usize>,
+                     project: &str| {
+        *dropped_projects.entry(project.to_string()).or_insert(0) += 1;
+    };
     for queue in state.projects.values_mut() {
         let mut kept = VecDeque::new();
         while let Some(job) = queue.pop_front() {
             if client_disconnected(&job.stream) {
+                note_drop(&mut dropped_projects, &job.project);
                 decrement(&mut state.in_flight_projects, &job.project);
                 if let Some(key) = job.workspace_key.as_deref() {
                     decrement(&mut state.in_flight, key);
@@ -236,14 +261,27 @@ fn discard_disconnected(state: &mut QueueState, class: &'static str) -> usize {
     state
         .order
         .retain(|project| state.projects.contains_key(project));
-    for pending in state.project_pending.values_mut() {
+    for (project, pending) in state.project_pending.iter_mut() {
+        let before_len = pending.len();
         pending.retain(|job| !client_disconnected(&job.stream));
+        let dropped = before_len - pending.len();
+        if dropped > 0 {
+            *dropped_projects.entry(project.clone()).or_insert(0) += dropped;
+        }
     }
     state
         .project_pending
         .retain(|_, pending| !pending.is_empty());
     for pending in state.pending.values_mut() {
-        pending.retain(|job| !client_disconnected(&job.stream));
+        let mut kept = VecDeque::new();
+        while let Some(job) = pending.pop_front() {
+            if client_disconnected(&job.stream) {
+                note_drop(&mut dropped_projects, &job.project);
+            } else {
+                kept.push_back(job);
+            }
+        }
+        *pending = kept;
     }
     state.pending.retain(|_, pending| !pending.is_empty());
     state.pending_count = state
@@ -254,32 +292,10 @@ fn discard_disconnected(state: &mut QueueState, class: &'static str) -> usize {
         + state.pending.values().map(VecDeque::len).sum::<usize>();
     let queued = state.projects.values().map(VecDeque::len).sum::<usize>() + state.pending_count;
     state.queued = queued;
-    let after_projects = project_counts(state);
-    for (project, before) in before_projects {
-        let after = after_projects.get(&project).copied().unwrap_or(0);
-        crate::metrics::project_queue_removed(&project, class, before.saturating_sub(after));
+    for (project, count) in dropped_projects {
+        crate::metrics::project_queue_removed(&project, class, count);
     }
     before - queued
-}
-
-fn project_counts(state: &QueueState) -> BTreeMap<String, usize> {
-    let mut counts = BTreeMap::new();
-    for queue in state.projects.values() {
-        for job in queue {
-            *counts.entry(job.project.clone()).or_insert(0) += 1;
-        }
-    }
-    for queue in state.project_pending.values() {
-        for job in queue {
-            *counts.entry(job.project.clone()).or_insert(0) += 1;
-        }
-    }
-    for queue in state.pending.values() {
-        for job in queue {
-            *counts.entry(job.project.clone()).or_insert(0) += 1;
-        }
-    }
-    counts
 }
 
 fn reserve(state: &mut QueueState, job: &RequestJob) {

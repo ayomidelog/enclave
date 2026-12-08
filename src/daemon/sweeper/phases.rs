@@ -66,22 +66,24 @@ pub(crate) fn expire_leases(config: &DaemonConfig, services: &DaemonServices) {
 
 pub(crate) fn refresh_jobs(config: &DaemonConfig, services: &DaemonServices) -> Result<()> {
     let mut draws = Vec::new();
-    for workspace in activity_service::running_workspaces(&config.state_dir, None)? {
-        if let Err(error) = activity_service::reconcile_workspace_jobs(
-            &config.state_dir,
-            &services.activity,
-            &workspace.sandbox_id,
-            &workspace.id,
-        ) {
-            tracing::warn!(
-                workspace = %workspace.id,
-                "failed to refresh durable jobs before sweep: {error:#}"
-            );
-        }
+    let running = activity_service::running_workspaces(&config.state_dir, None)?;
+    // One jobs listing for the whole sweep instead of one per workspace.
+    let targets: Vec<(String, String)> = running
+        .iter()
+        .map(|workspace| (workspace.sandbox_id.clone(), workspace.id.clone()))
+        .collect();
+    if let Err(error) = activity_service::reconcile_jobs_for_workspaces(
+        &config.state_dir,
+        &services.activity,
+        &targets,
+    ) {
+        tracing::warn!("failed to refresh durable jobs before sweep: {error:#}");
+    }
+    for workspace in &running {
         let project = sweep_project(&config.state_dir, &workspace.sandbox_id, &workspace.id);
         services
             .resource_limits
-            .observe(&services.events, &project, &workspace);
+            .observe(&services.events, &project, workspace);
         draws.push((
             project,
             crate::project::accounting::WorkspaceDraw {

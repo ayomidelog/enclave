@@ -92,34 +92,42 @@ impl EventBroker {
         operation_id: Option<String>,
         data: Value,
     ) {
+        // The persisted lock serializes log appends in seq order; the state
+        // lock is released before any file IO so readers (latest_seq, wait
+        // snapshots) are not blocked behind append/trim writes.
         let mut persisted = self
             .persisted
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let mut state = self.lock();
-        let seq = state.next_seq;
-        state.next_seq += 1;
-        let event = Event {
-            seq,
-            event_type,
-            at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-            project: project.to_string(),
-            sandbox,
-            workspace,
-            operation_id,
-            data,
+        let (event, trim_to) = {
+            let mut state = self.lock();
+            let seq = state.next_seq;
+            state.next_seq += 1;
+            let event = Event {
+                seq,
+                event_type,
+                at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                project: project.to_string(),
+                sandbox,
+                workspace,
+                operation_id,
+                data,
+            };
+            state.events.push_back(event.clone());
+            while state.events.len() > EVENT_BUFFER_LIMIT {
+                state.events.pop_front();
+            }
+            let trim_to =
+                (*persisted + 1 > 2 * EVENT_BUFFER_LIMIT as u64).then(|| state.events.clone());
+            (event, trim_to)
         };
-        state.events.push_back(event.clone());
-        while state.events.len() > EVENT_BUFFER_LIMIT {
-            state.events.pop_front();
-        }
         if let Some(log) = &self.log {
             match append(log, &event) {
                 Ok(()) => {
                     *persisted += 1;
-                    if *persisted > 2 * EVENT_BUFFER_LIMIT as u64 {
-                        match rewrite(log, &state.events) {
-                            Ok(()) => *persisted = state.events.len() as u64,
+                    if let Some(events) = &trim_to {
+                        match rewrite(log, events) {
+                            Ok(()) => *persisted = events.len() as u64,
                             Err(error) => {
                                 tracing::warn!("failed to trim the event log: {error:#}");
                             }
@@ -129,7 +137,6 @@ impl EventBroker {
                 Err(error) => tracing::warn!("failed to append to the event log: {error:#}"),
             }
         }
-        drop(state);
         drop(persisted);
         crate::plugin::sink::event(&event);
         self.ready.notify_all();

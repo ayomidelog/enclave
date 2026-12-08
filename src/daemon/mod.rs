@@ -140,9 +140,14 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     // Respawn and repush their policies before serving, so enforcement
     // never lapses across a daemon restart.
     crate::network::netd::repush_at_startup(&config.state_dir);
-    if let Err(error) = crate::workspace::activity_service::reconcile_jobs(&config.state_dir) {
-        tracing::warn!("failed to reconcile job records at startup: {error:#}");
-    }
+    let startup_live_jobs =
+        match crate::workspace::activity_service::reconcile_jobs(&config.state_dir) {
+            Ok(live) => live,
+            Err(error) => {
+                tracing::warn!("failed to reconcile job records at startup: {error:#}");
+                Vec::new()
+            }
+        };
     // Every open journal record at this point belongs to a previous daemon: the
     // state lock above proved no other daemon is running, and this one has not
     // served a request yet. The reconciliation above resolved the targets it
@@ -281,9 +286,7 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
             Err(error) => tracing::warn!("startup repair failed: {error:#}"),
         }
     }
-    if let Err(error) = services.activity.load_live_jobs(&config.state_dir) {
-        tracing::warn!("failed to load durable job records at startup: {error:#}");
-    }
+    services.activity.load_live_jobs_from(startup_live_jobs);
     crate::network::dns_proxy::set_event_broker(services.events.clone());
     crate::network::netd::set_event_broker(services.events.clone());
     crate::network::set_event_broker(services.events.clone());

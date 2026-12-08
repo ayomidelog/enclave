@@ -199,7 +199,12 @@ pub fn record_outcome(
         .with_context(|| format!("failed to parse operation journal {}", path.display()))?;
     record.result = result;
     record.error_code = error_code.map(str::to_string);
-    persist_record(&root, &record, Durability::Required)
+    // Best-effort: the terminal status was already persisted durably by the
+    // journal itself; this second write only attaches the client-visible
+    // outcome payload. Losing it in a crash degrades the audit detail, never
+    // the recorded outcome state — and skipping its fsync saves a full disk
+    // round trip on every mutating request.
+    persist_record(&root, &record, Durability::BestEffort)
 }
 
 /// Record a mutation that has been accepted but has not started its work yet.

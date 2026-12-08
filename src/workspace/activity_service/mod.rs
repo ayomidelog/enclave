@@ -36,7 +36,10 @@ pub use core::{ActivityService, CommandLease};
 pub use disk::{exec_operations_from_disk, job_processes_from_disk, persist_job, workspace_key};
 pub(super) use leases::ExternalLease;
 pub(super) use reconcile::terminate_job;
-pub use reconcile::{job_alive, mark_stopped_workspaces, reconcile_jobs, reconcile_workspace_jobs};
+pub use reconcile::{
+    job_alive, mark_stopped_workspaces, reconcile_jobs, reconcile_jobs_for_workspaces,
+    reconcile_workspace_jobs,
+};
 
 #[cfg(test)]
 #[path = "../../../tests/src/workspace/activity_service.rs"]

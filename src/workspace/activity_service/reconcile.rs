@@ -1,35 +1,42 @@
 use super::*;
 
-/// Mark a persisted job as failed after its supervisor disappeared.
-pub fn reconcile_jobs(state_dir: &Path) -> Result<usize> {
-    let mut changed = 0usize;
+/// Mark persisted jobs as failed after their supervisor disappeared, and
+/// return the still-running live ones so startup loading does not list the
+/// jobs directory a second time.
+pub fn reconcile_jobs(state_dir: &Path) -> Result<Vec<jobs::JobRecord>> {
+    let mut live = Vec::new();
     for mut job in jobs::list(state_dir)? {
         if job.status != JobStatus::Running {
             continue;
         }
-        let alive = job_alive(&job);
-        if alive {
+        if job_alive(&job) {
+            live.push(job);
             continue;
         }
         job.status = JobStatus::Failed;
         job.finished_at = Some(activity::now());
         job.error = Some("the daemon restarted while this job was running".to_string());
         jobs::persist(state_dir, &job)?;
-        changed += 1;
     }
-    Ok(changed)
+    Ok(live)
 }
 
-/// Reconcile jobs owned by one workspace against their live process identities.
-pub fn reconcile_workspace_jobs(
+/// Reconcile jobs for many workspaces from ONE directory listing instead of
+/// one listing per workspace per sweep.
+pub fn reconcile_jobs_for_workspaces(
     state_dir: &Path,
     service: &ActivityService,
-    sandbox_id: &str,
-    workspace_id: &str,
+    targets: &[(String, String)],
 ) -> Result<usize> {
+    let wanted: std::collections::HashSet<(&str, &str)> = targets
+        .iter()
+        .map(|(sandbox, workspace)| (sandbox.as_str(), workspace.as_str()))
+        .collect();
     let mut changed = 0usize;
-    for mut job in jobs::list_for_workspace(state_dir, sandbox_id, workspace_id)? {
-        if job.status != JobStatus::Running {
+    for mut job in jobs::list(state_dir)? {
+        if job.status != JobStatus::Running
+            || !wanted.contains(&(job.sandbox_id.as_str(), job.workspace_id.as_str()))
+        {
             continue;
         }
         if job_alive(&job) {
@@ -44,6 +51,20 @@ pub fn reconcile_workspace_jobs(
         changed += 1;
     }
     Ok(changed)
+}
+
+/// Reconcile jobs owned by one workspace against their live process identities.
+pub fn reconcile_workspace_jobs(
+    state_dir: &Path,
+    service: &ActivityService,
+    sandbox_id: &str,
+    workspace_id: &str,
+) -> Result<usize> {
+    reconcile_jobs_for_workspaces(
+        state_dir,
+        service,
+        &[(sandbox_id.to_string(), workspace_id.to_string())],
+    )
 }
 
 /// Whether a job still has the process identity it recorded.

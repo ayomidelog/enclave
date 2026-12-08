@@ -76,13 +76,18 @@ impl ActivityService {
     /// only live ones need a place in the daemon's map. Terminal records remain
     /// available through `jobs::list` for `workspace jobs`.
     pub fn load_live_jobs(&self, state_dir: &Path) -> Result<()> {
-        let mut live = BTreeMap::new();
-        for job in jobs::list(state_dir)? {
-            if job.status == JobStatus::Running && job_alive(&job) {
-                live.insert(job.id.clone(), job);
-            }
-        }
-        *self.lock_jobs() = live;
+        let live = super::reconcile::reconcile_jobs(state_dir)?;
+        self.load_live_jobs_from(live);
         Ok(())
+    }
+
+    /// Install the live set startup reconciliation already computed, without
+    /// listing the jobs directory again.
+    pub fn load_live_jobs_from(&self, jobs: Vec<jobs::JobRecord>) {
+        *self.lock_jobs() = jobs
+            .into_iter()
+            .filter(|job| job.status == JobStatus::Running)
+            .map(|job| (job.id.clone(), job))
+            .collect();
     }
 }
