@@ -2,13 +2,21 @@
 
 use super::*;
 
-pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
+/// Everything a create request parses before any host state changes.
+pub(in crate::daemon::dispatch) struct ParsedWorkspaceCreate {
+    pub sandbox_id: String,
+    pub name: String,
+    pub options: workspace::WorkspaceCreateOptions,
+    pub start: bool,
+}
+
+/// Parse one create request. Shared by the single create and the batch
+/// driver's prepare phase, so both validate identically.
+pub(in crate::daemon::dispatch) fn parse_workspace_create(
     params: &Value,
-    config: &DaemonConfig,
-    port_publisher: &Arc<PortPublisher>,
-) -> Result<Value> {
-    let sandbox_id = require_param_str(params, &["sandbox_id"])?;
-    let name = require_param_str(params, &["name"])?;
+) -> Result<ParsedWorkspaceCreate> {
+    let sandbox_id = require_param_str(params, &["sandbox_id"])?.to_string();
+    let name = require_param_str(params, &["name"])?.to_string();
     let path = params.get("path").and_then(Value::as_str);
     let limits = parse_workspace_limits_create(params)?;
     let auth_providers = params
@@ -100,11 +108,10 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
             .and_then(|value| usize::try_from(value).ok())
             .or(snapshot_policy.retain_latest),
     };
-    let metadata = workspace::create_workspace_with_options(
-        &config.state_dir,
+    Ok(ParsedWorkspaceCreate {
         sandbox_id,
         name,
-        workspace::WorkspaceCreateOptions {
+        options: workspace::WorkspaceCreateOptions {
             limits,
             home_mount_source: path.map(str::to_string),
             auth_providers,
@@ -121,8 +128,24 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
             cloned_from: None,
             template: None,
         },
-    )?;
-    let start = params.get("start").and_then(Value::as_bool).unwrap_or(true);
+        start: params.get("start").and_then(Value::as_bool).unwrap_or(true),
+    })
+}
+
+pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
+    params: &Value,
+    config: &DaemonConfig,
+    port_publisher: &Arc<PortPublisher>,
+) -> Result<Value> {
+    let parsed = parse_workspace_create(params)?;
+    let ParsedWorkspaceCreate {
+        sandbox_id,
+        name,
+        options,
+        start,
+    } = parsed;
+    let metadata =
+        workspace::create_workspace_with_options(&config.state_dir, &sandbox_id, &name, options)?;
     if !start {
         return Ok(with_transition(
             serde_json::to_value(metadata)?,
@@ -133,12 +156,12 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
     crate::plugin::lifecycle::pre(
         &config.state_dir,
         "pre_start",
-        &crate::plugin::lifecycle::Target::for_workspace(sandbox_id, &metadata),
+        &crate::plugin::lifecycle::Target::for_workspace(&sandbox_id, &metadata),
         json!({}),
     )?;
     let started = workspace::start_workspace_with_security(
         &config.state_dir,
-        sandbox_id,
+        &sandbox_id,
         &metadata.id,
         config.workspace_apparmor_profile.as_deref(),
         config.workspace_selinux_label.as_deref(),
@@ -147,7 +170,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_create(
     crate::plugin::lifecycle::post(
         &config.state_dir,
         "post_start",
-        &crate::plugin::lifecycle::Target::for_workspace(sandbox_id, &started),
+        &crate::plugin::lifecycle::Target::for_workspace(&sandbox_id, &started),
         json!({ "state": "running" }),
     );
     // Creating a workspace also starts it by default, so the response describes

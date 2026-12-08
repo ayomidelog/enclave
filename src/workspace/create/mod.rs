@@ -104,13 +104,16 @@ pub fn create_workspace(
     )
 }
 
-pub fn create_workspace_with_options(
+/// Build everything a create needs except the registry record: validate,
+/// claim and fill the workspace directory, write its files, and ready its
+/// storage. The record lands in [`commit_prepared_creates`], which the batch
+/// driver calls once for every item instead of once per item.
+pub(crate) fn prepare_workspace_create(
     state_dir: &Path,
     sandbox_selector: &str,
     name: &str,
     options: WorkspaceCreateOptions,
 ) -> Result<WorkspaceMetadata> {
-    let _timer = crate::perf::Timer::new("workspace.create");
     validate_name(name)?;
     let WorkspaceCreateOptions {
         mut limits,
@@ -335,55 +338,101 @@ pub fn create_workspace_with_options(
         }
     };
 
-    let commit_result = {
-        let _timer = crate::perf::Timer::new("workspace.create.commit");
-        with_registry_mut(state_dir, |registry| {
-            let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
-            let sandbox_entry = registry
-                .sandboxes
-                .get_mut(&sandbox_id)
-                .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-            if sandbox_entry.metadata.status != SandboxStatus::Running {
-                bail!(
-                    "sandbox '{}' is stopped; start it before creating workspaces",
-                    sandbox_entry.metadata.id
-                );
-            }
-            // The budget is enforced here, under the registry lock, and not only in the
-            // read-only pre-check above. The pre-check is a fast failure for the common
-            // case; it cannot be authoritative, because two creates that both pass it can
-            // both commit and leave the sandbox over budget. That is reachable without
-            // racing anything: `workspace.start_many` runs its items on a thread pool.
-            sandbox_entry.metadata.limits.check_disk_budget(
-                sandbox_workspace_disk_bytes(sandbox_entry),
-                limits.disk_bytes.unwrap_or(0),
-            )?;
-            if sandbox_entry
-                .workspaces
-                .values()
-                .any(|existing| existing.name == name)
-            {
-                return Err(crate::error::coded(
-                    crate::error::ErrorCode::Conflict,
-                    format!(
-                        "workspace name '{}' already exists in sandbox '{}'",
-                        name, sandbox_entry.metadata.id
-                    ),
-                ));
-            }
-            sandbox_entry
-                .workspaces
-                .insert(workspace_id.clone(), metadata.clone());
-            Ok(metadata.clone())
-        })
-    };
-    if let Err(err) = commit_result {
-        let _ = crate::workspace::ensure_workspace_storage_unmounted(&metadata);
-        let _ = fs::remove_dir_all(&workspace_dir);
-        return Err(err).context("failed to commit workspace metadata");
+    Ok(metadata)
+}
+
+/// Insert every prepared workspace record in one registry mutation.
+///
+/// Sequential inside the lock, so disk-budget and name-conflict checks see
+/// each earlier insert: exactly the single-create guarantees, with one lock
+/// hold and one save for the whole batch. Prepared records carry their
+/// resolved sandbox id, so no selector resolution is needed here.
+pub(crate) fn commit_prepared_creates(
+    state_dir: &Path,
+    prepared: &[WorkspaceMetadata],
+) -> Vec<Result<WorkspaceMetadata>> {
+    let _timer = crate::perf::Timer::new("workspace.create.commit");
+    let committed = with_registry_mut(state_dir, |registry| {
+        Ok(prepared
+            .iter()
+            .map(|metadata| commit_one_create(registry, metadata))
+            .collect::<Vec<_>>())
+    });
+    match committed {
+        Ok(results) => results,
+        Err(error) => prepared
+            .iter()
+            .map(|_| Err(anyhow!("failed to commit workspace metadata: {error:#}")))
+            .collect(),
     }
+}
+
+fn commit_one_create(
+    registry: &mut crate::registry::Registry,
+    metadata: &WorkspaceMetadata,
+) -> Result<WorkspaceMetadata> {
+    let sandbox_entry = registry
+        .sandboxes
+        .get_mut(&metadata.sandbox_id)
+        .ok_or_else(|| anyhow!("sandbox '{}' not found", metadata.sandbox_id))?;
+    if sandbox_entry.metadata.status != SandboxStatus::Running {
+        bail!(
+            "sandbox '{}' is stopped; start it before creating workspaces",
+            sandbox_entry.metadata.id
+        );
+    }
+    // The budget is enforced here, under the registry lock, and not only in
+    // the read-only pre-check. The pre-check is a fast failure for the common
+    // case; it cannot be authoritative, because two creates that both pass it
+    // can both commit and leave the sandbox over budget. That is reachable
+    // without racing anything: `workspace.start_many` runs its items in
+    // parallel phases. Sequential inserts make each check see the last one.
+    sandbox_entry.metadata.limits.check_disk_budget(
+        sandbox_workspace_disk_bytes(sandbox_entry),
+        metadata.limits.disk_bytes.unwrap_or(0),
+    )?;
+    if sandbox_entry
+        .workspaces
+        .values()
+        .any(|existing| existing.name == metadata.name)
+    {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::Conflict,
+            format!(
+                "workspace name '{}' already exists in sandbox '{}'",
+                metadata.name, sandbox_entry.metadata.id
+            ),
+        ));
+    }
+    sandbox_entry
+        .workspaces
+        .insert(metadata.id.clone(), metadata.clone());
+    Ok(metadata.clone())
+}
+
+pub fn create_workspace_with_options(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    name: &str,
+    options: WorkspaceCreateOptions,
+) -> Result<WorkspaceMetadata> {
+    let _timer = crate::perf::Timer::new("workspace.create");
+    let metadata = prepare_workspace_create(state_dir, sandbox_selector, name, options)?;
+    let workspace_dir = PathBuf::from(&metadata.workspace_path);
+    let committed = commit_prepared_creates(state_dir, std::slice::from_ref(&metadata))
+        .into_iter()
+        .next()
+        .expect("one prepared record commits one result");
+    let committed = match committed {
+        Ok(committed) => committed,
+        Err(err) => {
+            let _ = crate::workspace::ensure_workspace_storage_unmounted(&metadata);
+            let _ = fs::remove_dir_all(&workspace_dir);
+            return Err(err.context("failed to commit workspace metadata"));
+        }
+    };
     crate::fsutil::remove_creation_marker(&workspace_dir);
-    commit_result
+    Ok(committed)
 }
 
 #[cfg(test)]

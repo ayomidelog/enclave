@@ -9,6 +9,7 @@
 //! its own outcome, and every failure path matches the single start.
 
 use super::batch::existing_workspace_update;
+use super::create::parse_workspace_create;
 use super::*;
 use std::collections::BTreeSet;
 
@@ -29,6 +30,8 @@ struct BatchItem {
     metadata: Option<workspace::WorkspaceMetadata>,
     /// Whether phase nine spawned this item's run command.
     ran: bool,
+    /// A prepared create awaiting the batch commit.
+    prepared: Option<workspace::WorkspaceMetadata>,
     /// A finished response, for items that resolve without launching.
     early_done: Option<Value>,
     /// Terminal failure, rendered per index like the single path.
@@ -89,6 +92,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_phased(
                     launched: None,
                     metadata: None,
                     ran: false,
+                    prepared: None,
                     early_done: None,
                     error: None,
                 },
@@ -106,6 +110,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_phased(
                     launched: None,
                     metadata: None,
                     ran: false,
+                    prepared: None,
                     early_done: None,
                     error: Some(format!("{error:#}")),
                 },
@@ -113,9 +118,10 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_phased(
         })
         .collect();
 
-    // Phase one ensures every item exists, in parallel: create it without
-    // starting, or update the record that is already there. The start half of
-    // the single path runs in the phases below.
+    // Phase one ensures every item exists: parse and prepare each create in
+    // parallel (directories, files, storage), update in place the records
+    // that already exist, then insert every prepared record in one registry
+    // mutation. The start half of the single path runs in the phases below.
     {
         let _timer = crate::perf::Timer::new("workspace.start_many.ensure");
         items = crate::parallel::map_bounded(items, workers, |mut item| {
@@ -127,39 +133,18 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_phased(
             if item.error.is_some() {
                 return item;
             }
-            let mut create_spec = item.spec.clone();
-            if let Some(object) = create_spec.as_object_mut() {
-                object.insert("start".to_string(), Value::Bool(false));
-            }
-            match dispatch_workspace_create(&create_spec, config, port_publisher) {
-                Ok(created) => {
-                    item.created = true;
-                    if !item.start_requested {
-                        item.early_done = Some(created);
-                    }
-                }
+            let prepared = parse_workspace_create(&item.spec).and_then(|parsed| {
+                workspace::prepare_workspace_create(
+                    &config.state_dir,
+                    &parsed.sandbox_id,
+                    &parsed.name,
+                    parsed.options,
+                )
+            });
+            match prepared {
+                Ok(metadata) => item.prepared = Some(metadata),
                 Err(error) => {
-                    let exists =
-                        workspace::list_workspaces(&config.state_dir, Some(&item.sandbox_param))
-                            .map(|list| {
-                                list.iter().any(|candidate| {
-                                    candidate.name == item.name_param
-                                        || candidate.id == item.name_param
-                                })
-                            })
-                            .unwrap_or(false);
-                    if !exists {
-                        item.error = Some(format!("{error:#}"));
-                        return item;
-                    }
-                    let update = existing_workspace_update(
-                        &item.spec,
-                        &item.sandbox_param,
-                        &item.name_param,
-                    );
-                    if let Err(error) = dispatch_workspace_update(&update, config, port_publisher) {
-                        item.error = Some(format!("{error:#}"));
-                    }
+                    fallback_to_update(&mut item, config, port_publisher, error);
                 }
             }
             item
@@ -167,6 +152,66 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_phased(
         .into_iter()
         .map(|item| item.expect("workspace batch item did not complete"))
         .collect();
+
+        // One commit for every prepared record, with the single-create
+        // budget/conflict checks applied sequentially inside the lock.
+        let commit_order: Vec<usize> = items
+            .iter()
+            .filter(|item| item.prepared.is_some())
+            .map(|item| item.index)
+            .collect();
+        if !commit_order.is_empty() {
+            let prepared_records: Vec<workspace::WorkspaceMetadata> = commit_order
+                .iter()
+                .filter_map(|index| {
+                    items
+                        .iter()
+                        .find(|item| item.index == *index)
+                        .and_then(|item| item.prepared.clone())
+                })
+                .collect();
+            let committed =
+                workspace::commit_prepared_creates(&config.state_dir, &prepared_records);
+            for (index, result) in commit_order.into_iter().zip(committed) {
+                let Some(item) = items.iter_mut().find(|item| item.index == index) else {
+                    continue;
+                };
+                let prepared = item.prepared.take().expect("committed item was prepared");
+                match result {
+                    Ok(metadata) => {
+                        crate::fsutil::remove_creation_marker(std::path::Path::new(
+                            &metadata.workspace_path,
+                        ));
+                        item.created = true;
+                        if !item.start_requested {
+                            item.early_done = match serde_json::to_value(&metadata) {
+                                Ok(value) => Some(with_transition(
+                                    value,
+                                    ABSENT,
+                                    workspace::WorkspaceStatus::Stopped.as_str(),
+                                )),
+                                Err(error) => {
+                                    item.error = Some(format!("{error:#}"));
+                                    None
+                                }
+                            };
+                        }
+                    }
+                    Err(error) => {
+                        // Mirror the single create: release the prepared
+                        // storage and directory before reporting failure.
+                        let _ = workspace::ensure_workspace_storage_unmounted(&prepared);
+                        let _ = std::fs::remove_dir_all(&prepared.workspace_path);
+                        fallback_to_update(
+                            item,
+                            config,
+                            port_publisher,
+                            error.context("failed to commit workspace metadata"),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     // Phase two resolves every start target and runs the pre-start hooks. A
@@ -829,6 +874,32 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_phased(
     }
 
     render_batch_output(items)
+}
+
+/// The single path's retry: a create that failed because the workspace
+/// already exists updates the existing record instead; any other failure is
+/// the item's error.
+fn fallback_to_update(
+    item: &mut BatchItem,
+    config: &DaemonConfig,
+    port_publisher: &Arc<PortPublisher>,
+    error: anyhow::Error,
+) {
+    let exists = workspace::list_workspaces(&config.state_dir, Some(&item.sandbox_param))
+        .map(|list| {
+            list.iter().any(|candidate| {
+                candidate.name == item.name_param || candidate.id == item.name_param
+            })
+        })
+        .unwrap_or(false);
+    if !exists {
+        item.error = Some(format!("{error:#}"));
+        return;
+    }
+    let update = existing_workspace_update(&item.spec, &item.sandbox_param, &item.name_param);
+    if let Err(error) = dispatch_workspace_update(&update, config, port_publisher) {
+        item.error = Some(format!("{error:#}"));
+    }
 }
 
 /// Fail journals concurrently: each is an independent durable write.

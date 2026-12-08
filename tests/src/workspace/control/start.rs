@@ -287,3 +287,61 @@ fn touch_many_stamps_every_listed_workspace() {
     .unwrap();
     let _ = fs::remove_dir_all(state_dir);
 }
+
+#[test]
+fn batch_create_commit_enforces_budget_and_name_conflicts_sequentially() {
+    let (state_dir, mut sandbox, mut first) = fixture("create-batch-commit");
+    sandbox.status = SandboxStatus::Running;
+    sandbox.limits.disk_bytes = Some(100);
+    first.status = WorkspaceStatus::Stopped;
+    first.limits.disk_bytes = Some(60);
+    let second_dir = std::path::PathBuf::from(&sandbox.workspaces_path).join("workspace-two");
+    fs::create_dir_all(&second_dir).unwrap();
+    let mut second = workspace_metadata(&sandbox, &second_dir, None);
+    second.id = "workspace-two".to_string();
+    second.name = "workspace-two".to_string();
+    second.status = WorkspaceStatus::Stopped;
+    second.limits.disk_bytes = Some(60);
+    let mut dup = second.clone();
+    dup.id = "workspace-dup".to_string();
+    dup.name = first.name.clone();
+    dup.limits.disk_bytes = Some(10);
+    // Start from an empty sandbox: prepared records are not yet registered.
+    crate::registry::with_registry_mut(&state_dir, |registry| {
+        let entry = registry.sandboxes.get_mut(&sandbox.id).expect("sandbox");
+        entry.metadata = sandbox.clone();
+        entry.workspaces.clear();
+        Ok(())
+    })
+    .unwrap();
+
+    let results = crate::workspace::commit_prepared_creates(
+        &state_dir,
+        &[first.clone(), second.clone(), dup],
+    );
+    assert_eq!(results.len(), 3);
+    assert!(
+        results[0].is_ok(),
+        "first fits the budget: {:?}",
+        results[0]
+    );
+    assert!(
+        results[1].is_err(),
+        "second would exceed the 100-byte budget"
+    );
+    let conflict = results[2]
+        .as_ref()
+        .expect_err("duplicate name must conflict");
+    assert_eq!(
+        crate::error::code_of(conflict),
+        crate::error::ErrorCode::Conflict
+    );
+    crate::registry::with_registry(&state_dir, |registry| {
+        let entry = registry.sandboxes.get(&sandbox.id).expect("sandbox");
+        assert_eq!(entry.workspaces.len(), 1);
+        assert!(entry.workspaces.contains_key(&first.id));
+        Ok(())
+    })
+    .unwrap();
+    let _ = fs::remove_dir_all(state_dir);
+}
