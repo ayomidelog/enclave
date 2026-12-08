@@ -7,7 +7,7 @@ pub(crate) fn wait_or_shutdown(interval: Duration, shutdown: &AtomicBool) {
         if remaining.is_zero() {
             return;
         }
-        thread::sleep(remaining.min(Duration::from_millis(250)));
+        thread::sleep(remaining.min(Duration::from_millis(50)));
     }
 }
 
@@ -35,7 +35,6 @@ pub(crate) fn sweep_at(
     services: &DaemonServices,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
-    expire_leases(config, services);
     refresh_fqdn_policies(config, services);
     // The phases are independent: one failing must not skip the rest.
     // Failures accumulate and report together.
@@ -52,6 +51,13 @@ pub(crate) fn sweep_at(
         }
     }
     retain_snapshots(config, services, now);
+    // Lease expiry runs its on_release actions inline, and each can block on
+    // lifecycle leases and full stop/destroy operations. Running it first
+    // let one slow release stall every time-sensitive phase above; it goes
+    // last, after idle-stop and destroy-expired have had their pass. (The
+    // phases re-check blocking leases live, so an about-to-expire lease
+    // still protects its workspace during this sweep.)
+    expire_leases(config, services);
     if failed.is_empty() {
         Ok(())
     } else {

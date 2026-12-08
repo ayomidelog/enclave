@@ -114,12 +114,21 @@ fn curl_stdout(url: &str) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+/// Hard cap on a release archive download. Real archives are tens of MiB;
+/// 512 MiB leaves generous headroom while bounding what a compromised
+/// endpoint can make the daemon write to disk.
+const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+
 fn curl_to_file(url: &str, destination: &Path) -> Result<()> {
     let output = Command::new("curl")
         .args([
             "-fL",
             "--proto",
             "=https",
+            "--proto-redir",
+            "=https",
+            "--max-filesize",
+            &MAX_ARCHIVE_BYTES.to_string(),
             "--retry",
             "3",
             "--max-time",

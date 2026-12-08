@@ -160,20 +160,18 @@ fn create_workspace_snapshot_inner(
         // no metadata yet, so it is excluded: it would otherwise sort newest
         // and link against its own empty trees. A missing previous snapshot
         // (or a corrupt listing) just means a full copy, never a failed one.
-        let previous =
-            super::list::list_workspace_snapshots(state_dir, sandbox_selector, workspace_selector)
-                .ok()
-                .and_then(|mut snapshots| {
-                    snapshots.retain(|snapshot| snapshot.name != snapshot_name);
-                    super::list::newest_first(&mut snapshots);
-                    snapshots.into_iter().next()
-                });
-        let previous_fs = previous
-            .as_ref()
-            .map(|snapshot| PathBuf::from(&snapshot.path).join("fs"));
-        let previous_upper = previous
-            .as_ref()
-            .map(|snapshot| PathBuf::from(&snapshot.path).join("home-upper"));
+        // Metadata-only lookup: the full listing inventories every
+        // snapshot's trees for sizes, which this hot path does not need.
+        let previous = super::list::newest_snapshot_dir(
+            state_dir,
+            sandbox_selector,
+            workspace_selector,
+            &snapshot_name,
+        )
+        .ok()
+        .flatten();
+        let previous_fs = previous.as_ref().map(|path| path.join("fs"));
+        let previous_upper = previous.as_ref().map(|path| path.join("home-upper"));
         {
             let _freeze = super::consistency::FreezeGuard::for_workspace(&workspace)?;
             copy_dir_recursive(&filesystem_path, &snapshot_fs, previous_fs.as_deref())?;

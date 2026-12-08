@@ -6,7 +6,13 @@ pub(crate) struct TlsListener {
     principals: Arc<BTreeMap<String, u32>>,
     state_dir: PathBuf,
     handshakes: Arc<HandshakeSlots>,
+    relays: Arc<std::sync::atomic::AtomicUsize>,
 }
+
+/// Hard cap on concurrent relay threads (each holds buffers for the life of
+/// a streaming connection). Past it, new connections get a 503 instead of
+/// another unbounded thread.
+const MAX_CONCURRENT_RELAYS: usize = 256;
 
 /// Bounded count of in-flight handshakes, so slow-loris peers cannot pile
 /// unbounded threads onto the daemon: past the cap, new connections are
@@ -111,6 +117,7 @@ impl TlsListener {
             principals: Arc::new(config.principals.clone()),
             state_dir: state_dir.to_path_buf(),
             handshakes: Arc::new(HandshakeSlots::new()),
+            relays: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
     }
 
@@ -187,13 +194,20 @@ impl TlsListener {
         let state_dir = self.state_dir.clone();
         let principals = Arc::clone(&self.principals);
         let workers = Arc::clone(workers);
+        let relays = Arc::clone(&self.relays);
         std::thread::Builder::new()
             .name("enclave-tls-handshake".to_string())
             .spawn(move || {
                 let _guard = guard;
-                if let Err(error) =
-                    handshake_and_submit(&config, &state_dir, &principals, &workers, tcp, peer)
-                {
+                if let Err(error) = handshake_and_submit(
+                    &config,
+                    &state_dir,
+                    &principals,
+                    &workers,
+                    &relays,
+                    tcp,
+                    peer,
+                ) {
                     tracing::warn!("TLS connection from {peer} failed: {error:#}");
                 }
             })
@@ -216,6 +230,7 @@ fn handshake_and_submit(
     state_dir: &Path,
     principals: &Arc<BTreeMap<String, u32>>,
     workers: &RequestWorkerPool,
+    relays: &Arc<std::sync::atomic::AtomicUsize>,
     tcp: TcpStream,
     peer: std::net::SocketAddr,
 ) -> Result<()> {
@@ -258,6 +273,16 @@ fn handshake_and_submit(
         )?;
         return Ok(());
     };
+    if relays.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= MAX_CONCURRENT_RELAYS {
+        relays.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        write_http_error(
+            &mut tls,
+            503,
+            "SERVICE_UNAVAILABLE",
+            "too many concurrent TLS connections",
+        )?;
+        return Ok(());
+    }
     let (worker_side, mut bridge_side) =
         UnixStream::pair().context("failed to create TLS bridge")?;
     bridge_side
@@ -266,10 +291,16 @@ fn handshake_and_submit(
     bridge_side
         .flush()
         .context("failed to flush the TLS request head")?;
-    workers.submit_with_peer_uid(worker_side, uid)?;
-    std::thread::Builder::new()
+    if let Err(error) = workers.submit_with_peer_uid(worker_side, uid) {
+        relays.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        return Err(error);
+    }
+    let relays = Arc::clone(relays);
+    let relays_err = Arc::clone(&relays);
+    let spawned = std::thread::Builder::new()
         .name("enclave-tls-relay".to_string())
         .spawn(move || {
+            let _relay_slot = RelaySlot(relays);
             if let Err(error) = relay(tls, bridge_side) {
                 tracing::warn!(
                     client = %peer,
@@ -277,7 +308,18 @@ fn handshake_and_submit(
                     "TLS control connection ended: {error:#}"
                 );
             }
-        })
-        .context("failed to spawn the TLS relay")?;
+        });
+    if let Err(error) = spawned {
+        relays_err.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        return Err(error).context("failed to spawn the TLS relay");
+    }
     Ok(())
+}
+
+struct RelaySlot(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for RelaySlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }

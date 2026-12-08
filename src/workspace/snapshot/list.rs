@@ -17,7 +17,6 @@ pub fn list_workspace_snapshots(
             .get(&workspace_id)
             .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
 
-        let mut out: Vec<(SnapshotMetadata, PathBuf)> = Vec::new();
         let workspace_dir = PathBuf::from(&workspace.workspace_path);
         let workspace_dir =
             crate::fsutil::ensure_path_within(&workspace_dir, &workspace_dir, "workspace path")?;
@@ -29,42 +28,7 @@ pub fn list_workspace_snapshots(
         if !snapshots_root.exists() {
             return Ok(Vec::new());
         }
-
-        for entry in fs::read_dir(&snapshots_root)
-            .with_context(|| format!("failed to read {}", snapshots_root.display()))?
-        {
-            let entry = entry?;
-            if entry.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
-            let path = entry.path();
-            let file_type = entry
-                .file_type()
-                .with_context(|| format!("failed to stat {}", path.display()))?;
-            if file_type.is_symlink() || !file_type.is_dir() {
-                continue;
-            }
-            let metadata_path = path.join("snapshot.json");
-            let snapshot = if metadata_path.exists() {
-                let raw = fs::read_to_string(&metadata_path)
-                    .with_context(|| format!("failed to read {}", metadata_path.display()))?;
-                serde_json::from_str::<SnapshotMetadata>(&raw)
-                    .with_context(|| format!("failed to parse {}", metadata_path.display()))?
-            } else {
-                SnapshotMetadata {
-                    name: entry.file_name().to_string_lossy().to_string(),
-                    created_at: "<unknown>".to_string(),
-                    digest: None,
-                    format_version: 0,
-                    labels: Default::default(),
-                    keep: false,
-                    ttl_secs: None,
-                }
-            };
-
-            out.push((snapshot, path));
-        }
-
+        let out = scan_snapshot_metadata(&workspace_dir, &snapshots_root)?;
         let measured = super::sizes::sizes(
             &out.iter()
                 .map(|(snapshot, path)| (snapshot.name.clone(), path.clone()))
@@ -219,4 +183,89 @@ pub(crate) fn newest_first(snapshots: &mut [WorkspaceSnapshotInfo]) {
             .cmp(&a.created_at)
             .then_with(|| b.name.cmp(&a.name))
     });
+}
+
+/// Scan snapshot directories reading only `snapshot.json` metadata (no tree
+/// inventory). Shared by the full listing and the create path's
+/// previous-snapshot lookup, which must not walk every snapshot's trees.
+pub(crate) fn scan_snapshot_metadata(
+    workspace_dir: &Path,
+    snapshots_root: &Path,
+) -> Result<Vec<(SnapshotMetadata, PathBuf)>> {
+    let mut out: Vec<(SnapshotMetadata, PathBuf)> = Vec::new();
+    if !snapshots_root.exists() {
+        return Ok(out);
+    }
+    for entry in fs::read_dir(snapshots_root)
+        .with_context(|| format!("failed to read {}", snapshots_root.display()))?
+    {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .with_context(|| format!("failed to stat {}", path.display()))?;
+        if file_type.is_symlink() || !file_type.is_dir() {
+            continue;
+        }
+        let metadata_path = path.join("snapshot.json");
+        let snapshot = if metadata_path.exists() {
+            let raw = fs::read_to_string(&metadata_path)
+                .with_context(|| format!("failed to read {}", metadata_path.display()))?;
+            serde_json::from_str::<SnapshotMetadata>(&raw)
+                .with_context(|| format!("failed to parse {}", metadata_path.display()))?
+        } else {
+            SnapshotMetadata {
+                name: entry.file_name().to_string_lossy().to_string(),
+                created_at: "<unknown>".to_string(),
+                digest: None,
+                format_version: 0,
+                labels: Default::default(),
+                keep: false,
+                ttl_secs: None,
+            }
+        };
+        out.push((snapshot, path));
+    }
+    let _ = workspace_dir;
+    Ok(out)
+}
+
+/// The newest existing snapshot's directory for a workspace, metadata only.
+pub(crate) fn newest_snapshot_dir(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    exclude_name: &str,
+) -> Result<Option<PathBuf>> {
+    crate::registry::with_registry(state_dir, |registry| {
+        let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
+        let sandbox = registry
+            .sandboxes
+            .get(&sandbox_id)
+            .ok_or_else(|| anyhow::anyhow!("sandbox '{}' not found", sandbox_id))?;
+        let workspace_id = resolve_workspace_id(sandbox, workspace_selector)?;
+        let workspace = sandbox
+            .workspaces
+            .get(&workspace_id)
+            .ok_or_else(|| anyhow::anyhow!("workspace '{}' not found", workspace_id))?;
+        let workspace_dir = PathBuf::from(&workspace.workspace_path);
+        let workspace_dir =
+            crate::fsutil::ensure_path_within(&workspace_dir, &workspace_dir, "workspace path")?;
+        let root = crate::fsutil::ensure_path_within(
+            &workspace_dir,
+            &snapshots_root(workspace),
+            "snapshots root",
+        )?;
+        let mut scanned = scan_snapshot_metadata(&workspace_dir, &root)?;
+        scanned.retain(|(metadata, _)| metadata.name != exclude_name);
+        scanned.sort_by(|a, b| {
+            b.0.created_at
+                .cmp(&a.0.created_at)
+                .then_with(|| b.0.name.cmp(&a.0.name))
+        });
+        Ok(scanned.into_iter().next().map(|(_, path)| path))
+    })
 }

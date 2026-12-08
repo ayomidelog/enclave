@@ -193,11 +193,13 @@ fn extract_binary(archive: &Path, destination: &Path) -> Result<()> {
         if name != "enclave" && !name.starts_with("enclave-linux-") {
             continue;
         }
-        let mut output = File::create(destination)
-            .with_context(|| format!("failed to create {}", destination.display()))?;
-        std::io::copy(&mut entry, &mut output)
-            .with_context(|| format!("failed to extract {}", path.display()))?;
-        output.flush()?;
+        if !entry.header().entry_type().is_file() {
+            bail!(
+                "runtime archive entry {} is not a regular file",
+                path.display()
+            );
+        }
+        copy_capped(&mut entry, destination, &path)?;
         return Ok(());
     }
     bail!("runtime archive does not contain the enclave binary")
@@ -224,11 +226,9 @@ fn extract_named(archive: &Path, name: &str, destination: &Path) -> Result<bool>
         if entry_name != name {
             continue;
         }
-        let mut output = File::create(destination)
-            .with_context(|| format!("failed to create {}", destination.display()))?;
-        std::io::copy(&mut entry, &mut output)
-            .with_context(|| format!("failed to extract {name}"))?;
-        output.flush()?;
+        // Name it like the entry: a capped-copy error names the archive member.
+        let path_buf = std::path::PathBuf::from(name);
+        copy_capped(&mut entry, destination, &path_buf)?;
         return Ok(true);
     }
     Ok(false)
@@ -269,4 +269,29 @@ fn local_checksum(path: &Path) -> Result<Option<String>> {
     parse_checksum(&raw)
         .map(Some)
         .with_context(|| format!("invalid checksum sidecar {}", sidecar.display()))
+}
+
+/// Cap for one extracted release binary (enclave / enclave-netd). Archives
+/// themselves are size-capped at download; this bounds decompression bombs
+/// whose tar headers declare small sizes but stream more.
+const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
+
+fn copy_capped(entry: &mut impl std::io::Read, destination: &Path, label: &Path) -> Result<()> {
+    use std::io::Read as _;
+    let mut output = File::create(destination)
+        .with_context(|| format!("failed to create {}", destination.display()))?;
+    let mut limited = entry.take(MAX_EXTRACTED_BYTES + 1);
+    let copied = std::io::copy(&mut limited, &mut output)
+        .with_context(|| format!("failed to extract {}", label.display()))?;
+    if copied > MAX_EXTRACTED_BYTES {
+        drop(output);
+        let _ = fs::remove_file(destination);
+        bail!(
+            "runtime archive entry {} exceeds the {} MiB extraction cap",
+            label.display(),
+            MAX_EXTRACTED_BYTES / (1024 * 1024)
+        );
+    }
+    output.flush()?;
+    Ok(())
 }

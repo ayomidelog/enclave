@@ -150,9 +150,19 @@ where
     let lock_path = registry_lock_path(state_dir);
     crate::fsutil::with_file_lock(&lock_path, || {
         let mut registry = load_registry_unlocked(state_dir)?;
+        let before_generation = registry.generation;
+        let before = serde_json::to_vec(&registry)?;
         let out = operation(&mut registry)?;
-        registry.generation = registry.generation.saturating_add(1);
-        save_registry_unlocked(state_dir, &registry)?;
+        // Skip the save (and the generation bump) when the operation changed
+        // nothing: touch/update paths that rewrite identical records were
+        // paying a full serialize + two fsyncs per call for a no-op. The
+        // comparison ignores generation itself, which only moves on change.
+        registry.generation = before_generation;
+        let after = serde_json::to_vec(&registry)?;
+        if after != before {
+            registry.generation = before_generation.saturating_add(1);
+            save_registry_unlocked(state_dir, &registry)?;
+        }
         update_cache(state_dir, registry);
         Ok(out)
     })

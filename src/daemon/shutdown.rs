@@ -76,7 +76,7 @@ pub(super) fn shutdown_grace() -> Duration {
 /// By the time this runs the only work left is a request that ignored the
 /// drain or a read that will not return. Waiting longer than a moment for
 /// those buys nothing.
-pub(crate) const WORKER_JOIN_GRACE: Duration = Duration::from_secs(1);
+pub(crate) const WORKER_JOIN_GRACE: Duration = Duration::from_millis(250);
 
 /// The whole stop budget a supervisor should allow: drain grace plus worker
 /// join plus sweeper wakeup, rounded up.

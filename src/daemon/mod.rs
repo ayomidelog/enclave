@@ -399,7 +399,23 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     shutdown.store(true, Ordering::SeqCst);
     finish_shutdown(&services, Some(workers));
     if let Some(sweeper) = sweeper {
-        let _ = sweeper.join();
+        // Bounded join: the sweeper checks the shutdown flag between phases,
+        // but a phase in flight (snapshot create, idle stop) can run long.
+        // Wait briefly for it to notice, then detach with a warning rather
+        // than holding daemon shutdown hostage to the sweep.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("enclave-sweeper-join".to_string())
+            .spawn(move || {
+                let _ = sweeper.join();
+                let _ = done_tx.send(());
+            })
+            .ok();
+        if done_rx.recv_timeout(Duration::from_secs(2)).is_err() {
+            tracing::warn!(
+                "daemon shutdown detached the sweeper thread (still finishing its current phase)"
+            );
+        }
     }
     let _ = feed_scheduler.join();
     if config.ephemeral {
