@@ -47,15 +47,25 @@ pub(crate) fn detach_old_root(old_root: &Path) -> Result<()> {
 }
 
 /// Bind `path` onto itself recursively, then remount the whole tree read-only.
+///
+/// The self-bind exists to detach the mount from host propagation before
+/// the remount, so making it read-only cannot affect the host copy. When
+/// the mount is already private (our namespaces make the whole tree
+/// private at unshare, and later binds inherit that), the bind step only
+/// re-copies the entire mount tree (the /sys recursive bind is the single
+/// most expensive step of session readiness) for no effect: remount in
+/// place instead.
 fn bind_remount_read_only(path: &Path) -> Result<()> {
-    mount(
-        Some(path),
-        path,
-        Option::<&str>::None,
-        MsFlags::MS_BIND | MsFlags::MS_REC,
-        Option::<&str>::None,
-    )
-    .with_context(|| format!("failed to bind-mount {}", path.display()))?;
+    if !mount_is_private(path) {
+        mount(
+            Some(path),
+            path,
+            Option::<&str>::None,
+            MsFlags::MS_BIND | MsFlags::MS_REC,
+            Option::<&str>::None,
+        )
+        .with_context(|| format!("failed to bind-mount {}", path.display()))?;
+    }
     mount(
         Option::<&str>::None,
         path,
@@ -65,6 +75,30 @@ fn bind_remount_read_only(path: &Path) -> Result<()> {
     )
     .with_context(|| format!("failed to remount {} read-only", path.display()))?;
     Ok(())
+}
+
+/// Whether the mount at `path` has no shared propagation peer. Absence of
+/// a mountinfo row (or an unreadable mountinfo) reads as private: the
+/// remount that follows still applies, and a shared mount we failed to
+/// read would also fail the remount loudly rather than silently.
+fn mount_is_private(path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string("/proc/self/mountinfo") else {
+        return true;
+    };
+    let needle = path.to_string_lossy();
+    let mut private = true;
+    for line in raw.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        // mountinfo: id parent maj:min root mountpoint opts [optional...] fstype source super
+        if fields.len() < 10 || fields[4] != needle {
+            continue;
+        }
+        // Stacked mounts list topmost last: keep scanning so the final
+        // word is the mount actually visible at the path.
+        let optional = &fields[6..fields.len() - 3];
+        private = !optional.iter().any(|field| field.starts_with("shared:"));
+    }
+    private
 }
 
 /// Remount `path` read-only, tolerating the one failure that is not actionable.
