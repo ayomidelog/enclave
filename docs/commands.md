@@ -173,6 +173,22 @@ enclave workspace network set <sandbox> <workspace> --policy-file policy.json
 
 Presets are `internet` (default), `none`, `loopback-only`, and `internet-no-lan`. A custom policy is a JSON object with `default` (`allow` or `deny`), `egress` rules containing `action` (`allow` or `deny`), `to` (IP/CIDR or FQDN list, wildcards included), and optional `ports` with `protocol` (`tcp` or `udp`), and `ingress` allow rules with `from` IP/CIDR sources and optional ports/protocol. Rules are enforced with nftables inside the workspace network namespace (iptables where nft is unavailable) and apply live. Allowed names resolve through the gateway DNS proxy, which installs the answers as TTL-bounded rules; without the proxy, FQDNs resolve through the host resolver when the policy is applied and refresh on the sweep.
 
+## Service Mesh
+
+```bash
+enclave network mesh list <sandbox>
+enclave network mesh add <sandbox> <from> <to> --port 5432 [--protocol tcp]
+enclave network mesh remove <sandbox> <from> <to> --port 5432 [--protocol tcp]
+```
+
+| Command | Description |
+|---------|-------------|
+| `list` | Show a sandbox's mesh links. |
+| `add` | Allow one workspace to open connections to another on a port. |
+| `remove` | Remove a mesh link. |
+
+Bridge ports are isolated by default, so workspaces cannot reach each other. A mesh link opens one directional flow (`from` to `to:port`, replies allowed back) enforced by an nftables bridge table plus per-port isolation flags; everything else between workspaces stays blocked. Links are same-sandbox only, need the nftables backend, compile only for running endpoints, and re-apply on start, stop, destroy, and daemon restart. The workspaces' own egress policies still apply on top.
+
 ## Operations
 
 ```bash

@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-from ..models import EnsureResult, SandboxInfo, ServiceEntry, WorkspaceInfo
-from ..transport import Transport, segment
+from ..models import EnsureResult, MeshLink, SandboxInfo, ServiceEntry, WorkspaceInfo
+from ..transport import Transport, query, segment
 from typing import Any
 
-from ._helpers import _changes, _idempotency_key, _sandbox, _service_entry, _without_none, _workspace
+from ._helpers import _changes, _idempotency_key, _mesh_link, _sandbox, _service_entry, _without_none, _workspace
 from .workspace import Workspace
 
 class Sandbox:
@@ -104,4 +104,60 @@ class Sandbox:
         return [
             _service_entry(item)
             for item in self.transport.request_json("GET", f"{self.base}/services")
+        ]
+
+    def mesh_links(self) -> list[MeshLink]:
+        """List this sandbox's mesh links."""
+        return [
+            _mesh_link(item)
+            for item in self.transport.request_json("GET", f"{self.base}/mesh/links")
+        ]
+
+    def mesh_add(
+        self,
+        from_workspace: str,
+        to_workspace: str,
+        port: int,
+        protocol: str = "tcp",
+    ) -> list[MeshLink]:
+        """Allow one workspace to open connections to another on a port."""
+        return [
+            _mesh_link(item)
+            for item in self.transport.request_json(
+                "POST",
+                f"{self.base}/mesh/links",
+                {
+                    "from": from_workspace,
+                    "to": to_workspace,
+                    "port": port,
+                    "protocol": protocol,
+                },
+                _idempotency_key(),
+            )
+        ]
+
+    def mesh_remove(
+        self,
+        from_workspace: str,
+        to_workspace: str,
+        port: int,
+        protocol: str = "tcp",
+    ) -> list[MeshLink]:
+        """Remove a mesh link."""
+        return [
+            _mesh_link(item)
+            for item in self.transport.request_json(
+                "DELETE",
+                f"{self.base}/mesh/links"
+                + query(
+                    {
+                        "from": from_workspace,
+                        "to": to_workspace,
+                        "port": port,
+                        "protocol": protocol,
+                    }
+                ),
+                None,
+                _idempotency_key(),
+            )
         ]

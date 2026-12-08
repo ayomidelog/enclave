@@ -880,6 +880,40 @@
         },
         "type": "object"
       },
+      "MeshLink": {
+        "description": "One allowed traffic flow between two workspaces of a sandbox.\n\n`from_workspace` may open `protocol` connections to `to_workspace` on `port`; replies are allowed back. Everything else between workspaces stays blocked. Workspaces are stored by id; names resolve at write time.",
+        "properties": {
+          "from_workspace": {
+            "type": "string"
+          },
+          "port": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "to_workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_workspace",
+          "port",
+          "protocol",
+          "to_workspace"
+        ],
+        "type": "object"
+      },
+      "MeshLinks": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "items": {
+          "$ref": "#/components/schemas/MeshLink"
+        },
+        "title": "Array_of_MeshLink",
+        "type": "array"
+      },
       "NetworkDnsPolicy": {
         "properties": {
           "log_queries": {
@@ -5131,6 +5165,93 @@
     "/v1/sandboxes/{sandbox}/exec-setup": {
       "post": {
         "operationId": "execSandboxSetup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
+    "/v1/sandboxes/{sandbox}/mesh/links": {
+      "delete": {
+        "operationId": "deleteMeshLink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      },
+      "get": {
+        "operationId": "getMeshLinks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createMeshLink",
         "parameters": [
           {
             "in": "path",

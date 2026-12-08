@@ -222,6 +222,9 @@ pub fn destroy_sandbox_with_mode(
         return Err(error);
     }
     journal.succeed()?;
+    if let Err(error) = crate::network::mesh::reconcile(state_dir) {
+        tracing::warn!("failed to reconcile mesh links: {error:#}");
+    }
 
     Ok(SandboxDestroyReport {
         sandbox_id,

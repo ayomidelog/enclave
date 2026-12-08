@@ -16,6 +16,7 @@ fn destroy_keeps_registry_entry_until_unmount_cleanup_succeeds() {
     fs::create_dir_all(&temp_dir).unwrap();
 
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
@@ -81,6 +82,7 @@ fn destroy_with_missing_sandbox_path_preserves_live_workspace_runtime_record() {
     let sandbox_path = state_dir.join("sandboxes/sandbox-id");
     let workspace_path = sandbox_path.join("workspaces/workspace-id");
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
@@ -192,6 +194,7 @@ fn destroy_with_live_workspace_retains_sandbox_and_registry() {
     fs::create_dir_all(sandbox_path.join("rootfs")).unwrap();
 
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),

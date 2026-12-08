@@ -21,6 +21,7 @@ fn running_workspace_fixture(name: &str, runtime_pid: u32) -> std::path::PathBuf
     let workspace_dir = sandbox_dir.join("workspaces").join("workspace-id");
     std::fs::create_dir_all(&workspace_dir).expect("create workspace fixture");
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "box".to_string(),
         suite: "bookworm".to_string(),
@@ -125,6 +126,7 @@ fn workspace_activity_reports_idle_but_skips_live_ports_and_pins() {
     crate::registry::ensure_registry(&state).expect("create registry");
     let sandbox_dir = state.join("sandboxes/sandbox-id");
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "box".to_string(),
         suite: "bookworm".to_string(),
@@ -263,6 +265,7 @@ fn check_sandbox_rootfs_reports_an_active_sandbox_without_a_rootfs_mount() {
     std::fs::create_dir_all(sandbox_dir.join("runtime")).unwrap();
 
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),

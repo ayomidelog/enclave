@@ -5,6 +5,7 @@ use crate::sandbox::{BootstrapMethod, SandboxLimits, SandboxStatus};
 
 fn metadata_for_paths(root: &std::path::Path) -> SandboxMetadata {
     SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),

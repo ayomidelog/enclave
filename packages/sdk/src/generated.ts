@@ -617,3 +617,12 @@ export interface ServiceEntry {
 }
 
 export type Services = ServiceEntry[];
+
+export interface MeshLink {
+  from_workspace: string;
+  port: number;
+  protocol: string;
+  to_workspace: string;
+}
+
+export type MeshLinks = MeshLink[];

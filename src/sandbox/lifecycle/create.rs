@@ -178,6 +178,7 @@ pub fn create_sandbox_with_options(
     };
 
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: sandbox_id,
         name: name.to_string(),
         suite: suite.to_string(),

@@ -53,6 +53,7 @@ pub use network::{
     NetworkLearnShowArgs, NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs,
     NetworkListsDeleteArgs, NetworkListsDiffArgs, NetworkListsEntriesArgs, NetworkListsRefreshArgs,
     NetworkListsRollbackArgs, NetworkListsShowArgs, NetworkListsUpdateArgs, NetworkLogArgs,
+    NetworkMeshAddArgs, NetworkMeshCommand, NetworkMeshListArgs, NetworkMeshRemoveArgs,
     NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand, NetworkPresetShowArgs,
     NetworkProfileCommand, NetworkProfileSaveArgs, NetworkProfileUseArgs, NetworkProfilesCommand,
     NetworkProfilesDeleteArgs, NetworkProfilesSetArgs, NetworkProfilesShowArgs,

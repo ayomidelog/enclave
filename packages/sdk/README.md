@@ -43,6 +43,7 @@ await enc.templates.instantiate(template.name, template.version, {
 
 const services = await enc.sandbox("devbox").services();
 const history = await enc.projects.usageHistory("acme", { granularity: "day" });
+await enc.sandbox("devbox").meshAdd("api", "db", 5432);
 
 for await (const event of enc.events({ sandbox: "devbox" })) {
   console.log(event.type, event.data);

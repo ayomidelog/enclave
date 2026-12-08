@@ -22,6 +22,7 @@ pub mod wire {
     pub use crate::daemon::lease_manager::{LeaseTarget, LeaseView, OnRelease};
     pub use crate::doctor::PreflightCheck;
     pub use crate::project::history::UsageBucket;
+    pub use crate::sandbox::MeshLink;
     pub use crate::workspace::services::ServiceEntry;
 }
 mod config;

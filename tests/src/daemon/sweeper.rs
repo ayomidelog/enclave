@@ -95,6 +95,7 @@ fn insert_workspace(state_dir: &std::path::Path, workspace: WorkspaceMetadata) {
     let sandbox_dir = state_dir.join("sandboxes").join(&workspace.sandbox_id);
     std::fs::create_dir_all(&sandbox_dir).expect("create sandbox dir");
     let sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: workspace.sandbox_id.clone(),
         name: "box".to_string(),
         suite: "bookworm".to_string(),

@@ -16,6 +16,7 @@ use std::fs;
 fn sandbox_metadata(temp_dir: &std::path::Path) -> SandboxMetadata {
     let sandbox_dir = temp_dir.join("sandbox");
     SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
@@ -158,6 +159,7 @@ fn transitional_workspace(
 
 fn reconcile_sandbox(sandbox_dir: &std::path::Path) -> SandboxMetadata {
     SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),

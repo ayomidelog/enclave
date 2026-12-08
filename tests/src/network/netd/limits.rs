@@ -87,6 +87,7 @@ fn clearing_a_policy_releases_the_workspace() {
 fn insertion_targets_resolve_from_the_registry() {
     let dir = temp_dir("target");
     let sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-target".to_string(),
         name: "sb".to_string(),
         suite: "trixie".to_string(),

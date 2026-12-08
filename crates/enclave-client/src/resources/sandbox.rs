@@ -124,4 +124,54 @@ impl Sandbox {
     pub fn services(&self) -> Result<Value, ClientError> {
         self.client.get(&format!("{}/services", self.base()))
     }
+
+    /// List this sandbox's mesh links.
+    pub fn mesh_links(&self) -> Result<Value, ClientError> {
+        self.client.get(&format!("{}/mesh/links", self.base()))
+    }
+
+    /// Allow `from` to open `protocol` connections to `to` on `port`.
+    pub fn mesh_add(
+        &self,
+        from: &str,
+        to: &str,
+        port: u16,
+        protocol: &str,
+    ) -> Result<Value, ClientError> {
+        let body = serde_json::json!({
+            "from": from,
+            "to": to,
+            "port": port,
+            "protocol": protocol,
+        });
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Post,
+            &format!("{}/mesh/links", self.base()),
+            Some(&body),
+        )
+    }
+
+    /// Remove a mesh link.
+    pub fn mesh_remove(
+        &self,
+        from: &str,
+        to: &str,
+        port: u16,
+        protocol: &str,
+    ) -> Result<Value, ClientError> {
+        mutating(
+            &self.client,
+            enclave_protocol::http::Method::Delete,
+            &format!(
+                "{}/mesh/links?from={}&to={}&port={}&protocol={}",
+                self.base(),
+                segment(from),
+                segment(to),
+                port,
+                segment(protocol)
+            ),
+            None,
+        )
+    }
 }

@@ -233,6 +233,11 @@ pub fn stop_workspace_with_certificate(
                     "failed to refresh service discovery for sandbox '{sandbox_id}': {error:#}"
                 );
             }
+            // A stopped endpoint drops out of its links at once, so its
+            // address never inherits an old flow if it is reused.
+            if let Err(error) = crate::network::mesh::reconcile(state_dir) {
+                tracing::warn!("failed to reconcile mesh links: {error:#}");
+            }
             Ok((metadata, certificate))
         }
         Err(error) => {

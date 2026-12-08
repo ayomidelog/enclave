@@ -40,6 +40,7 @@
 - Per-sandbox and per-workspace policy ACLs (`--sandbox`/`--workspace` rule scopes).
 - Sibling service discovery: `<workspace>.<sandbox>.enclave` names, `services` API/CLI/SDKs.
 - Snapshot storage dedup: unchanged files hardlinked against the previous snapshot, read-only sealing, copy-on-restore.
+- Sandbox mesh links: selective workspace-to-workspace flows (nftables bridge table plus port isolation), `network mesh` CLI, mesh API, SDK methods.
 
 ### Changed
 

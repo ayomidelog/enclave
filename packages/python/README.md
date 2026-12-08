@@ -58,6 +58,7 @@ enc.templates.instantiate(template["name"], template["version"], "devbox", "app-
 
 services = enc.sandbox("devbox").services()
 history = enc.projects.usage_history("acme", granularity="day")
+enc.sandbox("devbox").mesh_add("api", "db", 5432)
 
 for event in enc.events(sandbox="devbox"):
     print(event.type, event.data)

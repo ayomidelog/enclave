@@ -17,6 +17,9 @@ pub(super) fn execute(
         ),
         Route::SandboxStats(sandbox) => super::super::stats::sandbox(env, sandbox),
         Route::SandboxServices(sandbox) => super::super::stats::services(env, sandbox),
+        Route::MeshLinks(sandbox) => super::super::mesh::list(sandbox, env),
+        Route::MeshLinkCreate(sandbox) => super::super::mesh::create(sandbox, body, env),
+        Route::MeshLinkDelete(sandbox) => super::super::mesh::delete(sandbox, request, env),
         Route::SandboxWait(sandbox) => wait_sandbox(sandbox, request, env),
         Route::Sandbox(sandbox) => env.call(
             Target::Sandbox,

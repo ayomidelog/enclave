@@ -175,6 +175,7 @@ fn a_request_without_a_target_takes_no_lease() {
 fn a_named_sandbox_resolves_to_the_same_lease_as_its_id() {
     let dir = state_dir("resolved");
     let mut sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "box-abc123".to_string(),
         name: "box".to_string(),
         suite: "bookworm".to_string(),

@@ -30,6 +30,7 @@ ROOTS = [
     ("preflight.schema.json", "PreflightCheck"),
     ("usage-history.schema.json", "UsageHistory"),
     ("services.schema.json", "Services"),
+    ("mesh-links.schema.json", "MeshLinks"),
 ]
 
 STRUCTURAL = (

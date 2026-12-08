@@ -78,6 +78,15 @@ class LifecycleTest(SdkTestBase):
         self.assertEqual(services[0].service_name, "db.demo.enclave")
         self.assertEqual(services[0].bridge_ip, "10.200.0.61")
 
+    def test_sandbox_mesh_links(self):
+        enc = Enclave.connect(self.socket_path)
+        box = enc.sandbox("demo")
+        self.assertEqual(box.mesh_links(), [])
+        added = box.mesh_add("a", "b", 5432)
+        self.assertEqual(len(added), 1)
+        self.assertEqual(added[0].to_workspace, "b")
+        self.assertEqual(box.mesh_remove("a", "b", 5432), [])
+
 
 if __name__ == "__main__":
     unittest.main()

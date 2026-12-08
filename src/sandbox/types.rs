@@ -233,6 +233,19 @@ impl SandboxLimitsUpdate {
     }
 }
 
+/// One allowed traffic flow between two workspaces of a sandbox.
+///
+/// `from_workspace` may open `protocol` connections to `to_workspace` on
+/// `port`; replies are allowed back. Everything else between workspaces stays
+/// blocked. Workspaces are stored by id; names resolve at write time.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct MeshLink {
+    pub from_workspace: String,
+    pub to_workspace: String,
+    pub port: u16,
+    pub protocol: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SandboxMetadata {
     pub id: String,
@@ -265,6 +278,9 @@ pub struct SandboxMetadata {
     pub limits: SandboxLimits,
     #[serde(default)]
     pub status: SandboxStatus,
+    /// Allowed workspace-to-workspace flows. Empty means fully isolated.
+    #[serde(default)]
+    pub mesh_links: Vec<MeshLink>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

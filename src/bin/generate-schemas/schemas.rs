@@ -20,6 +20,7 @@ pub(crate) fn display_name(file: &str) -> &'static str {
         "preflight" => "PreflightCheck",
         "usage-history" => "UsageHistory",
         "services" => "Services",
+        "mesh-links" => "MeshLinks",
         _ => unreachable!(),
     }
 }

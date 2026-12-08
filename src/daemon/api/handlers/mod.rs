@@ -222,6 +222,9 @@ pub(super) fn execute(
         | Route::CreateSandbox
         | Route::SandboxStats(_)
         | Route::SandboxServices(_)
+        | Route::MeshLinks(_)
+        | Route::MeshLinkCreate(_)
+        | Route::MeshLinkDelete(_)
         | Route::SandboxWait(_)
         | Route::Sandbox(_)
         | Route::EnsureSandbox(_)

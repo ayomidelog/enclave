@@ -77,6 +77,7 @@ fn repair_reports_a_metadata_disagreement_and_adopts_the_disk_copy() {
     fs::create_dir_all(sandbox_dir.join("rootfs")).expect("create rootfs dir");
 
     let sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-disagree".to_string(),
         name: "sb-disagree".to_string(),
         suite: "bookworm".to_string(),

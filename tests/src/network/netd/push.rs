@@ -97,6 +97,7 @@ fn push_lists_cover_only_live_documented_workspaces() {
         );
     }
     let sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-push".to_string(),
         name: "sb".to_string(),
         suite: "trixie".to_string(),

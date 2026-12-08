@@ -20,6 +20,7 @@ fn register_sandbox(state: &Path, sandbox_id: &str) -> PathBuf {
     let workspaces = sandbox_dir.join("workspaces");
     std::fs::create_dir_all(&workspaces).expect("create workspaces dir");
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: sandbox_id.to_string(),
         name: sandbox_id.to_string(),
         suite: "bookworm".to_string(),

@@ -73,6 +73,9 @@ impl Route {
             | Self::SandboxWait(_)
             | Self::SandboxStats(_)
             | Self::SandboxServices(_) => "sandbox.status",
+            Self::MeshLinks(_) | Self::MeshLinkCreate(_) | Self::MeshLinkDelete(_) => {
+                "sandbox.mesh"
+            }
             Self::EnsureSandbox(_) => "sandbox.create",
             Self::DeleteSandbox(_) => "sandbox.destroy",
             Self::SandboxAction(_, action) => match action {

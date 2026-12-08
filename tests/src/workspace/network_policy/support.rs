@@ -53,6 +53,7 @@ pub(crate) fn fixture_state(case: &str, ip: &str) -> (PathBuf, PathBuf) {
     let workspace_path = state.join("ws");
     std::fs::create_dir_all(&workspace_path).expect("workspace dir");
     let sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-d3".to_string(),
         name: "sb".to_string(),
         suite: "trixie".to_string(),

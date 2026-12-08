@@ -10,6 +10,7 @@ pub mod ipam;
 pub mod layers;
 pub mod learn;
 pub mod lists;
+pub(crate) mod mesh;
 pub mod nat;
 pub mod netd;
 pub mod nft;

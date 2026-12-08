@@ -25,6 +25,7 @@ fn cleanup_workspace_artifacts_removes_stale_workspace_resources() {
     fs::write(workspace_dir.join("workspace.json"), "{}").unwrap();
 
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
@@ -108,6 +109,7 @@ fn cleanup_workspace_artifacts_accepts_missing_workspace_root() {
     fs::create_dir_all(&sandbox_dir).unwrap();
 
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),

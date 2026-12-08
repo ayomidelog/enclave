@@ -3,6 +3,7 @@ use std::fs;
 
 fn sandbox_fixture(root: &std::path::Path) -> SandboxMetadata {
     SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),

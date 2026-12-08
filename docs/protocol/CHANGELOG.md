@@ -11,3 +11,4 @@
 - `GET /v1/sandboxes/{sandbox}/services`: discoverable sibling services.
 - Policy rules gain optional `sandboxes` and `workspaces` scope lists.
 - Plugin permissions gain `run_as_uid`, `run_as_gid`, `seccomp`, and `cpu_shares`.
+- `GET`, `POST`, and `DELETE /v1/sandboxes/{sandbox}/mesh/links`: same-sandbox mesh link management.

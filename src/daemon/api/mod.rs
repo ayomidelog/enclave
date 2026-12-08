@@ -15,6 +15,7 @@ pub(super) fn prune_idempotency(state_dir: &Path) -> Result<usize, std::io::Erro
     idempotency::prune_expired(state_dir)
 }
 mod leases;
+mod mesh;
 mod metrics;
 mod network;
 mod operations;

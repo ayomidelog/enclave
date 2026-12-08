@@ -15,6 +15,7 @@ pub(crate) use bootstrap::{
 };
 pub(crate) use cache::content_identity as rootfs_cache_content_identity;
 pub(crate) use cache::register as register_rootfs_cache;
+pub(crate) use lifecycle::persist_sandbox_metadata;
 pub use lifecycle::{
     create_sandbox, create_sandbox_with_options, destroy_sandbox, destroy_sandbox_with_mode,
     exec_setup_command, init_storage, list_all_sandbox_items, list_sandbox_items, pause_sandbox,
@@ -27,7 +28,7 @@ pub use template::{
     remove_template as remove_sandbox_template, SandboxTemplateInfo,
 };
 pub use types::{
-    BootstrapMethod, RootfsTier, SandboxLimits, SandboxLimitsUpdate, SandboxListItem,
+    BootstrapMethod, MeshLink, RootfsTier, SandboxLimits, SandboxLimitsUpdate, SandboxListItem,
     SandboxMetadata, SandboxResizeReport, SandboxStatus, SandboxStatusReport,
     DEFAULT_DEBIAN_MIRROR, DEFAULT_DEBIAN_SUITE,
 };

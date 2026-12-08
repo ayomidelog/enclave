@@ -63,7 +63,9 @@ The event stream publishes operation start, phase, and finish; sandbox and works
 
 ## Services
 
-`GET /v1/sandboxes/{sandbox}/services` lists the sandbox's workspaces as discoverable services: stable `<workspace>.<sandbox>.enclave` names, status, bridge IPs, and published ports. Every running workspace resolves its running siblings by those names from a daemon-managed `/etc/hosts` block that start, stop, destroy, and daemon startup keep current; a name that stops resolving means the service is down. Resolution is local to the hosts file, so it works in every DNS mode and under any egress policy. Names are discovery, not connectivity: direct sibling traffic stays blocked at L2 by bridge port isolation, and cross-workspace flows use host-loopback published ports.
+`GET /v1/sandboxes/{sandbox}/services` lists the sandbox's workspaces as discoverable services: stable `<workspace>.<sandbox>.enclave` names, status, bridge IPs, and published ports. Every running workspace resolves its running siblings by those names from a daemon-managed `/etc/hosts` block that start, stop, destroy, and daemon startup keep current; a name that stops resolving means the service is down. Resolution is local to the hosts file, so it works in every DNS mode and under any egress policy.
+
+`GET`, `POST`, and `DELETE /v1/sandboxes/{sandbox}/mesh/links` manage mesh links: one directional flow each (`from` workspace may open `protocol` connections to `to` workspace on `port`, replies allowed back), same-sandbox only. Links need the nftables backend and compile only for running endpoints; the workspaces' own egress policies still apply on top.
 
 ## Lifecycle and ensure
 

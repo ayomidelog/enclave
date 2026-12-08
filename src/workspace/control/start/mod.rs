@@ -234,6 +234,11 @@ pub fn start_workspace_with_security(
                     "failed to refresh service discovery for sandbox '{sandbox_id}': {error:#}"
                 );
             }
+            // A new endpoint may complete mesh links; a failure leaves the
+            // previous enforcement, which is deny by default.
+            if let Err(error) = crate::network::mesh::reconcile(state_dir) {
+                tracing::warn!("failed to reconcile mesh links: {error:#}");
+            }
             Ok(metadata)
         }
         Err(error) => {

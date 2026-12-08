@@ -48,6 +48,7 @@ fn doctor_reports_a_workspace_whose_metadata_copies_disagree() {
     fs::create_dir_all(sandbox_dir.join("rootfs")).expect("create rootfs dir");
 
     let sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-doctor".to_string(),
         name: "sb-doctor".to_string(),
         suite: "bookworm".to_string(),

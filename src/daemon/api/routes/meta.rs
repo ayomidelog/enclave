@@ -191,6 +191,9 @@ impl Route {
             Self::Sandbox(_) => "sandbox.get",
             Self::SandboxStats(_) => "sandbox.stats",
             Self::SandboxServices(_) => "sandbox.services",
+            Self::MeshLinks(_) | Self::MeshLinkCreate(_) | Self::MeshLinkDelete(_) => {
+                "sandbox.mesh"
+            }
             Self::SandboxWait(_) => "sandbox.wait",
             Self::EnsureSandbox(_) => "sandbox.ensure",
             Self::DeleteSandbox(_) => "sandbox.delete",

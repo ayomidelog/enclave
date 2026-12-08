@@ -86,6 +86,15 @@ impl Route {
             (Method::Get, ["sandboxes", sandbox, "services"]) => {
                 Ok(Self::SandboxServices(decode(sandbox)))
             }
+            (Method::Get, ["sandboxes", sandbox, "mesh", "links"]) => {
+                Ok(Self::MeshLinks(decode(sandbox)))
+            }
+            (Method::Post, ["sandboxes", sandbox, "mesh", "links"]) => {
+                Ok(Self::MeshLinkCreate(decode(sandbox)))
+            }
+            (Method::Delete, ["sandboxes", sandbox, "mesh", "links"]) => {
+                Ok(Self::MeshLinkDelete(decode(sandbox)))
+            }
             (Method::Get, ["sandboxes", sandbox, "wait"]) => Ok(Self::SandboxWait(decode(sandbox))),
             (Method::Put, ["sandboxes", sandbox]) => Ok(Self::EnsureSandbox(decode(sandbox))),
             (Method::Delete, ["sandboxes", sandbox]) => Ok(Self::DeleteSandbox(decode(sandbox))),

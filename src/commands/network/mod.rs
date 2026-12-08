@@ -20,13 +20,13 @@ use crate::cli::{
     NetworkLearnShowArgs, NetworkListsChannelArgs, NetworkListsCommand, NetworkListsCreateArgs,
     NetworkListsDeleteArgs, NetworkListsDiffArgs, NetworkListsEntriesArgs, NetworkListsRefreshArgs,
     NetworkListsRollbackArgs, NetworkListsShowArgs, NetworkListsUpdateArgs, NetworkLogArgs,
-    NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand, NetworkPresetShowArgs,
-    NetworkProfileCommand, NetworkProfileSaveArgs, NetworkProfileUseArgs, NetworkProfilesCommand,
-    NetworkProfilesDeleteArgs, NetworkProfilesSetArgs, NetworkProfilesShowArgs,
-    NetworkProjectLayerCommand, NetworkProjectLayerSetArgs, NetworkProjectLayerShowArgs,
-    NetworkReportArgs, NetworkRuleCommand, NetworkRuleRemoveArgs, NetworkSetArgs, NetworkShowArgs,
-    NetworkSummaryArgs, NetworkSystemLayerClearArgs, NetworkSystemLayerCommand,
-    NetworkSystemLayerSetArgs, NetworkValidateArgs,
+    NetworkMeshCommand, NetworkModeArgs, NetworkMonitorArgs, NetworkPresetCommand,
+    NetworkPresetShowArgs, NetworkProfileCommand, NetworkProfileSaveArgs, NetworkProfileUseArgs,
+    NetworkProfilesCommand, NetworkProfilesDeleteArgs, NetworkProfilesSetArgs,
+    NetworkProfilesShowArgs, NetworkProjectLayerCommand, NetworkProjectLayerSetArgs,
+    NetworkProjectLayerShowArgs, NetworkReportArgs, NetworkRuleCommand, NetworkRuleRemoveArgs,
+    NetworkSetArgs, NetworkShowArgs, NetworkSummaryArgs, NetworkSystemLayerClearArgs,
+    NetworkSystemLayerCommand, NetworkSystemLayerSetArgs, NetworkValidateArgs,
 };
 
 mod ca;
@@ -35,6 +35,7 @@ mod feeds;
 mod layers;
 mod learn;
 mod lists;
+mod mesh;
 mod observability;
 mod offline;
 mod policy;
@@ -55,6 +56,7 @@ use lists::{
     run_lists_catalog, run_lists_channel, run_lists_create, run_lists_delete, run_lists_diff,
     run_lists_entries, run_lists_refresh, run_lists_rollback, run_lists_show, run_lists_update,
 };
+use mesh::{run_mesh_add, run_mesh_list, run_mesh_remove};
 use observability::{run_log, run_monitor, run_stats, run_summary};
 use offline::{run_explain, run_validate};
 use policy::{
@@ -141,6 +143,11 @@ pub(crate) fn run_network_command(socket: &Path, command: NetworkCommands) -> Re
         NetworkCommands::Profile { command } => match command {
             NetworkProfileCommand::Save(args) => run_profile_save(socket, args),
             NetworkProfileCommand::Use(args) => run_profile_use(socket, args),
+        },
+        NetworkCommands::Mesh { command } => match command {
+            NetworkMeshCommand::List(args) => run_mesh_list(socket, args),
+            NetworkMeshCommand::Add(args) => run_mesh_add(socket, args),
+            NetworkMeshCommand::Remove(args) => run_mesh_remove(socket, args),
         },
         NetworkCommands::Report(args) => run_report(socket, args),
     }

@@ -1352,3 +1352,33 @@ test("lists sandbox services", async () => {
     await daemon.close();
   }
 });
+
+test("manages sandbox mesh links", async () => {
+  let links = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    if (request.method === "GET" && request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, { daemon_version: "2.5.0", capabilities: {} });
+      return;
+    }
+    if (request.url.startsWith("/v1/sandboxes/demo/mesh/links")) {
+      if (request.method === "POST") {
+        links = [{ from_workspace: "a", to_workspace: "b", port: 5432, protocol: "tcp" }];
+      }
+      if (request.method === "DELETE") links = [];
+      envelope({ res: response }, 200, links);
+      return;
+    }
+    failure({ res: response }, 404, { code: "PATH_NOT_FOUND", message: request.url });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const box = enc.sandbox("demo");
+    assert.deepEqual(await box.meshLinks(), []);
+    const added = await box.meshAdd("a", "b", 5432);
+    assert.equal(added.length, 1);
+    assert.equal(added[0].to_workspace, "b");
+    assert.deepEqual(await box.meshRemove("a", "b", 5432), []);
+  } finally {
+    await daemon.close();
+  }
+});

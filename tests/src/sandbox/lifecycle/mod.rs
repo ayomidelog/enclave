@@ -18,6 +18,7 @@ fn transitional_sandbox(
     let sandbox_path = state_dir.join("sandboxes").join(id);
     fs::create_dir_all(&sandbox_path).unwrap();
     SandboxMetadata {
+        mesh_links: Vec::new(),
         id: id.to_string(),
         name: id.to_string(),
         suite: "bookworm".to_string(),

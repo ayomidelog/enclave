@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "MeshLink": {
+      "description": "One allowed traffic flow between two workspaces of a sandbox.\n\n`from_workspace` may open `protocol` connections to `to_workspace` on `port`; replies are allowed back. Everything else between workspaces stays blocked. Workspaces are stored by id; names resolve at write time.",
+      "properties": {
+        "from_workspace": {
+          "type": "string"
+        },
+        "port": {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "to_workspace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from_workspace",
+        "port",
+        "protocol",
+        "to_workspace"
+      ],
+      "type": "object"
+    }
+  },
+  "items": {
+    "$ref": "#/definitions/MeshLink"
+  },
+  "title": "Array_of_MeshLink",
+  "type": "array"
+}

@@ -159,6 +159,7 @@ fn repair_removes_stale_records_and_metadata_less_orphans() {
     fs::create_dir_all(&orphan_dir).expect("create metadata-less sandbox dir");
 
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "stale".to_string(),
         name: "stale".to_string(),
         suite: "bookworm".to_string(),

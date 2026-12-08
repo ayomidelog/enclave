@@ -18,6 +18,8 @@ export type {
   IngressRule,
   LeaseTarget,
   LeaseView,
+  MeshLink,
+  MeshLinks,
   OnRelease,
   Operation,
   OperationActor,

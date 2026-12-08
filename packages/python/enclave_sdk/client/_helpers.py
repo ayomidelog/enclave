@@ -16,6 +16,7 @@ from ..models import (
     OperationActor,
     OperationPhase,
     OperationTarget,
+    MeshLink,
     PublishedPortSpec,
     SandboxInfo,
     ServiceEntry,
@@ -128,6 +129,15 @@ def _error_from(status: int, payload: bytes) -> Exception:
 
 def _without_none(values: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in values.items() if value is not None}
+
+
+def _mesh_link(data: dict[str, Any]) -> MeshLink:
+    return MeshLink(
+        from_workspace=str(data.get("from_workspace", "")),
+        port=int(data.get("port", 0)),
+        protocol=str(data.get("protocol", "")),
+        to_workspace=str(data.get("to_workspace", "")),
+    )
 
 
 def _service_entry(data: dict[str, Any]) -> ServiceEntry:

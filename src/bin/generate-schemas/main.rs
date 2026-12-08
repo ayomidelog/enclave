@@ -52,6 +52,7 @@ fn main() {
         schema_for!(Vec<enclave::wire::UsageBucket>),
     );
     schemas.insert("services", schema_for!(Vec<enclave::wire::ServiceEntry>));
+    schemas.insert("mesh-links", schema_for!(Vec<enclave::wire::MeshLink>));
 
     let mut components = serde_json::Map::new();
     for (name, schema) in &schemas {

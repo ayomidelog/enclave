@@ -9,6 +9,7 @@ fn state_dir(case: &str) -> PathBuf {
 
 fn sandbox_metadata(state: &Path) -> crate::sandbox::SandboxMetadata {
     crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-ca".to_string(),
         name: "sb".to_string(),
         suite: "trixie".to_string(),

@@ -116,6 +116,7 @@ fn repair_retains_a_workspace_directory_a_live_runtime_still_owns() {
     // The sandbox itself has to look real, or repair removes the whole sandbox
     // directory before it ever reaches the workspace.
     let metadata = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-live".to_string(),
         name: "sb-live".to_string(),
         suite: "bookworm".to_string(),

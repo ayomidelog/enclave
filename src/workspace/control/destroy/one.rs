@@ -274,6 +274,13 @@ pub fn destroy_workspace_with_mode(
             destroyed.workspace.sandbox_id
         );
     }
+    if let Err(error) = crate::network::mesh::prune_workspace(
+        state_dir,
+        &destroyed.workspace.sandbox_id,
+        &destroyed.workspace.id,
+    ) {
+        tracing::warn!("failed to prune mesh links: {error:#}");
+    }
 
     Ok(WorkspaceDestroyReport {
         workspace_id,

@@ -38,6 +38,7 @@ pub(crate) fn gets() -> Vec<(&'static str, &'static str)> {
         ("/v1/sandboxes/{sandbox}", "getSandbox"),
         ("/v1/sandboxes/{sandbox}/stats", "getSandboxStats"),
         ("/v1/sandboxes/{sandbox}/services", "getSandboxServices"),
+        ("/v1/sandboxes/{sandbox}/mesh/links", "getMeshLinks"),
         ("/v1/sandboxes/{sandbox}/wait", "waitSandbox"),
         ("/v1/sandboxes/{sandbox}/workspaces", "listWorkspaces"),
         (
@@ -185,6 +186,7 @@ pub(crate) fn deletes() -> Vec<(&'static str, &'static str)> {
             "/v1/sandboxes/{sandbox}/workspaces/{workspace}/network/rules/{id}",
             "removeWorkspaceNetworkRule",
         ),
+        ("/v1/sandboxes/{sandbox}/mesh/links", "deleteMeshLink"),
     ]
 }
 
@@ -289,6 +291,7 @@ pub(crate) fn posts() -> Vec<(&'static str, &'static str)> {
         ("/v1/operations/{id}/cancel", "cancelOperation"),
         ("/v1/sandboxes", "createSandbox"),
         ("/v1/sandboxes/{sandbox}/workspaces", "createWorkspace"),
+        ("/v1/sandboxes/{sandbox}/mesh/links", "createMeshLink"),
         ("/v1/policy/allow", "allowPolicy"),
         ("/v1/policy/deny", "denyPolicy"),
         ("/v1/policy/clear", "clearPolicy"),

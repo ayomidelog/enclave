@@ -450,3 +450,25 @@ fn sandbox_services_hits_its_route() {
         "GET /v1/sandboxes/demo/services HTTP/1.1"
     );
 }
+
+#[test]
+fn sandbox_mesh_links_hit_their_routes() {
+    let (path, requests, _server) = capture(&ok("[]"));
+    let client = Client::new(&path);
+    let sandbox = client.sandbox("demo");
+    sandbox.mesh_links().expect("list");
+    assert_eq!(
+        request_line(&requests.recv().expect("request")),
+        "GET /v1/sandboxes/demo/mesh/links HTTP/1.1"
+    );
+    sandbox.mesh_add("a", "b", 5432, "tcp").expect("add");
+    assert_eq!(
+        request_line(&requests.recv().expect("request")),
+        "POST /v1/sandboxes/demo/mesh/links HTTP/1.1"
+    );
+    sandbox.mesh_remove("a", "b", 5432, "tcp").expect("remove");
+    assert_eq!(
+        request_line(&requests.recv().expect("request")),
+        "DELETE /v1/sandboxes/demo/mesh/links?from=a&to=b&port=5432&protocol=tcp HTTP/1.1"
+    );
+}

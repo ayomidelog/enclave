@@ -160,6 +160,7 @@ fn ca_init_rotate_attach_detach_round_trip() {
 
 fn register_workspace(state_dir: &std::path::Path, workspace_path: &std::path::Path) {
     let sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-ca".to_string(),
         name: "sb".to_string(),
         suite: "trixie".to_string(),

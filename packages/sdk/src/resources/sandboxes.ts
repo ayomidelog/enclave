@@ -1,5 +1,5 @@
 import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
-import type { Change, EnsureResult, Limits, SandboxListItem, SandboxSpec, SandboxStatusReport, Services } from "../types.js";
+import type { Change, EnsureResult, Limits, MeshLinks, SandboxListItem, SandboxSpec, SandboxStatusReport, Services } from "../types.js";
 import { limitsBody, SandboxEnsureData } from "./common.js";
 import { WorkspaceResource, WorkspacesResource } from "./workspaces.js";
 
@@ -46,6 +46,44 @@ export class SandboxResource {
     return this.transport.request<Services>(
       "GET",
       `/v1/sandboxes/${segment(this.name)}/services`,
+    );
+  }
+
+  /** List this sandbox's mesh links. */
+  async meshLinks(): Promise<MeshLinks> {
+    return this.transport.request<MeshLinks>(
+      "GET",
+      `/v1/sandboxes/${segment(this.name)}/mesh/links`,
+    );
+  }
+
+  /** Allow `from` to open `protocol` connections to `to` on `port`. */
+  async meshAdd(
+    from: string,
+    to: string,
+    port: number,
+    protocol: string = "tcp",
+  ): Promise<MeshLinks> {
+    return this.transport.request<MeshLinks>(
+      "POST",
+      `/v1/sandboxes/${segment(this.name)}/mesh/links`,
+      { from, to, port, protocol },
+      newIdempotencyKey(),
+    );
+  }
+
+  /** Remove a mesh link. */
+  async meshRemove(
+    from: string,
+    to: string,
+    port: number,
+    protocol: string = "tcp",
+  ): Promise<MeshLinks> {
+    return this.transport.request<MeshLinks>(
+      "DELETE",
+      `/v1/sandboxes/${segment(this.name)}/mesh/links${query({ from, to, port, protocol })}`,
+      undefined,
+      newIdempotencyKey(),
     );
   }
 

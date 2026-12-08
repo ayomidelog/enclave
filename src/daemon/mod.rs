@@ -131,6 +131,11 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     if let Err(error) = crate::workspace::services::refresh_all_services(&config.state_dir) {
         tracing::warn!("failed to refresh service discovery at startup: {error:#}");
     }
+    // Rebuild mesh enforcement for adopted runtimes; a restart never inherits
+    // another daemon's table, and this daemon's own table may be stale.
+    if let Err(error) = crate::network::mesh::reconcile(&config.state_dir) {
+        tracing::warn!("failed to reconcile mesh links at startup: {error:#}");
+    }
     // Live runtimes survived with their kernel state; `netd` did not.
     // Respawn and repush their policies before serving, so enforcement
     // never lapses across a daemon restart.

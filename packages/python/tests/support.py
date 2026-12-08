@@ -84,6 +84,24 @@ class Handler(BaseHTTPRequestHandler):
                     }
                 ]
             )
+        elif self.path.startswith("/v1/sandboxes/demo/mesh/links"):
+            if method == "GET":
+                self._envelope([])
+            elif method == "POST":
+                self._envelope(
+                    [
+                        {
+                            "from_workspace": "a",
+                            "to_workspace": "b",
+                            "port": 5432,
+                            "protocol": "tcp",
+                        }
+                    ]
+                )
+            elif method == "DELETE":
+                self._envelope([])
+            else:
+                self._error(405, "METHOD_NOT_ALLOWED", method)
         elif method == "PUT" and self.path == "/v1/sandboxes/demo":
             self._envelope(
                 {

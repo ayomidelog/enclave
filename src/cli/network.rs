@@ -78,6 +78,11 @@ pub enum NetworkCommands {
         #[command(subcommand)]
         command: NetworkProfileCommand,
     },
+    /// Manage workspace-to-workspace mesh links.
+    Mesh {
+        #[command(subcommand)]
+        command: NetworkMeshCommand,
+    },
     /// Compliance aggregates over a window, as JSON or CSV.
     Report(NetworkReportArgs),
 }
@@ -733,4 +738,43 @@ pub struct NetworkLearnGenerateArgs {
     /// Print only the plain list text (pipeable into lists create).
     #[arg(long)]
     pub text: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetworkMeshCommand {
+    /// List a sandbox's mesh links.
+    List(NetworkMeshListArgs),
+    /// Allow one workspace to open connections to another on a port.
+    Add(NetworkMeshAddArgs),
+    /// Remove a mesh link.
+    Remove(NetworkMeshRemoveArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkMeshListArgs {
+    pub sandbox: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkMeshAddArgs {
+    pub sandbox: String,
+    pub from: String,
+    pub to: String,
+    #[arg(long)]
+    pub port: u16,
+    /// Connection protocol.
+    #[arg(long, value_parser = ["tcp", "udp"], default_value = "tcp")]
+    pub protocol: String,
+}
+
+#[derive(Args, Debug)]
+pub struct NetworkMeshRemoveArgs {
+    pub sandbox: String,
+    pub from: String,
+    pub to: String,
+    #[arg(long)]
+    pub port: u16,
+    /// Connection protocol.
+    #[arg(long, value_parser = ["tcp", "udp"], default_value = "tcp")]
+    pub protocol: String,
 }
