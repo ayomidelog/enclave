@@ -32,10 +32,39 @@ pub(crate) fn mount_disk_image_if_needed(workspace: &WorkspaceMetadata) -> Resul
     Ok(())
 }
 
+/// Whether an existing image carries an ext4 superblock (magic 0xEF53 at
+/// file offset 1080). A truncate-only leftover has zeroes there.
+fn image_looks_formatted(image: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(image) else {
+        return false;
+    };
+    if file.seek(SeekFrom::Start(1080)).is_err() {
+        return false;
+    }
+    let mut magic = [0u8; 2];
+    file.read_exact(&mut magic).is_ok() && magic == [0x53, 0xEF]
+}
+
 pub(crate) fn initialize_disk_image(workspace: &WorkspaceMetadata) -> Result<()> {
     let image = workspace_disk_image_path(workspace);
     if image.exists() {
-        return Ok(());
+        if image_looks_formatted(&image) {
+            return Ok(());
+        }
+        // A previous attempt died between truncate and mkfs.ext4, leaving a
+        // sparse unformatted file that every retry would accept as-is and
+        // then fail to mount. Remove it and fall through to recreation.
+        tracing::warn!(
+            "removing unformatted disk image {} left by an interrupted create",
+            image.display()
+        );
+        fs::remove_file(&image).with_context(|| {
+            format!(
+                "failed to remove unformatted disk image {}",
+                image.display()
+            )
+        })?;
     }
     let disk_bytes = workspace.limits.disk_bytes.ok_or_else(|| {
         anyhow::anyhow!("workspace '{}' has no disk quota configured", workspace.id)

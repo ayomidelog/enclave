@@ -44,13 +44,32 @@ pub fn build_template(
         bail!("rootfs cache entry '{name}' already exists");
     }
     let rootfs = super::effective_rootfs_path(&metadata);
-    let staging = cache_dir.join(format!(".{name}-staging"));
-    let _ = std::fs::remove_dir_all(&staging);
-    super::bootstrap::copy_cached_rootfs(Path::new(&rootfs), &staging)?;
-    crate::operation::check_cancelled()?;
-    std::fs::rename(&staging, cache_dir.join(name))
-        .with_context(|| format!("failed to install template '{name}'"))?;
-    cache::register_as(&cache_dir, name, &cache_dir.join(name), "template")?;
+    // Unique staging per call plus deferred cleanup: a fixed staging path
+    // raced concurrent builds of the same name, and failures left staging
+    // (or an unregistered installed dir) blocking every retry.
+    let staging = cache_dir.join(format!(
+        ".{name}-staging-{}",
+        &uuid::Uuid::new_v4().to_string()[..8]
+    ));
+    let entry_dir = cache_dir.join(name);
+    let mut installed = false;
+    let build_result = (|| -> Result<()> {
+        let _ = std::fs::remove_dir_all(&staging);
+        super::bootstrap::copy_cached_rootfs(Path::new(&rootfs), &staging)?;
+        crate::operation::check_cancelled()?;
+        std::fs::rename(&staging, &entry_dir)
+            .with_context(|| format!("failed to install template '{name}'"))?;
+        installed = true;
+        cache::register_as(&cache_dir, name, &entry_dir, "template")?;
+        Ok(())
+    })();
+    if let Err(error) = build_result {
+        let _ = std::fs::remove_dir_all(&staging);
+        if installed {
+            let _ = std::fs::remove_dir_all(&entry_dir);
+        }
+        return Err(error);
+    }
     list_templates(state_dir)?
         .into_iter()
         .find(|entry| entry.name == name)

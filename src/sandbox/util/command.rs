@@ -51,9 +51,35 @@ pub(crate) fn run_command_with_live_log(
     let stdout_handle = pump_command_stream(stdout, "stdout", Arc::clone(&log_writer));
     let stderr_handle = pump_command_stream(stderr, "stderr", Arc::clone(&log_writer));
 
-    let status = child
-        .wait()
-        .with_context(|| format!("failed waiting for {}", label))?;
+    // Bounded, cancellable wait: a stalled mirror previously hung sandbox
+    // creation (and its claimed directory) forever. Poll try_wait so
+    // operation cancellation and the overall deadline both apply; on
+    // either, kill the child so the pump threads drain and exit.
+    const COMMAND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+    let wait_deadline = std::time::Instant::now() + COMMAND_DEADLINE;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if let Err(cancelled) = crate::operation::check_cancelled() {
+                    tracing::warn!("{label} cancelled; killing child");
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(cancelled);
+                }
+                if std::time::Instant::now() >= wait_deadline {
+                    tracing::warn!("{label} exceeded {:?}; killing child", COMMAND_DEADLINE);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    bail!("{label} did not finish within {:?}", COMMAND_DEADLINE);
+                }
+                thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed waiting for {}", label));
+            }
+        }
+    };
     let stdout = join_stream_capture(stdout_handle, label, "stdout")?;
     let stderr = join_stream_capture(stderr_handle, label, "stderr")?;
 
@@ -92,7 +118,13 @@ where
                 break;
             }
 
-            captured.extend_from_slice(&line);
+            // Cap in-memory capture (the log file still gets everything):
+            // a runaway stream otherwise grows memory without bound.
+            const CAPTURE_CAP: usize = 16 * 1024 * 1024;
+            if captured.len() < CAPTURE_CAP {
+                let room = CAPTURE_CAP - captured.len();
+                captured.extend_from_slice(&line[..line.len().min(room)]);
+            }
             let mut log = log_writer
                 .lock()
                 .map_err(|_| anyhow!("failed to lock command log writer"))?;

@@ -153,7 +153,26 @@ fn scan_root(
         normalize_sandbox_metadata(&mut metadata);
         let rootfs_path = PathBuf::from(&metadata.rootfs_path);
         let rootfs_path =
-            crate::fsutil::ensure_path_within(&sandbox_dir, &rootfs_path, "rootfs path")?;
+            match crate::fsutil::ensure_path_within(&sandbox_dir, &rootfs_path, "rootfs path") {
+                Ok(path) => path,
+                Err(error) => {
+                    // One sandbox with an escaping rootfs path must not abort
+                    // the whole repair: skip it like the sibling invalid
+                    // branches do (strict mode still fails loud).
+                    if strict {
+                        return Err(error).context(format!(
+                            "strict repair failed: sandbox '{}' rootfs path escapes its directory",
+                            metadata.id
+                        ));
+                    }
+                    tracing::warn!(
+                    "registry repair skipped sandbox '{}' with escaping rootfs path {}: {error:#}",
+                    metadata.id,
+                    rootfs_path.display()
+                );
+                    continue;
+                }
+            };
         if !rootfs_path.is_dir() {
             if strict {
                 bail!(

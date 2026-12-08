@@ -68,9 +68,11 @@ where
     let Some(fingerprint) = registry_fingerprint(path)? else {
         return Ok(None);
     };
+    // Recover like the sibling stores: one panic while holding the cache
+    // lock must not hard-fail every registry read until restart.
     let guard = cache()
         .lock()
-        .map_err(|_| anyhow::anyhow!("registry cache lock poisoned"))?;
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(cached) = guard.as_ref() else {
         return Ok(None);
     };
@@ -85,13 +87,14 @@ pub(crate) fn update_cache(state_dir: &Path, registry: Registry) {
     let Ok(Some(fingerprint)) = registry_fingerprint(&path) else {
         return;
     };
-    if let Ok(mut guard) = cache().lock() {
-        *guard = Some(RegistryCache {
-            path,
-            fingerprint,
-            registry,
-        });
-    }
+    let mut guard = cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = Some(RegistryCache {
+        path,
+        fingerprint,
+        registry,
+    });
 }
 
 pub(crate) fn registry_fingerprint(path: &Path) -> Result<Option<RegistryFingerprint>> {

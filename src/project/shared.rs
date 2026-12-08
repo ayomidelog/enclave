@@ -277,8 +277,7 @@ impl ProjectCatalog {
             network_ceiling: crate::network::policy::NetworkCeiling::default(),
         };
         state.projects.insert(name.to_string(), project.clone());
-        drop(state);
-        self.persist()?;
+        persist_or_rollback(&self.path, &mut state, name, None)?;
         Ok(project)
     }
 
@@ -287,39 +286,47 @@ impl ProjectCatalog {
             bail!("the default project cannot be removed");
         }
         let mut state = self.lock();
-        let removed = state.projects.remove(name).is_some();
+        let removed_project = state.projects.remove(name);
+        let removed = removed_project.is_some();
         state.requests.remove(name);
         state.total_requests.remove(name);
-        drop(state);
         if removed {
-            self.persist()?;
+            persist_or_rollback(&self.path, &mut state, name, removed_project.as_ref())?;
         }
         Ok(removed)
     }
 
     pub fn set_role(&self, name: &str, uid: u32, role: ProjectRole) -> Result<SharedProject> {
         let mut state = self.lock();
+        let before = state
+            .projects
+            .get(name)
+            .cloned()
+            .with_context(|| format!("project '{name}' was not found"))?;
         let project = state
             .projects
             .get_mut(name)
             .with_context(|| format!("project '{name}' was not found"))?;
         project.members.insert(uid, role);
         let project = project.clone();
-        drop(state);
-        self.persist()?;
+        persist_or_rollback(&self.path, &mut state, name, Some(&before))?;
         Ok(project)
     }
 
     pub fn remove_role(&self, name: &str, uid: u32) -> Result<SharedProject> {
         let mut state = self.lock();
+        let before = state
+            .projects
+            .get(name)
+            .cloned()
+            .with_context(|| format!("project '{name}' was not found"))?;
         let project = state
             .projects
             .get_mut(name)
             .with_context(|| format!("project '{name}' was not found"))?;
         project.members.remove(&uid);
         let project = project.clone();
-        drop(state);
-        self.persist()?;
+        persist_or_rollback(&self.path, &mut state, name, Some(&before))?;
         Ok(project)
     }
 
@@ -337,14 +344,18 @@ impl ProjectCatalog {
         ceiling: crate::network::policy::NetworkCeiling,
     ) -> Result<SharedProject> {
         let mut state = self.lock();
+        let before = state
+            .projects
+            .get(name)
+            .cloned()
+            .with_context(|| format!("project '{name}' was not found"))?;
         let project = state
             .projects
             .get_mut(name)
             .with_context(|| format!("project '{name}' was not found"))?;
         project.network_ceiling = ceiling;
         let project = project.clone();
-        drop(state);
-        self.persist()?;
+        persist_or_rollback(&self.path, &mut state, name, Some(&before))?;
         Ok(project)
     }
 
@@ -382,18 +393,43 @@ impl ProjectCatalog {
         self.lock().total_requests.get(name).copied().unwrap_or(0)
     }
 
-    fn persist(&self) -> Result<()> {
-        let projects = self.lock().projects.clone();
-        let file = ProjectFile {
-            version: FILE_VERSION,
-            projects,
-        };
-        crate::fsutil::write_file_atomic(&self.path, &serde_json::to_vec_pretty(&file)?, 0o600)
-            .with_context(|| format!("failed to write {}", self.path.display()))
-    }
-
     fn lock(&self) -> std::sync::MutexGuard<'_, CatalogState> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+/// Write the catalog file from borrowed state. Callers hold the catalog
+/// lock across this so the file can never regress to an older snapshot.
+fn persist_locked(path: &Path, projects: &BTreeMap<String, SharedProject>) -> Result<()> {
+    let file = ProjectFile {
+        version: FILE_VERSION,
+        projects: projects.clone(),
+    };
+    crate::fsutil::write_file_atomic(path, &serde_json::to_vec_pretty(&file)?, 0o600)
+        .with_context(|| format!("failed to write {}", path.display()))
+}
+
+/// Persist under the held lock, rolling the in-memory mutation back when
+/// the write fails so an Err never leaves an applied-but-unstored change.
+fn persist_or_rollback(
+    path: &Path,
+    state: &mut CatalogState,
+    name: &str,
+    before: Option<&SharedProject>,
+) -> Result<()> {
+    match persist_locked(path, &state.projects) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            match before {
+                Some(project) => {
+                    state.projects.insert(name.to_string(), project.clone());
+                }
+                None => {
+                    state.projects.remove(name);
+                }
+            }
+            Err(error)
+        }
     }
 }
 
@@ -507,11 +543,27 @@ pub fn validate_project_name(name: &str) -> Result<()> {
 }
 
 pub fn sandbox_project(sandbox: &crate::sandbox::SandboxMetadata) -> String {
-    std::fs::read_to_string(Path::new(&sandbox.sandbox_path).join("project"))
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_PROJECT.to_string())
+    let path = Path::new(&sandbox.sandbox_path).join("project");
+    match std::fs::read_to_string(&path) {
+        Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
+        Ok(_) => {
+            // An empty file should not exist (writes are atomic now); a
+            // silent default would misattribute the sandbox, so say so.
+            tracing::warn!(
+                "sandbox project file {} is empty; attributing sandbox to the default project",
+                path.display()
+            );
+            DEFAULT_PROJECT.to_string()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => DEFAULT_PROJECT.to_string(),
+        Err(error) => {
+            tracing::warn!(
+                "cannot read sandbox project file {} ({error}); attributing sandbox to the default project",
+                path.display()
+            );
+            DEFAULT_PROJECT.to_string()
+        }
+    }
 }
 
 pub fn write_sandbox_project(
@@ -522,7 +574,9 @@ pub fn write_sandbox_project(
         return Ok(());
     }
     let path = Path::new(&sandbox.sandbox_path).join("project");
-    std::fs::write(&path, format!("{project}\n"))
+    // Atomic: a crash mid-write previously left an empty file that
+    // sandbox_project then silently defaulted to the default project.
+    crate::fsutil::write_file_atomic(&path, format!("{project}\n").as_bytes(), 0o644)
         .with_context(|| format!("failed to write {}", path.display()))
 }
 

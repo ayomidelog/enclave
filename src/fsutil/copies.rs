@@ -27,12 +27,27 @@ pub fn reflink_copy_file(source: &Path, destination: &Path) -> Result<bool> {
         )
     };
     if result == 0 {
-        let mode = source_file
+        // Post-clone failures remove the destination like the ioctl error
+        // path below: leaving it behind makes the caller's plain-copy
+        // fallback collide with create_new.
+        let mode = match source_file
             .metadata()
-            .with_context(|| format!("failed to stat {}", source.display()))?
-            .permissions();
-        fs::set_permissions(destination, mode)
-            .with_context(|| format!("failed to preserve mode on {}", destination.display()))?;
+            .with_context(|| format!("failed to stat {}", source.display()))
+        {
+            Ok(metadata) => metadata.permissions(),
+            Err(error) => {
+                drop(destination_file);
+                let _ = fs::remove_file(destination);
+                return Err(error);
+            }
+        };
+        if let Err(error) = fs::set_permissions(destination, mode)
+            .with_context(|| format!("failed to preserve mode on {}", destination.display()))
+        {
+            drop(destination_file);
+            let _ = fs::remove_file(destination);
+            return Err(error);
+        }
         return Ok(true);
     }
 
@@ -112,7 +127,12 @@ pub fn copy_file_range_file(source: &Path, destination: &Path) -> Result<bool> {
         let _ = fs::remove_file(destination);
         return Ok(false);
     }
-    fs::set_permissions(destination, source_metadata.permissions())
-        .with_context(|| format!("failed to preserve mode on {}", destination.display()))?;
+    if let Err(error) = fs::set_permissions(destination, source_metadata.permissions())
+        .with_context(|| format!("failed to preserve mode on {}", destination.display()))
+    {
+        drop(destination_file);
+        let _ = fs::remove_file(destination);
+        return Err(error);
+    }
     Ok(true)
 }

@@ -47,7 +47,11 @@ impl MountInfoEntry {
     /// because the data behind it is the operator's and detaching it is not
     /// something Enclave can undo.
     pub(crate) fn is_enclave_owned(&self, state_dir: &Path) -> bool {
-        self.filesystem_type == OVERLAY_FILESYSTEM
+        // An overlay alone is NOT proof of ownership: an operator's own
+        // overlay under a workspace path would otherwise be unmounted and
+        // excluded from foreign-mount reports. Require the overlay's
+        // mountpoint to lie inside the state tree.
+        (self.filesystem_type == OVERLAY_FILESYSTEM && self.mountpoint.starts_with(state_dir))
             || self.root.starts_with(state_dir)
             || loop_backing_file(&self.source).is_some_and(|backing| backing.starts_with(state_dir))
     }
@@ -259,9 +263,11 @@ pub(crate) fn format_unmount_errno(errno: Option<i32>) -> String {
     }
 }
 
-pub(crate) fn unescape_mountinfo_path(path: &str) -> String {
-    let mut result = String::with_capacity(path.len());
-    let bytes = path.as_bytes();
+pub(crate) fn unescape_mountinfo_path(value: &str) -> String {
+    // Accumulate decoded BYTES, then convert once: pushing each raw byte
+    // as a char corrupts non-ASCII (UTF-8) mountpoint paths.
+    let bytes = value.as_bytes();
+    let mut result: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'\\'
@@ -271,12 +277,12 @@ pub(crate) fn unescape_mountinfo_path(path: &str) -> String {
             let value = (bytes[index + 1] - b'0') * 64
                 + (bytes[index + 2] - b'0') * 8
                 + (bytes[index + 3] - b'0');
-            result.push(value as char);
+            result.push(value);
             index += 4;
         } else {
-            result.push(bytes[index] as char);
+            result.push(bytes[index]);
             index += 1;
         }
     }
-    result
+    String::from_utf8_lossy(&result).into_owned()
 }

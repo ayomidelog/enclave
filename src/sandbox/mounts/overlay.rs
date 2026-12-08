@@ -100,6 +100,16 @@ pub fn unmount_rootfs_overlay(metadata: &SandboxMetadata) -> Result<()> {
             error
         ));
     }
+    // umount2 success is not proof the mountpoint detached (stacked
+    // overlays survive a single unmount): verify, like
+    // ensure_rootfs_unmounted, or the caller removes the directory under
+    // a still-live overlay.
+    if crate::fsutil::is_mountpoint(rootfs_path)? {
+        bail!(
+            "sandbox rootfs overlay {} is still mounted after unmount",
+            rootfs_path.display()
+        );
+    }
     Ok(())
 }
 

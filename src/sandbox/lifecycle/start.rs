@@ -60,6 +60,10 @@ pub fn start_sandbox(state_dir: &Path, selector: &str) -> Result<SandboxMetadata
     {
         let _timer = crate::perf::Timer::new("sandbox.start.sync_limits");
         if let Err(error) = crate::workspace::sync_sandbox_runtime_limits(state_dir, &metadata.id) {
+            // Running was already committed above: leaving it Running with
+            // stale limits while reporting failure would strand the sandbox
+            // in exactly the state the rollback above exists to undo.
+            rollback_failed_start(state_dir, &sandbox_id);
             let _ = journal.fail(format!("{error:#}"));
             return Err(error);
         }

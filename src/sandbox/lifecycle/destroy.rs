@@ -114,28 +114,31 @@ pub fn destroy_sandbox_with_mode(
         // tmpfs an operator placed there, would be walked into by the directory
         // removal below. Refuse instead: only the operator can decide when that
         // mount goes.
-        if let Ok(snapshot) = crate::fsutil::MountInfoSnapshot::load() {
-            let foreign = snapshot.foreign_at_or_below(&sandbox_dir);
-            if !foreign.is_empty() {
+        match crate::fsutil::MountInfoSnapshot::load() {
+            Ok(snapshot) => {
+                let foreign = snapshot.foreign_at_or_below(&sandbox_dir);
+                if !foreign.is_empty() {
+                    retained.push(RetainedResource {
+                        resource: "foreign_mounts".to_string(),
+                        detail: format!(
+                            "{} mount(s) below the sandbox were not created by Enclave and were left in place: {}",
+                            foreign.len(),
+                            foreign.join("; ")
+                        ),
+                    });
+                }
+            }
+            Err(error) => {
+                // Cannot prove no foreign mount exists: retain the
+                // directory instead of removing it blind.
                 retained.push(RetainedResource {
                     resource: "foreign_mounts".to_string(),
                     detail: format!(
-                        "{} mount(s) below the sandbox were not created by Enclave and were left in place: {}",
-                        foreign.len(),
-                        foreign.join("; ")
+                        "mount table could not be read, so foreign mounts below the sandbox were not verified and the directory was left in place: {error:#}"
                     ),
                 });
             }
         }
-        let sandbox_cgroup = PathBuf::from("/sys/fs/cgroup")
-            .join(crate::sandbox::cgroup::sandbox_cgroup_name(&metadata.id));
-        if let Err(error) = crate::sandbox::cgroup::remove_cgroup_path(&sandbox_cgroup) {
-            retained.push(RetainedResource {
-                resource: format!("cgroup {}", sandbox_cgroup.display()),
-                detail: format!("{error:#}"),
-            });
-        }
-
         if retained.is_empty() {
             journal.phase("remove_sandbox_directory")?;
             let sandboxes_root = sandboxes_dir(state_dir);
@@ -159,6 +162,19 @@ pub fn destroy_sandbox_with_mode(
                 ));
             }
         }
+    }
+
+    // The cgroup is removed even when the sandbox directory was already
+    // deleted: scoping this to the exists() block leaked the cgroup of a
+    // sandbox whose directory a previous partial destroy had removed.
+    let sandbox_cgroup = PathBuf::from("/sys/fs/cgroup").join(
+        crate::sandbox::cgroup::sandbox_cgroup_name(&sandbox.metadata.id),
+    );
+    if let Err(error) = crate::sandbox::cgroup::remove_cgroup_path(&sandbox_cgroup) {
+        retained.push(RetainedResource {
+            resource: format!("cgroup {}", sandbox_cgroup.display()),
+            detail: format!("{error:#}"),
+        });
     }
 
     if !errors.is_empty() {

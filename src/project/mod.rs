@@ -58,11 +58,16 @@ pub fn create(name: &str) -> Result<Project> {
         socket_path: root.join("manager.sock"),
         pid_file: root.join("manager.pid"),
     };
-    crate::fsutil::write_file_atomic(
-        &root.join("project.json"),
-        &serde_json::to_vec_pretty(&project)?,
-        0o644,
-    )?;
+    let raw = serde_json::to_vec_pretty(&project)?;
+    if let Err(error) = crate::fsutil::write_file_atomic(&root.join("project.json"), &raw, 0o644) {
+        // Remove the just-created root: leaving it behind makes every
+        // retry report "already exists" for a directory list() cannot
+        // even show (no project.json inside).
+        if !root.join("project.json").exists() {
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        return Err(error);
+    }
     Ok(project)
 }
 

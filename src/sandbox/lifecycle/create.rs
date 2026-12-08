@@ -196,23 +196,41 @@ pub fn create_sandbox_with_options(
         status: SandboxStatus::Stopped,
     };
 
+    // One cleanup for every late failure: unmount the shared-base overlay
+    // first (removing the directory under a live mount leaks the mount),
+    // then remove the claimed directory.
+    let cleanup_created_dir = |metadata: &SandboxMetadata| {
+        let _ = mounts::unmount_rootfs_overlay(metadata);
+        let _ = fs::remove_dir_all(&sandbox_dir);
+    };
     if let Err(error) = crate::project::write_sandbox_project(&metadata, &crate::project::current())
     {
-        let _ = fs::remove_dir_all(&sandbox_dir);
+        cleanup_created_dir(&metadata);
         return Err(error);
     }
 
     let metadata_path = sandbox_dir.join("sandbox.json");
-    let metadata_json = serde_json::to_string_pretty(&metadata)?;
-    crate::fsutil::write_file_atomic(&metadata_path, metadata_json.as_bytes(), 0o600)
-        .with_context(|| {
-            format!(
-                "failed to write sandbox metadata at {}",
-                metadata_path.to_string_lossy()
-            )
-        })?;
+    let metadata_json = match serde_json::to_string_pretty(&metadata) {
+        Ok(json) => json,
+        Err(error) => {
+            cleanup_created_dir(&metadata);
+            return Err(error.into());
+        }
+    };
+    if let Err(error) =
+        crate::fsutil::write_file_atomic(&metadata_path, metadata_json.as_bytes(), 0o600)
+            .with_context(|| {
+                format!(
+                    "failed to write sandbox metadata at {}",
+                    metadata_path.to_string_lossy()
+                )
+            })
+    {
+        cleanup_created_dir(&metadata);
+        return Err(error);
+    }
 
-    with_registry_mut(state_dir, |registry| {
+    if let Err(error) = with_registry_mut(state_dir, |registry| {
         registry.sandboxes.insert(
             metadata.id.clone(),
             RegistrySandbox {
@@ -221,7 +239,10 @@ pub fn create_sandbox_with_options(
             },
         );
         Ok(())
-    })?;
+    }) {
+        cleanup_created_dir(&metadata);
+        return Err(error);
+    }
 
     remove_creation_marker(&sandbox_dir);
 

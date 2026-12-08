@@ -182,16 +182,25 @@ pub fn write_file_atomic_with(
         .mode(mode)
         .open(&temp_path)
         .with_context(|| format!("failed to create temp file {}", temp_path.display()))?;
-    temp.write_all(content)
-        .with_context(|| format!("failed to write temp file {}", temp_path.display()))?;
-    if durability == Durability::Required {
-        temp.sync_all()
-            .with_context(|| format!("failed to fsync temp file {}", temp_path.display()))?;
+    // Every failure before the rename removes the temp file: repeated
+    // failures otherwise accumulate orphan temp files beside registry and
+    // journal records (the rename path below already cleans up).
+    let written = (|| -> Result<()> {
+        temp.write_all(content)
+            .with_context(|| format!("failed to write temp file {}", temp_path.display()))?;
+        if durability == Durability::Required {
+            temp.sync_all()
+                .with_context(|| format!("failed to fsync temp file {}", temp_path.display()))?;
+        }
+        drop(temp);
+        fs::set_permissions(&temp_path, fs::Permissions::from_mode(mode))
+            .with_context(|| format!("failed to set mode on {}", temp_path.display()))?;
+        Ok(())
+    })();
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temp_path);
+        return Err(error);
     }
-    drop(temp);
-
-    fs::set_permissions(&temp_path, fs::Permissions::from_mode(mode))
-        .with_context(|| format!("failed to set mode on {}", temp_path.display()))?;
     if let Err(err) = fs::rename(&temp_path, path) {
         let cleanup_err = fs::remove_file(&temp_path).err();
         return Err(err).with_context(|| {

@@ -41,9 +41,28 @@ pub fn close_unfinished_records(state_dir: &Path, reason: &str) -> Result<Vec<St
             if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
                 continue;
             }
-            let Ok(raw) = fs::read(&path) else { continue };
-            let Ok(mut record) = serde_json::from_slice::<OperationRecord>(&raw) else {
-                continue;
+            let raw = match fs::read(&path) {
+                Ok(raw) => raw,
+                Err(error) => {
+                    // Named loudly: silently skipping here leaves the record
+                    // planned forever - the stuck state this function exists
+                    // to clear - with no operator-visible trace.
+                    tracing::warn!(
+                        "skipping unreadable operation journal {}: {error}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            let mut record: OperationRecord = match serde_json::from_slice(&raw) {
+                Ok(record) => record,
+                Err(error) => {
+                    tracing::warn!(
+                        "skipping unparseable operation journal {}: {error}",
+                        path.display()
+                    );
+                    continue;
+                }
             };
             if !matches!(
                 record.status,

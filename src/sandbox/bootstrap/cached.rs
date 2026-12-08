@@ -70,24 +70,37 @@ pub(crate) fn cache_rootfs_suite(rootfs_dir: &Path, state_dir: &Path, suite: &st
         return Ok(());
     }
 
-    let tmp_cache = cache_dir.join(format!(".{}.{}.tmp", suite, std::process::id()));
-    if tmp_cache.exists() {
-        fs::remove_dir_all(&tmp_cache).with_context(|| {
-            format!("failed to remove stale temp cache {}", tmp_cache.display())
-        })?;
+    // Unique per call, not per process: concurrent same-daemon creates of
+    // one suite share a pid and previously raced on the same tmp dir.
+    let tmp_cache = cache_dir.join(format!(
+        ".{}.{}.{}.tmp",
+        suite,
+        std::process::id(),
+        &uuid::Uuid::new_v4().to_string()[..8]
+    ));
+    if let Err(error) = copy_dir_recursive(rootfs_dir, &tmp_cache)
+        .with_context(|| format!("failed to copy rootfs to cache {}", tmp_cache.display()))
+    {
+        let _ = fs::remove_dir_all(&tmp_cache);
+        return Err(error);
     }
 
-    copy_dir_recursive(rootfs_dir, &tmp_cache)
-        .with_context(|| format!("failed to copy rootfs to cache {}", tmp_cache.display()))?;
-
-    fs::rename(&tmp_cache, &suite_cache).with_context(|| {
+    if let Err(error) = fs::rename(&tmp_cache, &suite_cache).with_context(|| {
         format!(
             "failed to rename cache {} to {}",
             tmp_cache.display(),
             suite_cache.display()
         )
-    })?;
-    cache::register(&cache_dir, suite, &suite_cache)?;
+    }) {
+        let _ = fs::remove_dir_all(&tmp_cache);
+        return Err(error);
+    }
+    if let Err(error) = cache::register(&cache_dir, suite, &suite_cache) {
+        // An unregistered installed entry would be treated as cached by
+        // the exists check above yet never listed: remove it.
+        let _ = fs::remove_dir_all(&suite_cache);
+        return Err(error);
+    }
 
     tracing::info!(
         "rootfs cached for suite '{}' at {}",

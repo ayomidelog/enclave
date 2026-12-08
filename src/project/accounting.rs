@@ -47,13 +47,49 @@ fn load(state_dir: &Path) -> UsageFile {
         last_sample_at: None,
         projects: BTreeMap::new(),
     };
-    let Ok(raw) = std::fs::read(path(state_dir)) else {
-        return empty();
+    let usage_path = path(state_dir);
+    let raw = match std::fs::read(&usage_path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return empty(),
+        Err(error) => {
+            // Preserve the unreadable file instead of letting the next
+            // sample's persist silently discard every accumulated total.
+            tracing::warn!(
+                "usage file {} unreadable ({error}); preserving it aside and starting empty",
+                usage_path.display()
+            );
+            preserve_corrupt(&usage_path);
+            return empty();
+        }
     };
-    serde_json::from_slice::<UsageFile>(&raw)
-        .ok()
-        .filter(|file| file.version == FILE_VERSION)
-        .unwrap_or_else(empty)
+    match serde_json::from_slice::<UsageFile>(&raw) {
+        Ok(file) if file.version == FILE_VERSION => file,
+        Ok(file) => {
+            tracing::warn!(
+                "usage file {} has version {} (expected {FILE_VERSION}); preserving it aside and starting empty",
+                usage_path.display(),
+                file.version
+            );
+            preserve_corrupt(&usage_path);
+            empty()
+        }
+        Err(error) => {
+            tracing::warn!(
+                "usage file {} is corrupt ({error}); preserving it aside and starting empty",
+                usage_path.display()
+            );
+            preserve_corrupt(&usage_path);
+            empty()
+        }
+    }
+}
+
+/// Move a corrupt usage file aside so sampling can restart without
+/// destroying the evidence (or the totals) permanently.
+fn preserve_corrupt(usage_path: &Path) {
+    let aside = usage_path.with_extension("json.corrupt");
+    let _ = std::fs::remove_file(&aside);
+    let _ = std::fs::rename(usage_path, &aside);
 }
 
 fn persist(state_dir: &Path, file: &UsageFile) -> Result<()> {

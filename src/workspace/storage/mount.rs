@@ -63,13 +63,28 @@ where
     let mountpoint = Path::new(&workspace.filesystem_path);
     let was_mounted = crate::fsutil::is_mountpoint(mountpoint)?;
     if !was_mounted {
-        ensure_workspace_storage_ready(workspace)?;
+        if let Err(error) = ensure_workspace_storage_ready(workspace) {
+            // Ready failed after mounting: do not leave the image mounted.
+            let _ = ensure_workspace_storage_unmounted(workspace);
+            return Err(error);
+        }
     }
 
     let result = operation();
 
     if !was_mounted {
-        let _ = ensure_workspace_storage_unmounted(workspace);
+        if let Err(unmount_error) = ensure_workspace_storage_unmounted(workspace) {
+            return match result {
+                Ok(_) => Err(unmount_error),
+                Err(error) => {
+                    tracing::warn!(
+                        "failed to unmount {} after operation error: {unmount_error:#}",
+                        mountpoint.display()
+                    );
+                    Err(error)
+                }
+            };
+        }
     }
 
     result
