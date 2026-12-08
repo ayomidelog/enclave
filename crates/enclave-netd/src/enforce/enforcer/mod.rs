@@ -36,6 +36,7 @@ pub(super) use records::{
 };
 pub(super) use upstream::{select_upstreams, wait_flight};
 pub(super) use verdict::{enforce_deny, soft_verdict};
+pub use core::PolicyLookup;
 
 const NEGATIVE_DEFAULT_SECS: u64 = 60;
 /// How long a follower waits for the leader's upstream answer before

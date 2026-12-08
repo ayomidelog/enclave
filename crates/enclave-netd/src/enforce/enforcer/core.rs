@@ -1,5 +1,12 @@
 use super::*;
 
+/// Outcome of looking up a querier's enforcing policy.
+pub enum PolicyLookup {
+    Found(Arc<WorkspacePolicy>),
+    Absent,
+    Poisoned,
+}
+
 impl Enforcer {
     pub fn new(
         policies: PolicyTable,
@@ -32,13 +39,16 @@ impl Enforcer {
     }
 
     /// The enforcing policy for a querier, if the daemon pushed one.
-    /// `Err(())` means the table lock is poisoned: callers must fail
+    /// `Poisoned` means the table lock is poisoned: callers must fail
     /// closed (SERVFAIL) rather than treating it as "no policy", which
     /// would silently downgrade enforcement to unfiltered forwarding.
-    pub fn policy_for(&self, querier: &IpAddr) -> Result<Option<Arc<WorkspacePolicy>>, ()> {
+    pub fn policy_for(&self, querier: &IpAddr) -> PolicyLookup {
         match self.policies.lock() {
-            Ok(table) => Ok(table.get(querier).cloned()),
-            Err(_) => Err(()),
+            Ok(table) => match table.get(querier).cloned() {
+                Some(policy) => PolicyLookup::Found(policy),
+                None => PolicyLookup::Absent,
+            },
+            Err(_) => PolicyLookup::Poisoned,
         }
     }
 }

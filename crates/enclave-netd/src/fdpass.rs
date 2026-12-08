@@ -118,7 +118,7 @@ pub fn recv_fd(stream: &mut UnixStream) -> io::Result<OwnedFd> {
                     / std::mem::size_of::<libc::c_int>();
                 let data = libc::CMSG_DATA(control) as *const libc::c_int;
                 for index in 0..count {
-                    let fd = *data.add(index as usize);
+                    let fd = *data.add(index);
                     if fd >= 0 {
                         libc::close(fd);
                     }
@@ -137,11 +137,11 @@ pub fn recv_fd(stream: &mut UnixStream) -> io::Result<OwnedFd> {
             || (*control).cmsg_level != libc::SOL_SOCKET
             || (*control).cmsg_type != libc::SCM_RIGHTS
         {
-            unsafe { close_installed_fds(&header) };
+            close_installed_fds(&header);
             return Err(io::Error::new(io::ErrorKind::InvalidData, "fd missing"));
         }
         if !libc::CMSG_NXTHDR(&header, control).is_null() {
-            unsafe { close_installed_fds(&header) };
+            close_installed_fds(&header);
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "extra fd refused",

@@ -15,7 +15,7 @@ mod flight;
 mod types;
 
 pub use cache::DnsCache;
-pub use enforcer::Enforcer;
+pub use enforcer::{Enforcer, PolicyLookup};
 pub use flight::InFlight;
 pub use types::{
     complete_insert, pin_netns, InsertClient, ObservedTable, PendingInserts, PolicyTable,

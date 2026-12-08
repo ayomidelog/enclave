@@ -108,7 +108,7 @@ impl Enforcer {
         if decision.verdict == Verdict::Deny
             && enforce_deny(policy.compiled.policy.mode, decision.reason)
         {
-            return self.answer_denied(packet, peer, transport, &query, &name, policy, &decision);
+            return self.answer_denied(packet, peer, transport, query, name, policy, &decision);
         }
         let would_deny = decision.verdict == Verdict::Deny;
         let started = Instant::now();

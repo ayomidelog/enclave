@@ -230,11 +230,11 @@ impl Shared {
         self.bump(|stats| stats.queries += 1);
         if let Some(enforcer) = self.enforcer.as_ref() {
             match enforcer.policy_for(&peer.ip()) {
-                Ok(Some(policy)) => {
+                super::enforce::PolicyLookup::Found(policy) => {
                     return enforcer.handle(packet, peer, transport, &self.upstreams, &policy);
                 }
-                Ok(None) => {}
-                Err(()) => {
+                super::enforce::PolicyLookup::Absent => {}
+                super::enforce::PolicyLookup::Poisoned => {
                     // Poisoned policy table: fail closed with SERVFAIL
                     // instead of forwarding unfiltered in monitor mode.
                     eprintln!("netd: policy table poisoned; SERVFAIL for {peer}");
