@@ -27,6 +27,8 @@ pub fn list_process_status(state_dir: &std::path::Path) -> Result<Vec<ProcessEnt
             for workspace in sandbox.workspaces.values() {
                 probes.push(ProcessProbe {
                     sandbox: sandbox.metadata.name.clone(),
+                    sandbox_id: sandbox.metadata.id.clone(),
+                    workspace_id: workspace.id.clone(),
                     workspace: workspace.name.clone(),
                     status: workspace.status.clone(),
                     pid: workspace.runtime_pid,
@@ -48,16 +50,10 @@ pub fn list_process_status(state_dir: &std::path::Path) -> Result<Vec<ProcessEnt
             pid,
             processes: pid
                 .and_then(|pid| {
-                    let jobs = with_registry(state_dir, |registry| {
-                        Ok(registry
-                            .sandboxes
-                            .values()
-                            .flat_map(|sandbox| sandbox.workspaces.values())
-                            .find(|workspace| workspace.runtime_pid == Some(pid))
-                            .map(|workspace| (workspace.sandbox_id.clone(), workspace.id.clone())))
-                    })
-                    .ok()
-                    .flatten();
+                    // Ids ride along from the single registry scan that built
+                    // the probes; the old code re-scanned the whole registry
+                    // per probe just to recover them from the live pid.
+                    let jobs = Some((probe.sandbox_id.clone(), probe.workspace_id.clone()));
                     let job_pids =
                         jobs.clone()
                             .map_or_else(Default::default, |(sandbox_id, workspace_id)| {
@@ -115,6 +111,8 @@ fn resolve_live_status(probe: &ProcessProbe) -> (String, Option<u32>, Option<u64
 #[derive(Debug, Clone)]
 struct ProcessProbe {
     sandbox: String,
+    sandbox_id: String,
+    workspace_id: String,
     workspace: String,
     status: WorkspaceStatus,
     pid: Option<u32>,
