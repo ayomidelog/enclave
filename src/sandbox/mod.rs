@@ -21,7 +21,7 @@ pub use lifecycle::{
     reconcile_runtime_state, resume_sandbox, sandbox_status, sandbox_status_light, start_sandbox,
     stop_sandbox, update_sandbox_limits, SandboxCreateOptions, SandboxDestroyReport,
 };
-pub(crate) use lifecycle::{persist_sandbox_metadata, persist_sandbox_metadata_with};
+pub(crate) use lifecycle::persist_sandbox_metadata;
 pub(crate) use mounts::ensure_rootfs_ready_for_workspace;
 pub use template::{
     build_template as build_sandbox_template, list_templates as list_sandbox_templates,

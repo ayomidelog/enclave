@@ -294,7 +294,7 @@ pub(crate) fn prepare_workspace_create_resolved(
             filesystem_path: filesystem_dir.to_string_lossy().to_string(),
             filesystem_mount_target: "/home".to_string(),
             home_mount_source_path,
-            sandbox_rootfs_path: effective_rootfs_path(&sandbox),
+            sandbox_rootfs_path: effective_rootfs_path(sandbox),
             overlay_home_base_path: sandbox.home_base_path.clone(),
             overlay_home_upper_path: overlay_upper.to_string_lossy().to_string(),
             overlay_home_work_path: overlay_work.to_string_lossy().to_string(),
