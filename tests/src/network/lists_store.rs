@@ -73,8 +73,10 @@ fn builtins_seed_once_and_repair_their_channel() {
     let again = ensure_builtin(&dir, BUILTIN_DOH_NAMES).expect("idempotent");
     assert_eq!(again.version, "1");
     assert_eq!(again.digest, names.digest);
-    // A tampered channel repairs to the latest version instead of
-    // failing every apply that resolves the built-in.
+    // A tampered channel (pointing at a missing version) is repaired by
+    // recompiling the embedded content as a new version and moving the
+    // channel to it, instead of failing every apply that resolves the
+    // built-in.
     let mut manifest = read_manifest(&dir, BUILTIN_DOH_NAMES)
         .expect("read")
         .expect("manifest");
@@ -83,7 +85,20 @@ fn builtins_seed_once_and_repair_their_channel() {
         .insert(BUILTIN_CHANNEL.to_string(), "9".to_string());
     write_manifest(&dir, &manifest).expect("tamper");
     let repaired = ensure_builtin(&dir, BUILTIN_DOH_NAMES).expect("repairs");
-    assert_eq!(repaired.version, "1");
+    assert_eq!(repaired.version, "2");
+    assert_eq!(repaired.digest, names.digest);
+    // A stored digest that no longer matches the embedded text (the binary
+    // upgrade case) refreshes the same way.
+    let mut manifest = read_manifest(&dir, BUILTIN_DOH_NAMES)
+        .expect("read")
+        .expect("manifest");
+    for record in manifest.versions.values_mut() {
+        record.digest = "0".repeat(64);
+    }
+    write_manifest(&dir, &manifest).expect("tamper");
+    let refreshed = ensure_builtin(&dir, BUILTIN_DOH_NAMES).expect("refreshes");
+    assert_eq!(refreshed.version, "3");
+    assert_eq!(refreshed.digest, names.digest);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

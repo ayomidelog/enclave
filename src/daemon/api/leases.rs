@@ -18,7 +18,7 @@ pub(super) fn list(env: &Env<'_>) -> Result<Value, ApiError> {
 }
 
 pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
-    let target = body
+    let mut target = body
         .get("target")
         .and_then(|target| serde_json::from_value::<LeaseTarget>(target.clone()).ok())
         .ok_or_else(|| ApiError::new(ErrorCode::InvalidArgument, "missing 'target' object"))?;
@@ -70,6 +70,7 @@ pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
             ));
         }
     }
+    canonicalize_target(&env.config.state_dir, &mut target);
     let holder = body
         .get("holder")
         .and_then(Value::as_str)
@@ -321,4 +322,57 @@ fn internal(error: serde_json::Error) -> ApiError {
 
 fn internal_anyhow(error: anyhow::Error) -> ApiError {
     ApiError::new(ErrorCode::Internal, format!("{error:#}"))
+}
+
+/// Rewrite a lease target's selectors to registry ids.
+///
+/// Callers name sandboxes and workspaces; protection checks (the sweeper,
+/// stop/destroy admission) compare stored targets against resolved records.
+/// Storing the caller's spelling verbatim meant a lease taken by workspace
+/// id never matched the sweeper's by-name check, so an idle sweep could stop
+/// a workspace under a live lease. Canonicalizing at acquire makes every
+/// stored target an id pair; unresolvable spellings are left as given.
+fn canonicalize_target(state_dir: &std::path::Path, target: &mut LeaseTarget) {
+    let resolved = crate::registry::with_registry(state_dir, |registry| {
+        let mut resolved_sandbox: Option<String> = None;
+        if let Some(sandbox) = target.sandbox.as_deref() {
+            if let Ok(id) = crate::sandbox::resolve_sandbox_id(registry, sandbox) {
+                resolved_sandbox = Some(id);
+            }
+        }
+        let mut resolved_workspace: Option<String> = None;
+        if let Some(workspace) = target.workspace.as_deref() {
+            let sandbox_filter = resolved_sandbox.clone().or_else(|| target.sandbox.clone());
+            let found = registry
+                .sandboxes
+                .iter()
+                .filter(|(sandbox_id, _)| {
+                    sandbox_filter
+                        .as_deref()
+                        .is_none_or(|selected| selected == sandbox_id.as_str())
+                })
+                .find_map(|(sandbox_id, entry)| {
+                    entry
+                        .workspaces
+                        .values()
+                        .find(|candidate| candidate.id == workspace || candidate.name == workspace)
+                        .map(|candidate| (sandbox_id.clone(), candidate.id.clone()))
+                });
+            if let Some((sandbox_id, workspace_id)) = found {
+                if resolved_sandbox.is_none() && target.sandbox.is_none() {
+                    resolved_sandbox = Some(sandbox_id);
+                }
+                resolved_workspace = Some(workspace_id);
+            }
+        }
+        Ok((resolved_sandbox, resolved_workspace))
+    });
+    if let Ok((sandbox_id, workspace_id)) = resolved {
+        if let Some(id) = sandbox_id {
+            target.sandbox = Some(id);
+        }
+        if let Some(id) = workspace_id {
+            target.workspace = Some(id);
+        }
+    }
 }

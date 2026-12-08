@@ -186,17 +186,30 @@ pub(crate) fn apply_with_backend(
     if pushed.policy.mode == Mode::Enforce {
         if let Some(pid) = target.pid.filter(|_| !target.fresh) {
             if workspace_netns_alive(pid) {
-                let condemned = revoke_condemned(&pushed.policy, &attribution, host_local);
-                match crate::network::revoke::revoke_where(pid, &condemned) {
-                    Ok(report) => {
-                        flows_revoked = report.deleted;
-                        crate::metrics::network_flows_revoked(
-                            &target.workspace_name,
-                            flows_revoked,
-                        );
+                // Revocation judges against the same pinned snapshots the
+                // push installed; without them list-admitted flows read as
+                // denied and die on every apply. If the pins cannot load,
+                // skip revocation rather than condemn on a list-less guess.
+                match load_pinned_snapshots(state_dir, &pushed.policy) {
+                    Ok(store) => {
+                        let condemned =
+                            revoke_condemned(&pushed.policy, &store, &attribution, host_local);
+                        match crate::network::revoke::revoke_where(pid, &condemned) {
+                            Ok(report) => {
+                                flows_revoked = report.deleted;
+                                crate::metrics::network_flows_revoked(
+                                    &target.workspace_name,
+                                    flows_revoked,
+                                );
+                            }
+                            Err(error) => {
+                                tracing::warn!("flow revocation failed: {error:#}");
+                                revocation_error = Some(error.to_string());
+                            }
+                        }
                     }
                     Err(error) => {
-                        tracing::warn!("flow revocation failed: {error:#}");
+                        tracing::warn!("flow revocation skipped, snapshots unavailable: {error:#}");
                         revocation_error = Some(error.to_string());
                     }
                 }

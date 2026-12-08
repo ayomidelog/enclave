@@ -106,6 +106,7 @@ fn revocation_condemns_narrowed_shared_and_unattributed() {
     use std::collections::HashMap;
     use std::net::IpAddr;
 
+    let lists = enclave_netpolicy::lists::SnapshotStore::new();
     let compile_bundle = |bundle| {
         compile(bundle, AdminFlags::default())
             .expect("compiles")
@@ -118,14 +119,14 @@ fn revocation_condemns_narrowed_shared_and_unattributed() {
         "93.184.216.34".parse::<IpAddr>().unwrap(),
         vec!["gone.example".to_string()],
     );
-    let condemn = revoke_condemned(&narrowed, &attribution, false);
+    let condemn = revoke_condemned(&narrowed, &lists, &attribution, false);
     assert!(condemn("93.184.216.34".parse().unwrap()));
     // Unchanged: the admitting name still allows.
     let kept = compile_bundle(raw_bundle(
         DefaultAction::Deny,
         vec![allow_rule("a", &["gone.example"], &[])],
     ));
-    let condemn = revoke_condemned(&kept, &attribution, false);
+    let condemn = revoke_condemned(&kept, &lists, &attribution, false);
     assert!(!condemn("93.184.216.34".parse().unwrap()));
     // Shared IP: any denied admitter condemns.
     let mut shared = HashMap::new();
@@ -137,19 +138,19 @@ fn revocation_condemns_narrowed_shared_and_unattributed() {
         DefaultAction::Deny,
         vec![allow_rule("a", &["kept.example"], &[])],
     ));
-    let condemn = revoke_condemned(&partial, &shared, false);
+    let condemn = revoke_condemned(&partial, &lists, &shared, false);
     assert!(condemn("93.184.216.34".parse().unwrap()));
     // Unattributed: default-deny condemns, default-allow keeps.
     let empty: HashMap<IpAddr, Vec<String>> = HashMap::new();
-    let condemn = revoke_condemned(&narrowed, &empty, false);
+    let condemn = revoke_condemned(&narrowed, &lists, &empty, false);
     assert!(condemn("93.184.216.34".parse().unwrap()));
     let open = compile_bundle(raw_bundle(DefaultAction::Allow, Vec::new()));
-    let condemn = revoke_condemned(&open, &empty, false);
+    let condemn = revoke_condemned(&open, &lists, &empty, false);
     assert!(!condemn("93.184.216.34".parse().unwrap()));
     // ...unless a CIDR deny matches the address itself.
     let mut blocked = allow_rule("d", &[], &["93.184.216.0/24"]);
     blocked.action = enclave_netpolicy::rule::Action::Deny;
     let lan = compile_bundle(raw_bundle(DefaultAction::Allow, vec![blocked]));
-    let condemn = revoke_condemned(&lan, &empty, false);
+    let condemn = revoke_condemned(&lan, &lists, &empty, false);
     assert!(condemn("93.184.216.34".parse().unwrap()));
 }

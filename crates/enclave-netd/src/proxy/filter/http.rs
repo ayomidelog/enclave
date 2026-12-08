@@ -266,10 +266,22 @@ impl Shared {
                 bad!();
             }
             if let Some(host) = head.host.as_deref() {
-                let bare = host
-                    .strip_prefix('[')
-                    .and_then(|rest| rest.split(']').next())
-                    .unwrap_or_else(|| host.rsplit(':').next().unwrap_or(host));
+                // Strip a trailing :port (digits only) or the brackets of a
+                // literal IPv6 authority, leaving the bare host to judge.
+                // Taking the text after the last colon instead kept the port
+                // attached to names (`h.test:80` became `80`) and refused
+                // every absolute-form request whose Host carried one.
+                let bare = if let Some(rest) = host.strip_prefix('[') {
+                    rest.split(']').next().unwrap_or(host)
+                } else if let Some((name, port)) = host.rsplit_once(':') {
+                    if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) {
+                        name
+                    } else {
+                        host
+                    }
+                } else {
+                    host
+                };
                 let matches = match &parsed.host {
                     HostRef::Name(name) => bare.eq_ignore_ascii_case(name.as_str()),
                     HostRef::Ip(ip) => bare.parse::<IpAddr>().is_ok_and(|held| held == *ip),

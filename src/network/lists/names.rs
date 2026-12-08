@@ -77,32 +77,46 @@ pub fn builtin_text(name: &str) -> Option<&'static str> {
 }
 
 /// Ensure the built-in list `name` exists in the store and resolve it
-/// through its channel. Seeds version 1 from embedded content on first
-/// use; later calls only repair a tampered channel, never recompile,
-/// so the seeded bytes stay byte-stable under the running binary.
+/// through its channel. Seeds from embedded content on first use. On later
+/// calls the channel's stored digest is compared against the digest of the
+/// embedded text compiled in memory: a mismatch means the binary was
+/// upgraded (or the channel was tampered with), so the embedded content is
+/// recompiled as a new version and the channel moves to it. Without this,
+/// upgrades silently kept serving the previous release's lists forever.
 pub fn ensure_builtin(state_dir: &Path, name: &str) -> Result<ResolvedSnapshot> {
     let (format, text) =
         builtin_source(name).ok_or_else(|| anyhow::anyhow!("'{name}' is not a built-in list"))?;
     if read_manifest(state_dir, name)?.is_none() {
         compile_version(state_dir, name, format, text, true)?;
         set_channel(state_dir, name, BUILTIN_CHANNEL, "1")?;
+        return resolve(state_dir, name, BUILTIN_CHANNEL);
     }
-    match resolve(state_dir, name, BUILTIN_CHANNEL) {
-        Ok(resolved) => Ok(resolved),
-        Err(_) => {
-            let manifest = read_manifest(state_dir, name)?
-                .ok_or_else(|| anyhow::anyhow!("built-in list '{name}' vanished mid-seed"))?;
-            let latest = manifest
-                .versions
-                .keys()
-                .filter_map(|version| version.parse::<u64>().ok())
-                .max()
-                .ok_or_else(|| anyhow::anyhow!("built-in list '{name}' has no versions"))?;
-            tracing::warn!(
-                "built-in list '{name}' channel repaired to version {latest}; operator edits to built-ins are not honored"
-            );
-            set_channel(state_dir, name, BUILTIN_CHANNEL, &latest.to_string())?;
-            resolve(state_dir, name, BUILTIN_CHANNEL)
-        }
+    let manifest = read_manifest(state_dir, name)?
+        .ok_or_else(|| anyhow::anyhow!("built-in list '{name}' vanished mid-seed"))?;
+    let expected = builtin_digest(format, text)?;
+    let current = manifest
+        .channels
+        .get(BUILTIN_CHANNEL)
+        .and_then(|version| manifest.versions.get(version))
+        .map(|record| record.digest.clone());
+    if current.as_deref() == Some(expected.as_str()) {
+        return resolve(state_dir, name, BUILTIN_CHANNEL);
     }
+    let record = compile_version(state_dir, name, format, text, true)?;
+    set_channel(state_dir, name, BUILTIN_CHANNEL, &record.version)?;
+    tracing::info!(
+        "built-in list '{name}' refreshed to version {} (embedded content changed or channel repaired)",
+        record.version
+    );
+    resolve(state_dir, name, BUILTIN_CHANNEL)
+}
+
+/// Digest the embedded text would compile to, computed without storing:
+/// parse, snapshot, hash, exactly as `compile_version` records it.
+fn builtin_digest(format: ListFormat, text: &str) -> Result<String> {
+    let parsed = enclave_netpolicy::lists::parse::parse(format, text, true)
+        .map_err(|error| anyhow::anyhow!("embedded built-in list failed to parse: {error}"))?;
+    let snapshot = enclave_netpolicy::lists::snapshot::save(&parsed.entries)
+        .map_err(|error| anyhow::anyhow!("embedded built-in list failed to compile: {error}"))?;
+    Ok(store::hex_digest(&snapshot))
 }

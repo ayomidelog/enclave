@@ -51,22 +51,30 @@ pub(crate) fn workspace_netns_alive(pid: u32) -> bool {
 /// flow and only matching CIDR denies kill it.
 pub(crate) fn revoke_condemned<'a>(
     policy: &'a enclave_netpolicy::policy::Policy,
+    lists: &'a enclave_netpolicy::lists::SnapshotStore,
     attribution: &'a HashMap<IpAddr, Vec<String>>,
     host_local_allowed: bool,
 ) -> impl Fn(IpAddr) -> bool + Sync + 'a {
     move |addr| match attribution.get(&addr) {
         Some(names) if !names.is_empty() => names.iter().any(|name| {
-            decide_for_revocation(policy, normalize_name(name).ok(), addr, host_local_allowed)
+            decide_for_revocation(
+                policy,
+                lists,
+                normalize_name(name).ok(),
+                addr,
+                host_local_allowed,
+            )
         }),
         _ => {
             policy.effective_default() == DefaultAction::Deny
-                || decide_for_revocation(policy, None, addr, host_local_allowed)
+                || decide_for_revocation(policy, lists, None, addr, host_local_allowed)
         }
     }
 }
 
 fn decide_for_revocation(
     policy: &enclave_netpolicy::policy::Policy,
+    lists: &enclave_netpolicy::lists::SnapshotStore,
     name: Option<enclave_netpolicy::name::NormalizedName>,
     addr: IpAddr,
     host_local_allowed: bool,
@@ -81,5 +89,8 @@ fn decide_for_revocation(
         method: None,
         host_local_allowed,
     };
-    decide(policy, &ctx, &EmptyLists).verdict == Verdict::Deny
+    // Judge against the pinned snapshots netd enforces with, never an empty
+    // matcher: a list-admitted flow decided list-less reads as denied and
+    // would be killed on every apply.
+    decide(policy, &ctx, lists).verdict == Verdict::Deny
 }

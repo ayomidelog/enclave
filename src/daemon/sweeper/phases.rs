@@ -176,10 +176,16 @@ pub(crate) fn stop_idle(
             Err(_) => continue,
         };
         let project = sweep_project(&config.state_dir, &current.sandbox_id, &current.id);
+        // Leases store canonical ids; also honor the legacy by-name form so a
+        // lease persisted before canonicalization still protects its target.
         if services
             .lease_manager
             .blocking_workspace_name_in(&project, &current.name)
             .is_some()
+            || services
+                .lease_manager
+                .blocking_lease_in(&project, Some(&current.sandbox_id), Some(&current.id))
+                .is_some()
         {
             tracing::info!(
                 workspace = %current.name,

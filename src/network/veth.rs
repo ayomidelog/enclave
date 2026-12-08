@@ -147,8 +147,19 @@ pub(crate) fn interface_exists(interface: &str) -> Result<bool> {
 }
 
 fn configure_host_veth(host: &str, peer: &str, pid: u32) -> Result<()> {
-    run_ip_batch(&host_veth_batch(host, peer, pid))
+    // `ip -batch` exits nonzero when any line fails, but the batch keeps
+    // going, so the exit status is the only signal that the pair was
+    // actually built. Ignoring it let a half-created pair pass as success
+    // and fail later, far from the cause.
+    let output = run_ip_batch(&host_veth_batch(host, peer, pid))
         .with_context(|| format!("host veth setup for {host} failed"))?;
+    if !output.success() {
+        bail!(
+            "host veth setup for {host} failed ({}): {}",
+            output.status,
+            output.stderr_text().trim()
+        );
+    }
     disable_ipv6(host);
     Ok(())
 }

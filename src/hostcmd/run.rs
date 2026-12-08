@@ -34,7 +34,16 @@ impl HostCommand {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
 
-        let mut command = Command::new(&self.program);
+        // Resolve bare program names to absolute paths before spawning: the
+        // daemon runs as root, so execvp over an inherited PATH would run
+        // whatever a user-writable directory planted first. Unresolvable
+        // names keep the bare form so the spawn failure names the program.
+        let resolved = super::command_on_path(&program)
+            .unwrap_or_else(|| std::path::PathBuf::from(&self.program));
+        let mut command = Command::new(&resolved);
+        // Children inherit a standard PATH for any nested lookups they make,
+        // for the same reason.
+        command.env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
         command.args(&self.args);
         command.stdin(if self.stdin.is_some() {
             Stdio::piped()

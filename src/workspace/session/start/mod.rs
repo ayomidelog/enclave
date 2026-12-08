@@ -103,7 +103,12 @@ pub fn start_session(
 
     let disk_backed_tmp = crate::workspace::storage::workspace_uses_disk_image(workspace);
     let root_overlay_paths = crate::workspace::storage::root_overlay_paths(workspace);
-    let mut command = Command::new("setsid");
+    // Resolve setsid the way host commands are resolved: an inherited PATH
+    // must not choose what the root daemon execs.
+    let setsid = crate::hostcmd::command_on_path("setsid")
+        .unwrap_or_else(|| std::path::PathBuf::from("setsid"));
+    let mut command = Command::new(&setsid);
+    command.env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
     command
         .arg("-f")
         .arg(&current_exe)

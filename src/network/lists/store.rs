@@ -122,7 +122,7 @@ fn snapshot_categories(entries: &[enclave_netpolicy::lists::ParsedEntry]) -> Vec
     categories
 }
 
-fn hex_digest(bytes: &[u8]) -> String {
+pub(crate) fn hex_digest(bytes: &[u8]) -> String {
     use sha2::Digest;
     let mut hasher = sha2::Sha256::new();
     hasher.update(bytes);

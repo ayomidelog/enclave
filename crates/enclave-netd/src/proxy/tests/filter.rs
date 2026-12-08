@@ -41,6 +41,18 @@ fn filter_urls_judge_origin_absolute_and_hostless_forms() {
         )
         .expect("absolute-form builds");
     assert_eq!(name.unwrap().as_str(), "h.test");
+    // Absolute-form with a ported Host header judges the bare host.
+    let (name, _, _) = proxy
+        .filter_url(
+            &mut pump,
+            &workspace,
+            &filter_head("GET", "http://h.test/b", Some("h.test:80")),
+            &original,
+            peer,
+            RequestScheme::Http,
+        )
+        .expect("absolute-form with ported Host builds");
+    assert_eq!(name.unwrap().as_str(), "h.test");
     // Hostless origin-form judges the destination IP, never a name.
     let (name, url, _) = proxy
         .filter_url(

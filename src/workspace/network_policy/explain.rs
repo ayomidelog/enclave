@@ -65,7 +65,7 @@ pub fn explain_netpolicy_request(
 /// Load every pinned list snapshot a compiled policy references into
 /// a matcher store. Unresolvable pins fail like apply: explain runs
 /// the same policy the kernel enforces, never a list-less shadow.
-fn load_pinned_snapshots(
+pub(crate) fn load_pinned_snapshots(
     state_dir: &Path,
     policy: &enclave_netpolicy::policy::Policy,
 ) -> Result<enclave_netpolicy::lists::SnapshotStore> {

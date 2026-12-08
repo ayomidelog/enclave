@@ -113,7 +113,9 @@ fn lease_operations_are_scoped_to_the_owning_project() {
         connection_bound: false,
         project: "alpha".to_string(),
     });
-    assert!(manager.renew_for(&lease.lease_id, "default", None).is_none());
+    assert!(manager
+        .renew_for(&lease.lease_id, "default", None)
+        .is_none());
     assert!(manager.release_for(&lease.lease_id, "default").is_none());
     assert_eq!(manager.list_for("alpha").len(), 1);
     assert!(manager.renew_for(&lease.lease_id, "alpha", None).is_some());
@@ -331,6 +333,9 @@ fn renew_with_a_ttl_restates_the_lifetime() {
         .expect("renew succeeds");
     assert_eq!(renewed.ttl_ms, 5000);
     std::thread::sleep(Duration::from_millis(60));
-    assert!(manager.expire().is_empty(), "the restated TTL is still live");
+    assert!(
+        manager.expire().is_empty(),
+        "the restated TTL is still live"
+    );
     assert!(manager.release(&lease.lease_id).is_some());
 }

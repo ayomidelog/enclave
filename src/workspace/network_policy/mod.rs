@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 use enclave_netpolicy::compiler::RawPolicyBundle;
-use enclave_netpolicy::decide::{decide, EmptyLists, RequestCtx, Tier, Verdict};
+use enclave_netpolicy::decide::{decide, RequestCtx, Tier, Verdict};
 use enclave_netpolicy::name::normalize_name;
 use enclave_netpolicy::policy::{AdminFlags, DefaultAction, Mode};
 use sha2::Digest;
@@ -36,6 +36,7 @@ pub(super) use backend::apply_inner;
 pub(super) use backend::apply_with_backend;
 pub(super) use doc::mutate_netpolicy_doc;
 pub use doc::{clear_netpolicy_doc, set_netpolicy_doc, validate_netpolicy_candidate};
+pub(super) use explain::load_pinned_snapshots;
 pub use explain::{explain_netpolicy_request, ExplainRequest};
 pub(super) use legacy::provision_running_resolv_conf;
 pub use legacy::set_workspace_network_policy;

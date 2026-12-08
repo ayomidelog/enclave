@@ -39,20 +39,32 @@ impl Env<'_> {
             action,
             "sandbox.stop" | "sandbox.destroy" | "workspace.stop" | "workspace.destroy"
         ) {
+            // Leases store canonical ids (see lease acquire); the selectors
+            // here are caller spellings. Resolve both to ids and check both
+            // forms so a lease taken by name or by id blocks either way.
+            let (sandbox_id, workspace_id) = resolve_lease_ids(self.config, sandbox, workspace);
             if let Some(wait_ms) = params.get("wait_for_leases_ms").and_then(Value::as_u64) {
                 let project = crate::project::current();
                 self.services.lease_manager.wait_until_free(
                     &project,
-                    sandbox,
-                    workspace,
+                    sandbox_id.as_deref().or(sandbox),
+                    workspace_id.as_deref().or(workspace),
                     Duration::from_millis(wait_ms),
                 );
             }
-            if let Some(lease) = self
+            let lease = self
                 .services
                 .lease_manager
-                .blocking_lease(sandbox, workspace)
-            {
+                .blocking_lease(
+                    sandbox_id.as_deref().or(sandbox),
+                    workspace_id.as_deref().or(workspace),
+                )
+                .or_else(|| {
+                    self.services
+                        .lease_manager
+                        .blocking_lease(sandbox, workspace)
+                });
+            if let Some(lease) = lease {
                 return Err(ApiError::new(
                     ErrorCode::SandboxBusy,
                     format!(
@@ -316,4 +328,53 @@ pub(super) fn body_object(body: &Value) -> Map<String, Value> {
 
 fn internal(error: serde_json::Error) -> ApiError {
     ApiError::new(ErrorCode::Internal, error.to_string())
+}
+
+/// Resolve sandbox/workspace selectors to registry ids for lease checks.
+/// Either side resolves independently; unresolvable selectors stay as given.
+fn resolve_lease_ids(
+    config: &DaemonConfig,
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    if sandbox.is_none() && workspace.is_none() {
+        return (None, None);
+    }
+    let resolved = crate::registry::with_registry(&config.state_dir, |registry| {
+        let mut resolved_sandbox: Option<String> = None;
+        if let Some(selector) = sandbox {
+            if let Ok(id) = crate::sandbox::resolve_sandbox_id(registry, selector) {
+                resolved_sandbox = Some(id);
+            }
+        }
+        let mut resolved_workspace: Option<String> = None;
+        if let Some(selector) = workspace {
+            let sandbox_filter = resolved_sandbox
+                .clone()
+                .or_else(|| sandbox.map(str::to_string));
+            let found = registry
+                .sandboxes
+                .iter()
+                .filter(|(sandbox_id, _)| {
+                    sandbox_filter
+                        .as_deref()
+                        .is_none_or(|selected| selected == sandbox_id.as_str())
+                })
+                .find_map(|(sandbox_id, entry)| {
+                    entry
+                        .workspaces
+                        .values()
+                        .find(|candidate| candidate.id == selector || candidate.name == selector)
+                        .map(|candidate| (sandbox_id.clone(), candidate.id.clone()))
+                });
+            if let Some((sandbox_id, workspace_id)) = found {
+                if resolved_sandbox.is_none() && sandbox.is_none() {
+                    resolved_sandbox = Some(sandbox_id);
+                }
+                resolved_workspace = Some(workspace_id);
+            }
+        }
+        Ok((resolved_sandbox, resolved_workspace))
+    });
+    resolved.unwrap_or_default()
 }
