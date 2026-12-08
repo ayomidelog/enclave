@@ -48,8 +48,28 @@ pub(super) fn ensure_resource_quota(
                     "workspace.clone must name its source workspace",
                 )
             })?;
+            // Charge the effective limits: the handler applies the request's
+            // limits overrides on top of the source, so checking the source
+            // limits alone would undercharge a clone raised above them.
+            let mut limits = current.limits.clone();
+            match params.get("limits") {
+                None | Some(serde_json::Value::Null) => {}
+                Some(serde_json::Value::Object(_)) => {
+                    limits.apply_update(
+                        &crate::daemon::dispatch::params::parse_workspace_limits_update(
+                            &params["limits"],
+                        )?,
+                    )?;
+                }
+                Some(_) => {
+                    return Err(crate::error::coded(
+                        crate::error::ErrorCode::InvalidRequest,
+                        "clone limits must be an object",
+                    ));
+                }
+            }
             for _ in 0..super::clone_count(params) {
-                add_workspace(&mut totals, quotas, project, &current.limits, false)?;
+                add_workspace(&mut totals, quotas, project, &limits, false)?;
             }
         }
         "workspace.start" => {
@@ -163,6 +183,14 @@ fn replace_workspace(
     proposed: &crate::workspace::WorkspaceLimits,
 ) -> Result<()> {
     let running = current.status.is_running();
+    // Disk is charged for every workspace (running or not), matching how
+    // add_workspace and the usage totals count it; without this an update
+    // raising disk_mb bypassed max_disk_bytes entirely.
+    if quotas.max_disk_bytes.is_some() {
+        let old = current.limits.disk_bytes.unwrap_or(0) as i128;
+        let new = required(proposed.disk_bytes, project, "disk", "disk_mb")? as i128;
+        totals.disk = totals.disk - old + new;
+    }
     if quotas.max_memory_bytes.is_some() {
         let old = if running {
             current.limits.memory_bytes.unwrap_or(0) as i128

@@ -279,27 +279,89 @@ pub fn finish_if_running(
     Ok(true)
 }
 
+const CANCEL_TERM_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+const CANCEL_KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// Whether any member of the job's group is still running.
+fn job_group_survives(job: &JobRecord) -> bool {
+    match job.process_group {
+        Some(pgid) => {
+            super::processes::process_group_alive(pgid, job.starttime_ticks)
+                || super::processes::process_group_has_members(pgid, job.starttime_ticks)
+        }
+        None => false,
+    }
+}
+
+fn wait_group_gone(job: &JobRecord, grace: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + grace;
+    loop {
+        if !job_group_survives(job) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(CANCEL_POLL);
+    }
+}
+
 /// Cancel one tracked job after proving its process group still belongs to it.
+///
+/// Escalates SIGTERM → grace → SIGKILL → confirm, and only then records the
+/// cancellation: a group that ignored SIGTERM must not be reported cancelled
+/// while its work keeps running. Survivors after SIGKILL (uninterruptible
+/// sleep) are persisted with the reason noted and reported as an error, so
+/// the record never calmly claims a death that did not happen.
 pub fn cancel(state_dir: &Path, job_id: &str, reason: &str) -> Result<(JobRecord, bool)> {
     let mut job = load(state_dir, job_id)?;
     if job.status.is_terminal() {
         return Ok((job, false));
     }
-    if let Some(pgid) = job.process_group {
-        if super::processes::process_group_alive(pgid, job.starttime_ticks) {
-            let result = unsafe { libc::kill(-pgid, libc::SIGTERM) };
-            if result != 0 {
-                let error = std::io::Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(error).with_context(|| format!("failed to cancel job {job_id}"));
+    let mut survivors = false;
+    if job_group_survives(&job) {
+        let pgid = job.process_group.expect("surviving group has a pgid");
+        let leader = u32::try_from(pgid).unwrap_or(0);
+        let signal = |sig: i32| {
+            // Identity-checked: refuses when the leader pid has been recycled.
+            match super::session::signal_process_group(leader, job.starttime_ticks, pgid, sig) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    // The group vanished or changed identity between the
+                    // alive check and the signal: nothing of ours remains.
+                    // A refusal while members survive is a real failure.
+                    if job_group_survives(&job) {
+                        Err(error)
+                    } else {
+                        Ok(())
+                    }
                 }
             }
+        };
+        signal(libc::SIGTERM)?;
+        if !wait_group_gone(&job, CANCEL_TERM_GRACE) {
+            signal(libc::SIGKILL)?;
+            survivors = !wait_group_gone(&job, CANCEL_KILL_GRACE);
         }
     }
     job.status = JobStatus::Cancelled;
     job.finished_at = Some(now());
-    job.error = Some(reason.to_string());
+    job.error = Some(if survivors {
+        format!(
+            "{reason}; process group {} survived SIGKILL",
+            job.process_group.unwrap_or(0)
+        )
+    } else {
+        reason.to_string()
+    });
     persist(state_dir, &job)?;
+    if survivors {
+        bail!(
+            "job {job_id} process group {} survived SIGKILL; recorded cancelled with survivors noted",
+            job.process_group.unwrap_or(0)
+        );
+    }
     Ok((job, true))
 }
 

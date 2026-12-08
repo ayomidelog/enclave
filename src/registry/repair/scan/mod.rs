@@ -86,7 +86,12 @@ fn scan_root(
                     metadata_path.display()
                 );
             }
-            remove_orphan_directory(&sandbox_dir)?;
+            if let Err(err) = remove_orphan_directory(&sandbox_dir) {
+                tracing::warn!(
+                    "registry repair retained orphaned sandbox {} it could not remove: {err:#}",
+                    sandbox_dir.display()
+                );
+            }
             continue;
         }
 
@@ -100,7 +105,12 @@ fn scan_root(
                     "registry repair removed sandbox with invalid metadata {}: {err:#}",
                     metadata_path.display()
                 );
-                remove_orphan_directory(&sandbox_dir)?;
+                if let Err(err) = remove_orphan_directory(&sandbox_dir) {
+                    tracing::warn!(
+                        "registry repair retained orphaned sandbox {} it could not remove: {err:#}",
+                        sandbox_dir.display()
+                    );
+                }
                 continue;
             }
         };
@@ -155,7 +165,12 @@ fn scan_root(
                 "registry repair removed sandbox directory with missing rootfs {}",
                 sandbox_dir.display()
             );
-            remove_orphan_directory(&sandbox_dir)?;
+            if let Err(err) = remove_orphan_directory(&sandbox_dir) {
+                tracing::warn!(
+                    "registry repair retained orphaned sandbox {} it could not remove: {err:#}",
+                    sandbox_dir.display()
+                );
+            }
             continue;
         }
         ensure_sandbox_layout(&metadata)?;

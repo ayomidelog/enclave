@@ -108,3 +108,102 @@ fn purge_never_ages_out_records_it_cannot_date() {
     assert_eq!(list(&state_dir).unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&state_dir);
 }
+
+/// Read a process's starttime ticks from /proc, for job fixtures that name a
+/// real process group.
+fn proc_starttime_ticks(pid: u32) -> u64 {
+    let raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("stat");
+    let rest = raw.rsplit_once(") ").expect("stat shape").1;
+    rest.split_whitespace()
+        .nth(19)
+        .expect("starttime field")
+        .parse()
+        .expect("starttime parses")
+}
+
+#[test]
+fn cancel_escalates_past_a_term_ignoring_group() {
+    let state_dir = test_state_dir("cancel-escalates");
+    // A session leader that ignores SIGTERM but dies on SIGKILL, in its own
+    // process group exactly like a detached job's helper.
+    let mut leader = std::process::Command::new("setsid")
+        .args(["sh", "-c", "trap '' TERM; while true; do sleep 5; done"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn leader");
+    let pid = leader.id();
+    // setsid forks: the group leader is the child, not necessarily `pid`.
+    // Poll /proc for the process whose pgid equals its own pid near ours by
+    // asking the child we spawned to report via its group: simplest robust
+    // route is to read the spawned process's pgid from /proc/<pid>/stat when
+    // it has not forked away, else find the sleep grandchild's group.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let (leader_pid, pgid) = loop {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let rest = stat
+            .rsplit_once(") ")
+            .map(|(_, r)| r.to_string())
+            .unwrap_or_default();
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        if fields.len() > 3 {
+            let child_pgid: i32 = fields[2].parse().unwrap_or(0);
+            if child_pgid == pid as i32 {
+                break (pid, child_pgid);
+            }
+        }
+        // Spawned process forked (setsid -f semantics via setsid default when
+        // already a group leader): find it as the parent of a sleep process
+        // carrying its own pid as pgid.
+        let mut found = None;
+        if let Ok(entries) = std::fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let Ok(raw) = std::fs::read_to_string(entry.path().join("stat")) else {
+                    continue;
+                };
+                let Some(rest) = raw.rsplit_once(") ") else {
+                    continue;
+                };
+                let f: Vec<&str> = rest.1.split_whitespace().collect();
+                if f.len() > 3 {
+                    if let (Ok(child), Ok(child_pgid), Ok(ppid)) = (
+                        entry.file_name().to_string_lossy().parse::<u32>(),
+                        f[2].parse::<i32>(),
+                        f[1].parse::<u32>(),
+                    ) {
+                        if child_pgid as u32 == child && ppid == pid {
+                            found = Some((child, child_pgid));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(pair) = found {
+            break pair;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "leader group never appeared"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+
+    let mut job = JobRecord::new("sb", "ws", JobMode::Background, &["sh".to_string()]);
+    job.status = JobStatus::Running;
+    job.pid = Some(leader_pid);
+    job.process_group = Some(pgid);
+    job.starttime_ticks = Some(proc_starttime_ticks(leader_pid));
+    persist(&state_dir, &job).expect("persist job");
+
+    let (record, cancelled) = cancel(&state_dir, &job.id, "test cancel").expect("cancel");
+    assert!(cancelled);
+    assert_eq!(record.status, JobStatus::Cancelled);
+    assert!(
+        !super::super::processes::process_group_has_members(pgid, job.starttime_ticks),
+        "the TERM-ignoring group must be dead after escalation"
+    );
+    let _ = leader.kill();
+    let _ = leader.wait();
+    let _ = std::fs::remove_dir_all(&state_dir);
+}

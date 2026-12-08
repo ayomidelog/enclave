@@ -178,6 +178,22 @@ fn ensure_quota(
             {
                 return Err(workspace_capacity(project, &definition));
             }
+            // Create starts by default: a create that will run must count
+            // against max_running_workspaces here, not only in the resource
+            // totals below. Clone/instantiate create stopped workspaces and
+            // are guarded at their start actions instead.
+            let starts = action == "workspace.create"
+                && params
+                    .get("start")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(true);
+            if starts
+                && quotas
+                    .max_running_workspaces
+                    .is_some_and(|limit| usage.running_workspaces + 1 > limit)
+            {
+                return Err(running_capacity(project, &definition));
+            }
         }
         "workspace.start" => {
             let already_running = already_running(state_dir, params)?;
