@@ -220,6 +220,7 @@ fn install_imported(
     ));
     let _ = std::fs::remove_dir_all(&staging);
     crate::workspace::snapshot::copy_dir_recursive(extracted, &staging, None)?;
+    crate::workspace::snapshot::seal_snapshot_payloads(&staging)?;
     crate::operation::check_cancelled()?;
     std::fs::rename(&staging, &destination)
         .with_context(|| format!("failed to install {}", destination.display()))?;

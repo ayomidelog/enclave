@@ -123,6 +123,10 @@ pub fn import_workspace_snapshot_archive(
         ));
         let install = (|| {
             copy_dir_recursive(&extracted_root, &staging, None)?;
+            // Seal like a created snapshot: later snapshots hardlink
+            // against this tree, and writable shared inodes would let a
+            // later write corrupt both snapshots silently.
+            super::paths::seal_snapshot_payloads(&staging)?;
             crate::operation::check_cancelled()?;
             let final_metadata = SnapshotMetadata {
                 name: target_name.to_string(),

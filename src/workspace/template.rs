@@ -214,6 +214,7 @@ pub fn build(
             .with_context(|| format!("failed to create {}", destination.display()))?;
         let _ = std::fs::remove_dir_all(&staging);
         super::snapshot::copy_dir_recursive(Path::new(&snapshot.path), &staging, None)?;
+        super::snapshot::seal_snapshot_payloads(&staging)?;
         crate::operation::check_cancelled()?;
         std::fs::rename(&staging, &destination)
             .with_context(|| format!("failed to install {}", destination.display()))?;

@@ -264,3 +264,52 @@ pub(crate) fn make_tree_read_only(root: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+/// Restore owner-write on every file in a tree copied out of a sealed
+/// snapshot, so live workspace files are editable again. Directories stay
+/// as copied (sealing never stripped their write bits), and symlinks are
+/// left alone. The dual of [`make_tree_read_only`].
+pub(crate) fn make_tree_owner_writable(root: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if !root.exists() {
+        return Ok(());
+    }
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        crate::operation::check_cancelled()?;
+        let metadata = fs::symlink_metadata(&path)
+            .with_context(|| format!("failed to stat {}", path.display()))?;
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        if metadata.is_dir() {
+            for entry in
+                fs::read_dir(&path).with_context(|| format!("failed to read {}", path.display()))?
+            {
+                stack.push(entry?.path());
+            }
+            continue;
+        }
+        let mode = metadata.permissions().mode();
+        let want = mode | 0o200;
+        if want != mode {
+            fs::set_permissions(&path, fs::Permissions::from_mode(want))
+                .with_context(|| format!("failed to make writable {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Seal the two payload trees of an installed snapshot-shaped directory
+/// (`fs/` and `home-upper/`) read-only, making imported or copied snapshots
+/// safe hardlink sources exactly like freshly created ones. Metadata files
+/// at the root stay writable, matching the create path.
+pub(crate) fn seal_snapshot_payloads(root: &Path) -> Result<()> {
+    for child in ["fs", "home-upper"] {
+        let payload = root.join(child);
+        if payload.is_dir() {
+            make_tree_read_only(&payload)?;
+        }
+    }
+    Ok(())
+}

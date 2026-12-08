@@ -49,6 +49,11 @@ pub(crate) fn restore_directory_snapshot(paths: SnapshotRestorePaths<'_>) -> Res
         reset_path(paths.merged_path)?;
         copy_dir_recursive(paths.snapshot_fs, paths.fs_path, None)?;
         copy_dir_recursive(paths.snapshot_home_upper, paths.upper_path, None)?;
+        // Snapshot payloads are sealed read-only; live files must be
+        // writable again or every restored/cloned/seeded workspace
+        // starts with read-only files.
+        crate::workspace::snapshot::paths::make_tree_owner_writable(paths.fs_path)?;
+        crate::workspace::snapshot::paths::make_tree_owner_writable(paths.upper_path)?;
         Ok::<(), anyhow::Error>(())
     })();
     if let Err(err) = restore_result {

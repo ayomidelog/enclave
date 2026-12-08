@@ -103,5 +103,6 @@ pub fn store(state_dir: &Path, key: &str, snapshot_path: &Path) {
         let _ = std::fs::remove_dir_all(&staging);
         return;
     }
+    let _ = crate::workspace::snapshot::seal_snapshot_payloads(&staging);
     let _ = std::fs::rename(&staging, &entry);
 }

@@ -367,6 +367,7 @@ fn store(
         .with_context(|| format!("failed to create {}", destination.display()))?;
     let _ = std::fs::remove_dir_all(staging);
     copy_dir_recursive(snapshot_path, staging, None)?;
+    crate::workspace::snapshot::seal_snapshot_payloads(staging)?;
     crate::operation::check_cancelled()?;
     std::fs::rename(staging, destination)
         .with_context(|| format!("failed to install {}", destination.display()))?;

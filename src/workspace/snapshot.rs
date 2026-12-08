@@ -107,10 +107,37 @@ pub(crate) fn verify_snapshot_directory(directory: &Path) -> Result<bool> {
         ("fs", &directory.join("fs")),
         ("home-upper", &directory.join("home-upper")),
     ])?;
-    Ok(metadata
-        .digest
-        .as_deref()
-        .is_none_or(|expected| expected == actual))
+    // Fail closed: a digest-less snapshot cannot be verified, so it must
+    // not pass where verify_workspace_snapshot reports ok=false.
+    Ok(metadata.digest.as_deref() == Some(actual.as_str()))
+}
+
+/// Verify a snapshot directory against its recorded digest, failing closed
+/// on mismatch or a missing digest. Restore paths call this before copying
+/// snapshot content into a live workspace, so bit-rot or tampering is
+/// reported instead of silently seeded.
+pub(crate) fn verify_snapshot_digest_for_use(directory: &Path) -> Result<()> {
+    let metadata = read_snapshot_metadata(directory).with_context(|| {
+        format!(
+            "failed to read snapshot metadata at {}",
+            directory.display()
+        )
+    })?;
+    let actual = hash::digest_tree(&[
+        ("fs", &directory.join("fs")),
+        ("home-upper", &directory.join("home-upper")),
+    ])?;
+    match metadata.digest.as_deref() {
+        Some(expected) if expected == actual => Ok(()),
+        Some(expected) => bail!(
+            "snapshot at {} failed digest verification (recorded {expected}, actual {actual}); refusing to restore corrupt content",
+            directory.display()
+        ),
+        None => bail!(
+            "snapshot at {} has no recorded digest; refusing to restore unverified content",
+            directory.display()
+        ),
+    }
 }
 
 pub fn verify_workspace_snapshot(
@@ -192,8 +219,8 @@ fn snapshot_context(
 // Shared between the snapshot modules above.
 pub(crate) use paths::{
     copy_dir_recursive, default_snapshot_name, ensure_snapshot_layout, make_tree_read_only,
-    read_snapshot_metadata, snapshot_directory, snapshot_path, snapshots_root, temporary_workspace,
-    validate_snapshot_name,
+    read_snapshot_metadata, seal_snapshot_payloads, snapshot_directory, snapshot_path,
+    snapshots_root, temporary_workspace, validate_snapshot_name,
 };
 
 #[cfg(test)]

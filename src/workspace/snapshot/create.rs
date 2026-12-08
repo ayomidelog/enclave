@@ -72,6 +72,7 @@ fn create_workspace_snapshot_inner(
             .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_selector))
     })?;
 
+    let auto_named = snapshot_name.is_none();
     let snapshot_name = snapshot_name
         .map(str::to_string)
         .unwrap_or_else(default_snapshot_name);
@@ -84,17 +85,60 @@ fn create_workspace_snapshot_inner(
     let snapshots_dir = workspace_dir.join("snapshots");
     fs::create_dir_all(&snapshots_dir)
         .with_context(|| format!("failed to create {}", snapshots_dir.display()))?;
-    let snapshot_dir = crate::fsutil::ensure_path_within(
+    // Exclusive creation: an exists-check followed by create_dir_all let two
+    // concurrent same-name creators interleave copies into one tree (auto
+    // names have one-second resolution, so same-second collisions were
+    // deterministic). create_dir is atomic; the loser learns the name is
+    // taken instead of corrupting the winner's snapshot.
+    let mut snapshot_name = snapshot_name;
+    let mut snapshot_dir = crate::fsutil::ensure_path_within(
         &workspace_dir,
         &snapshot_path(&workspace, &snapshot_name),
         "snapshot path",
     )?;
-    if snapshot_dir.exists() {
-        bail!("snapshot '{}' already exists", snapshot_name);
+    match fs::create_dir(&snapshot_dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if !auto_named {
+                bail!("snapshot '{}' already exists", snapshot_name);
+            }
+            // Auto names collide within the same second under concurrent
+            // creators: suffix until one claims a free name.
+            let mut claimed = false;
+            for attempt in 2..=64u32 {
+                let candidate = format!("{snapshot_name}-{attempt}");
+                if candidate.len() > 63 {
+                    break;
+                }
+                let candidate_dir = crate::fsutil::ensure_path_within(
+                    &workspace_dir,
+                    &snapshot_path(&workspace, &candidate),
+                    "snapshot path",
+                )?;
+                match fs::create_dir(&candidate_dir) {
+                    Ok(()) => {
+                        snapshot_name = candidate;
+                        snapshot_dir = candidate_dir;
+                        claimed = true;
+                        break;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => {
+                        return Err(error).with_context(|| {
+                            format!("failed to create {}", candidate_dir.display())
+                        });
+                    }
+                }
+            }
+            if !claimed {
+                bail!("snapshot '{}' already exists", snapshot_name);
+            }
+        }
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to create {}", snapshot_dir.display()));
+        }
     }
-    fs::create_dir_all(&snapshot_dir)
-        .with_context(|| format!("failed to create {}", snapshot_dir.display()))?;
-
     if options.quiesce {
         super::consistency::run_quiesce_hook(state_dir, &workspace)?;
     }

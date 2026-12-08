@@ -22,6 +22,41 @@ use crate::workspace::snapshot::paths::{snapshot_path, validate_snapshot_name};
 use crate::workspace::types::WorkspaceMetadata;
 
 use super::SnapshotRestorePaths;
+
+/// Resolve the workspace, fetch its snapshot locally if it is remote, and
+/// verify the recorded digest before any restore mutation runs. Verification
+/// happens outside the registry lock so the (content-sized) hash does not
+/// extend the hold; snapshots are sealed/immutable, so the copy under the
+/// lock afterwards reads the verified content.
+fn preverify_snapshot(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+    snapshot_name: &str,
+) -> Result<WorkspaceMetadata> {
+    let workspace = crate::registry::with_registry(state_dir, |registry| {
+        let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
+        let sandbox = registry
+            .sandboxes
+            .get(&sandbox_id)
+            .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+        let workspace_id = resolve_workspace_id(sandbox, workspace_selector)?;
+        sandbox
+            .workspaces
+            .get(&workspace_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))
+    })?;
+    crate::plugin::storage::ensure_snapshot_local(state_dir, &workspace, snapshot_name)?;
+    let directory = crate::fsutil::ensure_path_within(
+        Path::new(&workspace.workspace_path),
+        &snapshot_path(&workspace, snapshot_name),
+        "snapshot path",
+    )?;
+    super::verify_snapshot_digest_for_use(&directory)?;
+    Ok(workspace)
+}
+
 pub fn restore_workspace_snapshot(
     state_dir: &Path,
     sandbox_selector: &str,
@@ -30,6 +65,12 @@ pub fn restore_workspace_snapshot(
 ) -> Result<WorkspaceMetadata> {
     crate::operation::check_cancelled()?;
     validate_snapshot_name(snapshot_name)?;
+    preverify_snapshot(
+        state_dir,
+        sandbox_selector,
+        workspace_selector,
+        snapshot_name,
+    )?;
     with_registry_mut(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
         let sandbox = registry
@@ -72,6 +113,12 @@ pub fn restore_workspace_snapshot_from(
 ) -> Result<WorkspaceMetadata> {
     crate::operation::check_cancelled()?;
     validate_snapshot_name(snapshot_name)?;
+    preverify_snapshot(
+        state_dir,
+        source_sandbox_selector,
+        source_workspace_selector,
+        snapshot_name,
+    )?;
     with_registry_mut(state_dir, |registry| {
         let (sandbox_id, workspace_id, workspace, target_project) = {
             let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
