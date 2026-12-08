@@ -13,49 +13,61 @@ pub fn start_sandbox(state_dir: &Path, selector: &str) -> Result<SandboxMetadata
     // rootfs and committing `running` then leaves evidence that the next
     // daemon start can roll back, instead of a stopped-looking sandbox with a
     // mounted rootfs.
-    let sandbox_id = with_registry_mut(state_dir, |registry| {
-        let sandbox_id = resolve_sandbox_id(registry, selector)?;
-        let entry = registry
-            .sandboxes
-            .get_mut(&sandbox_id)
-            .ok_or_else(|| anyhow!("sandbox '{}' not found", selector))?;
-        if entry.metadata.status.is_transitional() {
-            bail!(
-                "sandbox '{}' is {:?}; wait for the current operation to finish",
-                entry.metadata.id,
-                entry.metadata.status
-            );
-        }
-        entry.metadata.status = SandboxStatus::Starting;
-        persist_sandbox_metadata(&entry.metadata)?;
-        Ok(sandbox_id)
-    })?;
+    let sandbox_id = {
+        let _timer = crate::perf::Timer::new("sandbox.start.mark_starting");
+        with_registry_mut(state_dir, |registry| {
+            let sandbox_id = resolve_sandbox_id(registry, selector)?;
+            let entry = registry
+                .sandboxes
+                .get_mut(&sandbox_id)
+                .ok_or_else(|| anyhow!("sandbox '{}' not found", selector))?;
+            if entry.metadata.status.is_transitional() {
+                bail!(
+                    "sandbox '{}' is {:?}; wait for the current operation to finish",
+                    entry.metadata.id,
+                    entry.metadata.status
+                );
+            }
+            entry.metadata.status = SandboxStatus::Starting;
+            persist_sandbox_metadata(&entry.metadata)?;
+            Ok(sandbox_id)
+        })?
+    };
     journal.phase("mount_rootfs")?;
-    let metadata = match with_registry_mut(state_dir, |registry| {
-        let entry = registry
-            .sandboxes
-            .get_mut(&sandbox_id)
-            .ok_or_else(|| anyhow!("sandbox '{}' not found", selector))?;
-        normalize_sandbox_metadata(&mut entry.metadata);
-        ensure_sandbox_layout(&entry.metadata)?;
-        mounts::ensure_rootfs_mounted(&entry.metadata)?;
-        entry.metadata.status = SandboxStatus::Running;
-        persist_sandbox_metadata(&entry.metadata)?;
-        Ok(entry.metadata.clone())
-    }) {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            rollback_failed_start(state_dir, &sandbox_id);
-            let _ = journal.fail(format!("{error:#}"));
-            return Err(error);
+    let metadata = {
+        let _timer = crate::perf::Timer::new("sandbox.start.mount_commit");
+        match with_registry_mut(state_dir, |registry| {
+            let entry = registry
+                .sandboxes
+                .get_mut(&sandbox_id)
+                .ok_or_else(|| anyhow!("sandbox '{}' not found", selector))?;
+            normalize_sandbox_metadata(&mut entry.metadata);
+            ensure_sandbox_layout(&entry.metadata)?;
+            mounts::ensure_rootfs_mounted(&entry.metadata)?;
+            entry.metadata.status = SandboxStatus::Running;
+            persist_sandbox_metadata(&entry.metadata)?;
+            Ok(entry.metadata.clone())
+        }) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                rollback_failed_start(state_dir, &sandbox_id);
+                let _ = journal.fail(format!("{error:#}"));
+                return Err(error);
+            }
         }
     };
     journal.phase("sync_runtime_limits")?;
-    if let Err(error) = crate::workspace::sync_sandbox_runtime_limits(state_dir, &metadata.id) {
-        let _ = journal.fail(format!("{error:#}"));
-        return Err(error);
+    {
+        let _timer = crate::perf::Timer::new("sandbox.start.sync_limits");
+        if let Err(error) = crate::workspace::sync_sandbox_runtime_limits(state_dir, &metadata.id) {
+            let _ = journal.fail(format!("{error:#}"));
+            return Err(error);
+        }
     }
-    journal.succeed()?;
+    {
+        let _timer = crate::perf::Timer::new("sandbox.start.journal_succeed");
+        journal.succeed()?;
+    }
     Ok(metadata)
 }
 

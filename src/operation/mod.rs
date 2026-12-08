@@ -26,7 +26,7 @@ mod store;
 
 pub use cancel::{
     cancelled_error, check as check_cancelled, detected as cancellation_detected,
-    requested as cancellation_requested, CancellationScope,
+    requested as cancellation_requested, token as cancellation_token, CancellationScope,
 };
 pub use current::{
     actor, connection, current, is_valid_id, new_id, peer, sandbox, set_actor, set_audit_details,

@@ -35,8 +35,21 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many(
         crate::parallel::parallelism(),
     );
     let project = crate::project::current();
+    // The workers inherit the request's cancellation and caller context: without
+    // the token a cancelled batch keeps launching, and without the actor the
+    // admission checks inside each item cannot tell who asked. The operation id
+    // itself is deliberately not inherited: each item journals under its own id,
+    // and sharing the request's would make every item overwrite one file.
+    let cancel_token = crate::operation::cancellation_token();
+    let actor = crate::operation::actor();
+    let peer = crate::operation::peer();
+    let connection = crate::operation::connection();
     let results = crate::parallel::map_bounded(specs, workers, |spec| {
         let _project = crate::project::ProjectScope::enter(Some(&project));
+        let _cancel = crate::operation::CancellationScope::enter(cancel_token.clone());
+        crate::operation::set_actor(actor);
+        crate::operation::set_peer(peer);
+        crate::operation::set_connection(connection);
         dispatch_workspace_start_many_item(&spec, config, port_publisher, services)
     });
 
@@ -86,6 +99,7 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_start_many_item(
     };
 
     if let Some(run_command) = spec.get("run").and_then(Value::as_str) {
+        let _timer = crate::perf::Timer::new("workspace.start_many.run");
         let metadata: workspace::WorkspaceMetadata = serde_json::from_value(started.clone())?;
         let job = workspace::spawn_workspace_command_detached(
             &config.state_dir,

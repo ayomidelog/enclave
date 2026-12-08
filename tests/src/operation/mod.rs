@@ -40,6 +40,7 @@ fn retention_state(label: &str) -> std::path::PathBuf {
     ))
 }
 
+mod cancel;
 mod latest;
 mod record;
 mod retention;

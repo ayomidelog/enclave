@@ -36,6 +36,11 @@ pub fn requested() -> bool {
     })
 }
 
+/// The installed flag, so a fan-out can hand its workers the same token.
+pub fn token() -> Option<Arc<AtomicBool>> {
+    TOKEN.with(|current| current.borrow().clone())
+}
+
 pub fn detected() -> bool {
     DETECTED.with(Cell::get)
 }

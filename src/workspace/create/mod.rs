@@ -110,6 +110,7 @@ pub fn create_workspace_with_options(
     name: &str,
     options: WorkspaceCreateOptions,
 ) -> Result<WorkspaceMetadata> {
+    let _timer = crate::perf::Timer::new("workspace.create");
     validate_name(name)?;
     let WorkspaceCreateOptions {
         mut limits,
@@ -310,9 +311,12 @@ pub fn create_workspace_with_options(
                     metadata_path.display()
                 )
             })?;
-        if let Err(err) = crate::workspace::create_workspace_storage(&metadata)
-            .and_then(|()| crate::workspace::ensure_workspace_storage_ready(&metadata))
-        {
+        let storage_result = {
+            let _timer = crate::perf::Timer::new("workspace.create.storage");
+            crate::workspace::create_workspace_storage(&metadata)
+                .and_then(|()| crate::workspace::ensure_workspace_storage_ready(&metadata))
+        };
+        if let Err(err) = storage_result {
             let _ = crate::workspace::ensure_workspace_storage_unmounted(&metadata);
             return Err(err).with_context(|| {
                 format!(
@@ -331,45 +335,48 @@ pub fn create_workspace_with_options(
         }
     };
 
-    let commit_result = with_registry_mut(state_dir, |registry| {
-        let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
-        let sandbox_entry = registry
-            .sandboxes
-            .get_mut(&sandbox_id)
-            .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-        if sandbox_entry.metadata.status != SandboxStatus::Running {
-            bail!(
-                "sandbox '{}' is stopped; start it before creating workspaces",
-                sandbox_entry.metadata.id
-            );
-        }
-        // The budget is enforced here, under the registry lock, and not only in the
-        // read-only pre-check above. The pre-check is a fast failure for the common
-        // case; it cannot be authoritative, because two creates that both pass it can
-        // both commit and leave the sandbox over budget. That is reachable without
-        // racing anything: `workspace.start_many` runs its items on a thread pool.
-        sandbox_entry.metadata.limits.check_disk_budget(
-            sandbox_workspace_disk_bytes(sandbox_entry),
-            limits.disk_bytes.unwrap_or(0),
-        )?;
-        if sandbox_entry
-            .workspaces
-            .values()
-            .any(|existing| existing.name == name)
-        {
-            return Err(crate::error::coded(
-                crate::error::ErrorCode::Conflict,
-                format!(
-                    "workspace name '{}' already exists in sandbox '{}'",
-                    name, sandbox_entry.metadata.id
-                ),
-            ));
-        }
-        sandbox_entry
-            .workspaces
-            .insert(workspace_id.clone(), metadata.clone());
-        Ok(metadata.clone())
-    });
+    let commit_result = {
+        let _timer = crate::perf::Timer::new("workspace.create.commit");
+        with_registry_mut(state_dir, |registry| {
+            let sandbox_id = resolve_sandbox_id(registry, sandbox_selector)?;
+            let sandbox_entry = registry
+                .sandboxes
+                .get_mut(&sandbox_id)
+                .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+            if sandbox_entry.metadata.status != SandboxStatus::Running {
+                bail!(
+                    "sandbox '{}' is stopped; start it before creating workspaces",
+                    sandbox_entry.metadata.id
+                );
+            }
+            // The budget is enforced here, under the registry lock, and not only in the
+            // read-only pre-check above. The pre-check is a fast failure for the common
+            // case; it cannot be authoritative, because two creates that both pass it can
+            // both commit and leave the sandbox over budget. That is reachable without
+            // racing anything: `workspace.start_many` runs its items on a thread pool.
+            sandbox_entry.metadata.limits.check_disk_budget(
+                sandbox_workspace_disk_bytes(sandbox_entry),
+                limits.disk_bytes.unwrap_or(0),
+            )?;
+            if sandbox_entry
+                .workspaces
+                .values()
+                .any(|existing| existing.name == name)
+            {
+                return Err(crate::error::coded(
+                    crate::error::ErrorCode::Conflict,
+                    format!(
+                        "workspace name '{}' already exists in sandbox '{}'",
+                        name, sandbox_entry.metadata.id
+                    ),
+                ));
+            }
+            sandbox_entry
+                .workspaces
+                .insert(workspace_id.clone(), metadata.clone());
+            Ok(metadata.clone())
+        })
+    };
     if let Err(err) = commit_result {
         let _ = crate::workspace::ensure_workspace_storage_unmounted(&metadata);
         let _ = fs::remove_dir_all(&workspace_dir);
