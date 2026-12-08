@@ -37,7 +37,14 @@ struct UploadSession {
     workspace: String,
     received: u64,
     buffer: Vec<u8>,
+    created: std::time::Instant,
 }
+
+/// Bound concurrent upload sessions and their lifetime: each session can
+/// hold UPLOAD_SESSION_CAP bytes, so an uncapped map of abandoned
+/// sessions grows daemon memory without bound.
+const MAX_UPLOAD_SESSIONS: usize = 16;
+const UPLOAD_SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 static UPLOAD_SESSIONS: OnceLock<RwLock<UploadSessions>> = OnceLock::new();
 
@@ -73,6 +80,15 @@ pub(super) fn download(
             format!("failed to create staging dir: {error}"),
         )
     })?;
+    // Every exit past this point removes the staging tree (metadata, open,
+    // and seek failures previously leaked it).
+    struct StagingGuard(std::path::PathBuf);
+    impl Drop for StagingGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _staging_guard = StagingGuard(staging.clone());
     let archive_path = staging.join("archive.tar.zst");
     let export = workspace::export_workspace_snapshot_archive(
         &config.state_dir,
@@ -251,6 +267,17 @@ fn push_chunk(
     let mut guard = upload_sessions()
         .write()
         .unwrap_or_else(|error| error.into_inner());
+    // Sweep expired sessions opportunistically on every push.
+    guard
+        .sessions
+        .retain(|_, entry| entry.created.elapsed() < UPLOAD_SESSION_TTL);
+    if !guard.sessions.contains_key(session.as_str()) && guard.sessions.len() >= MAX_UPLOAD_SESSIONS
+    {
+        return Err(ApiError::new(
+            ErrorCode::PayloadTooLarge,
+            format!("too many concurrent upload sessions (max {MAX_UPLOAD_SESSIONS})"),
+        ));
+    }
     let entry = guard
         .sessions
         .entry(session)
@@ -259,6 +286,7 @@ fn push_chunk(
             workspace: workspace_name.to_string(),
             received: 0,
             buffer: Vec::new(),
+            created: std::time::Instant::now(),
         });
     if entry.sandbox != sandbox || entry.workspace != workspace_name {
         return Err(ApiError::new(

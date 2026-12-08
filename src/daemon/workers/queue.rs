@@ -388,27 +388,32 @@ fn promote_workspace(
     workspace_limit: Option<usize>,
     key: &str,
 ) {
-    if !workspace_has_room(state, workspace_limit, key) {
-        return;
+    // Loop while the workspace has room: promoting a single job per call
+    // left freed capacity idle until the next finish/enqueue certified it
+    // when ENCLAVE_EXEC_PER_WORKSPACE > 1.
+    loop {
+        if !workspace_has_room(state, workspace_limit, key) {
+            return;
+        }
+        let Some(job) = state.pending.get_mut(key).and_then(VecDeque::pop_front) else {
+            return;
+        };
+        state.pending_count = state.pending_count.saturating_sub(1);
+        if state.pending.get(key).is_some_and(VecDeque::is_empty) {
+            state.pending.remove(key);
+        }
+        if !project_has_room(state, project_limit, &job.project) {
+            state
+                .project_pending
+                .entry(job.project.clone())
+                .or_default()
+                .push_back(job);
+            state.pending_count += 1;
+            return;
+        }
+        reserve(state, &job);
+        push_ready(state, job);
     }
-    let Some(job) = state.pending.get_mut(key).and_then(VecDeque::pop_front) else {
-        return;
-    };
-    state.pending_count = state.pending_count.saturating_sub(1);
-    if state.pending.get(key).is_some_and(VecDeque::is_empty) {
-        state.pending.remove(key);
-    }
-    if !project_has_room(state, project_limit, &job.project) {
-        state
-            .project_pending
-            .entry(job.project.clone())
-            .or_default()
-            .push_back(job);
-        state.pending_count += 1;
-        return;
-    }
-    reserve(state, &job);
-    push_ready(state, job);
 }
 
 fn client_disconnected(stream: &UnixStream) -> bool {

@@ -43,7 +43,10 @@ impl ActiveOperation {
 
 #[derive(Default)]
 pub(crate) struct ActiveOperations {
-    state: Mutex<BTreeMap<String, ActiveOperation>>,
+    // One entry per begin() call, keyed by operation id: duplicate ids
+    // (caller-supplied, or a double-begin) each keep their own cancel
+    // token instead of silently overwriting the first registration.
+    state: Mutex<BTreeMap<String, Vec<ActiveOperation>>>,
     idle: Condvar,
 }
 
@@ -68,7 +71,10 @@ impl ActiveOperations {
             started_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             cancel: Arc::clone(&cancel),
         };
-        self.lock().insert(operation.id.clone(), operation);
+        self.lock()
+            .entry(operation.id.clone())
+            .or_default()
+            .push(operation);
         ActiveOperationGuard {
             active: Arc::clone(self),
             id: id.to_string(),
@@ -80,17 +86,23 @@ impl ActiveOperations {
     pub(crate) fn request_cancel(&self, id: &str) -> bool {
         let state = self.lock();
         match state.get(id) {
-            Some(operation) => {
-                operation.cancel.store(true, Ordering::SeqCst);
+            Some(operations) => {
+                for operation in operations {
+                    operation.cancel.store(true, Ordering::SeqCst);
+                }
                 true
             }
             None => false,
         }
     }
 
-    /// One operation, when it is still running.
+    /// One operation, when it is still running (the latest registration
+    /// when an id was begun more than once).
     pub(crate) fn get(&self, id: &str) -> Option<ActiveOperation> {
-        self.lock().get(id).cloned()
+        self.lock()
+            .get(id)
+            .and_then(|operations| operations.last())
+            .cloned()
     }
 
     /// Sleep until `id` leaves the registry or `timeout` lapses.
@@ -115,7 +127,10 @@ impl ActiveOperations {
 
     /// The operations running now.
     pub(crate) fn in_flight(&self) -> Vec<ActiveOperation> {
-        self.lock().values().cloned().collect()
+        self.lock()
+            .values()
+            .flat_map(|operations| operations.iter().cloned())
+            .collect()
     }
 
     /// Wait up to the grace period for every operation to finish, then report
@@ -134,10 +149,13 @@ impl ActiveOperations {
                 .unwrap_or_else(|error| error.into_inner());
             state = next;
         }
-        state.values().cloned().collect()
+        state
+            .values()
+            .flat_map(|operations| operations.iter().cloned())
+            .collect()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ActiveOperation>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Vec<ActiveOperation>>> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
     }
 }
@@ -157,7 +175,16 @@ impl ActiveOperationGuard {
 
 impl Drop for ActiveOperationGuard {
     fn drop(&mut self) {
-        self.active.lock().remove(&self.id);
+        let mut state = self.active.lock();
+        // Remove only this guard's own registration: with duplicate ids,
+        // dropping one guard must not unregister the other's token.
+        if let Some(operations) = state.get_mut(&self.id) {
+            operations.retain(|operation| !Arc::ptr_eq(&operation.cancel, &self.cancel));
+            if operations.is_empty() {
+                let _ = state.remove(&self.id);
+            }
+        }
+        drop(state);
         self.active.idle.notify_all();
     }
 }

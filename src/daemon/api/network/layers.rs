@@ -75,6 +75,12 @@ pub(crate) fn project_layer_show(
         .get("project")
         .map(String::as_str)
         .unwrap_or(crate::project::DEFAULT_PROJECT);
+    crate::project::validate_shared_project_name(project).map_err(|error| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid 'project': {error:#}"),
+        )
+    })?;
     match crate::network::layers::read_project(state_dir, project).map_err(|error| {
         ApiError::new(
             ErrorCode::Internal,
@@ -103,6 +109,12 @@ pub(crate) fn project_layer_set(
         .get("project")
         .map(String::as_str)
         .unwrap_or(crate::project::DEFAULT_PROJECT);
+    crate::project::validate_shared_project_name(project).map_err(|error| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid 'project': {error:#}"),
+        )
+    })?;
     let invalid = |message: String| ApiError::new(ErrorCode::InvalidArgument, message);
     let layer_value = body
         .get("layer")
@@ -127,6 +139,12 @@ pub(crate) fn project_layer_clear(
         .get("project")
         .map(String::as_str)
         .unwrap_or(crate::project::DEFAULT_PROJECT);
+    crate::project::validate_shared_project_name(project).map_err(|error| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid 'project': {error:#}"),
+        )
+    })?;
     let cleared = crate::network::layers::clear_project(state_dir, project).map_err(|error| {
         ApiError::new(
             ErrorCode::Internal,

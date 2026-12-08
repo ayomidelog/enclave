@@ -76,10 +76,7 @@ pub(super) fn acquire(body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
         .and_then(Value::as_str)
         .unwrap_or("unnamed")
         .to_string();
-    let ttl = body
-        .get("ttl_ms")
-        .and_then(Value::as_u64)
-        .map(Duration::from_millis);
+    let ttl = ttl_ms(body)?;
     let on_release: OnRelease = body
         .get("on_release")
         .cloned()
@@ -155,10 +152,7 @@ pub(super) fn get(id: &str, env: &Env<'_>) -> Result<Value, ApiError> {
 }
 
 pub(super) fn renew(id: &str, body: &Value, env: &Env<'_>) -> Result<Value, ApiError> {
-    let ttl = body
-        .get("ttl_ms")
-        .and_then(Value::as_u64)
-        .map(Duration::from_millis);
+    let ttl = ttl_ms(body)?;
     let lease = env
         .services
         .lease_manager
@@ -209,6 +203,24 @@ fn monitors() -> &'static std::sync::Mutex<std::collections::HashMap<String, Mon
     MONITORS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+/// Strict ttl_ms: absent/null means the default TTL, an integer sets it,
+/// anything else (string, float, negative) is a client error instead of
+/// silently falling back to the default (on_release is validated the same way).
+fn ttl_ms(body: &Value) -> Result<Option<Duration>, ApiError> {
+    match body.get("ttl_ms") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .map(|ms| Some(Duration::from_millis(ms)))
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "ttl_ms must be a non-negative integer",
+                )
+            }),
+    }
+}
+
 pub(super) fn spawn_connection_monitor(
     config: crate::daemon::DaemonConfig,
     services: crate::daemon::services::DaemonServices,
@@ -217,9 +229,13 @@ pub(super) fn spawn_connection_monitor(
 ) {
     // One watcher thread for all leases: a thread per lease exhausts
     // the process under many holders.
-    if let Ok(mut monitors) = monitors().lock() {
-        monitors.insert(
-            lease_id,
+    // Recover a poisoned lock instead of silently dropping the lease:
+    // the client was already told it is connection-bound.
+    monitors()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(
+            lease_id.clone(),
             MonitorEntry {
                 config,
                 services,
@@ -228,11 +244,13 @@ pub(super) fn spawn_connection_monitor(
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             },
         );
-    }
     WATCHER_STARTED.get_or_init(|| {
-        let _ = std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("enclave-lease-watcher".to_string())
-            .spawn(watcher_loop);
+            .spawn(watcher_loop)
+        {
+            tracing::error!("failed to spawn lease watcher (connection-bound leases will not auto-release): {error:#}");
+        }
     });
 }
 
@@ -362,13 +380,19 @@ fn canonicalize_target(state_dir: &std::path::Path, target: &mut LeaseTarget) {
         let mut resolved_workspace: Option<String> = None;
         if let Some(workspace) = target.workspace.as_deref() {
             let sandbox_filter = resolved_sandbox.clone().or_else(|| target.sandbox.clone());
+            let current_project = crate::project::current();
             let found = registry
                 .sandboxes
                 .iter()
-                .filter(|(sandbox_id, _)| {
-                    sandbox_filter
-                        .as_deref()
-                        .is_none_or(|selected| selected == sandbox_id.as_str())
+                .filter(|(sandbox_id, entry)| {
+                    // Project-scoped like the acquire existence check:
+                    // with duplicate workspace names across projects, an
+                    // unscoped scan could canonicalize to another
+                    // project's workspace.
+                    crate::project::sandbox_project(&entry.metadata) == current_project
+                        && sandbox_filter
+                            .as_deref()
+                            .is_none_or(|selected| selected == sandbox_id.as_str())
                 })
                 .find_map(|(sandbox_id, entry)| {
                     entry

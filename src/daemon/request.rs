@@ -9,7 +9,7 @@ use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use enclave_protocol::http::HttpResponse;
@@ -117,7 +117,17 @@ fn read_request_line_with_deadline(
     let mut reader = stream.try_clone()?;
     let mut raw = Vec::new();
     let mut byte = [0_u8; 1];
+    // Absolute deadline across the whole line: a per-read timeout alone
+    // let a peer dripping one byte per interval hold the worker forever.
+    let absolute = Instant::now() + deadline;
     loop {
+        let remaining = absolute
+            .checked_duration_since(Instant::now())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or_else(|| anyhow::anyhow!("request head deadline exceeded"))?;
+        stream
+            .set_read_timeout(Some(remaining))
+            .context("failed to re-arm the request deadline")?;
         let read = reader
             .read(&mut byte)
             .context("failed to read request line")?;

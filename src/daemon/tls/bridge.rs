@@ -71,7 +71,10 @@ pub(crate) fn write_socket(socket: &mut UnixStream, input: &mut Vec<u8>) -> Resu
 }
 
 pub(crate) fn read_head(reader: &mut impl Read) -> Result<Option<Vec<u8>>> {
-    let Some(first) = read_line(reader, MAX_HEADER_BYTES)? else {
+    // Absolute deadline across the whole head: the per-read socket
+    // timeout alone let a byte-trickling peer hold the handshake slot.
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    let Some(first) = read_line(reader, MAX_HEADER_BYTES, deadline)? else {
         return Ok(None);
     };
     if !looks_like_http(&first) {
@@ -79,7 +82,7 @@ pub(crate) fn read_head(reader: &mut impl Read) -> Result<Option<Vec<u8>>> {
     }
     let mut head = first;
     loop {
-        let Some(line) = read_line(reader, MAX_HEADER_BYTES)? else {
+        let Some(line) = read_line(reader, MAX_HEADER_BYTES, deadline)? else {
             bail!("request ended inside the HTTP headers");
         };
         head.extend_from_slice(&line);
@@ -92,10 +95,16 @@ pub(crate) fn read_head(reader: &mut impl Read) -> Result<Option<Vec<u8>>> {
     }
 }
 
-fn read_line(reader: &mut impl Read, max: usize) -> io::Result<Option<Vec<u8>>> {
+fn read_line(reader: &mut impl Read, max: usize, deadline: Instant) -> io::Result<Option<Vec<u8>>> {
     let mut line = Vec::new();
     let mut byte = [0_u8; 1];
     loop {
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "request head deadline exceeded",
+            ));
+        }
         match reader.read(&mut byte)? {
             0 if line.is_empty() => return Ok(None),
             0 => return Ok(Some(line)),

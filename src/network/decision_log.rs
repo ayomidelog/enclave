@@ -226,6 +226,29 @@ impl DecisionStore {
             .cloned()
             .collect()
     }
+
+    /// The oldest `limit` entries after `since_seq`, in ascending seq
+    /// order. Streaming from a cursor must page this way: `read` returns
+    /// the newest window, so advancing the cursor to its max silently
+    /// skips any backlog older than the window.
+    pub fn read_after(
+        &self,
+        sandbox: Option<&str>,
+        workspace: Option<&str>,
+        verdict: Option<RecordVerdict>,
+        since_seq: u64,
+        limit: usize,
+    ) -> Vec<DecisionRecord> {
+        self.ring
+            .iter()
+            .filter(|entry| entry.seq.unwrap_or(0) > since_seq)
+            .filter(|entry| sandbox.is_none_or(|name| entry.sandbox.as_deref() == Some(name)))
+            .filter(|entry| workspace.is_none_or(|name| entry.workspace.as_deref() == Some(name)))
+            .filter(|entry| verdict.is_none_or(|verdict| entry.verdict == verdict))
+            .take(limit.max(1))
+            .cloned()
+            .collect()
+    }
 }
 
 fn rotate_if_needed(path: &Path, rotate_bytes: u64) -> anyhow::Result<()> {
@@ -336,6 +359,20 @@ pub fn read_recent(
     lock(state_dir)
         .store
         .read(sandbox, workspace, verdict, since_seq, limit)
+}
+
+/// Ascending page after `since_seq`; see [`Store::read_after`].
+pub fn read_after(
+    state_dir: &Path,
+    sandbox: Option<&str>,
+    workspace: Option<&str>,
+    verdict: Option<RecordVerdict>,
+    since_seq: u64,
+    limit: usize,
+) -> Vec<DecisionRecord> {
+    lock(state_dir)
+        .store
+        .read_after(sandbox, workspace, verdict, since_seq, limit)
 }
 
 fn attribute(state: &mut StoreState, client: IpAddr) -> Option<(String, String, String)> {

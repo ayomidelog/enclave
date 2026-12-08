@@ -70,18 +70,32 @@ pub(super) fn spawn(
     );
     let cancellation = guard.cancellation_token();
     let operation_id = request.operation_id.clone();
+    let project = request.project.clone();
+    let state_dir = config.state_dir.clone();
     let config = config.clone();
     let services = services.clone();
     let shutdown = Arc::clone(shutdown);
-    std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name(format!("enclave-{}", &operation_id[..8]))
         .spawn(move || run(request, &config, &services, &shutdown, guard, cancellation))
-        .map_err(|error| {
-            ApiError::new(
-                ErrorCode::Internal,
-                format!("failed to start background operation: {error}"),
-            )
-        })?;
+    {
+        // The queued record was already persisted: finish it failed
+        // instead of leaving a permanently queued operation behind.
+        let _ = operation::finish_record(
+            &state_dir,
+            &project,
+            &operation_id,
+            Some((
+                ErrorCode::Internal.as_str(),
+                "failed to start background operation",
+            )),
+            None,
+        );
+        return Err(ApiError::new(
+            ErrorCode::Internal,
+            format!("failed to start background operation: {error}"),
+        ));
+    }
     Ok(operation)
 }
 

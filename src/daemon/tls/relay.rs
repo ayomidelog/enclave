@@ -62,12 +62,25 @@ pub(crate) fn relay(
         }
         if unix_eof && to_tls.is_empty() && !tls_close_sent && !tls_eof {
             tls.conn.send_close_notify();
+            // Bounded flush: blocking mode with the 300s request timeout
+            // still armed would pin this relay thread/slot for minutes on
+            // one stalled peer. A short write timeout fails the flush
+            // instead; the close proceeds regardless.
             tls.sock.set_nonblocking(false).ok();
+            let _ = tls
+                .sock
+                .set_write_timeout(Some(std::time::Duration::from_secs(5)));
             while tls.conn.wants_write() {
-                if tls.conn.write_tls(&mut tls.sock)? == 0 {
-                    break;
+                match tls.conn.write_tls(&mut tls.sock) {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::debug!("TLS close-notify flush failed: {error}");
+                        break;
+                    }
                 }
             }
+            let _ = tls.sock.set_write_timeout(Some(REQUEST_TIMEOUT));
             let _ = tls.sock.shutdown(std::net::Shutdown::Write);
             tls.sock.set_nonblocking(true).ok();
             tls_close_sent = true;

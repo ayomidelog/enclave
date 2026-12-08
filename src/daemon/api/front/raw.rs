@@ -29,12 +29,18 @@ pub(crate) fn serve_raw(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
-                    match stream
-                        .write_all(header.as_bytes())
-                        .and_then(|_| stream.write_all(&body))
-                        .and_then(|_| stream.flush())
-                    {
-                        Ok(()) => Processed::Streamed,
+                    match stream.write_all(header.as_bytes()) {
+                        Ok(()) => {
+                            // Headers are on the wire: a body/flush failure
+                            // closes the stream as Streamed instead of
+                            // appending a buffered error envelope after it.
+                            if let Err(error) = stream.write_all(&body).and_then(|_| stream.flush())
+                            {
+                                tracing::warn!("failed streaming network report CSV: {error}");
+                                let _ = stream.shutdown(std::net::Shutdown::Both);
+                            }
+                            Processed::Streamed
+                        }
                         Err(error) => Processed::Buffered(failure(
                             operation_id.to_string(),
                             ApiError::new(ErrorCode::Internal, error.to_string()),

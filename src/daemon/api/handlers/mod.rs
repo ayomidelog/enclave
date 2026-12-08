@@ -352,13 +352,15 @@ fn resolve_lease_ids(
             let sandbox_filter = resolved_sandbox
                 .clone()
                 .or_else(|| sandbox.map(str::to_string));
+            let current_project = crate::project::current();
             let found = registry
                 .sandboxes
                 .iter()
-                .filter(|(sandbox_id, _)| {
-                    sandbox_filter
-                        .as_deref()
-                        .is_none_or(|selected| selected == sandbox_id.as_str())
+                .filter(|(sandbox_id, entry)| {
+                    crate::project::sandbox_project(&entry.metadata) == current_project
+                        && sandbox_filter
+                            .as_deref()
+                            .is_none_or(|selected| selected == sandbox_id.as_str())
                 })
                 .find_map(|(sandbox_id, entry)| {
                     entry

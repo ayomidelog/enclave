@@ -257,7 +257,11 @@ fn spawn_workers(
                 queue.finish(&project, workspace_key.as_deref());
                 match outcome {
                     RequestOutcome::Finished => {}
-                    RequestOutcome::Failed(_) => {}
+                    RequestOutcome::Failed(message) => tracing::error!(
+                        worker_id,
+                        class,
+                        "sandbox daemon request failed: {message}"
+                    ),
                     RequestOutcome::Panicked(message) => tracing::error!(
                         worker_id,
                         class,

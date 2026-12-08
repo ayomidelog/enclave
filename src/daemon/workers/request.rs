@@ -152,15 +152,29 @@ fn peek_http(head: &[u8]) -> PeekedRequest {
         .map(|(_, value)| value.trim().to_string())
         .filter(|value| !value.is_empty());
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    let class = if segments.iter().any(|segment| *segment == "stream")
-        || segments.iter().any(|segment| *segment == "exec")
-        || segments.iter().any(|segment| *segment == "exec-setup")
-        || segments.iter().any(|segment| *segment == "events")
-    {
+    // Classify on the verb segment only (after the sandbox/workspace id),
+    // never on any segment: a sandbox or workspace literally named "exec"
+    // or "files" must not route its status/list calls to those pools.
+    let verb_after = |marker: &str| {
+        segments
+            .windows(3)
+            .find(|window| window[0] == marker)
+            .map(|window| window[2])
+    };
+    let sandbox_verb = verb_after("sandboxes");
+    let workspace_verb = verb_after("workspaces");
+    let is_exec_verb =
+        |verb: Option<&str>| matches!(verb, Some("exec" | "exec-setup" | "stream" | "events"));
+    let is_transfer_verb = |verb: Option<&str>| matches!(verb, Some("cp" | "files"));
+    // exec/stream is a two-segment verb under a workspace; the first
+    // segment ("exec") already classifies it.
+    let stream_subverb = workspace_verb == Some("exec")
+        && segments
+            .windows(2)
+            .any(|window| window[0] == "exec" && window[1] == "stream");
+    let class = if is_exec_verb(workspace_verb) || is_exec_verb(sandbox_verb) || stream_subverb {
         RequestClass::Exec
-    } else if segments.iter().any(|segment| *segment == "cp")
-        || segments.iter().any(|segment| *segment == "files")
-    {
+    } else if is_transfer_verb(workspace_verb) || is_transfer_verb(sandbox_verb) {
         RequestClass::Transfer
     } else {
         RequestClass::Control

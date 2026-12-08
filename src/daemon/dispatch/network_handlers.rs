@@ -172,6 +172,10 @@ pub(super) fn dispatch_network_ca_rotate(params: &Value, config: &DaemonConfig) 
         .get("project")
         .and_then(Value::as_str)
         .unwrap_or(crate::project::DEFAULT_PROJECT);
+    // Same validation as ca_init: an unvalidated project here reached
+    // project_root with `../` segments intact.
+    crate::project::validate_shared_project_name(project)
+        .map_err(|error| anyhow::anyhow!("invalid 'project': {error:#}"))?;
     let ca_dir = crate::project::project_root(&config.state_dir, project);
     if !enclave_ca::ca_cert_path(&ca_dir).is_file() {
         return Err(crate::error::coded(

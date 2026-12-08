@@ -8,12 +8,32 @@ use enclave_protocol::{
 use crate::daemon::active_operations::ActiveOperations;
 use crate::operation::{self, OperationRecord, OperationStatus};
 
+/// Load a record, reserving 404 for a genuinely absent journal: IO and
+/// corruption failures are Internal, not masked as not-found.
+fn load_record(state_dir: &Path, id: &str) -> Result<OperationRecord, ApiError> {
+    operation::load(state_dir, id).map_err(|error| {
+        let absent = error.chain().any(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+        });
+        if absent {
+            not_found(id)
+        } else {
+            ApiError::new(
+                ErrorCode::Internal,
+                format!("failed to load operation {id}: {error:#}"),
+            )
+        }
+    })
+}
+
 pub(super) fn get(
     state_dir: &Path,
     id: &str,
     project: &str,
 ) -> Result<serde_json::Value, ApiError> {
-    let record = operation::load(state_dir, id).map_err(|_| not_found(id))?;
+    let record = load_record(state_dir, id)?;
     if record.project != project {
         return Err(not_found(id));
     }
@@ -47,7 +67,7 @@ pub(super) fn logs(
     id: &str,
     project: &str,
 ) -> Result<serde_json::Value, ApiError> {
-    let record = operation::load(state_dir, id).map_err(|_| not_found(id))?;
+    let record = load_record(state_dir, id)?;
     if record.project != project {
         return Err(not_found(id));
     }
@@ -67,7 +87,7 @@ pub(super) fn wait(
 ) -> Result<serde_json::Value, ApiError> {
     let started = Instant::now();
     loop {
-        let record = operation::load(state_dir, id).map_err(|_| not_found(id))?;
+        let record = load_record(state_dir, id)?;
         if record.project != project {
             return Err(not_found(id));
         }

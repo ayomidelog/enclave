@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail, Context, Result};
 
 use crate::registry::with_registry_mut;
 use crate::sandbox::resolve_sandbox_id;
-use crate::workspace::control::{resolve_workspace_id, set_workspace_stopped};
+use crate::workspace::control::resolve_workspace_id;
 use crate::workspace::session;
 use crate::workspace::snapshot::paths::{snapshot_path, validate_snapshot_name};
 use crate::workspace::types::WorkspaceMetadata;

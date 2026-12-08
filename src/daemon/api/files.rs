@@ -48,10 +48,20 @@ pub(super) fn write_file(
         })?;
     let root = workspace_root_for(&metadata);
     let target = resolve(&root, &path)?;
-    let overwrite = request
-        .query
-        .get("overwrite")
-        .is_none_or(|value| value != "false");
+    // Strict like other query booleans: anything but true/1/false/0 is a
+    // client error, not silently "overwrite" (the old != "false" rule
+    // treated garbage as true).
+    let overwrite = match request.query.get("overwrite") {
+        None => true,
+        Some(value) if matches!(value.as_str(), "true" | "1") => true,
+        Some(value) if matches!(value.as_str(), "false" | "0") => false,
+        Some(value) => {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("overwrite must be true or false, got '{value}'"),
+            ));
+        }
+    };
     if target.exists() {
         let metadata = fs::symlink_metadata(&target).map_err(|error| io_error(&path, error))?;
         if metadata.is_dir() {
@@ -310,17 +320,24 @@ fn send_path(
     if let Err(error) = stream.write_all(header.as_bytes()) {
         return Err(io_error(label, error));
     }
+    // Headers are on the wire: a later failure cannot be reported as a
+    // buffered error envelope (that would append a second response to
+    // the same stream). Log, close, and report the stream as done.
     let mut buffer = [0_u8; 64 * 1024];
     loop {
         match file.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
                 if let Err(error) = stream.write_all(&buffer[..read]) {
-                    return Err(io_error(label, error));
+                    tracing::warn!("failed streaming {label}: {error}");
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    return Ok(());
                 }
             }
             Err(error) => {
-                return Err(io_error(label, error));
+                tracing::warn!("failed reading {label} while streaming: {error}");
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                return Ok(());
             }
         }
     }

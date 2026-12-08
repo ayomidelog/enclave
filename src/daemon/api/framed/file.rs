@@ -48,11 +48,17 @@ pub(super) fn run(
         .query
         .get("follow")
         .is_some_and(|value| value == "true");
-    let offset = request
-        .query
-        .get("offset")
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(0);
+    // A malformed offset is a client error, not silently "from the
+    // start" (the snapshot download sibling rejects it the same way).
+    let offset = match request.query.get("offset") {
+        None => 0,
+        Some(value) => value.parse::<u64>().map_err(|_| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("offset must be a non-negative integer, got '{value}'"),
+            )
+        })?,
+    };
     let mut file = File::open(&target)
         .map_err(|error| ApiError::new(ErrorCode::PathNotFound, format!("{path}: {error}")))?;
     if offset > 0 {

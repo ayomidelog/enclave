@@ -61,7 +61,9 @@ pub(super) fn run(
         if upgrade.cancelled() {
             break;
         }
-        let mut entries = crate::network::decision_log::read_recent(
+        // Ascending pages from the cursor: a newest-window read would
+        // skip any backlog older than the window when a burst exceeds it.
+        let entries = crate::network::decision_log::read_after(
             &config.state_dir,
             sandbox,
             workspace,
@@ -69,8 +71,6 @@ pub(super) fn run(
             since_seq,
             POLL_LIMIT,
         );
-        // Newest-first reads become chronological frames.
-        entries.reverse();
         for entry in &entries {
             if upgrade.cancelled() {
                 break;

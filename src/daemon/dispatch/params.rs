@@ -64,12 +64,14 @@ pub(super) fn parse_optional_f64_field(params: &Value, key: &str) -> Result<Opti
 pub(in crate::daemon) fn parse_workspace_limits_create(
     params: &Value,
 ) -> Result<workspace::WorkspaceLimits> {
-    let cpu_seconds = params.get("cpu_seconds").and_then(Value::as_u64);
-    let cpu_percent = params.get("cpu_percent").and_then(Value::as_f64);
-    let memory_mb = params.get("memory_mb").and_then(Value::as_u64);
-    let max_procs = params.get("max_procs").and_then(Value::as_u64);
-    let max_open_files = params.get("max_open_files").and_then(Value::as_u64);
-    let disk_mb = params.get("disk_mb").and_then(Value::as_u64);
+    // Strict like the update path: a wrong-typed value (string, float,
+    // negative) must error, not silently become an absent/unlimited limit.
+    let cpu_seconds = parse_optional_u64_field(params, "cpu_seconds")?.flatten();
+    let cpu_percent = parse_optional_f64_field(params, "cpu_percent")?.flatten();
+    let memory_mb = parse_optional_u64_field(params, "memory_mb")?.flatten();
+    let max_procs = parse_optional_u64_field(params, "max_procs")?.flatten();
+    let max_open_files = parse_optional_u64_field(params, "max_open_files")?.flatten();
+    let disk_mb = parse_optional_u64_field(params, "disk_mb")?.flatten();
     let memory_bytes = checked_megabytes(memory_mb, "memory_mb")?;
     let disk_bytes = checked_megabytes(disk_mb, "disk_mb")?;
     let limits = workspace::WorkspaceLimits {
@@ -181,21 +183,27 @@ pub(super) fn parse_cleanup_mode(params: &Value) -> Result<workspace::CleanupMod
 }
 
 pub(super) fn parse_sandbox_limits_create(params: &Value) -> Result<sandbox::SandboxLimits> {
+    // Strict like the update path (see parse_workspace_limits_create).
     let limits = sandbox::SandboxLimits {
-        cpu_percent: params.get("cpu_percent").and_then(Value::as_f64),
+        cpu_percent: parse_optional_f64_field(params, "cpu_percent")?.flatten(),
         // Checked rather than saturated, so a value that cannot be represented is
         // refused. Saturating would turn an absurd request into a limit of 16 EiB,
         // which is a number nobody asked for and no operator can act on.
         memory_bytes: checked_megabytes(
-            params.get("memory_mb").and_then(Value::as_u64),
+            parse_optional_u64_field(params, "memory_mb")?.flatten(),
             "memory_mb",
         )?,
-        max_processes: params.get("max_procs").and_then(Value::as_u64),
-        disk_bytes: checked_megabytes(params.get("disk_mb").and_then(Value::as_u64), "disk_mb")?,
-        max_running_workspaces: params
-            .get("max_running_workspaces")
-            .and_then(Value::as_u64)
-            .map(|value| usize::try_from(value).unwrap_or(usize::MAX)),
+        max_processes: parse_optional_u64_field(params, "max_procs")?.flatten(),
+        disk_bytes: checked_megabytes(
+            parse_optional_u64_field(params, "disk_mb")?.flatten(),
+            "disk_mb",
+        )?,
+        max_running_workspaces: parse_optional_u64_field(params, "max_running_workspaces")?
+            .flatten()
+            .map(|value| {
+                usize::try_from(value).map_err(|_| invalid("'max_running_workspaces' is too large"))
+            })
+            .transpose()?,
     };
     limits.validate()?;
     if limits.max_running_workspaces == Some(0) {

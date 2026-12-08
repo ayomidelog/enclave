@@ -39,8 +39,12 @@ pub(crate) fn list_create(state_dir: &std::path::Path, body: &Value) -> Result<V
     let record = crate::network::lists::compile_version(state_dir, name, format, text, strict)
         .map_err(|error| invalid(format!("{error:#}")))?;
     if let Some(config) = feed {
-        crate::network::lists::set_feed(state_dir, name, config)
-            .map_err(|error| invalid(format!("{error:#}")))?;
+        if let Err(error) = crate::network::lists::set_feed(state_dir, name, config) {
+            // Nothing is stored on failure: remove the just-compiled
+            // version so the list does not appear created.
+            let _ = crate::network::lists::delete_version(state_dir, name, &record.version);
+            return Err(invalid(format!("{error:#}")));
+        }
     }
     Ok(version_response(name, &record))
 }

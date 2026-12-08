@@ -14,6 +14,12 @@ pub(crate) fn ca_show(
         .get("project")
         .map(String::as_str)
         .unwrap_or(crate::project::DEFAULT_PROJECT);
+    crate::project::validate_shared_project_name(project).map_err(|error| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid 'project': {error:#}"),
+        )
+    })?;
     let ca_dir = crate::project::project_root(state_dir, project);
     let pem = enclave_ca::trust_bundle(&ca_dir).map_err(|_| {
         ApiError::new(
@@ -43,6 +49,12 @@ pub(crate) fn ca_status(
         .get("project")
         .map(String::as_str)
         .unwrap_or(crate::project::DEFAULT_PROJECT);
+    crate::project::validate_shared_project_name(project).map_err(|error| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid 'project': {error:#}"),
+        )
+    })?;
     let ca_dir = crate::project::project_root(state_dir, project);
     let root_present =
         enclave_ca::ca_cert_path(&ca_dir).is_file() && enclave_ca::ca_key_path(&ca_dir).is_file();

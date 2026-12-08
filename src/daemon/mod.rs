@@ -1,9 +1,9 @@
 //! The sandbox daemon: its entry point, its accept loop, and its lifecycle.
 //!
 //! The daemon owns the configured state directory through a lock file, serves
-//! newline-delimited JSON requests over a Unix socket, and is the only process
-//! that mutates the registry or the host resources a workspace owns. Each concern
-//! lives in its own module:
+//! HTTP/1.1 requests over a Unix socket (and, when configured, TLS), and is the
+//! only process that mutates the registry or the host resources a workspace
+//! owns. Each concern lives in its own module:
 //!
 //! - `socket` prepares and removes the socket and pid file.
 //! - `request` handles one client request, including its operation id.
@@ -56,8 +56,6 @@ const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(2);
 const RATE_LIMIT_MAX_REQUESTS: usize = 120;
 const RATE_LIMIT_GLOBAL_MAX_REQUESTS: usize = 600;
 
-/// Longest shutdown waits for a worker to finish a request it already started.
-///
 /// Everything the daemon needs to know about where it lives.
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
