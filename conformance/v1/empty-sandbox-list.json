@@ -1,0 +1,16 @@
+{
+  "name": "empty-sandbox-list",
+  "request": {
+    "method": "GET",
+    "path": "/v1/sandboxes",
+    "headers": { "Enclave-Protocol": "1" }
+  },
+  "expect": {
+    "status": 200,
+    "json": {
+      "schema_version": 1,
+      "ok": true,
+      "data": []
+    }
+  }
+}

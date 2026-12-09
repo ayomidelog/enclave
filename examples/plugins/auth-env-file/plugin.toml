@@ -1,0 +1,14 @@
+[plugin]
+name = "auth-env-file"
+version = "0.1.0"
+kind = "auth"
+mode = "long_lived"
+providers = ["github", "npm"]
+command = "/usr/bin/python3"
+args = ["-B", "/etc/enclave/plugins.d/auth-env-file/auth.py"]
+timeout_secs = 5
+enabled = true
+
+[plugin.permissions]
+secrets_read = ["github", "npm"]
+filesystem_read = ["/etc/enclave/plugin-secrets"]

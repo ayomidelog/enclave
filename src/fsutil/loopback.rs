@@ -119,7 +119,13 @@ pub(crate) fn select_backing(devices: &[LoopDevice], image: &Path) -> Vec<String
     devices
         .iter()
         .filter(|device| {
-            device.backing == image || canonical.as_deref() == Some(device.backing.as_path())
+            // Canonicalize BOTH spellings: the kernel records the path the
+            // attaching process used, which may itself pass through a
+            // symlink, so comparing one canonical form against the raw
+            // other side still misses the match the comment promises.
+            device.backing == image
+                || (canonical.is_some()
+                    && device.backing.canonicalize().ok().as_deref() == canonical.as_deref())
         })
         .map(|device| device.device.clone())
         .collect()

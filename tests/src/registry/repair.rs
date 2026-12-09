@@ -116,11 +116,13 @@ fn repair_retains_a_workspace_directory_a_live_runtime_still_owns() {
     // The sandbox itself has to look real, or repair removes the whole sandbox
     // directory before it ever reaches the workspace.
     let metadata = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-live".to_string(),
         name: "sb-live".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: crate::sandbox::BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-01-01T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),

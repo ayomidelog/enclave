@@ -45,12 +45,15 @@ fn process_rows_expose_identity_and_tracked_job() {
         ppid: 1,
         process_group: 42,
         command: "sleep 60".to_string(),
+        state: "S".to_string(),
         age_secs: Some(30),
+        age_ms: Some(30_000),
         cpu_percent: Some(2.5),
         rss_bytes: Some(8 * 1024 * 1024),
         threads: Some(1),
         detached: true,
         job_id: Some("job-1".to_string()),
+        exec_operation_id: Some("op-1".to_string()),
     };
     let json = serde_json::to_value(&process).expect("serialize");
     assert_eq!(json["pid"], 42);
@@ -68,12 +71,15 @@ fn a_process_outside_a_tracked_group_is_not_detached() {
         ppid: 1,
         process_group: 43,
         command: "service".to_string(),
+        state: "S".to_string(),
         age_secs: Some(5),
+        age_ms: Some(5_000),
         cpu_percent: None,
         rss_bytes: None,
         threads: Some(4),
         detached: false,
         job_id: None,
+        exec_operation_id: None,
     };
     assert_eq!(detached_count(&[process], 1), 0);
 }
@@ -105,4 +111,17 @@ fn clock_ticks_returns_positive_value() {
     if let Some(t) = ticks {
         assert!(t > 0);
     }
+}
+
+#[test]
+fn kill_all_outcome_serializes_the_counts() {
+    let outcome = crate::workspace::processes::KillAllOutcome {
+        signaled: 2,
+        killed: 1,
+        remaining: 0,
+    };
+    let json = serde_json::to_value(outcome).expect("serialize");
+    assert_eq!(json["signaled"], 2);
+    assert_eq!(json["killed"], 1);
+    assert_eq!(json["remaining"], 0);
 }

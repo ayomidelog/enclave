@@ -4,11 +4,13 @@ Enclave implements multiple layers of security hardening across privilege manage
 
 ## Threat Model
 
+The control-plane, plugin, supply-chain, and remote-access boundaries are summarized in [threat-model.md](threat-model.md). The workload guarantees and non-goals below cover the guest-side boundary.
+
 **Guarantees (what Enclave enforces):**
 
 - Workspace runtimes execute inside dedicated user, PID, mount, network, and UTS namespaces.
 - Workspace processes cannot see or signal processes in other workspaces (PID namespace).
-- Workspace runtimes do not execute as host kernel root; user-namespace mappings place workspace root on subordinate host IDs.
+- Workspace runtimes do not execute as host kernel root; user-namespace mappings place workspace root on subordinate host IDs. (A root-launched session with no usable subordinate plan runs without a user namespace instead; see Limitations.)
 - Workspace filesystem writes are isolated to the workspace overlay or configured workspace source mount; the shared rootfs is not modified (OverlayFS upper/lower split).
 - Workspace runtime mounts remount `/proc/sys` read-only after bootstrap and attempt to remount `/sys` read-only when the kernel allows it in the workspace's namespace model.
 - Workspace runtime masks selected proc/sys paths that expose kernel-global information (`/proc/kallsyms`, `/proc/modules`, `/sys/module`, and similar paths).
@@ -30,7 +32,7 @@ Enclave implements multiple layers of security hardening across privilege manage
 
 ## Privilege Model
 
-Most Enclave operations require root. The main exceptions are `help`, `--help`, `--version`, and `init`. The daemon authenticates connecting clients by reading the peer UID from the Unix socket using `SO_PEERCRED`. This means:
+Operations that touch host state require root (`Internal`, `Auth`, `Rootfs`, `Service`, most of `Project`, and `Daemon` except `Status`). Other daemon-client commands work for non-root callers over a group socket with policy allowances; `help`, `--help`, `--version`, and `init` need neither. The daemon authenticates connecting clients by reading the peer UID from the Unix socket using `SO_PEERCRED`. This means:
 
 - The daemon knows which user is making each request.
 - UID-based policy rules can restrict what each user is allowed to do.
@@ -44,8 +46,9 @@ The policy engine evaluates authorization rules before every daemon action.
 - UID-specific rules override wildcard rules.
 - **Deny always wins** within a rule group — if both an allow and deny rule match, the action is denied.
 - The default policy (allow or deny) applies when no rules match.
+- Rules can be **scoped** to sandboxes (`--sandbox`, repeatable, id or name) and workspaces (`--workspace`, repeatable, id, name, or `sandbox/workspace`). A scoped rule matches only requests for those resources, so one UID can manage one sandbox without broad access; scoped rules never match requests that name no sandbox.
 
-**The policy is edited only by root.** `policy allow`, `policy deny`, `policy clear`, and `policy default` are restricted to uid 0 whatever the rules say, because authorizing them against the policy they edit is circular: a rule that allowed `policy.allow` would let its holder grant itself every other action. Reading the policy (`policy show`) is not restricted. The socket is the outer boundary — it is created `0600` and owned by root, so a non-root process cannot connect at all — and this is the check that keeps the policy file from being the way around itself if that ever changes.
+**The policy is edited only by root.** `policy allow`, `policy deny`, `policy clear`, and `policy default` are restricted to uid 0 whatever the rules say, because authorizing them against the policy they edit is circular: a rule that allowed `policy.allow` would let its holder grant itself every other action. Reading the policy (`policy show`) is not restricted. The socket is the outer boundary — created `0600` owned by root by default, or `0660` with `--socket-group <group>`/`socket_group` for unprivileged client access under policy — and policy editing stays uid-0-only regardless, so the policy file is never the way around itself.
 
 ```bash
 # Set default policy
@@ -56,6 +59,10 @@ enclave policy allow --uid 1000 "sandbox.create"
 
 # Deny all users from destroying sandboxes
 enclave policy deny "sandbox.destroy"
+
+# Let one UID run anything inside one sandbox, and one workspace elsewhere
+enclave policy allow --uid 1000 "workspace.*" --sandbox devbox
+enclave policy allow --uid 1000 "workspace.exec" --workspace prod/deployer
 
 # View current rules
 enclave policy show
@@ -124,77 +131,29 @@ The registry repair command (`enclave registry repair --strict`) can be used for
 
 ## Provider Credentials
 
-A provider token is a credential Enclave holds on a user's behalf, so where it
-lives, who can reach it, and what happens to it when it is used are all part of
-the security model.
+A provider token is a credential Enclave holds on a user's behalf, so where it lives, who can reach it, and what happens to it when it is used are all part of the security model.
 
-**A token belongs to a namespace.** `<state_dir>/auth/<provider>.token` is the
-shared namespace, which is what every workspace used before namespaces existed.
-`<state_dir>/auth/users/<user_id>/<provider>.token` is one user's. A workspace
-selects one with `owner`; a workspace with no `owner` reads the shared one. An
-owner with nothing stored gets nothing rather than falling back to the shared
-token, because the fallback would hand one user another user's credential.
+**A token belongs to a namespace.** `<state_dir>/auth/<provider>.token` is the shared namespace, which is what every workspace used before namespaces existed. `<state_dir>/auth/users/<user_id>/<provider>.token` is one user's. A workspace selects one with `owner`; a workspace with no `owner` reads the shared one. An owner with nothing stored gets nothing rather than falling back to the shared token, because the fallback would hand one user another user's credential.
 
-**A token name is a file name.** It is a provider name or the slot an environment
-token derives, so the store holds one credential per name and no name can escape
-the namespace it is written into. The rule is the set of names that can be built
-into a path safely: lowercase ASCII letters, digits, `-`, and `_` as the first
-character only. `_` is a valid first character because the slot for an
-environment token is its name lowercased with `_` written as `-`, and a leading
-`_` is kept rather than written as `-` so that a slot never begins with `-`. A `_`
-anywhere else would be a second spelling of the same slot, which is a token that
-is stored and never injected.
+**A token name is a file name.** It is a provider name or the slot an environment token derives, so the store holds one credential per name and no name can escape the namespace it is written into. The rule is the set of names that can be built into a path safely: lowercase ASCII letters, digits, `-`, and `_` as the first character only. `_` is a valid first character because the slot for an environment token is its name lowercased with `_` written as `-`, and a leading `_` is kept rather than written as `-` so that a slot never begins with `-`. A `_` anywhere else would be a second spelling of the same slot, which is a token that is stored and never injected.
 
-**A token is checked before it is read.** The file must be a regular file, not a
-symlink, owned by the effective uid, mode `0600`, and a user's namespace
-directory must be `0700`. A symlink is refused rather than followed, because
-following one would read a file outside the namespace the caller asked for. The
-checks are the same ones the shared namespace has always had.
+**A token is encrypted at rest.** Each token file is sealed with a fresh random data key, wrapped by a key-encryption key from the local keyring (ChaCha20-Poly1305 envelope, `ENC1` format). The keyring is resolved from `ENCLAVE_AUTH_KEK`, a systemd credential, `ENCLAVE_AUTH_KEY_FILE`, or a generated key file *beside* the state directory — never inside it — so a backup or disk image of `<state_dir>` alone cannot recover credentials. The namespace and token name are bound as AEAD associated data: a file copied to another user's namespace or renamed fails to decrypt rather than resolving as someone else's credential. Legacy plaintext files upgrade in place on first load. Rotating the key (add a version, move `current`) leaves existing tokens readable; `enclave auth rewrap` re-seals them under the current version, resumably. Injection still requires plaintext at the daemon boundary by design — this protects the state directory at rest, not a value inside a live workspace (see Limitations).
 
-**A token value is only ever read from standard input.** `auth store` takes no
-flag for it, because an argument is visible in the process list to every user on
-the host and so is the environment of a running process. `auth list` prints
-provider names and dates and never a value.
+**A token is checked before it is read.** The file must be a regular file, not a symlink, owned by the effective uid, mode `0600`, and a user's namespace directory must be `0700`. A symlink is refused rather than followed, because following one would read a file outside the namespace the caller asked for. The checks are the same ones the shared namespace has always had.
 
-**A token is scrubbed out of captured command output.** `workspace exec` returns
-the output of a command that may print a credential it holds — `env`, a failing
-request that echoes its headers, a script that logs what it was given. The daemon
-replaces every occurrence of each injected value with `[REDACTED]` before it
-returns that output, because the output travels further than the workspace does:
-into a terminal, a log, a CI job, a bug report. `--no-scrub` turns this off for
-debugging and is recorded in the daemon log. An interactive `workspace enter`
-session is not captured by anything that could scrub it, so it is not covered;
-neither is a command run with `--no-scrub`.
+**A token value is only ever read from standard input.** `auth store` takes no flag for it, because an argument is visible in the process list to every user on the host and so is the environment of a running process. `auth list` prints provider names and dates and never a value.
 
-**The workspace's own command log is scrubbed whatever the caller asked for.**
-`workspace exec` appends the command, its exit status, and its output to the
-workspace's runtime log file. That copy is always redacted, including for a
-command run with `--no-scrub`, because a token written there would outlive the
-command and sit on disk in a file nothing scrubs later. `--no-scrub` therefore
-decides only what the caller is shown, not what is written down.
+**A token is scrubbed out of captured command output.** `workspace exec` returns the output of a command that may print a credential it holds — `env`, a failing request that echoes its headers, a script that logs what it was given. The daemon replaces every occurrence of each injected value with `[REDACTED]` before it returns that output, because the output travels further than the workspace does: into a terminal, a log, a CI job, a bug report. `--no-scrub` turns this off for debugging; the CLI warns on stderr when it is used on the direct (non-JSON) path. An interactive `workspace enter` session is not captured by anything that could scrub it, so it is not covered; neither is a command run with `--no-scrub`.
 
-**A workspace's credentials are re-resolved before every command.** The files a
-workspace holds are rewritten from the store at the top of each daemon-run
-command, so revoking a token takes effect on the next command instead of the next
-restart, and a command is run with what the store holds now. A rewrite that fails
-fails the command rather than running it with a credential the store no longer
-has. The credentials that were written are also what the scrubber removes and what
-the audit records, so a command that resolved nothing records nothing.
+**The workspace's own command log is scrubbed whatever the caller asked for.** `workspace exec` appends the command, its exit status, and its output to the workspace's runtime log file. That copy is always redacted, including for a command run with `--no-scrub`, because a token written there would outlive the command and sit on disk in a file nothing scrubs later. `--no-scrub` therefore decides only what the caller is shown, not what is written down.
 
-**Every store, revoke, and inject is recorded.** `<state_dir>/auth/audit.log` is
-an append-only JSON-lines file, mode `0600`, fsynced on write. Each event names
-the action, the namespace, the provider, and the workspace. There is no field for
-the token value, so a value cannot reach the log by a caller filling one in, and
-the log can be read and shipped without handling a secret. An `inject` is written
-twice for one credential's life: once when the token enters the workspace at
-start, and once per command that runs with it. The second is recorded whether or
-not the value appeared in that command's output, because the credential was
-available to it either way.
+**A workspace's credentials are re-resolved before every command.** The files a workspace holds are rewritten from the store at the top of each daemon-run command, so revoking a token takes effect on the next command instead of the next restart, and a command is run with what the store holds now. A rewrite that fails fails the command rather than running it with a credential the store no longer has. The credentials that were written are also what the scrubber removes and what the audit records, so a command that resolved nothing records nothing.
+
+**Every store, revoke, and inject is recorded.** `<state_dir>/auth/audit.log` is an append-only JSON-lines file, mode `0600`, fsynced on write. Each event names the action, the namespace, the provider, and the workspace. There is no field for the token value, so a value cannot reach the log by a caller filling one in, and the log can be read and shipped without handling a secret. An `inject` is written twice for one credential's life: once when the token enters the workspace at start, and once per command that runs with it. The second is recorded whether or not the value appeared in that command's output, because the credential was available to it either way.
 
 ## Request Limits
 
-- **Per-UID rate limiting**: the daemon enforces per-UID request rate limiting to prevent a single user from monopolizing the daemon.
-- **Global rate limiting**: a separate global rate limit caps total requests across all UIDs within a time window, preventing distributed abuse from multiple users.
+- **Per-project rate limiting**: request budgets are per (UID, project), so one project's flood cannot spend a sibling project's budget when both arrive under one UID. A separate global limit caps total requests across all callers, bounding abuse from any single UID creating many projects.
 - **Maximum request size**: incoming JSON requests are limited in size to prevent memory exhaustion.
 
 ## Workspace Filesystem Exposure
@@ -235,9 +194,20 @@ Enclave is designed for local Linux development isolation. It is not intended to
 - Grant specific actions to specific UIDs as needed.
 - Use `enclave registry repair --strict` periodically to clean up stale state.
 - Keep the host kernel and `debootstrap` packages up to date.
-- Ensure `/etc/subuid` and `/etc/subgid` are configured for the account that launches workspace sessions. When Enclave launches a workspace session as `root` (for example via `sudo enclave ...`), it now prefers configured subordinate ID ranges and falls back to a direct single-ID root mapping only when no usable subordinate ranges are available.
+- Ensure `/etc/subuid` and `/etc/subgid` are configured for the account that launches workspace sessions. When Enclave launches a workspace session as `root` (for example via `sudo enclave ...`), it prefers configured subordinate ID ranges; with no usable root-owned subordinate plan it launches without a user namespace rather than mapping root onto a single host ID.
 - Use a host `mount` implementation that supports `X-mount.idmap` for workspace `/home` mounts.
 - Verify that host networking allows Enclave to install its bridge firewall rules (host-local blocking, metadata blocking, and anti-spoofing checks).
 - Only use trusted setup commands in Enclavefiles.
 - On systems with cgroup v2, verify that the unified hierarchy is mounted for hard resource enforcement.
 - If you enable AppArmor or SELinux options, verify that the corresponding host profile or label actually exists before starting the daemon.
+
+
+## Remote mTLS
+
+The optional TLS listener accepts TLS 1.3 only and authenticates clients by X.509 certificate (CN mapped to a UID with `--tls-principal CN=UID`), by bearer token (`ENCLAVE_TOKEN`), or either; with no client CA configured, token-only is the mode. The daemon then applies the same project roles and UID policy as for a local Unix-socket caller. There is no certificate revocation list yet; rotate the client CA, principal map, or token to retire a credential.
+
+The TLS relay is byte-transparent after the handshake, so frame streams, event streams, and connection-bound leases are available over TLS. Handshakes are accepted serially with a bounded handshake timeout; a stalled TLS client can delay the next TLS connection until that timeout. Interactive `workspace enter` sessions remain Unix-socket only.
+
+## Socket group access
+
+The daemon socket is owner-only by default. `--socket-group GROUP` makes it `root:GROUP` mode `0660`; clients accept a group-writable socket only when the caller is a member of that group. Group membership grants connection access, not authorization: non-root callers still need policy grants for non-exempt actions. `enclave service setup-access --user NAME` creates the group and adds the user.

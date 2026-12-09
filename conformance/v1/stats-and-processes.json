@@ -1,0 +1,76 @@
+{
+  "name": "stats-and-processes",
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-stats",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "bootstrap_method": "cached_rootfs", "suite": "bookworm" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } },
+      "capture": { "sandbox_id": "data.sandbox.id" }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-stats/workspaces/app",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "start": true, "limits": { "memory_mb": 256, "max_procs": 64 } }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/stats",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": {
+        "status": 200,
+        "json": { "schema_version": 1, "ok": true },
+        "contains": { "data.items": "conf-stats" }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/conf-stats/stats",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": {
+        "status": 200,
+        "json": { "schema_version": 1, "ok": true },
+        "contains": { "data.items": "app" }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/conf-stats/workspaces/app/processes?tree=true",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } },
+      "capture": { "process_pid": "data.0.pid" }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/conf-stats/workspaces/app/processes/{{process_pid}}",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": {
+        "status": 200,
+        "json": { "schema_version": 1, "ok": true }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conf-stats",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    }
+  ]
+}

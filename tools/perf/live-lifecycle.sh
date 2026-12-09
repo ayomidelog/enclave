@@ -60,7 +60,18 @@ state_dir="$work_dir/state"
 socket_path="$socket_dir/manager.sock"
 pid_file="$socket_dir/manager.pid"
 
+# The fixture's `setsid -f yes` spinners escape process-group teardown
+# and survive `down` as host orphans. Snapshot pre-existing yes pids so
+# cleanup can kill only the ones this run spawned.
+pre_existing_yes=$(ps -eo pid=,comm= 2>/dev/null | awk '$2=="yes"{printf "%s ", $1}')
+
 cleanup() {
+  for pid in $(ps -eo pid=,comm= 2>/dev/null | awk '$2=="yes"{print $1}'); do
+    case " $pre_existing_yes " in
+      *" $pid "*) ;;
+      *) "${runner[@]}" kill -9 "$pid" >/dev/null 2>&1 || true ;;
+    esac
+  done
   "${runner[@]}" "$binary" --socket "$socket_path" down >/dev/null 2>&1 || true
   "${runner[@]}" "$binary" --socket "$socket_path" destroy heavy-live >/dev/null 2>&1 || true
   "${runner[@]}" "$binary" --socket "$socket_path" daemon stop >/dev/null 2>&1 || true
@@ -90,16 +101,26 @@ cp "$fixture" "$work_dir/Enclavefile"
   --suite bookworm --bootstrap-method cached_rootfs >/dev/null
 
 cd "$work_dir"
+# Report values are committed to the repo: print repo-relative paths, never
+# absolute host paths (a home-directory checkout would otherwise leak the
+# operator's username into docs/lifecycle-report.md).
+repo_relative() {
+  case "$1" in
+    "$repo_dir"/*) printf '%s' "${1#"$repo_dir"/}" ;;
+    "$HOME"/*) printf '%s' "${1#"$HOME"/}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+binary_display=$(repo_relative "$binary")
+fixture_display=$(repo_relative "$fixture")
+rootfs_display=$(repo_relative "$rootfs_source")
 printf 'binary=%s workers=%s cleanup_workers=%s fixture=%s rootfs_source=%s\n' \
-  "$binary" "$workers" "$cleanup_workers" "$fixture" "$rootfs_source"
+  "$binary_display" "$workers" "$cleanup_workers" "$fixture_display" "$rootfs_display"
 # The host the numbers came from, so a saved result can be compared with
 # another one rather than only read.
 host_metadata
 printf 'binary=%s workers=%s cleanup_workers=%s fixture=%s iterations=%s rootfs_source=%s\n' \
-  "$binary" "$workers" "$cleanup_workers" "$fixture" "$iterations" "$rootfs_source"
-# The host the numbers came from, so a saved result can be compared with
-# another one rather than only read.
-host_metadata
+  "$binary_display" "$workers" "$cleanup_workers" "$fixture_display" "$iterations" "$rootfs_display"
 
 # The p-th percentile of the samples given, by the nearest-rank method.
 sample_percentile() {

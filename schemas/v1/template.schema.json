@@ -1,0 +1,963 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "Action": {
+      "enum": [
+        "allow",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "DefaultAction": {
+      "enum": [
+        "allow",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "DnsMode": {
+      "enum": [
+        "proxy",
+        "host",
+        "none"
+      ],
+      "type": "string"
+    },
+    "EgressAction": {
+      "enum": [
+        "allow",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "EgressRule": {
+      "properties": {
+        "action": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EgressAction"
+            }
+          ],
+          "default": "allow"
+        },
+        "ports": {
+          "default": [],
+          "items": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "protocol": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "EnforcementLevel": {
+      "enum": [
+        "ip",
+        "sni",
+        "url"
+      ],
+      "type": "string"
+    },
+    "IngressRule": {
+      "properties": {
+        "from": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ports": {
+          "default": [],
+          "items": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "protocol": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LifecycleSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "clear_tmp_on_restart": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "destroy_after_secs": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "idle_stop_after_secs": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "keep_running": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LimitsSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "cpu_percent": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "disk_mb": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_open_files": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_procs": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_mb": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "NetworkDnsPolicy": {
+      "properties": {
+        "log_queries": {
+          "default": false,
+          "type": "boolean"
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DnsMode"
+            }
+          ],
+          "default": "proxy"
+        },
+        "servers": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "NetworkLimits": {
+      "properties": {
+        "egress_bps": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_connections": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ParamSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "default": null
+        },
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/definitions/ParamType"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "ParamType": {
+      "enum": [
+        "string",
+        "integer",
+        "boolean"
+      ],
+      "type": "string"
+    },
+    "PolicyDefault": {
+      "enum": [
+        "allow",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "PortSpecWire": {
+      "anyOf": [
+        {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "Wire form of one port entry: a number or an `\"a-b\"` range string."
+    },
+    "Protocol": {
+      "enum": [
+        "tcp",
+        "udp",
+        "icmp",
+        "any"
+      ],
+      "type": "string"
+    },
+    "RawCeiling": {
+      "properties": {
+        "cidrs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "domains": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "RawIngressPolicy": {
+      "properties": {
+        "allow_from": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deny_from": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "publish": {
+          "default": [],
+          "description": "Published ports (`HOST:HOSTPORT:PORT/proto`). Enclavefile-only provisioning: the file path takes it before converting, and the compiler rejects bundles that still carry it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "RawLayerDocument": {
+      "properties": {
+        "ceiling": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RawCeiling"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DefaultAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ingress": {
+          "$ref": "#/definitions/RawIngressPolicy"
+        },
+        "lists": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RawListReference"
+          },
+          "type": "array"
+        },
+        "profiles": {
+          "description": "Named list profiles to include. The daemon expands these store-side before compiling (explicit lists first, then profiles in named order); offline tools without the store refuse bundles that name any.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RawRule"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "RawListReference": {
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/Action"
+        },
+        "categories": {
+          "default": [],
+          "description": "Category selection: only entries carrying one of these count. Empty selects everything in the list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "exceptions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "use": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "use"
+      ],
+      "type": "object"
+    },
+    "RawRule": {
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/Action"
+        },
+        "cidrs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "comment": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "domains": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enforcement": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EnforcementLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "expires_at": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "methods": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ports": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/PortSpecWire"
+          },
+          "type": "array"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Protocol"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "urls": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "SeedSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "from_snapshot": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from_snapshot"
+      ],
+      "type": "object"
+    },
+    "TemplateProvenance": {
+      "properties": {
+        "bases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "daemon_version": {
+          "type": "string"
+        },
+        "kernel": {
+          "type": "string"
+        },
+        "setup": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "created_at",
+        "daemon_version",
+        "kernel"
+      ],
+      "type": "object"
+    },
+    "TemplateSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extends": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ParamSpec"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "version": {
+          "type": "string"
+        },
+        "workspace": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkspaceSpec"
+            }
+          ],
+          "default": {
+            "env": {},
+            "lifecycle": {
+              "clear_tmp_on_restart": null,
+              "destroy_after_secs": null,
+              "idle_stop_after_secs": null,
+              "keep_running": null
+            },
+            "limits": {
+              "cpu_percent": null,
+              "disk_mb": null,
+              "max_open_files": null,
+              "max_procs": null,
+              "memory_mb": null
+            },
+            "network": null,
+            "seed": null,
+            "setup": []
+          }
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "TemplateWorkspace": {
+      "properties": {
+        "auth_providers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "clear_tmp_on_restart": {
+          "type": "boolean"
+        },
+        "destroy_after_secs": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "env_tokens": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "idle_stop_after_secs": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "keep_running": {
+          "type": "boolean"
+        },
+        "limits": {
+          "$ref": "#/definitions/WorkspaceLimits"
+        },
+        "netpolicy_layer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RawLayerDocument"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "New-model template network layer, merged under the workspace document at apply (pinned template version only; moves in the template report as drift, never silently)."
+        },
+        "network_policy": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkspaceNetworkPolicy"
+            }
+          ],
+          "default": {
+            "default": "allow",
+            "dns": {
+              "log_queries": false,
+              "mode": "proxy",
+              "servers": []
+            },
+            "egress": [],
+            "ingress": [],
+            "limits": {
+              "egress_bps": null,
+              "max_connections": null
+            },
+            "preset": null
+          }
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "auth_providers",
+        "clear_tmp_on_restart",
+        "env_tokens",
+        "keep_running",
+        "limits"
+      ],
+      "type": "object"
+    },
+    "WorkspaceLimits": {
+      "properties": {
+        "cpu_percent": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cpu_seconds": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "disk_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_open_files": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_processes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkspaceNetworkPolicy": {
+      "properties": {
+        "default": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PolicyDefault"
+            }
+          ],
+          "default": "allow"
+        },
+        "dns": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/NetworkDnsPolicy"
+            }
+          ],
+          "default": {
+            "log_queries": false,
+            "mode": "proxy",
+            "servers": []
+          }
+        },
+        "egress": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/EgressRule"
+          },
+          "type": "array"
+        },
+        "ingress": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/IngressRule"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/NetworkLimits"
+            }
+          ],
+          "default": {
+            "egress_bps": null,
+            "max_connections": null
+          }
+        },
+        "preset": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkspaceSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "lifecycle": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/LifecycleSpec"
+            }
+          ],
+          "default": {
+            "clear_tmp_on_restart": null,
+            "destroy_after_secs": null,
+            "idle_stop_after_secs": null,
+            "keep_running": null
+          }
+        },
+        "limits": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/LimitsSpec"
+            }
+          ],
+          "default": {
+            "cpu_percent": null,
+            "disk_mb": null,
+            "max_open_files": null,
+            "max_procs": null,
+            "memory_mb": null
+          }
+        },
+        "network": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WorkspaceNetworkPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SeedSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "setup": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "properties": {
+    "created_at": {
+      "type": "string"
+    },
+    "definition": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/TemplateSpec"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "digest": {
+      "default": "",
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "project": {
+      "default": "default",
+      "type": "string"
+    },
+    "provenance": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/TemplateProvenance"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "scope": {
+      "default": "",
+      "type": "string"
+    },
+    "snapshot_digest": {
+      "default": "",
+      "type": "string"
+    },
+    "source_sandbox": {
+      "type": "string"
+    },
+    "source_workspace": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "workspace": {
+      "$ref": "#/definitions/TemplateWorkspace"
+    }
+  },
+  "required": [
+    "created_at",
+    "name",
+    "source_sandbox",
+    "source_workspace",
+    "version",
+    "workspace"
+  ],
+  "title": "TemplateManifest",
+  "type": "object"
+}

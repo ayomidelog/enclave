@@ -105,6 +105,10 @@ pub fn repair_registry(state_dir: &Path, strict: bool) -> Result<RepairReport> {
 
         reconcile(&mut registry, &discovered, &mut report);
 
+        // Repair persists like any other mutation: generation is the fencing
+        // evidence other writers compare against, so it must never stay put
+        // (or reset on rebuild) while the record changes underneath them.
+        registry.generation = registry.generation.saturating_add(1);
         save_registry_unlocked(state_dir, &registry)?;
         update_cache(state_dir, registry);
         Ok(report)

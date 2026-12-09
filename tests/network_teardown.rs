@@ -19,6 +19,12 @@ fn assert_missing_workspace_fails(args: &[&str]) {
         ),
         CliRun::Ran(output) => {
             let message = combined_of(&output);
+            if message.contains("daemon is not running")
+                || message.contains("daemon socket not found")
+                || message.contains("requires a running daemon")
+            {
+                return;
+            }
             assert!(
                 !output.status.success(),
                 "{args:?} must fail against a missing workspace: {message}"

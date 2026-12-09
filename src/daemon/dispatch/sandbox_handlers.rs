@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) fn dispatch_sandbox_create(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let name = require_param_str(params, &["name"])?;
+    reject_same_project_name(&config.state_dir, name)?;
     let suite = params
         .get("suite")
         .and_then(Value::as_str)
@@ -16,6 +17,10 @@ pub(super) fn dispatch_sandbox_create(params: &Value, config: &DaemonConfig) -> 
         .unwrap_or("debootstrap")
         .parse()?;
     let limits = parse_sandbox_limits_create(params)?;
+    let image = params
+        .get("image")
+        .and_then(Value::as_str)
+        .map(str::to_string);
 
     let metadata = sandbox::create_sandbox_with_options(
         &config.state_dir,
@@ -24,7 +29,7 @@ pub(super) fn dispatch_sandbox_create(params: &Value, config: &DaemonConfig) -> 
         suite,
         mirror,
         &method,
-        sandbox::SandboxCreateOptions { limits },
+        sandbox::SandboxCreateOptions { limits, image },
     )?;
     let started = sandbox::start_sandbox(&config.state_dir, &metadata.id)?;
     // Creating a sandbox also starts it, so the response describes the whole
@@ -34,6 +39,28 @@ pub(super) fn dispatch_sandbox_create(params: &Value, config: &DaemonConfig) -> 
         ABSENT,
         sandbox::SandboxStatus::Running.as_str(),
     ))
+}
+
+/// Reject a sandbox name the current project already uses.
+///
+/// Names are scoped to a project: the same name in two projects refers to
+/// two different sandboxes, resolved by the caller's project. Only a
+/// duplicate within the project is a conflict.
+fn reject_same_project_name(state_dir: &std::path::Path, name: &str) -> Result<()> {
+    let project = crate::project::current();
+    let duplicate = crate::registry::with_registry(state_dir, |registry| {
+        Ok(registry.sandboxes.values().any(|sandbox| {
+            sandbox.metadata.name == name
+                && crate::project::sandbox_project(&sandbox.metadata) == project
+        }))
+    })?;
+    if duplicate {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::Conflict,
+            format!("sandbox '{name}' already exists in project '{project}'"),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn dispatch_sandbox_update(params: &Value, config: &DaemonConfig) -> Result<Value> {
@@ -59,7 +86,7 @@ pub(super) fn dispatch_sandbox_resize(params: &Value, config: &DaemonConfig) -> 
     if limits.is_empty() {
         bail!("sandbox.resize requires at least one of 'memory_mb', 'disk_mb', or 'max_procs'");
     }
-    let before = sandbox::sandbox_status(&config.state_dir, selector)?;
+    let before = sandbox::sandbox_status_light(&config.state_dir, selector)?;
     let updated = sandbox::update_sandbox_limits(&config.state_dir, selector, &limits)?;
     // A memory or process limit is a cgroup value, so a running sandbox is brought
     // up to it without being restarted. The disk budget needs nothing at runtime: it
@@ -77,7 +104,7 @@ pub(super) fn dispatch_sandbox_resize(params: &Value, config: &DaemonConfig) -> 
 pub(super) fn dispatch_sandbox_start(params: &Value, config: &DaemonConfig) -> Result<Value> {
     let selector = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let previous_state = sandbox_state_before(&config.state_dir, selector);
-    let status = sandbox::sandbox_status(&config.state_dir, selector)?;
+    let status = sandbox::sandbox_status_light(&config.state_dir, selector)?;
     if status.status == sandbox::SandboxStatus::Paused {
         let resumed = sandbox::resume_sandbox(&config.state_dir, selector)?;
         return Ok(with_transition(
@@ -101,7 +128,7 @@ pub(super) fn dispatch_sandbox_stop(
 ) -> Result<Value> {
     let selector = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let previous_state = sandbox_state_before(&config.state_dir, selector);
-    let status = sandbox::sandbox_status(&config.state_dir, selector)?;
+    let status = sandbox::sandbox_status_light(&config.state_dir, selector)?;
     if status.status == sandbox::SandboxStatus::Paused {
         sandbox::resume_sandbox(&config.state_dir, selector)?;
     }
@@ -168,12 +195,13 @@ pub(super) fn dispatch_sandbox_resume(
                 port_failures.push(format!("{}: missing runtime PID", workspace.name));
                 continue;
             };
-            let statuses = port_publisher.reconcile_workspace_ports(
+            let statuses = port_publisher.reconcile_workspace_ports_with_workspace(
                 &workspace.sandbox_id,
                 &workspace.id,
                 pid,
                 ip,
                 &workspace.published_ports,
+                Some(std::path::Path::new(&workspace.workspace_path)),
             )?;
             for status in statuses {
                 if let workspace::PublishedPortState::Failed = status.state {
@@ -212,7 +240,7 @@ pub(super) fn dispatch_sandbox_destroy(
     let selector = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let mode = parse_cleanup_mode(params)?;
     let previous_state = sandbox_state_before(&config.state_dir, selector);
-    let status = sandbox::sandbox_status(&config.state_dir, selector)?;
+    let status = sandbox::sandbox_status_light(&config.state_dir, selector)?;
     if status.status == sandbox::SandboxStatus::Paused {
         sandbox::resume_sandbox(&config.state_dir, selector)?;
     }
@@ -255,9 +283,22 @@ pub(super) fn dispatch_sandbox_wipe(
     params: &Value,
     config: &DaemonConfig,
     port_publisher: &Arc<PortPublisher>,
+    projects: &crate::project::ProjectCatalog,
 ) -> Result<Value> {
     let mode = parse_cleanup_mode(params)?;
-    let sandboxes = sandbox::list_sandbox_items(&config.state_dir)?;
+    let all = params.get("all").and_then(Value::as_bool).unwrap_or(false);
+    if all {
+        crate::daemon::project_scope::require_default_admin(
+            projects,
+            crate::operation::actor(),
+            "sandbox.wipe",
+        )?;
+    }
+    let sandboxes = if all {
+        sandbox::list_all_sandbox_items(&config.state_dir)?
+    } else {
+        sandbox::list_sandbox_items(&config.state_dir)?
+    };
     let mut report = SandboxWipeReport {
         removed: Vec::new(),
         errors: Vec::new(),
@@ -265,6 +306,7 @@ pub(super) fn dispatch_sandbox_wipe(
     };
     for item in sandboxes {
         let sandbox_id = item.id;
+        let _scope = all.then(|| crate::project::ProjectScope::enter(Some(&item.project)));
         match dispatch_sandbox_destroy(
             &serde_json::json!({ "sandbox": sandbox_id, "force": mode.is_force() }),
             config,
@@ -298,4 +340,32 @@ pub(super) fn dispatch_sandbox_remove(params: &Value, config: &DaemonConfig) -> 
         previous_state,
         ABSENT,
     ))
+}
+
+pub(super) fn dispatch_sandbox_template_build(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
+    let name = require_param_str(params, &["name"])?;
+    Ok(serde_json::to_value(sandbox::build_sandbox_template(
+        &config.state_dir,
+        sandbox,
+        name,
+    )?)?)
+}
+
+pub(super) fn dispatch_sandbox_template_list(config: &DaemonConfig) -> Result<Value> {
+    Ok(serde_json::to_value(sandbox::list_sandbox_templates(
+        &config.state_dir,
+    )?)?)
+}
+
+pub(super) fn dispatch_sandbox_template_remove(
+    params: &Value,
+    config: &DaemonConfig,
+) -> Result<Value> {
+    let name = require_param_str(params, &["name"])?;
+    sandbox::remove_sandbox_template(&config.state_dir, name)?;
+    Ok(serde_json::json!({ "removed": true, "name": name }))
 }

@@ -95,23 +95,105 @@ pub(crate) fn mark_workspace_starting(
     workspace_id: &str,
 ) -> Result<String> {
     with_registry_mut(state_dir, |registry| {
-        // Capacity is reserved under the same lock that changes the workspace
-        // from Stopped to Starting. Checking it only while resolving the target
-        // leaves a window in which parallel starts all observe the same free
-        // slot before any of them records that it is taking one.
-        ensure_start_capacity(registry, sandbox_id, workspace_id)?;
-        let used = collect_all_used_ip_octets(registry);
-        let assigned_ip = network::ipam::allocate_ip(&used)?;
-        let workspace = registry
-            .sandboxes
-            .get_mut(sandbox_id)
-            .and_then(|sandbox| sandbox.workspaces.get_mut(workspace_id))
-            .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
-        workspace.status = WorkspaceStatus::Starting;
-        workspace.assigned_ip = Some(assigned_ip.clone());
-        persist_workspace_metadata(workspace)?;
-        Ok(assigned_ip)
+        reserve_one_starting(registry, sandbox_id, workspace_id)
     })
+}
+
+/// Reserve every target in one registry mutation. Sequential inside the lock,
+/// so each reservation sees the ones before it: capacity and address
+/// allocation stay exact, and one lock hold plus one save replaces one per
+/// target. The per-workspace files go down concurrently under the same hold:
+/// they are independent files, and the scope joins before the registry saves,
+/// so the crash states match the single path exactly.
+pub(crate) fn mark_workspaces_starting(
+    state_dir: &std::path::Path,
+    targets: &[(&str, &str)],
+) -> Vec<Result<String>> {
+    let _timer = crate::perf::Timer::new("workspace.start_many.reserve");
+    let reserved = with_registry_mut(state_dir, |registry| {
+        let mut assigned: Vec<Result<String>> = Vec::with_capacity(targets.len());
+        let mut files = Vec::new();
+        for (position, (sandbox_id, workspace_id)) in targets.iter().enumerate() {
+            match reserve_one_starting_record(registry, sandbox_id, workspace_id) {
+                Ok((ip, record)) => {
+                    assigned.push(Ok(ip));
+                    files.push((position, record));
+                }
+                Err(error) => assigned.push(Err(error)),
+            }
+        }
+        // A file that fails to persist fails its reservation, like the single
+        // path: the registry record below must never describe a workspace
+        // whose own file disagrees. The failed record is rolled back in place.
+        let file_errors = std::thread::scope(|scope| {
+            files
+                .iter()
+                .map(|(position, record)| {
+                    scope.spawn(move || (*position, persist_workspace_metadata(record)))
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .filter_map(|(position, result)| result.err().map(|error| (position, error)))
+                .collect::<Vec<_>>()
+        });
+        for (position, error) in file_errors {
+            let (sandbox_id, workspace_id) = targets[position];
+            if let Some(workspace) = registry
+                .sandboxes
+                .get_mut(sandbox_id)
+                .and_then(|sandbox| sandbox.workspaces.get_mut(workspace_id))
+            {
+                workspace.status = WorkspaceStatus::Stopped;
+                workspace.assigned_ip = None;
+            }
+            assigned[position] = Err(error);
+        }
+        Ok(assigned)
+    });
+    match reserved {
+        Ok(results) => results,
+        Err(error) => targets
+            .iter()
+            .map(|_| Err(anyhow!("failed to reserve workspace starts: {error:#}")))
+            .collect(),
+    }
+}
+
+fn reserve_one_starting(
+    registry: &mut crate::registry::Registry,
+    sandbox_id: &str,
+    workspace_id: &str,
+) -> Result<String> {
+    let (ip, record) = reserve_one_starting_record(registry, sandbox_id, workspace_id)?;
+    persist_workspace_metadata(&record)?;
+    Ok(ip)
+}
+
+fn reserve_one_starting_record(
+    registry: &mut crate::registry::Registry,
+    sandbox_id: &str,
+    workspace_id: &str,
+) -> Result<(String, WorkspaceMetadata)> {
+    // Capacity is reserved under the same lock that changes the workspace
+    // from Stopped to Starting. Checking it only while resolving the target
+    // leaves a window in which parallel starts all observe the same free
+    // slot before any of them records that it is taking one.
+    ensure_start_capacity(registry, sandbox_id, workspace_id)?;
+    let used = collect_all_used_ip_octets(registry);
+    let assigned_ip = network::ipam::allocate_ip(&used)?;
+    let workspace = registry
+        .sandboxes
+        .get_mut(sandbox_id)
+        .and_then(|sandbox| sandbox.workspaces.get_mut(workspace_id))
+        .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
+    workspace.status = WorkspaceStatus::Starting;
+    workspace.assigned_ip = Some(assigned_ip.clone());
+    Ok((assigned_ip, workspace.clone()))
 }
 
 /// Refuse a start that would exceed a sandbox or daemon-wide running limit.
@@ -132,7 +214,7 @@ fn ensure_start_capacity(
         workspace.id != workspace_id
             && matches!(
                 workspace.status,
-                WorkspaceStatus::Starting | WorkspaceStatus::Running
+                WorkspaceStatus::Starting | WorkspaceStatus::Running | WorkspaceStatus::Paused
             )
     };
     let running_in_sandbox = sandbox.workspaces.values().filter(occupies_slot).count();
@@ -167,8 +249,15 @@ fn ensure_start_capacity(
     Ok(())
 }
 
-/// Roll a failed launch back to `Stopped`, tearing down anything the partial
-/// launch left behind (workspace storage mounts, cgroups, network, `/tmp`).
+/// Roll a failed launch's record back to `Stopped`.
+///
+/// Record-only on purpose: the post-launch rollback paths
+/// (`rollback_uncommitted_start` / `rollback_commit_failed_start`) already
+/// tore the host state down before calling this, and the pre-launch
+/// failure path (e.g. a foreign interface holding the veth name) must not
+/// let a teardown refusal - deleting that foreign interface is exactly
+/// what must not happen - strand the record in `Starting`, or no later
+/// start could ever be attempted again.
 pub(crate) fn mark_workspace_start_failed(
     state_dir: &std::path::Path,
     sandbox_id: &str,
@@ -179,6 +268,106 @@ pub(crate) fn mark_workspace_start_failed(
             .sandboxes
             .get_mut(sandbox_id)
             .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-        set_workspace_stopped(sandbox, workspace_id).map(|_| ())
+        mark_workspace_stopped(sandbox, workspace_id).map(|_| ())
     })
+}
+
+/// Release every reservation in the list back to `Stopped` in one mutation.
+///
+/// Record-only: the batch driver calls this when a batch is cancelled after
+/// reserving but before launching, so no host resources exist yet and there is
+/// nothing to tear down. Best-effort per target: a record a concurrent destroy
+/// already removed has nothing to release.
+pub(crate) fn reset_workspaces_to_stopped(state_dir: &std::path::Path, targets: &[(&str, &str)]) {
+    if targets.is_empty() {
+        return;
+    }
+    let _timer = crate::perf::Timer::new("workspace.start_many.rollback");
+    let _ = with_registry_mut(state_dir, |registry| {
+        for (sandbox_id, workspace_id) in targets {
+            match registry.sandboxes.get_mut(*sandbox_id) {
+                Some(sandbox) => {
+                    let _ = mark_workspace_stopped(sandbox, workspace_id);
+                }
+                None => {
+                    tracing::warn!(
+                        "failed to release the reservation for workspace '{}': sandbox '{}' not found",
+                        workspace_id,
+                        sandbox_id
+                    );
+                }
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+}
+
+/// One launched runtime ready to commit.
+pub(crate) struct StartedCommit<'a> {
+    pub(crate) sandbox_id: &'a str,
+    pub(crate) workspace_id: &'a str,
+    pub(crate) prepared: &'a WorkspaceMetadata,
+}
+
+/// Commit every launched runtime in one registry mutation, with the same
+/// mid-flight guard per target as the single commit.
+pub(crate) fn commit_started_workspaces(
+    state_dir: &std::path::Path,
+    commits: &[StartedCommit<'_>],
+) -> Vec<Result<WorkspaceMetadata>> {
+    let _timer = crate::perf::Timer::new("workspace.start_many.commit");
+    let committed = with_registry_mut(state_dir, |registry| {
+        Ok(commits
+            .iter()
+            .map(|commit| {
+                commit_one_started(
+                    registry,
+                    commit.sandbox_id,
+                    commit.workspace_id,
+                    commit.prepared,
+                )
+            })
+            .collect::<Vec<_>>())
+    });
+    match committed {
+        Ok(results) => results,
+        Err(error) => commits
+            .iter()
+            .map(|_| Err(anyhow!("failed to commit workspace starts: {error:#}")))
+            .collect(),
+    }
+}
+
+pub(crate) fn commit_one_started(
+    registry: &mut crate::registry::Registry,
+    sandbox_id: &str,
+    workspace_id: &str,
+    prepared: &WorkspaceMetadata,
+) -> Result<WorkspaceMetadata> {
+    let sandbox = registry
+        .sandboxes
+        .get_mut(sandbox_id)
+        .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+    let workspace = sandbox
+        .workspaces
+        .get_mut(workspace_id)
+        .ok_or_else(|| anyhow!("workspace '{}' not found", workspace_id))?;
+    // The reservation recorded the transition before the runtime was launched.
+    // Anything else means a competing operation touched the workspace while
+    // the launch was in flight, so the runtime identity captured above cannot
+    // be trusted as the current one.
+    if workspace.status != WorkspaceStatus::Starting {
+        bail!(
+            "workspace '{}' is {} while a start was in progress; refusing to commit runtime metadata",
+            workspace.id,
+            workspace.status.as_str()
+        );
+    }
+    workspace.sandbox_rootfs_path = prepared.sandbox_rootfs_path.clone();
+    workspace.status = WorkspaceStatus::Running;
+    workspace.runtime_pid = prepared.runtime_pid;
+    workspace.runtime_starttime_ticks = prepared.runtime_starttime_ticks;
+    workspace.assigned_ip = prepared.assigned_ip.clone();
+    workspace.namespace_refs = prepared.namespace_refs.clone();
+    Ok(workspace.clone())
 }

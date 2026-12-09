@@ -25,6 +25,7 @@ pub fn create_sandbox(
 
 pub struct SandboxCreateOptions {
     pub limits: SandboxLimits,
+    pub image: Option<String>,
 }
 
 pub fn create_sandbox_with_options(
@@ -41,6 +42,9 @@ pub fn create_sandbox_with_options(
 
     if *method == BootstrapMethod::Debootstrap {
         validate_debootstrap_inputs(suite, mirror)?;
+    }
+    if matches!(method, BootstrapMethod::Plugin(_)) && options.image.is_none() {
+        bail!("plugin bootstrap requires an image reference");
     }
 
     let euid = unsafe { libc::geteuid() };
@@ -123,6 +127,7 @@ pub fn create_sandbox_with_options(
         mirror,
         name,
         state_dir,
+        image: options.image.as_deref(),
     });
     let outcome = match bootstrap_result {
         Ok(outcome) => outcome,
@@ -173,11 +178,13 @@ pub fn create_sandbox_with_options(
     };
 
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: sandbox_id,
         name: name.to_string(),
         suite: suite.to_string(),
         mirror: mirror.to_string(),
         bootstrap_method: method.clone(),
+        image: options.image.clone(),
         created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: rootfs_dir.to_string_lossy().to_string(),
@@ -189,17 +196,41 @@ pub fn create_sandbox_with_options(
         status: SandboxStatus::Stopped,
     };
 
-    let metadata_path = sandbox_dir.join("sandbox.json");
-    let metadata_json = serde_json::to_string_pretty(&metadata)?;
-    crate::fsutil::write_file_atomic(&metadata_path, metadata_json.as_bytes(), 0o600)
-        .with_context(|| {
-            format!(
-                "failed to write sandbox metadata at {}",
-                metadata_path.to_string_lossy()
-            )
-        })?;
+    // One cleanup for every late failure: unmount the shared-base overlay
+    // first (removing the directory under a live mount leaks the mount),
+    // then remove the claimed directory.
+    let cleanup_created_dir = |metadata: &SandboxMetadata| {
+        let _ = mounts::unmount_rootfs_overlay(metadata);
+        let _ = fs::remove_dir_all(&sandbox_dir);
+    };
+    if let Err(error) = crate::project::write_sandbox_project(&metadata, &crate::project::current())
+    {
+        cleanup_created_dir(&metadata);
+        return Err(error);
+    }
 
-    with_registry_mut(state_dir, |registry| {
+    let metadata_path = sandbox_dir.join("sandbox.json");
+    let metadata_json = match serde_json::to_string_pretty(&metadata) {
+        Ok(json) => json,
+        Err(error) => {
+            cleanup_created_dir(&metadata);
+            return Err(error.into());
+        }
+    };
+    if let Err(error) =
+        crate::fsutil::write_file_atomic(&metadata_path, metadata_json.as_bytes(), 0o600)
+            .with_context(|| {
+                format!(
+                    "failed to write sandbox metadata at {}",
+                    metadata_path.to_string_lossy()
+                )
+            })
+    {
+        cleanup_created_dir(&metadata);
+        return Err(error);
+    }
+
+    if let Err(error) = with_registry_mut(state_dir, |registry| {
         registry.sandboxes.insert(
             metadata.id.clone(),
             RegistrySandbox {
@@ -208,7 +239,10 @@ pub fn create_sandbox_with_options(
             },
         );
         Ok(())
-    })?;
+    }) {
+        cleanup_created_dir(&metadata);
+        return Err(error);
+    }
 
     remove_creation_marker(&sandbox_dir);
 

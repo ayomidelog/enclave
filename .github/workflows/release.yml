@@ -25,11 +25,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # The lifecycle report check compares commit times.
           fetch-depth: 0
       - uses: ./.github/actions/setup
+
+      # One version everywhere: the tag, the binary, the npm packages, and the
+      # Python SDK must agree, or the release ships artifacts that disagree
+      # about what release they are. tools/release/bump-versions.sh sets them.
+      - name: Tag matches every releasable version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF#refs/tags/v}"
+          fail=0
+          check() {
+            if [[ "$1" != "$tag" ]]; then
+              echo "::error::$2 is $1, tag is $tag"
+              fail=1
+            fi
+          }
+          check "$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)" Cargo.toml
+          for package in packages/*/package.json; do
+            check "$(node -p "require('./$package').version")" "$package"
+          done
+          check "$(grep -m1 '^version = ' packages/python/pyproject.toml | cut -d'"' -f2)" packages/python/pyproject.toml
+          exit "$fail"
 
       - name: Formatting, lint, docs, scripts, and tests
         run: bash tools/ci/verify.sh
@@ -48,8 +71,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup
 
@@ -64,43 +88,219 @@ jobs:
       - name: Lifecycle report is current
         run: tools/ci/check-lifecycle-report.sh
 
-  build-and-release:
-    name: build-and-release
+  # One leg per shipped target. The gnu legs build natively: x86_64 stays on
+  # ubuntu-22.04 so the binary runs against glibc 2.35 (Ubuntu 22.04, Debian
+  # 12) instead of inheriting a newer libc, and aarch64 builds on a native ARM
+  # runner rather than under emulation. The musl leg is a static binary for
+  # Alpine and minimal containers, linked with the musl toolchain. Each leg
+  # signs and self-checks its own archive, then hands it to the publish job.
+  build:
+    name: build (${{ matrix.name }})
     needs: [verify, perf]
-    # Build against glibc 2.35 so release binaries also run on Ubuntu 22.04
-    # and Debian 12, instead of inheriting the newer ubuntu-latest libc.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: linux-x86_64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            archive: enclave-linux-x86_64
+          - name: linux-aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: enclave-linux-aarch64
+          - name: linux-x86_64-musl
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            archive: enclave-linux-x86_64-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     permissions:
-      contents: write
+      contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup
 
+      - name: Install the target toolchain
+        run: |
+          set -euo pipefail
+          rustup target add ${{ matrix.target }}
+          target="${{ matrix.target }}"
+          if [[ "$target" == *-musl ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends musl-tools
+          fi
+
       - name: Build release binary
-        run: cargo build --release --locked
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Package the archive
         run: |
           set -euo pipefail
-          test -f target/release/enclave
-          cp target/release/enclave enclave-linux-x86_64
-          tar -czf enclave-linux-x86_64.tar.gz enclave-linux-x86_64
-          sha256sum enclave-linux-x86_64.tar.gz >enclave-linux-x86_64.tar.gz.sha256
+          binary=target/${{ matrix.target }}/release/enclave
+          netd=target/${{ matrix.target }}/release/enclave-netd
+          test -f "$binary"
+          test -f "$netd"
+          rm -rf stage
+          mkdir -p stage
+          cp "$binary" stage/enclave
+          cp "$netd" stage/enclave-netd
+          tar -czf ${{ matrix.archive }}.tar.gz -C stage enclave enclave-netd
+          sha256sum ${{ matrix.archive }}.tar.gz >${{ matrix.archive }}.tar.gz.sha256
+
+      # The signature is what proves the archive came from this repository; the
+      # checksum beside it only proves the download was intact. The secret key
+      # lives in the ENCLAVE_MINISIGN_KEY repository secret and never in the
+      # tree; its public half is pinned at packaging/release.pub. A release
+      # without a signature is refused rather than shipped unsigned.
+      - name: Install minisign
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+
+      - name: Sign the archive
+        env:
+          MINISIGN_KEY: ${{ secrets.ENCLAVE_MINISIGN_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${MINISIGN_KEY:-}" ]]; then
+            echo '::error::ENCLAVE_MINISIGN_KEY is not set; releases must be signed'
+            exit 1
+          fi
+          key=$(mktemp)
+          trap 'shred -u "$key"' EXIT
+          printf '%s' "$MINISIGN_KEY" >"$key"
+          minisign -S -m ${{ matrix.archive }}.tar.gz -s "$key" \
+            -x ${{ matrix.archive }}.tar.gz.minisig \
+            -t "timestamp:$(date -u +%s) ${{ matrix.archive }}.tar.gz"
+          sha256sum ${{ matrix.archive }}.tar.gz.minisig >${{ matrix.archive }}.tar.gz.minisig.sha256
+          minisign -V -m ${{ matrix.archive }}.tar.gz -p packaging/release.pub \
+            -x ${{ matrix.archive }}.tar.gz.minisig
 
       # The archive is what a user downloads, so it is unpacked, checked against the
       # checksum published beside it, and executed here rather than assumed to work
-      # because the binary inside the build directory did.
+      # because the binary inside the build directory did. Every leg runs on its
+      # own architecture, so the execution check is native everywhere.
       - name: Check the archive unpacks, matches its checksum, and runs
         run: |
           set -euo pipefail
-          sha256sum -c enclave-linux-x86_64.tar.gz.sha256
+          sha256sum -c ${{ matrix.archive }}.tar.gz.sha256
           work=$(mktemp -d)
-          tar -xzf enclave-linux-x86_64.tar.gz -C "$work"
-          "$work/enclave-linux-x86_64" --version
+          tar -xzf ${{ matrix.archive }}.tar.gz -C "$work"
+          "$work/${{ matrix.archive }}" --version
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.name }}
+          path: |
+            ${{ matrix.archive }}
+            ${{ matrix.archive }}.tar.gz
+            ${{ matrix.archive }}.tar.gz.sha256
+            ${{ matrix.archive }}.tar.gz.minisig
+            ${{ matrix.archive }}.tar.gz.minisig.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      # Native packages ship for x86_64 only: the tooling builds for its host,
+      # and cross-building them would need a second toolchain per format. The
+      # binary is the one this leg already built and self-checked, moved where
+      # the packagers expect a native release build.
+      - name: Build the deb and rpm
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          set -euo pipefail
+          mkdir -p target/release
+          cp target/${{ matrix.target }}/release/enclave target/release/enclave
+          cargo +stable install cargo-deb --version 3.8.0 --locked
+          cargo +stable install cargo-generate-rpm --version 0.21.1 --locked
+          cargo deb --no-build
+          cargo generate-rpm --auto-req no
+          dpkg-deb --info target/debian/*.deb
+          ls target/generate-rpm/*.rpm
+
+      - name: Upload the packages
+        if: matrix.name == 'linux-x86_64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-linux-x86_64
+          path: |
+            target/debian/*.deb
+            target/generate-rpm/*.rpm
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download the archives
+        uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
+        with:
+          pattern: archive-*
+          merge-multiple: true
+
+      - name: Download the packages
+        uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
+        with:
+          pattern: packages-*
+          merge-multiple: true
+
+      # Syft reads the lockfile rather than the build directory, so the SBOM
+      # describes the dependency set without walking target/. One SBOM covers
+      # every leg: the dependency set does not vary by target.
+      - name: Prepare the SBOM input
+        run: |
+          set -euo pipefail
+          mkdir sbom-input
+          cp Cargo.toml Cargo.lock sbom-input/
+
+      - name: Generate the SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: sbom-input
+          format: cyclonedx-json
+          output-file: enclave.sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: false
+
+      - name: Checksum the SBOM
+        run: |
+          set -euo pipefail
+          sha256sum enclave.sbom.cdx.json >enclave.sbom.cdx.json.sha256
+
+      - name: Attest the archives and SBOM
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            enclave-linux-x86_64.tar.gz
+            enclave-linux-aarch64.tar.gz
+            enclave-linux-x86_64-musl.tar.gz
+            enclave.sbom.cdx.json
+
+      - name: Attest the SBOM contents
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: enclave-linux-x86_64.tar.gz
+          sbom-path: enclave.sbom.cdx.json
 
       - name: Attach the lifecycle report
         run: cp docs/lifecycle-report.md lifecycle-report.md
@@ -108,21 +308,38 @@ jobs:
       - name: Summarize the release
         run: |
           {
-            echo '## Release archive'
+            echo '## Release archives'
             echo
             echo '```'
             ./enclave-linux-x86_64 --version
-            cat enclave-linux-x86_64.tar.gz.sha256
+            sha256sum -c enclave-linux-x86_64.tar.gz.sha256
+            sha256sum -c enclave-linux-aarch64.tar.gz.sha256
+            sha256sum -c enclave-linux-x86_64-musl.tar.gz.sha256
+            cat enclave.sbom.cdx.json.sha256
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
             enclave-linux-x86_64.tar.gz
             enclave-linux-x86_64.tar.gz.sha256
+            enclave-linux-x86_64.tar.gz.minisig
+            enclave-linux-x86_64.tar.gz.minisig.sha256
+            enclave-linux-aarch64.tar.gz
+            enclave-linux-aarch64.tar.gz.sha256
+            enclave-linux-aarch64.tar.gz.minisig
+            enclave-linux-aarch64.tar.gz.minisig.sha256
+            enclave-linux-x86_64-musl.tar.gz
+            enclave-linux-x86_64-musl.tar.gz.sha256
+            enclave-linux-x86_64-musl.tar.gz.minisig
+            enclave-linux-x86_64-musl.tar.gz.minisig.sha256
+            enclave.sbom.cdx.json
+            enclave.sbom.cdx.json.sha256
+            enclave_*.deb
+            enclave-*.rpm
             lifecycle-report.md
           generate_release_notes: true
 
@@ -130,8 +347,138 @@ jobs:
       # is kept with the run as well as with the release. A tag pushed from a
       # branch, which is what a manual dispatch is, still gets the artifact.
       - name: Upload the lifecycle report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lifecycle-report
           path: lifecycle-report.md
           retention-days: 90
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: |
+            enclave.sbom.cdx.json
+            enclave.sbom.cdx.json.sha256
+          retention-days: 90
+
+  # The daemon image is the x86_64 binary plus the host tools it shells out
+  # to. It builds with the docker already on the runner rather than with
+  # third-party actions, and pushes only for tags; anything else only proves
+  # the Dockerfile still builds.
+  container:
+    name: container
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the x86_64 archive
+        uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
+        with:
+          name: archive-linux-x86_64
+          path: image-context
+
+      - name: Assemble the build context
+        run: |
+          set -euo pipefail
+          cp packaging/Dockerfile image-context/Dockerfile
+          cp image-context/enclave-linux-x86_64 image-context/enclave
+
+      - name: Log in to ghcr
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Build the image
+        run: |
+          set -euo pipefail
+          ref="${{ github.ref }}"
+          if [[ "$ref" == refs/tags/v* ]]; then
+            version="${{ github.ref_name }}"
+            version="${version#v}"
+          else
+            version="edge"
+          fi
+          echo "ENCLAVE_IMAGE_TAG=$version" >>"$GITHUB_ENV"
+          docker build -t "ghcr.io/ayomidelog/enclave:$version" image-context
+          docker run --rm "ghcr.io/ayomidelog/enclave:$version" --version
+
+      - name: Push the image
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          docker push "ghcr.io/ayomidelog/enclave:${{ env.ENCLAVE_IMAGE_TAG }}"
+
+  # The SDKs ship to their registries only after the binary release published:
+  # they share its version, and a failed binary release must not leave SDKs
+  # claiming it. npm needs the NPM_TOKEN automation secret; PyPI uses trusted
+  # publishing (the enclave-sdk project must list this repository as a trusted
+  # publisher). Both run only for tags; anything else only proves the packages
+  # still pack and the versions still agree.
+  npm:
+    name: npm
+    needs: [publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+
+      - name: Publish the @enclave packages
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo '::error::NPM_TOKEN is not set; cannot publish to npm'
+            exit 1
+          fi
+          npm config set registry https://registry.npmjs.org/
+          bash tools/release/publish-npm.sh
+
+      - name: Dry-run the @enclave packages
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        run: bash tools/release/publish-npm.sh --dry-run
+
+  pypi:
+    name: pypi
+    needs: [publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+
+      - name: Build the distributions
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade build
+          cd packages/python
+          python3 -m build
+
+      - name: Publish enclave-sdk to PyPI
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: pypa/gh-action-pypi-publish@76edd2b212d1511bec315bd8a9cbf5c2f74d9f9 # v1.13.0
+        with:
+          packages-dir: packages/python/dist/

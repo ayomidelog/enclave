@@ -35,6 +35,14 @@ pub fn remove_bridge_if_idle() -> Result<bool> {
     if !bridge_members()?.is_empty() {
         return Ok(false);
     }
+    // Settle recheck: another daemon on this host may be between creating
+    // a workspace veth and attaching it. Deleting the bridge in that
+    // window strands its attach (and detaches its existing veths), so
+    // confirm idleness again after a beat before removing.
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    if !bridge_exists()? || !bridge_members()?.is_empty() {
+        return Ok(false);
+    }
 
     run_ip(&["link", "set", BRIDGE_NAME, "down"])?;
     run_ip(&["link", "delete", BRIDGE_NAME, "type", "bridge"])?;

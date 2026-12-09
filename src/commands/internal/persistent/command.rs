@@ -4,6 +4,10 @@
 //! than a second entry into them. Its output is drained while it runs, because a pipe
 //! that fills would block the child.
 
+use std::io::{Seek, SeekFrom, Write};
+
+use base64::Engine;
+
 use super::*;
 use crate::commands::internal::terminate_group_descendants;
 
@@ -28,6 +32,40 @@ pub(super) fn handle_persistent_command(
         bail!("workspace runtime pidfd is no longer alive");
     }
     let cwd = crate::workspace::sanitize_workspace_cwd(&request.cwd);
+    let stdin = match request.stdin_base64.as_deref() {
+        None => None,
+        Some(encoded) => {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .context("invalid persistent command stdin")?;
+            if bytes.len() > 16 * 1024 * 1024 {
+                bail!("persistent command stdin exceeds 16 MiB");
+            }
+            Some(bytes)
+        }
+    };
+    let stdin_file = match stdin {
+        Some(bytes) => {
+            let fd = unsafe {
+                libc::memfd_create(
+                    c"enclave-stdin".as_ptr() as *const libc::c_char,
+                    libc::MFD_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error())
+                    .context("failed to create persistent command stdin");
+            }
+            let mut file = unsafe { File::from_raw_fd(fd) };
+            file.write_all(&bytes)
+                .context("failed to write persistent command stdin")?;
+            file.seek(SeekFrom::Start(0))
+                .context("failed to rewind persistent command stdin")?;
+            Some(file)
+        }
+        None => None,
+    };
+    let secret_dir = super::secrets::SecretDirectory::create(&request.secret_env)?;
     let (stdout_reader, stdout_writer) = create_pipe()?;
     let (stderr_reader, stderr_writer) = create_pipe()?;
     let child = unsafe { fork() }.context("failed to fork persistent command")?;
@@ -35,8 +73,8 @@ pub(super) fn handle_persistent_command(
         ForkResult::Parent { child } => {
             drop(stdout_writer);
             drop(stderr_writer);
-            let (code, stdout, stderr, output_drain) =
-                drain_command_pipes(stdout_reader, stderr_reader, child)?;
+            drop(stdin_file);
+            let drained = drain_command_pipes(stdout_reader, stderr_reader, child)?;
             // A foreground command must not leave background work behind; the
             // explicit background mode is the only way to keep a descendant.
             let cleanup = terminate_group_descendants();
@@ -54,16 +92,18 @@ pub(super) fn handle_persistent_command(
                     cleanup.remaining
                 );
             }
-            if output_drain.timed_out {
+            if drained.output.timed_out {
                 eprintln!(
                     "enclave: stopped draining output {}ms after the command exited; a descendant still held a pipe open",
-                    output_drain.grace.as_millis()
+                    drained.output.grace.as_millis()
                 );
             }
+            drop(secret_dir);
             let response = PersistentCommandResponse {
-                exit_code: code,
-                stdout: crate::workspace::session::output_to_string(stdout),
-                stderr: crate::workspace::session::output_to_string(stderr),
+                exit_code: drained.code,
+                signal: drained.signal.map(signal_name),
+                stdout: crate::workspace::session::output_to_string(drained.stdout),
+                stderr: crate::workspace::session::output_to_string(drained.stderr),
             };
             serde_json::to_writer(&mut stream, &response)
                 .context("failed to write persistent command response")?;
@@ -73,6 +113,9 @@ pub(super) fn handle_persistent_command(
             Ok(())
         }
         ForkResult::Child => {
+            if let Some(stdin_file) = stdin_file {
+                redirect_pipe_to_stdio(stdin_file, libc::STDIN_FILENO)?;
+            }
             redirect_pipe_to_stdio(stdout_writer, libc::STDOUT_FILENO)?;
             redirect_pipe_to_stdio(stderr_writer, libc::STDERR_FILENO)?;
             if let Err(error) = run_workspace_command_child(
@@ -81,6 +124,10 @@ pub(super) fn handle_persistent_command(
                 &request.sandbox_id,
                 &request.workspace_id,
                 &request.command,
+                secret_dir
+                    .as_ref()
+                    .map(super::secrets::SecretDirectory::path),
+                &request.env,
             ) {
                 eprintln!("enclave: {error:#}");
                 std::process::exit(1);
@@ -99,11 +146,19 @@ pub(crate) struct OutputDrain {
     pub(crate) grace: std::time::Duration,
 }
 
+pub(crate) struct DrainedCommand {
+    pub(crate) code: i32,
+    pub(crate) signal: Option<i32>,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
+    pub(crate) output: OutputDrain,
+}
+
 pub(crate) fn drain_command_pipes(
     stdout_reader: File,
     stderr_reader: File,
     child: Pid,
-) -> Result<(i32, Vec<u8>, Vec<u8>, OutputDrain)> {
+) -> Result<DrainedCommand> {
     set_nonblocking(stdout_reader.as_raw_fd())?;
     set_nonblocking(stderr_reader.as_raw_fd())?;
     let mut stdout_reader = Some(stdout_reader);
@@ -176,8 +231,10 @@ pub(crate) fn drain_command_pipes(
             match waitpid(child, Some(WaitPidFlag::WNOHANG))
                 .context("failed to poll command child")?
             {
-                WaitStatus::Exited(_, code) => child_status = Some(code),
-                WaitStatus::Signaled(_, signal, _) => child_status = Some(128 + signal as i32),
+                WaitStatus::Exited(_, code) => child_status = Some((code, None)),
+                WaitStatus::Signaled(_, signal, _) => {
+                    child_status = Some((128 + signal as i32, Some(signal as i32)))
+                }
                 WaitStatus::StillAlive => {}
                 _ => {}
             }
@@ -189,15 +246,17 @@ pub(crate) fn drain_command_pipes(
     let grace = crate::deadlines::runtime_term_grace().get();
     let stdout_closed = drain_after_exit(&mut stdout_reader, &mut stdout, grace)?;
     let stderr_closed = drain_after_exit(&mut stderr_reader, &mut stderr, grace)?;
-    Ok((
-        child_status.unwrap_or(1),
+    let (code, signal) = child_status.unwrap_or((1, None));
+    Ok(DrainedCommand {
+        code,
+        signal,
         stdout,
         stderr,
-        OutputDrain {
+        output: OutputDrain {
             timed_out: !stdout_closed || !stderr_closed,
             grace,
         },
-    ))
+    })
 }
 
 /// Drain what a pipe still holds after the command exited, then stop.
@@ -280,4 +339,40 @@ pub(super) fn set_nonblocking(fd: i32) -> Result<()> {
         return Err(std::io::Error::last_os_error()).context("failed to set pipe nonblocking");
     }
     Ok(())
+}
+
+fn signal_name(signal: i32) -> String {
+    let name = match signal {
+        libc::SIGHUP => "SIGHUP",
+        libc::SIGINT => "SIGINT",
+        libc::SIGQUIT => "SIGQUIT",
+        libc::SIGILL => "SIGILL",
+        libc::SIGTRAP => "SIGTRAP",
+        libc::SIGABRT => "SIGABRT",
+        libc::SIGBUS => "SIGBUS",
+        libc::SIGFPE => "SIGFPE",
+        libc::SIGKILL => "SIGKILL",
+        libc::SIGUSR1 => "SIGUSR1",
+        libc::SIGSEGV => "SIGSEGV",
+        libc::SIGUSR2 => "SIGUSR2",
+        libc::SIGPIPE => "SIGPIPE",
+        libc::SIGALRM => "SIGALRM",
+        libc::SIGTERM => "SIGTERM",
+        libc::SIGCHLD => "SIGCHLD",
+        libc::SIGCONT => "SIGCONT",
+        libc::SIGSTOP => "SIGSTOP",
+        libc::SIGTSTP => "SIGTSTP",
+        libc::SIGTTIN => "SIGTTIN",
+        libc::SIGTTOU => "SIGTTOU",
+        libc::SIGURG => "SIGURG",
+        libc::SIGXCPU => "SIGXCPU",
+        libc::SIGXFSZ => "SIGXFSZ",
+        libc::SIGVTALRM => "SIGVTALRM",
+        libc::SIGPROF => "SIGPROF",
+        libc::SIGWINCH => "SIGWINCH",
+        libc::SIGIO => "SIGIO",
+        libc::SIGSYS => "SIGSYS",
+        _ => return format!("SIG{signal}"),
+    };
+    name.to_string()
 }

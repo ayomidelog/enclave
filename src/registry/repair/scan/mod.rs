@@ -19,14 +19,22 @@ pub(super) fn scan_on_disk(
     strict: bool,
     known: &crate::registry::Registry,
 ) -> Result<DiskScan> {
-    let sandboxes_root = state_dir.join("sandboxes");
     let mut scan = DiskScan::default();
-
-    if !sandboxes_root.exists() {
-        return Ok(scan);
+    for (_, root) in crate::project::sandbox_roots(state_dir)? {
+        if root.is_dir() {
+            scan_root(&root, strict, known, &mut scan)?;
+        }
     }
+    Ok(scan)
+}
 
-    for entry in fs::read_dir(&sandboxes_root)
+fn scan_root(
+    sandboxes_root: &Path,
+    strict: bool,
+    known: &crate::registry::Registry,
+    scan: &mut DiskScan,
+) -> Result<()> {
+    for entry in fs::read_dir(sandboxes_root)
         .with_context(|| format!("failed to read {}", sandboxes_root.display()))?
     {
         let entry = entry?;
@@ -78,7 +86,12 @@ pub(super) fn scan_on_disk(
                     metadata_path.display()
                 );
             }
-            remove_orphan_directory(&sandbox_dir)?;
+            if let Err(err) = remove_orphan_directory(&sandbox_dir) {
+                tracing::warn!(
+                    "registry repair retained orphaned sandbox {} it could not remove: {err:#}",
+                    sandbox_dir.display()
+                );
+            }
             continue;
         }
 
@@ -92,7 +105,12 @@ pub(super) fn scan_on_disk(
                     "registry repair removed sandbox with invalid metadata {}: {err:#}",
                     metadata_path.display()
                 );
-                remove_orphan_directory(&sandbox_dir)?;
+                if let Err(err) = remove_orphan_directory(&sandbox_dir) {
+                    tracing::warn!(
+                        "registry repair retained orphaned sandbox {} it could not remove: {err:#}",
+                        sandbox_dir.display()
+                    );
+                }
                 continue;
             }
         };
@@ -135,7 +153,26 @@ pub(super) fn scan_on_disk(
         normalize_sandbox_metadata(&mut metadata);
         let rootfs_path = PathBuf::from(&metadata.rootfs_path);
         let rootfs_path =
-            crate::fsutil::ensure_path_within(&sandbox_dir, &rootfs_path, "rootfs path")?;
+            match crate::fsutil::ensure_path_within(&sandbox_dir, &rootfs_path, "rootfs path") {
+                Ok(path) => path,
+                Err(error) => {
+                    // One sandbox with an escaping rootfs path must not abort
+                    // the whole repair: skip it like the sibling invalid
+                    // branches do (strict mode still fails loud).
+                    if strict {
+                        return Err(error).context(format!(
+                            "strict repair failed: sandbox '{}' rootfs path escapes its directory",
+                            metadata.id
+                        ));
+                    }
+                    tracing::warn!(
+                    "registry repair skipped sandbox '{}' with escaping rootfs path {}: {error:#}",
+                    metadata.id,
+                    rootfs_path.display()
+                );
+                    continue;
+                }
+            };
         if !rootfs_path.is_dir() {
             if strict {
                 bail!(
@@ -147,7 +184,12 @@ pub(super) fn scan_on_disk(
                 "registry repair removed sandbox directory with missing rootfs {}",
                 sandbox_dir.display()
             );
-            remove_orphan_directory(&sandbox_dir)?;
+            if let Err(err) = remove_orphan_directory(&sandbox_dir) {
+                tracing::warn!(
+                    "registry repair retained orphaned sandbox {} it could not remove: {err:#}",
+                    sandbox_dir.display()
+                );
+            }
             continue;
         }
         ensure_sandbox_layout(&metadata)?;
@@ -167,7 +209,7 @@ pub(super) fn scan_on_disk(
         );
     }
 
-    Ok(scan)
+    Ok(())
 }
 
 mod workspace;

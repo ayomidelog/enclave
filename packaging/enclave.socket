@@ -1,0 +1,14 @@
+[Unit]
+Description=Enclave workspace isolation daemon socket
+Documentation=https://github.com/ayomidelog/enclave
+
+[Socket]
+ListenStream=/run/enclave/manager.sock
+SocketUser=root
+SocketGroup=enclave
+SocketMode=0660
+RuntimeDirectory=enclave
+RuntimeDirectoryMode=0755
+
+[Install]
+WantedBy=sockets.target

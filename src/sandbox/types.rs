@@ -2,6 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use anyhow::{bail, Result};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::resource_limits::{validate_cpu_percent, validate_memory_bytes};
@@ -14,12 +15,13 @@ pub(crate) fn mib(bytes: u64) -> u64 {
     bytes / (1024 * 1024)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BootstrapMethod {
     #[default]
     Debootstrap,
     CachedRootfs,
+    Plugin(String),
 }
 
 impl fmt::Display for BootstrapMethod {
@@ -27,6 +29,7 @@ impl fmt::Display for BootstrapMethod {
         match self {
             BootstrapMethod::Debootstrap => write!(f, "debootstrap"),
             BootstrapMethod::CachedRootfs => write!(f, "cached_rootfs"),
+            BootstrapMethod::Plugin(name) => write!(f, "plugin:{name}"),
         }
     }
 }
@@ -38,15 +41,20 @@ impl FromStr for BootstrapMethod {
         match s {
             "debootstrap" => Ok(BootstrapMethod::Debootstrap),
             "cached_rootfs" => Ok(BootstrapMethod::CachedRootfs),
-            _ => bail!(
-                "unknown bootstrap method '{}'; valid values: debootstrap, cached_rootfs",
-                s
-            ),
+            _ => match s.strip_prefix("plugin:") {
+                Some(name) if !name.is_empty() => {
+                    Ok(BootstrapMethod::Plugin(name.to_string()))
+                }
+                _ => bail!(
+                    "unknown bootstrap method '{}'; valid values: debootstrap, cached_rootfs, plugin:<name>",
+                    s
+                ),
+            },
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SandboxStatus {
     /// A start or resume transition is in progress.
@@ -90,7 +98,7 @@ impl SandboxStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Default)]
 pub struct SandboxLimits {
     pub cpu_percent: Option<f64>,
     pub memory_bytes: Option<u64>,
@@ -225,6 +233,19 @@ impl SandboxLimitsUpdate {
     }
 }
 
+/// One allowed traffic flow between two workspaces of a sandbox.
+///
+/// `from_workspace` may open `protocol` connections to `to_workspace` on
+/// `port`; replies are allowed back. Everything else between workspaces stays
+/// blocked. Workspaces are stored by id; names resolve at write time.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct MeshLink {
+    pub from_workspace: String,
+    pub to_workspace: String,
+    pub port: u16,
+    pub protocol: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SandboxMetadata {
     pub id: String,
@@ -233,6 +254,9 @@ pub struct SandboxMetadata {
     pub mirror: String,
     #[serde(default)]
     pub bootstrap_method: BootstrapMethod,
+    /// Image reference for plugin bootstraps.
+    #[serde(default)]
+    pub image: Option<String>,
     pub created_at: String,
     pub sandbox_path: String,
     pub rootfs_path: String,
@@ -254,14 +278,19 @@ pub struct SandboxMetadata {
     pub limits: SandboxLimits,
     #[serde(default)]
     pub status: SandboxStatus,
+    /// Allowed workspace-to-workspace flows. Empty means fully isolated.
+    #[serde(default)]
+    pub mesh_links: Vec<MeshLink>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxListItem {
     pub id: String,
     pub name: String,
     pub status: SandboxStatus,
     pub workspace_count: usize,
+    #[serde(default)]
+    pub project: String,
 }
 
 /// What `sandbox.resize` changed.
@@ -290,7 +319,7 @@ pub struct SandboxResizeReport {
 /// that way for its whole life. It is reported as a value rather than as a
 /// sentence so a caller can branch on it, with the sentence in the command
 /// output where a person reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RootfsTier {
     /// The rootfs is an OverlayFS mount whose lower layer is the shared cached
@@ -312,7 +341,7 @@ impl RootfsTier {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxStatusReport {
     pub id: String,
     pub name: String,

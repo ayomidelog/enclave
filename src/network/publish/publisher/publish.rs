@@ -50,11 +50,34 @@ impl PortPublisher {
         workspace_ip: &str,
         specs: &[PublishedPortSpec],
     ) -> Result<Vec<PublishedPortStatus>> {
-        self.apply_workspace_ports(
+        self.apply_workspace_ports_strict_with_workspace(
             sandbox_id,
             workspace_id,
             runtime_pid,
             workspace_ip,
+            specs,
+            None,
+        )
+    }
+
+    /// Apply ports with the workspace directory whose ingress policy filters peers.
+    pub fn apply_workspace_ports_strict_with_workspace(
+        &self,
+        sandbox_id: &str,
+        workspace_id: &str,
+        runtime_pid: u32,
+        workspace_ip: &str,
+        specs: &[PublishedPortSpec],
+        workspace_path: Option<&std::path::Path>,
+    ) -> Result<Vec<PublishedPortStatus>> {
+        self.apply_workspace_ports(
+            PublicationTarget {
+                sandbox_id,
+                workspace_id,
+                runtime_pid,
+                workspace_ip,
+                workspace_path,
+            },
             specs,
             PublishMode::Strict,
         )
@@ -68,11 +91,34 @@ impl PortPublisher {
         workspace_ip: &str,
         specs: &[PublishedPortSpec],
     ) -> Result<Vec<PublishedPortStatus>> {
-        self.apply_workspace_ports(
+        self.reconcile_workspace_ports_with_workspace(
             sandbox_id,
             workspace_id,
             runtime_pid,
             workspace_ip,
+            specs,
+            None,
+        )
+    }
+
+    /// Reconcile ports with the workspace directory whose ingress policy filters peers.
+    pub fn reconcile_workspace_ports_with_workspace(
+        &self,
+        sandbox_id: &str,
+        workspace_id: &str,
+        runtime_pid: u32,
+        workspace_ip: &str,
+        specs: &[PublishedPortSpec],
+        workspace_path: Option<&std::path::Path>,
+    ) -> Result<Vec<PublishedPortStatus>> {
+        self.apply_workspace_ports(
+            PublicationTarget {
+                sandbox_id,
+                workspace_id,
+                runtime_pid,
+                workspace_ip,
+                workspace_path,
+            },
             specs,
             PublishMode::BestEffort,
         )
@@ -86,16 +132,13 @@ impl PortPublisher {
 
     pub(super) fn apply_workspace_ports(
         &self,
-        sandbox_id: &str,
-        workspace_id: &str,
-        runtime_pid: u32,
-        workspace_ip: &str,
+        target: PublicationTarget<'_>,
         specs: &[PublishedPortSpec],
         mode: PublishMode,
     ) -> Result<Vec<PublishedPortStatus>> {
         validate_published_ports(specs)?;
 
-        let key = WorkspacePublishKey::new(sandbox_id, workspace_id);
+        let key = WorkspacePublishKey::new(target.sandbox_id, target.workspace_id);
         let old_active = self.take_active_publications(&key);
         shutdown_publications(old_active);
 
@@ -109,11 +152,8 @@ impl PortPublisher {
 
         for spec in specs {
             match ActivePublication::bind(
+                target,
                 spec.clone(),
-                sandbox_id,
-                workspace_id,
-                runtime_pid,
-                workspace_ip,
                 Arc::clone(&self.connections),
                 activity.clone(),
             ) {
@@ -129,8 +169,8 @@ impl PortPublisher {
                         tracing::warn!(
                             "failed to republish {} for workspace {} in sandbox {}: {message}",
                             spec,
-                            workspace_id,
-                            sandbox_id
+                            target.workspace_id,
+                            target.sandbox_id
                         );
                         failures.push(PublishedPortStatus::failed(spec, message));
                     }

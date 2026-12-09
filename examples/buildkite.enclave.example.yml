@@ -1,0 +1,72 @@
+# Example Buildkite pipeline for Enclave (GOAL 14.4).
+#
+# Requires a privileged Linux agent: Enclave creates namespaces, mounts, and
+# cgroup scopes, so the agent host must grant them (a self-hosted Linux agent;
+# docker-based agents need privileged mode). Every daemon command runs under
+# sudo unless the host already grants socket-group access (see docs/ci.md).
+#
+# Mirror of the GitHub Action in action.yml: install a verified release, run
+# host preflight, start an ephemeral daemon, restore cached rootfs archives by
+# digest, reconcile, test, then stop the daemon. On failure the step uploads a
+# bug-report bundle with the buildkite-agent artifact command.
+
+steps:
+  - label: ":package: install enclave and preflight"
+    key: install
+    agents:
+      queue: enclave-privileged
+    commands:
+      - |
+        set -euo pipefail
+        : "${ENCLAVE_VERSION:=latest}"
+        base="https://github.com/ayomidelog/enclave/releases/download"
+        if [ "$ENCLAVE_VERSION" = "latest" ]; then
+          url="$base/latest/download/enclave-linux-x86_64.tar.gz"
+        else
+          tag="v${ENCLAVE_VERSION#v}"
+          url="$base/$tag/enclave-linux-x86_64.tar.gz"
+        fi
+        mkdir -p .enclave/bin .enclave-runtime .enclave-state
+        curl -fsSL --proto '=https' --retry 3 -o /tmp/enclave.tar.gz "$url"
+        curl -fsSL --proto '=https' --retry 3 -o /tmp/enclave.tar.gz.sha256 "$url.sha256"
+        (cd /tmp && sha256sum -c enclave.tar.gz.sha256)
+        tar -xzf /tmp/enclave.tar.gz -C /tmp
+        install -m 0755 /tmp/enclave-linux-x86_64 .enclave/bin/enclave
+        .enclave/bin/enclave --version
+        .enclave/bin/enclave doctor --host
+      - |
+        set -euo pipefail
+        if [ -d .cache/enclave/rootfs ]; then
+          for archive in .cache/enclave/rootfs/*.tar.gz; do
+            [ -e "$archive" ] || continue
+            sudo -E .enclave/bin/enclave rootfs import --state-dir .enclave-state "$archive" || true
+          done
+        fi
+        sudo -E .enclave/bin/enclave --socket .enclave-runtime/manager.sock daemon start \
+          --state-dir .enclave-state \
+          --pid-file .enclave-runtime/manager.pid \
+          --wait-secs 30 --ephemeral
+
+  - label: ":test_tube: reconcile and test"
+    key: test
+    depends_on: install
+    agents:
+      queue: enclave-privileged
+    commands:
+      - sudo -E .enclave/bin/enclave --socket .enclave-runtime/manager.sock up
+      - sudo -E .enclave/bin/enclave --socket .enclave-runtime/manager.sock workspace exec sandbox workspace -- npm test
+
+  - label: ":broom: stop daemon"
+    depends_on: test
+    if: build.state != "canceling"
+    agents:
+      queue: enclave-privileged
+    commands:
+      - |
+        if [ "$BUILDKITE_COMMAND_EXIT_STATUS" != "0" ]; then
+          mkdir -p enclave-logs
+          sudo -E .enclave/bin/enclave --socket .enclave-runtime/manager.sock bug-report \
+            --output enclave-logs/bug-report.tar.gz || true
+          buildkite-agent artifact upload "enclave-logs/**/*"
+        fi
+        sudo -E .enclave/bin/enclave --socket .enclave-runtime/manager.sock daemon stop || true

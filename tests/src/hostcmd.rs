@@ -1,6 +1,8 @@
 use super::*;
 
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[test]
 fn a_successful_command_returns_its_output() {
@@ -144,4 +146,30 @@ fn a_timeout_names_the_variable_that_raises_it() {
         "the message should name the override: {rendered}"
     );
     assert!(rendered.contains("did not finish within"), "{rendered}");
+}
+
+#[test]
+fn a_cancellable_command_is_stopped_and_reports_cancellation() {
+    let token = Arc::new(AtomicBool::new(false));
+    let _scope = crate::operation::CancellationScope::enter(Some(token.clone()));
+    let trigger = token.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        trigger.store(true, Ordering::SeqCst);
+    });
+    let started = Instant::now();
+    let error = HostCommand::new("/bin/sh")
+        .args(["-c", "sleep 30"])
+        .timeout(Duration::from_secs(10))
+        .run_checked_cancellable()
+        .expect_err("a cancelled command must not report success");
+    assert_eq!(
+        crate::error::code_of(&error),
+        crate::error::ErrorCode::Cancelled
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "cancellation must stop the command promptly, took {:?}",
+        started.elapsed()
+    );
 }

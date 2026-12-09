@@ -15,7 +15,7 @@ use clap::parser::ValueSource;
 use clap::ArgMatches;
 
 use crate::cli::{Cli, Commands, DaemonCommands};
-use crate::config::FileConfig;
+use crate::config::{FileConfig, ProjectConfig};
 
 /// Fill in every value the config file supplies and the command line did not.
 pub(crate) fn apply_config_defaults(cli: &mut Cli, matches: &ArgMatches, file_config: &FileConfig) {
@@ -26,23 +26,23 @@ pub(crate) fn apply_config_defaults(cli: &mut Cli, matches: &ArgMatches, file_co
     }
 
     match &mut cli.command {
-        Commands::Daemon { command } => match command {
+        Commands::Daemon { command } => match command.as_mut() {
             DaemonCommands::Run(args) => {
                 let run_matches = nested_subcommand_matches(matches, &["daemon", "run"]);
-                apply_daemon_common_defaults(args, run_matches, file_config);
-                apply_sweep_defaults(args, run_matches, file_config);
+                apply_daemon_common_defaults(&mut args.launch, run_matches, file_config);
+                apply_sweep_defaults(&mut args.launch, run_matches, file_config);
             }
             DaemonCommands::Start(args) => {
                 let start_matches = nested_subcommand_matches(matches, &["daemon", "start"]);
-                apply_daemon_common_defaults(args, start_matches, file_config);
-                apply_sweep_defaults(args, start_matches, file_config);
+                apply_daemon_common_defaults(&mut args.launch, start_matches, file_config);
+                apply_sweep_defaults(&mut args.launch, start_matches, file_config);
                 if arg_uses_default_opt(start_matches, "wait_secs") {
                     if let Some(wait_secs) = file_config.wait_secs {
                         args.wait_secs = wait_secs;
                     }
                 }
             }
-            DaemonCommands::Stop | DaemonCommands::Status => {}
+            DaemonCommands::Stop(_) | DaemonCommands::Status | DaemonCommands::Drain(_) => {}
         },
         Commands::Create(args) => {
             let create_matches = nested_subcommand_matches(matches, &["create"]);
@@ -86,6 +86,31 @@ pub(crate) fn apply_config_defaults(cli: &mut Cli, matches: &ArgMatches, file_co
         },
         _ => {}
     }
+}
+
+/// Apply project-local connection settings after the user config.
+pub(crate) fn apply_project_defaults(
+    cli: &mut Cli,
+    matches: &ArgMatches,
+    project_config: Option<&ProjectConfig>,
+    file_config: &FileConfig,
+) -> anyhow::Result<()> {
+    let socket_flag = (!arg_uses_default(matches, "socket")).then(|| cli.socket.clone());
+    let start_daemon_flag = matches.value_source("start_daemon") == Some(ValueSource::CommandLine);
+    let resolved = crate::config::resolve_connection(
+        socket_flag,
+        start_daemon_flag,
+        project_config,
+        file_config.socket.as_ref(),
+    )?;
+    cli.socket = resolved.socket;
+    if resolved.autostart {
+        cli.start_daemon = true;
+    }
+    if cli.project.is_none() {
+        cli.project = resolved.project;
+    }
+    Ok(())
 }
 
 fn apply_state_dir_default(
@@ -150,6 +175,15 @@ fn apply_daemon_common_defaults(
         args.max_running_workspaces_mut()
             .clone_from(&file_config.max_running_workspaces);
     }
+    if arg_is_unset_opt(matches, "socket_group") {
+        args.socket_group_mut()
+            .clone_from(&file_config.socket_group);
+    }
+    if arg_uses_default_opt(matches, "metrics_enabled") {
+        if let Some(enabled) = file_config.metrics_enabled {
+            *args.metrics_enabled_mut() = enabled;
+        }
+    }
 }
 
 fn apply_sweep_defaults(
@@ -192,25 +226,7 @@ trait SweepDefaults {
     fn detached_process_threshold_mut(&mut self) -> &mut u64;
 }
 
-impl SweepDefaults for crate::cli::RunArgs {
-    fn sweep_interval_secs_mut(&mut self) -> &mut u64 {
-        &mut self.sweep_interval_secs
-    }
-    fn sweep_enabled_mut(&mut self) -> &mut bool {
-        &mut self.sweep_enabled
-    }
-    fn evict_idle_mut(&mut self) -> &mut bool {
-        &mut self.evict_idle
-    }
-    fn task_count_threshold_mut(&mut self) -> &mut u64 {
-        &mut self.task_count_threshold
-    }
-    fn detached_process_threshold_mut(&mut self) -> &mut u64 {
-        &mut self.detached_process_threshold
-    }
-}
-
-impl SweepDefaults for crate::cli::StartArgs {
+impl SweepDefaults for crate::cli::DaemonLaunchArgs {
     fn sweep_interval_secs_mut(&mut self) -> &mut u64 {
         &mut self.sweep_interval_secs
     }
@@ -244,6 +260,8 @@ trait DaemonDefaults {
     fn default_workspace_cpu_percent_mut(&mut self) -> &mut Option<f64>;
     fn default_workspace_max_processes_mut(&mut self) -> &mut Option<u64>;
     fn max_running_workspaces_mut(&mut self) -> &mut Option<usize>;
+    fn socket_group_mut(&mut self) -> &mut Option<String>;
+    fn metrics_enabled_mut(&mut self) -> &mut bool;
 }
 
 /// The single path the rootfs commands share.
@@ -251,7 +269,7 @@ trait StateDirDefault {
     fn state_dir_mut(&mut self) -> &mut std::path::PathBuf;
 }
 
-impl DaemonDefaults for crate::cli::RunArgs {
+impl DaemonDefaults for crate::cli::DaemonLaunchArgs {
     fn state_dir_mut(&mut self) -> &mut std::path::PathBuf {
         &mut self.state_dir
     }
@@ -282,38 +300,11 @@ impl DaemonDefaults for crate::cli::RunArgs {
     fn max_running_workspaces_mut(&mut self) -> &mut Option<usize> {
         &mut self.max_running_workspaces
     }
-}
-
-impl DaemonDefaults for crate::cli::StartArgs {
-    fn state_dir_mut(&mut self) -> &mut std::path::PathBuf {
-        &mut self.state_dir
+    fn socket_group_mut(&mut self) -> &mut Option<String> {
+        &mut self.socket_group
     }
-    fn pid_file_mut(&mut self) -> &mut std::path::PathBuf {
-        &mut self.pid_file
-    }
-    fn debootstrap_binary_mut(&mut self) -> &mut String {
-        &mut self.debootstrap_binary
-    }
-    fn workspace_apparmor_profile_mut(&mut self) -> &mut Option<String> {
-        &mut self.workspace_apparmor_profile
-    }
-    fn workspace_selinux_label_mut(&mut self) -> &mut Option<String> {
-        &mut self.workspace_selinux_label
-    }
-    fn idle_stop_after_secs_mut(&mut self) -> &mut Option<u64> {
-        &mut self.idle_stop_after_secs
-    }
-    fn destroy_after_secs_mut(&mut self) -> &mut Option<u64> {
-        &mut self.destroy_after_secs
-    }
-    fn default_workspace_cpu_percent_mut(&mut self) -> &mut Option<f64> {
-        &mut self.default_workspace_cpu_percent
-    }
-    fn default_workspace_max_processes_mut(&mut self) -> &mut Option<u64> {
-        &mut self.default_workspace_max_processes
-    }
-    fn max_running_workspaces_mut(&mut self) -> &mut Option<usize> {
-        &mut self.max_running_workspaces
+    fn metrics_enabled_mut(&mut self) -> &mut bool {
+        &mut self.metrics_enabled
     }
 }
 

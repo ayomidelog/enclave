@@ -111,11 +111,18 @@ fn cancelling_reaches_the_command_descendant_too() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let child_pid: u32 = std::fs::read_to_string(&child_pid_path)
-        .expect("read descendant pid")
-        .trim()
-        .parse()
-        .expect("parse descendant pid");
+    let child_pid: u32 = loop {
+        if let Ok(raw) = std::fs::read_to_string(&child_pid_path) {
+            if let Ok(pid) = raw.trim().parse() {
+                break pid;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "descendant pid was not written"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
 
     cancel_workspace_command(&workspace.root).expect("cancel command group");
     let _ = helper.wait();

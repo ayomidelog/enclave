@@ -16,11 +16,13 @@ use std::fs;
 fn sandbox_metadata(temp_dir: &std::path::Path) -> SandboxMetadata {
     let sandbox_dir = temp_dir.join("sandbox");
     SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),
@@ -56,6 +58,7 @@ fn workspace_metadata(
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_dir.to_string_lossy().to_string(),
         filesystem_path: workspace_dir.join("fs").to_string_lossy().to_string(),
@@ -89,6 +92,9 @@ fn workspace_metadata(
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     }
 }
 
@@ -108,6 +114,7 @@ fn transitional_workspace(
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_dir.to_string_lossy().to_string(),
         filesystem_path: workspace_dir.join("fs").to_string_lossy().to_string(),
@@ -143,17 +150,22 @@ fn transitional_workspace(
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
     (workspace, workspace_dir)
 }
 
 fn reconcile_sandbox(sandbox_dir: &std::path::Path) -> SandboxMetadata {
     SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),

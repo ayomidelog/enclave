@@ -28,6 +28,19 @@ pub(crate) fn stop_running_workspaces_in_sandbox(
             .collect::<Vec<_>>())
     })?;
 
+    for workspace in &targets {
+        if workspace.status == WorkspaceStatus::Paused {
+            let cgroup =
+                crate::workspace::workspace_cgroup_path(&workspace.sandbox_id, &workspace.id);
+            if !crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, false)? {
+                bail!(
+                    "workspace '{}' is paused but has no cgroup to thaw",
+                    workspace.id
+                );
+            }
+        }
+    }
+
     let stop_targets = targets
         .iter()
         .filter_map(|workspace| {
@@ -103,6 +116,13 @@ pub(crate) fn stop_running_workspaces_in_sandbox(
             }
             failed_ids.push(cleanup::format_network_cleanup_error(&report));
         }
+    }
+
+    // Drop cached DNS proxy views for stopped workspaces now, not at TTL
+    // expiry: an address reused within the window must not inherit the
+    // stopped workspace's policy (the single-stop path already does this).
+    for workspace_id in &stopped_ids {
+        crate::network::dns_proxy::invalidate_workspace(workspace_id);
     }
 
     if !stopped_ids.is_empty() {

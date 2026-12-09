@@ -1,0 +1,94 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "LeaseTarget": {
+      "properties": {
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sandbox": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "OnRelease": {
+      "properties": {
+        "if_last": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspaces": {
+          "default": "keep",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "properties": {
+    "best_effort": {
+      "default": false,
+      "type": "boolean"
+    },
+    "connection_bound": {
+      "default": false,
+      "type": "boolean"
+    },
+    "expires_at": {
+      "type": "string"
+    },
+    "holder": {
+      "type": "string"
+    },
+    "lease_id": {
+      "type": "string"
+    },
+    "on_release": {
+      "$ref": "#/definitions/OnRelease"
+    },
+    "project": {
+      "default": "",
+      "type": "string"
+    },
+    "target": {
+      "$ref": "#/definitions/LeaseTarget"
+    },
+    "ttl_ms": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "uid": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "expires_at",
+    "holder",
+    "lease_id",
+    "on_release",
+    "target",
+    "ttl_ms",
+    "uid"
+  ],
+  "title": "LeaseView",
+  "type": "object"
+}

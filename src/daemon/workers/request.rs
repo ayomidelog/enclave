@@ -5,6 +5,9 @@
 //! the same boundary, because six panics would otherwise leave the daemon
 //! accepting connections while nothing answered a lifecycle request.
 
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+
 use super::*;
 
 /// The request-line prefix the dispatcher is willing to inspect.
@@ -82,6 +85,7 @@ pub(super) enum RequestClass {
 pub(super) struct PeekedRequest {
     pub(super) class: RequestClass,
     pub(super) workspace_key: Option<String>,
+    pub(super) project: Option<String>,
 }
 
 impl Default for PeekedRequest {
@@ -89,6 +93,7 @@ impl Default for PeekedRequest {
         Self {
             class: RequestClass::Control,
             workspace_key: None,
+            project: None,
         }
     }
 }
@@ -115,47 +120,85 @@ pub(super) fn peek_workspace_key(stream: &UnixStream) -> Option<String> {
     peek_request(stream).workspace_key
 }
 
-/// Inspect a request without consuming it, classifying from the parsed action.
+/// Inspect a request without consuming it, classifying from its request line.
 ///
-/// Matching action names as substrings let a command argument or a parameter
-/// value move an unrelated request into the exec pool, and a request split across
-/// writes could fall back to the control pool while it was really an exec. This
-/// waits briefly for the newline-terminated line and parses it as JSON, so the
-/// decision comes from the `action` field rather than from text anywhere in the
-/// payload.
+/// The class comes from the path segments rather than from text anywhere in
+/// the payload, so a command argument or a parameter value cannot move an
+/// unrelated request into the exec pool.
 pub(super) fn peek_request(stream: &UnixStream) -> PeekedRequest {
-    let Some(line) = peek_request_line(stream) else {
+    let Some(head) = peek_request_head(stream) else {
         return PeekedRequest::default();
     };
-    let Ok(request) = serde_json::from_slice::<crate::protocol::Request>(&line) else {
+    peek_http(&head)
+}
+
+fn peek_http(head: &[u8]) -> PeekedRequest {
+    let text = String::from_utf8_lossy(head);
+    let mut lines = text.split("\r\n");
+    let Some(request_line) = lines.next() else {
         return PeekedRequest::default();
     };
-    let class = match request.action.as_str() {
-        "workspace.cp" => RequestClass::Transfer,
-        // `workspace.exec` and `sandbox.exec_setup` both run a caller-supplied
-        // program, so neither may occupy a control worker.
-        "workspace.exec" | "sandbox.exec_setup" => RequestClass::Exec,
-        _ => RequestClass::Control,
+    let mut words = request_line.split_whitespace();
+    let Some(_method) = words.next() else {
+        return PeekedRequest::default();
+    };
+    let Some(target) = words.next() else {
+        return PeekedRequest::default();
+    };
+    let path = target.split('?').next().unwrap_or(target);
+    let project = lines
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("enclave-project"))
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    // Classify on the verb segment only (after the sandbox/workspace id),
+    // never on any segment: a sandbox or workspace literally named "exec"
+    // or "files" must not route its status/list calls to those pools.
+    let verb_after = |marker: &str| {
+        segments
+            .windows(3)
+            .find(|window| window[0] == marker)
+            .map(|window| window[2])
+    };
+    let sandbox_verb = verb_after("sandboxes");
+    let workspace_verb = verb_after("workspaces");
+    let is_exec_verb =
+        |verb: Option<&str>| matches!(verb, Some("exec" | "exec-setup" | "stream" | "events"));
+    let is_transfer_verb = |verb: Option<&str>| matches!(verb, Some("cp" | "files"));
+    // exec/stream is a two-segment verb under a workspace; the first
+    // segment ("exec") already classifies it.
+    let stream_subverb = workspace_verb == Some("exec")
+        && segments
+            .windows(2)
+            .any(|window| window[0] == "exec" && window[1] == "stream");
+    let class = if is_exec_verb(workspace_verb) || is_exec_verb(sandbox_verb) || stream_subverb {
+        RequestClass::Exec
+    } else if is_transfer_verb(workspace_verb) || is_transfer_verb(sandbox_verb) {
+        RequestClass::Transfer
+    } else {
+        RequestClass::Control
     };
     let workspace_key = (class == RequestClass::Exec)
-        .then(|| workspace_key_from_params(&request.params))
+        .then(|| {
+            segments
+                .windows(2)
+                .find(|pair| pair[0] == "workspaces")
+                .map(|pair| pair[1].to_string())
+        })
         .flatten();
     PeekedRequest {
         class,
         workspace_key,
+        project,
     }
 }
 
-fn workspace_key_from_params(params: &serde_json::Value) -> Option<String> {
-    ["workspace", "workspace_id", "name"]
-        .into_iter()
-        .find_map(|field| params.get(field).and_then(serde_json::Value::as_str))
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-}
-
-/// Return the newline-terminated request line without consuming socket bytes.
-fn peek_request_line(stream: &UnixStream) -> Option<Vec<u8>> {
+/// Return the request head without consuming socket bytes.
+///
+/// A request ends at the blank line after its headers, which carries the
+/// project header the queue needs.
+fn peek_request_head(stream: &UnixStream) -> Option<Vec<u8>> {
     let deadline = std::time::Instant::now() + PEEK_WAIT;
     let mut buffer = vec![0u8; MAX_PEEK_BYTES];
     loop {
@@ -182,11 +225,20 @@ fn peek_request_line(stream: &UnixStream) -> Option<Vec<u8>> {
             return None;
         }
         let bytes = &buffer[..size as usize];
-        if let Some(end) = bytes.iter().position(|byte| *byte == b'\n') {
+        if let Some(end) = find_bytes(bytes, b"\r\n\r\n") {
+            return Some(bytes[..end].to_vec());
+        }
+        if let Some(end) = find_bytes(bytes, b"\n\n") {
             return Some(bytes[..end].to_vec());
         }
         if remaining.is_zero() {
             return None;
         }
     }
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }

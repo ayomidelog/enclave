@@ -11,7 +11,10 @@
 mod args;
 mod credentials;
 mod detached;
+mod pty;
+mod streaming;
 
+use serde_json::Value;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -32,7 +35,102 @@ use super::types::{WorkspaceExecResult, WorkspaceMetadata};
 pub(crate) use args::runtime_exec_command_args;
 #[cfg(test)]
 pub(crate) use args::workspace_file_receive_args;
+pub(crate) use credentials::{stream_secrets, RotatingScrubber};
 pub(crate) use detached::spawn_workspace_command_detached;
+pub(crate) use pty::{attach_slave, resize as resize_pty};
+pub(crate) use streaming::{cancel_group, spawn as spawn_streaming, StreamInput, StreamingOptions};
+
+pub(crate) fn parse_exec_env(params: &Value) -> Result<Vec<(String, String)>> {
+    let invalid =
+        |message: String| crate::error::coded(crate::error::ErrorCode::InvalidRequest, message);
+    let Some(value) = params.get("env") else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid("env must be an object of string values".to_string()))?;
+    if object.len() > 64 {
+        return Err(invalid("env may contain at most 64 entries".to_string()));
+    }
+    let mut env = Vec::with_capacity(object.len());
+    let mut total = 0usize;
+    for (name, value) in object {
+        let value = value
+            .as_str()
+            .ok_or_else(|| invalid(format!("environment value for {name} must be a string")))?;
+        let mut chars = name.chars();
+        let Some(first) = chars.next() else {
+            return Err(invalid(
+                "environment variable names must not be empty".to_string(),
+            ));
+        };
+        if !(first.is_ascii_alphabetic() || first == '_')
+            || !chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
+        {
+            return Err(invalid(format!(
+                "invalid environment variable name '{name}'"
+            )));
+        }
+        if name.contains('\0') || value.contains('\0') {
+            return Err(invalid(
+                "environment entries must not contain NUL bytes".to_string(),
+            ));
+        }
+        total = total.saturating_add(name.len()).saturating_add(value.len());
+        if total > 16 * 1024 {
+            return Err(invalid("environment entries exceed 16 KiB".to_string()));
+        }
+        env.push((name.clone(), value.to_string()));
+    }
+    Ok(env)
+}
+
+pub(crate) fn parse_exec_secrets(params: &Value) -> Result<Vec<super::WorkspaceExecSecret>> {
+    let Some(value) = params.get("secrets") else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("secrets must be an array"))?;
+    if items.len() > 32 {
+        bail!("at most 32 per-command secrets may be requested");
+    }
+    items
+        .iter()
+        .map(|item| {
+            let name = item
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("each secret requires a string 'name'"))?;
+            let source = item
+                .get("source")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("each secret requires a string 'source'"))?;
+            Ok(super::WorkspaceExecSecret {
+                name: name.to_string(),
+                source: source.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// One credential a caller asks for on a single command.
+///
+/// `name` is the environment variable the command sees, while `source` names the
+/// stored credential (`provider:<name>` or `env:<name>`). The value is resolved
+/// when the command runs, so a rotated token is used without restarting the
+/// workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceExecSecret {
+    pub name: String,
+    pub source: String,
+}
 
 /// What a caller can ask of an exec.
 #[derive(Debug)]
@@ -49,6 +147,12 @@ pub struct WorkspaceExecOptions {
     /// A disconnect cancels the command. A direct library caller has no socket and
     /// is bounded only by the helper response deadline.
     pub client_stream: Option<UnixStream>,
+    /// Bytes delivered to the command's standard input.
+    pub stdin: Option<Vec<u8>>,
+    /// Credentials resolved for this command only.
+    pub secrets: Vec<WorkspaceExecSecret>,
+    /// Additional environment variables for this command.
+    pub env: Vec<(String, String)>,
 }
 
 impl Default for WorkspaceExecOptions {
@@ -57,6 +161,9 @@ impl Default for WorkspaceExecOptions {
             scrub: true,
             ttl_secs: None,
             client_stream: None,
+            stdin: None,
+            secrets: Vec::new(),
+            env: Vec::new(),
         }
     }
 }
@@ -84,7 +191,7 @@ pub fn exec_workspace_command_with_options(
     workspace_selector: &str,
     cwd: &str,
     command: &[String],
-    options: WorkspaceExecOptions,
+    mut options: WorkspaceExecOptions,
 ) -> Result<WorkspaceExecResult> {
     if command.is_empty() {
         bail!("workspace exec requires a command");
@@ -112,14 +219,35 @@ pub fn exec_workspace_command_with_options(
     })?;
 
     if !workspace.status.is_running() {
-        bail!(
-            "workspace '{}' is {}; start workspace first",
-            workspace.id,
-            workspace.status.as_str()
-        );
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::Conflict,
+            format!(
+                "workspace '{}' is {}; start workspace first",
+                workspace.id,
+                workspace.status.as_str()
+            ),
+        ));
     }
 
     let effective_cwd = sanitize_workspace_cwd(cwd);
+    // Explicit proxy variables ride along when the workspace policy
+    // enables the mode; caller-provided values win per name.
+    for (key, value) in crate::network::policy_doc::explicit_proxy_env(std::path::Path::new(
+        &workspace.workspace_path,
+    )) {
+        if !options.env.iter().any(|(existing, _)| existing == &key) {
+            options.env.push((key, value));
+        }
+    }
+    // Attached workspaces trust their project CA through the injected
+    // bundle file; caller-provided values win per name, as above.
+    for (key, value) in
+        crate::network::ca::exec_env(std::path::Path::new(&workspace.workspace_path))
+    {
+        if !options.env.iter().any(|(existing, _)| existing == &key) {
+            options.env.push((key, value));
+        }
+    }
     let runtime_pid = credentials::running_runtime_pid(&workspace)?;
     // The credentials are resolved and rewritten before the command runs, not
     // only when the workspace started. A workspace outlives the credential it was
@@ -128,13 +256,27 @@ pub fn exec_workspace_command_with_options(
     // rewriting them here is what makes a revocation take effect on the next
     // command instead of the next restart. What is returned is what the command
     // was actually given, which is what the scrubber and the audit act on.
-    let injected = credentials::refresh(state_dir, &workspace, runtime_pid)?;
+    let mut injected = credentials::refresh(state_dir, &workspace, runtime_pid)?;
+    let exec_secrets = credentials::resolve_exec_secrets(state_dir, &workspace, &options.secrets)?;
+    for secret in &exec_secrets {
+        if !injected
+            .iter()
+            .any(|existing| existing.token == secret.token)
+        {
+            injected.push(secret.clone());
+        }
+    }
 
+    let scrub = credentials::scrub_set(&injected, &options.env, options.stdin.as_deref());
+    let logged_command: Vec<String> = command
+        .iter()
+        .map(|arg| credentials::redact(&scrub, arg))
+        .collect();
     let mut job = crate::workspace::JobRecord::new(
         &workspace.sandbox_id,
         &workspace.id,
         crate::workspace::JobMode::Foreground,
-        command,
+        &logged_command,
     );
     job.ttl_secs = options.ttl_secs;
     // The job identity is the helper process, not the workspace runtime. The
@@ -154,6 +296,9 @@ pub fn exec_workspace_command_with_options(
             &effective_cwd,
             command,
             options.client_stream.as_ref(),
+            options.stdin.as_deref(),
+            &exec_secrets,
+            &options.env,
         )
     }) {
         Ok(output) => output,
@@ -212,11 +357,12 @@ pub fn exec_workspace_command_with_options(
     // outlive the command and sit on disk in a file nothing scrubs later. The two are
     // therefore decided separately: the caller's copy follows the flag, the log's copy
     // never does.
-    let logged_stdout = credentials::redact(&injected, &stdout);
-    let logged_stderr = credentials::redact(&injected, &stderr);
+    let logged_stdout = credentials::redact(&scrub, &stdout);
+    let logged_stderr = credentials::redact(&scrub, &stderr);
     if options.scrub {
-        stdout = logged_stdout.clone();
-        stderr = logged_stderr.clone();
+        let output_scrub = credentials::output_scrub_set(&injected);
+        stdout = credentials::redact(&output_scrub, &stdout);
+        stderr = credentials::redact(&output_scrub, &stderr);
     }
     credentials::record_injection(state_dir, &workspace, &injected);
 
@@ -225,7 +371,7 @@ pub fn exec_workspace_command_with_options(
     if let Err(err) = logs::append_workspace_command_log(
         &workspace,
         &effective_cwd,
-        command,
+        &logged_command,
         exit_code,
         &logged_stdout,
         &logged_stderr,
@@ -239,6 +385,7 @@ pub fn exec_workspace_command_with_options(
     Ok(WorkspaceExecResult {
         job_id: Some(job.id),
         exit_code,
+        signal: output.signal,
         stdout,
         stderr,
         mount_ns,
@@ -288,11 +435,14 @@ fn spawn_workspace_command_with_group(
         bail!("workspace command helper requires a command");
     }
     if !workspace.status.is_running() {
-        bail!(
-            "workspace '{}' is {}; start workspace first",
-            workspace.id,
-            workspace.status.as_str()
-        );
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::Conflict,
+            format!(
+                "workspace '{}' is {}; start workspace first",
+                workspace.id,
+                workspace.status.as_str()
+            ),
+        ));
     }
     let runtime_pid = workspace.runtime_pid.ok_or_else(|| {
         anyhow!(

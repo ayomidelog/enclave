@@ -28,6 +28,13 @@ pub(super) fn run(manager: &AuthManager, args: AuthTokenArgs) -> Result<()> {
         bail!("token must not be empty");
     }
     manager.store_token(&scope, &args.name, token.trim(), true)?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(serde_json::json!({
+            "provider": args.name,
+            "user": args.user,
+            "stored": true,
+        }));
+    }
     match args.user.as_deref() {
         Some(user) => println!("stored token \"{}\" for user \"{}\"", args.name, user),
         None => println!("stored token \"{}\"", args.name),

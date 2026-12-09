@@ -119,17 +119,50 @@ pub(crate) fn normalize_namespace_ref_paths(workspace: &mut WorkspaceMetadata) {
     workspace.namespace_refs.pid = pid_ref_path.to_string_lossy().to_string();
 }
 
+pub(crate) fn record_auto_snapshot_at(
+    state_dir: &std::path::Path,
+    sandbox_id: &str,
+    workspace_id: &str,
+    at: &str,
+) -> Result<()> {
+    crate::registry::with_registry_mut(state_dir, |registry| {
+        let workspace = registry
+            .sandboxes
+            .get_mut(sandbox_id)
+            .ok_or_else(|| anyhow!("sandbox '{sandbox_id}' not found"))?
+            .workspaces
+            .get_mut(workspace_id)
+            .ok_or_else(|| anyhow!("workspace '{workspace_id}' not found"))?;
+        workspace.last_auto_snapshot_at = Some(at.to_string());
+        persist_workspace_metadata(workspace)
+    })
+}
+
 pub(crate) fn persist_workspace_metadata(workspace: &WorkspaceMetadata) -> Result<()> {
+    persist_workspace_metadata_with(workspace, crate::fsutil::Durability::Required)
+}
+
+/// Persist with an explicit durability. BestEffort suits projection writes
+/// whose registry counterpart is saved Required by the surrounding
+/// mutation (the file is rewritten by the next lifecycle mutation).
+pub(crate) fn persist_workspace_metadata_with(
+    workspace: &WorkspaceMetadata,
+    durability: crate::fsutil::Durability,
+) -> Result<()> {
     let metadata_path = PathBuf::from(&workspace.workspace_path).join("workspace.json");
     let metadata_raw = serde_json::to_string_pretty(workspace)?;
-    crate::fsutil::write_file_atomic(&metadata_path, metadata_raw.as_bytes(), 0o600).with_context(
-        || {
-            format!(
-                "failed to persist workspace metadata to {}",
-                metadata_path.display()
-            )
-        },
+    crate::fsutil::write_file_atomic_with(
+        &metadata_path,
+        metadata_raw.as_bytes(),
+        0o600,
+        durability,
     )
+    .with_context(|| {
+        format!(
+            "failed to persist workspace metadata to {}",
+            metadata_path.display()
+        )
+    })
 }
 
 pub(super) fn clear_workspace_namespace_refs(workspace: &mut WorkspaceMetadata) {

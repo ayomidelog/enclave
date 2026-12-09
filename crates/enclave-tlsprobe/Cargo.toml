@@ -1,0 +1,16 @@
+[package]
+name = "enclave-tlsprobe"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Static TLS probe for interception tests (never shipped)"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "tlsprobe"
+path = "src/main.rs"
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2.2"

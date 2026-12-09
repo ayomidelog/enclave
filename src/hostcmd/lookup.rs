@@ -27,8 +27,14 @@ pub(crate) fn command_on_path(program: &str) -> Option<std::path::PathBuf> {
     if candidate.is_absolute() {
         return is_executable(candidate).then(|| candidate.to_path_buf());
     }
-    let path = std::env::var_os("PATH")?;
-    for directory in std::env::split_paths(&path) {
+    // Fixed system directories, never the inherited PATH: the daemon runs
+    // as root and run.rs forces this same PATH on children precisely so a
+    // user-writable PATH entry cannot plant a program ahead of the real
+    // one. Resolution must not trust what execution refuses to.
+    for directory in ["/usr/sbin", "/usr/bin", "/sbin", "/bin"]
+        .iter()
+        .map(std::path::PathBuf::from)
+    {
         if directory.as_os_str().is_empty() {
             continue;
         }

@@ -81,7 +81,7 @@ fn loop_inventory_reports_stopped_and_untracked_images() {
         ("/dev/loop2".to_string(), foreign),
     ];
 
-    let leaked = leaked_loop_devices(&state_dir, &expected, &devices);
+    let leaked = leaked_loop_devices(&state_dir, &expected, &devices).expect("leak scan");
     assert_eq!(leaked.len(), 1);
     assert!(leaked[0].contains("session-stopped"));
 }

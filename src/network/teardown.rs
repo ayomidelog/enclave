@@ -23,15 +23,27 @@ pub(crate) fn interface_is_workspace_veth(veth_host: &str) -> bool {
     super::veth::is_enclave_veth_name(veth_host) && super::bridge::is_bridge_member(veth_host)
 }
 
-pub fn remove_veth(veth_host: &str) -> Result<()> {
+pub fn remove_veth(veth_host: &str, workspace_id: &str) -> Result<()> {
     const MAX_ATTEMPTS: usize = 3;
-    // An interface with this name that Enclave did not create is left alone rather than
-    // deleted: the name is derivable, so holding it is not evidence of ownership.
-    if !interface_is_workspace_veth(veth_host) {
+    // Ours for deletion: the hash of THIS workspace's id encoded in the
+    // name (cleanup derives the name from (address, workspace_id), so a
+    // hash match attributes it), plus proof the interface is a veth pair
+    // like the ones Enclave builds, or is enslaved to the bridge. Bridge
+    // membership alone is not required: deleting and recreating the
+    // shared bridge (idle cleanup by any daemon on the host) detaches
+    // legitimately-owned veths without deleting them, and refusing then
+    // bricks every later destroy of that workspace. But a foreign dummy
+    // holding the derived name must never be deleted by a failed start's
+    // cleanup, so kind matters: ours is a veth, theirs is not.
+    let ours = super::veth::hash_from_name(veth_host)
+        .is_some_and(|hash| hash == super::veth::workspace_hash(workspace_id))
+        && (interface_kind_is_veth(veth_host) || super::bridge::is_bridge_member(veth_host));
+    if !ours {
         if veth_is_present(veth_host) {
-            tracing::warn!(
-                "refusing to delete interface {veth_host}: it is not a workspace veth attached to {}",
-                super::bridge::BRIDGE_NAME
+            // Not absent: reporting Ok here let cleanup mark veth_absent
+            // (and is_complete pass) while the interface still exists.
+            anyhow::bail!(
+                "refusing to delete interface {veth_host}: it is not this workspace's veth"
             );
         }
         return Ok(());
@@ -104,6 +116,25 @@ fn verify_veth_absent(veth_host: &str) -> Result<()> {
 /// removal, rather than trusting that the removal call returned success.
 pub fn veth_is_present(veth_host: &str) -> bool {
     std::path::Path::new(NET_CLASS_DIR).join(veth_host).exists()
+}
+
+/// Whether the interface is a veth pair, from `ip -d`'s kind line (the
+/// detail line beginning with the kind name). Absence or an unparseable
+/// listing reads as not-a-veth; callers fall back to bridge membership.
+fn interface_kind_is_veth(veth_host: &str) -> bool {
+    let Ok(output) = HostCommand::new("ip")
+        .args(["-d", "link", "show", "dev", veth_host])
+        .run()
+    else {
+        return false;
+    };
+    if !output.success() {
+        return false;
+    }
+    output
+        .stdout_text()
+        .lines()
+        .any(|line| line.trim_start().starts_with("veth "))
 }
 
 /// Whether a delete failure is worth retrying.

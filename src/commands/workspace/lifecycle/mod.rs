@@ -23,6 +23,7 @@ pub(super) fn run_workspace_create(
             "max_procs": args.max_procs,
             "max_open_files": args.max_open_files,
             "disk_mb": args.disk_mb,
+            "network_preset": args.network,
         }),
     ) {
         Ok(response) => response,
@@ -43,6 +44,9 @@ pub(super) fn run_workspace_create(
             return Err(err);
         }
     };
+    if is_json() {
+        return emit_json(response);
+    }
     let metadata: WorkspaceMetadata = serde_json::from_value(response.clone())?;
     println!(
         "created and started workspace {} in sandbox {}",
@@ -54,6 +58,63 @@ pub(super) fn run_workspace_create(
     // first command an operator runs against a new workspace. Without it the
     // phases the daemon logged for this create cannot be tied to the command
     // that produced them, which is the correlation the id exists for.
+    print_operation_id();
+    Ok(())
+}
+
+pub(super) fn run_workspace_clone(
+    ctx: &WorkspaceCommandContext<'_>,
+    args: crate::cli::WorkspaceCloneArgs,
+) -> Result<()> {
+    let names = if args.count == 1 {
+        vec![args.new_name.clone()]
+    } else {
+        (1..=args.count)
+            .map(|index| format!("{}-{index}", args.new_name))
+            .collect::<Vec<_>>()
+    };
+    let mut limits = serde_json::Map::new();
+    if let Some(value) = args.cpu_seconds {
+        limits.insert("cpu_seconds".to_string(), json!(value));
+    }
+    if let Some(value) = args.cpu_percent {
+        limits.insert("cpu_percent".to_string(), json!(value));
+    }
+    if let Some(value) = args.memory_mb {
+        limits.insert("memory_mb".to_string(), json!(value));
+    }
+    if let Some(value) = args.max_procs {
+        limits.insert("max_procs".to_string(), json!(value));
+    }
+    if let Some(value) = args.max_open_files {
+        limits.insert("max_open_files".to_string(), json!(value));
+    }
+    if let Some(value) = args.disk_mb {
+        limits.insert("disk_mb".to_string(), json!(value));
+    }
+    let response = send_managed(
+        ctx.socket,
+        "workspace.clone",
+        json!({
+            "sandbox": args.sandbox.clone(),
+            "workspace": args.workspace.clone(),
+            "names": names,
+            "from_snapshot": args.from_snapshot,
+            "quiesce": args.quiesce,
+            "keep_partial": args.keep_partial,
+            "limits": limits,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let cloned: Vec<WorkspaceMetadata> = serde_json::from_value(response)?;
+    for workspace in cloned {
+        println!(
+            "cloned workspace {} in sandbox {}",
+            workspace.name, workspace.sandbox_id
+        );
+    }
     print_operation_id();
     Ok(())
 }
@@ -87,6 +148,9 @@ pub(super) fn run_workspace_resize(
         "workspace.resize",
         serde_json::Value::Object(params),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let result: crate::workspace::WorkspaceResizeResult = serde_json::from_value(response)?;
     let render = |bytes: u64| format!("{} MiB", bytes / (1024 * 1024));
     match (result.previous_disk_bytes, result.new_disk_bytes) {
@@ -159,6 +223,6 @@ mod transition;
 
 pub(super) use query::{run_workspace_list, run_workspace_remove, run_workspace_wipe};
 pub(super) use transition::{
-    run_workspace_destroy, run_workspace_start, run_workspace_stats, run_workspace_status,
-    run_workspace_stop,
+    run_workspace_destroy, run_workspace_pause, run_workspace_resume, run_workspace_start,
+    run_workspace_stats, run_workspace_status, run_workspace_stop,
 };

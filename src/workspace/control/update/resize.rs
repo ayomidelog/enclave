@@ -49,6 +49,7 @@ pub fn resize_workspace_with_security(
     apparmor_profile: Option<&str>,
     selinux_label: Option<&str>,
 ) -> Result<WorkspaceResizeResult> {
+    crate::operation::check_cancelled()?;
     // The registry lock is held only while the registry is read or written.
     // Stopping the runtime, resizing the image, and relaunching it take seconds
     // on a large workspace, and holding the lock across them would stall every
@@ -99,6 +100,31 @@ pub fn resize_workspace_with_security(
                 .limits
                 .check_disk_budget(plan.other_workspace_disk_bytes, new_disk_bytes)?;
         }
+        // Snapshot before a shrink so the smaller image does not silently lose data.
+        if plan
+            .previous_disk_bytes
+            .is_some_and(|current| new_disk_bytes < current)
+            && plan.workspace.snapshot_policy.before_resize_shrink
+        {
+            let snapshot_name = format!(
+                "auto-pre-resize-{}",
+                chrono::Utc::now().format("%Y%m%d%H%M%S")
+            );
+            // Abort the shrink when the protective snapshot fails:
+            // proceeding would discard exactly the data it exists to save.
+            crate::workspace::create_workspace_snapshot(
+                state_dir,
+                sandbox_selector,
+                workspace_selector,
+                Some(&snapshot_name),
+            )
+            .with_context(|| {
+                format!(
+                    "automatic pre-resize snapshot for workspace '{}' failed; refusing to shrink",
+                    plan.workspace.id
+                )
+            })?;
+        }
         // This checks the floor, the image, and whether anything still holds it.
         crate::workspace::storage::plan_workspace_disk_resize(&plan.workspace, new_disk_bytes)?;
     }
@@ -144,7 +170,10 @@ fn resize_workspace_image(
     apparmor_profile: Option<&str>,
     selinux_label: Option<&str>,
 ) -> Result<(Option<u64>, bool)> {
-    let was_running = plan.workspace.status.is_running();
+    let was_running = matches!(
+        plan.workspace.status,
+        WorkspaceStatus::Running | WorkspaceStatus::Paused
+    );
 
     // Stop the runtime before the image is touched and record the stop, so the
     // registry never claims a running runtime whose image is being resized.
@@ -268,13 +297,33 @@ fn read_resize_plan(
 
 fn stop_workspace_for_resize(state_dir: &std::path::Path, plan: &ResizePlan) -> Result<()> {
     mark_workspace_stopping(state_dir, &plan.sandbox_id, &plan.workspace_id)?;
+    // A frozen (Paused) runtime must be thawed before it can be signalled,
+    // mirroring the stop path; a frozen group would otherwise linger.
+    if plan.workspace.status == WorkspaceStatus::Paused {
+        let cgroup = crate::workspace::workspace_cgroup_path(&plan.sandbox_id, &plan.workspace_id);
+        if let Err(error) = crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, false) {
+            rollback_workspace_stopping(
+                state_dir,
+                &plan.sandbox_id,
+                &plan.workspace_id,
+                &plan.workspace.status,
+            );
+            return Err(error).context("failed to thaw paused workspace before resize");
+        }
+    }
     if let Some(pid) = plan.workspace.runtime_pid {
-        session::stop_session(pid, plan.workspace.runtime_starttime_ticks).with_context(|| {
-            format!(
+        if let Err(error) = session::stop_session(pid, plan.workspace.runtime_starttime_ticks) {
+            rollback_workspace_stopping(
+                state_dir,
+                &plan.sandbox_id,
+                &plan.workspace_id,
+                &plan.workspace.status,
+            );
+            return Err(error).context(format!(
                 "failed to stop workspace '{}' before resizing",
                 plan.workspace.name
-            )
-        })?;
+            ));
+        }
     }
     with_registry_mut(state_dir, |registry| {
         let sandbox = registry
@@ -371,6 +420,7 @@ fn restart_workspace_after_resize(
         apparmor_profile,
         selinux_label,
         &reserved_ip,
+        false,
     ) {
         Ok(started) => started,
         Err(error) => {

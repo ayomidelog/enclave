@@ -19,6 +19,14 @@ pub struct PolicyRule {
     pub allow: Vec<String>,
     #[serde(default)]
     pub deny: Vec<String>,
+    /// Sandbox ids or names this rule applies to. Empty means every sandbox,
+    /// including requests that name none.
+    #[serde(default)]
+    pub sandboxes: Vec<String>,
+    /// Workspaces this rule applies to, as `sandbox/workspace` pairs or bare
+    /// workspace ids/names matching any sandbox. Empty means every workspace.
+    #[serde(default)]
+    pub workspaces: Vec<String>,
 }
 
 fn default_allow_true() -> bool {

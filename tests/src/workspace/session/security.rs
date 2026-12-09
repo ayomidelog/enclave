@@ -9,7 +9,7 @@ use super::readonly::should_ignore_readonly_remount_error;
 
 #[test]
 fn denied_syscalls_include_escape_primitives() {
-    let syscalls = denied_syscalls(false);
+    let syscalls = denied_syscalls(false, false);
     assert!(syscalls.contains(&(libc::SYS_ptrace as u32)));
     assert!(syscalls.contains(&(libc::SYS_setns as u32)));
     assert!(syscalls.contains(&(libc::SYS_unshare as u32)));
@@ -39,7 +39,7 @@ fn masked_targets_cover_kernel_info_leaks() {
 
 #[test]
 fn exec_seccomp_filter_allows_clone3_for_user_command_compatibility() {
-    let syscalls = denied_syscalls(true);
+    let syscalls = denied_syscalls(true, false);
     assert!(!syscalls.contains(&(libc::SYS_clone3 as u32)));
 }
 
@@ -72,4 +72,32 @@ fn readonly_remount_policy_keeps_non_eperm_errors_strict() {
         Path::new("/sys"),
         &err
     ));
+}
+
+#[test]
+fn plugin_filter_allows_plain_fork() {
+    use std::os::unix::process::CommandExt;
+    let mut filter = super::capabilities::build_deny_filter(true, true);
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg("true && echo forked-ok")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            super::capabilities::install_raw_filter(&mut filter)
+        });
+    }
+    let output = command.output().expect("spawn sh");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("forked-ok"),
+        "status={} stdout={stdout} stderr={stderr}",
+        output.status
+    );
 }

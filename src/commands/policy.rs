@@ -20,6 +20,9 @@ pub(crate) fn run_policy_command(socket: &Path, command: PolicyCommands) -> Resu
 
 fn run_policy_show(socket: &Path) -> Result<()> {
     let response = send_managed(socket, "policy.get", json!({}))?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }
@@ -33,6 +36,9 @@ fn run_policy_default(socket: &Path, args: PolicyDefaultArgs) -> Result<()> {
             "default_allow": args.mode == "allow",
         }),
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }
@@ -45,8 +51,13 @@ fn run_policy_allow(socket: &Path, args: PolicyRuleArgs) -> Result<()> {
         json!({
             "uid": args.uid,
             "action": args.action,
+            "sandboxes": args.sandboxes,
+            "workspaces": args.workspaces,
         }),
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }
@@ -59,8 +70,13 @@ fn run_policy_deny(socket: &Path, args: PolicyRuleArgs) -> Result<()> {
         json!({
             "uid": args.uid,
             "action": args.action,
+            "sandboxes": args.sandboxes,
+            "workspaces": args.workspaces,
         }),
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }
@@ -74,6 +90,9 @@ fn run_policy_clear(socket: &Path, args: PolicyClearArgs) -> Result<()> {
             "uid": args.uid,
         }),
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     print_policy(serde_json::from_value(response)?);
     Ok(())
 }
@@ -89,7 +108,7 @@ fn print_policy(policy: Policy) {
         return;
     }
 
-    let rows: Vec<(String, String, String)> = policy
+    let rows: Vec<(String, String, String, String)> = policy
         .rules
         .into_iter()
         .map(|rule| {
@@ -107,24 +126,40 @@ fn print_policy(policy: Policy) {
             } else {
                 rule.deny.join(",")
             };
-            (uid, allow, deny)
+            let mut scope = Vec::new();
+            if !rule.sandboxes.is_empty() {
+                scope.push(format!("sb:{}", rule.sandboxes.join(",")));
+            }
+            if !rule.workspaces.is_empty() {
+                scope.push(format!("ws:{}", rule.workspaces.join(",")));
+            }
+            (uid, allow, deny, scope.join(" "))
         })
         .collect();
 
     let uid_width = rows
         .iter()
-        .map(|(uid, _, _)| uid.len())
+        .map(|(uid, _, _, _)| uid.len())
         .max()
         .unwrap_or(3)
         .max("UID".len());
     let allow_width = rows
         .iter()
-        .map(|(_, allow, _)| allow.len())
+        .map(|(_, allow, _, _)| allow.len())
         .max()
         .unwrap_or(5)
         .max("ALLOW".len());
-    println!("{:<uid_width$} {:<allow_width$} DENY", "UID", "ALLOW");
-    for (uid, allow, deny) in rows {
-        println!("{:<uid_width$} {:<allow_width$} {}", uid, allow, deny);
+    let deny_width = rows
+        .iter()
+        .map(|(_, _, deny, _)| deny.len())
+        .max()
+        .unwrap_or(4)
+        .max("DENY".len());
+    println!(
+        "{:<uid_width$} {:<allow_width$} {:<deny_width$} SCOPE",
+        "UID", "ALLOW", "DENY"
+    );
+    for (uid, allow, deny, scope) in rows {
+        println!("{uid:<uid_width$} {allow:<allow_width$} {deny:<deny_width$} {scope}");
     }
 }

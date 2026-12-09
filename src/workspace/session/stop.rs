@@ -48,7 +48,7 @@ where
     // one case where there is nothing to signal, so failing on the first failure would
     // abort a stop that was about to succeed. If it is still unreadable after the settle
     // window, something is genuinely wrong and the caller is told.
-    resolve_unreadable(&mut sorted)?;
+    resolve_unreadable(&mut sorted, &mut result);
     for (pid, expected_starttime_ticks) in std::mem::take(&mut sorted.starting) {
         tracing::warn!(
             "session pid {pid} is still not an enclave runtime after {}; treating its record as stale",
@@ -82,7 +82,7 @@ where
             .transpose()?
             .unwrap_or(false);
         if !cgroup_killed {
-            process::send_signal(*pid, libc::SIGKILL)?;
+            process::kill_process_tree(*pid)?;
         }
     }
     wait_for_targets_to_exit(&remaining, crate::deadlines::runtime_kill_grace().get());
@@ -222,7 +222,7 @@ impl StopTargets {
 /// still there and still unreadable after every retry. Its result is folded into the
 /// same buckets the first pass used, so a pid that became readable is handled the way
 /// it would have been had the first read succeeded.
-fn resolve_unreadable(targets: &mut StopTargets) -> Result<()> {
+fn resolve_unreadable(targets: &mut StopTargets, result: &mut BatchStopResult) {
     let unreadable = std::mem::take(&mut targets.unreadable);
     let mut still_unreadable = Vec::new();
     for (pid, expected_starttime_ticks) in unreadable {
@@ -246,13 +246,18 @@ fn resolve_unreadable(targets: &mut StopTargets) -> Result<()> {
             Err(_) => still_unreadable.push((pid, expected_starttime_ticks)),
         }
     }
-    if let Some((pid, _)) = still_unreadable.first() {
-        return Err(anyhow::anyhow!(
+    // Still-unreadable pids are failures, not a batch abort: signalling
+    // nothing would strand every other target behind one bad read. They
+    // are recorded in failed_pids (never signalled - this daemon cannot
+    // identify them) and the caller proceeds with the signallable rest.
+    for (pid, expected_starttime_ticks) in still_unreadable {
+        tracing::warn!(
             "session pid {pid} is alive and matches its record but could not be inspected after {}; refusing to signal a process this daemon cannot identify",
             crate::deadlines::runtime_exec_settle().describe_timeout()
-        ));
+        );
+        result.failed_pids.insert(pid);
+        let _ = expected_starttime_ticks;
     }
-    Ok(())
 }
 
 pub(crate) fn wait_for_targets_to_exit(targets: &[(u32, Option<u64>)], timeout: Duration) {

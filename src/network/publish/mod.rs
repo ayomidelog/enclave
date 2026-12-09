@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -21,17 +22,21 @@ pub(crate) type ActivityCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub(crate) struct PublishedPortActivity {
     pub(crate) sandbox_id: String,
     pub(crate) workspace_id: String,
+    pub(crate) workspace_path: Option<PathBuf>,
     pub(crate) callback: Option<ActivityCallback>,
 }
 
 mod connection;
+mod filter;
 mod limiter;
 mod proxy;
 mod publication;
 
 use limiter::{ConnectionBudget, ConnectionLimiter};
 use proxy::{run_accept_loop, ConnectionSet};
-use publication::{shutdown_publications, ActivePublication, PublishMode, WorkspacePublishKey};
+use publication::{
+    shutdown_publications, ActivePublication, PublicationTarget, PublishMode, WorkspacePublishKey,
+};
 
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// How long a write to one side of a proxied connection may make no progress.
@@ -59,6 +64,8 @@ mod publisher;
 
 use publisher::publish_bind_error;
 pub use publisher::{PortPublisher, PublishedPortOwner};
+
+pub(crate) use filter::ingress_denied_total;
 
 #[cfg(test)]
 use proxy::{copy_until_shutdown, ConnectionActivity};

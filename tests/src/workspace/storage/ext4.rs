@@ -83,6 +83,7 @@ fn resize_fixture(temp_dir: &std::path::Path) -> WorkspaceMetadata {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_path.to_string_lossy().to_string(),
         filesystem_path: workspace_path.join("fs").to_string_lossy().to_string(),
@@ -110,6 +111,9 @@ fn resize_fixture(temp_dir: &std::path::Path) -> WorkspaceMetadata {
             ..WorkspaceLimits::default()
         },
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     }
 }
 

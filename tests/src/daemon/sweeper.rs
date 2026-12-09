@@ -39,6 +39,14 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         sweep_interval_secs: 30,
         sweep_enabled: true,
         evict_idle: true,
+        ephemeral: false,
+        socket_group: None,
+        metrics_enabled: false,
+        audit_max_bytes: 64 * 1024 * 1024,
+        audit_retain_files: 10,
+        snapshot_high_water_percent: 90,
+        allow_host_local: false,
+        tls: None,
     };
     let services = DaemonServices {
         rate_limiter: Arc::new(RateLimiter::with_global_limit(
@@ -48,6 +56,7 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
         )),
         port_publisher: Arc::new(PortPublisher::new()),
         leases: Arc::new(LifecycleLeases::default()),
+        lease_manager: Arc::new(crate::daemon::lease_manager::LeaseManager::default()),
         active_operations: Arc::new(ActiveOperations::default()),
         activity: Arc::new(ActivityService::new()),
         policy: Arc::new(IdlePolicy {
@@ -62,6 +71,22 @@ fn fixture(name: &str) -> (std::path::PathBuf, DaemonConfig, DaemonServices) {
             sweep_enabled: true,
             evict_idle: true,
         }),
+        events: crate::daemon::events::EventBroker::new(),
+        audit: Arc::new(crate::audit::AuditLog::open(&state_dir).expect("audit log")),
+        resource_limits: Arc::new(crate::daemon::resource_limits::ResourceLimitTracker::default()),
+        fqdn_cache: Arc::new(crate::network::fqdn::FqdnCache::default()),
+        projects: Arc::new(
+            crate::project::ProjectCatalog::load(&state_dir).expect("project catalog"),
+        ),
+        draining: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        started_at: std::time::Instant::now(),
+        reconciler: Arc::new(crate::daemon::reconciler::ReconcileState::default()),
+        startup_report: crate::daemon::reconciler::StartupReport {
+            previous_exit_clean: true,
+            journals_closed: 0,
+            repaired_at: None,
+            repairs: None,
+        },
     };
     (state_dir, config, services)
 }
@@ -70,11 +95,13 @@ fn insert_workspace(state_dir: &std::path::Path, workspace: WorkspaceMetadata) {
     let sandbox_dir = state_dir.join("sandboxes").join(&workspace.sandbox_id);
     std::fs::create_dir_all(&sandbox_dir).expect("create sandbox dir");
     let sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: workspace.sandbox_id.clone(),
         name: "box".to_string(),
         suite: "bookworm".to_string(),
         mirror: "http://deb.debian.org/debian".to_string(),
         bootstrap_method: crate::sandbox::BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),
@@ -112,6 +139,7 @@ fn workspace(id: &str, last_request_at: String) -> WorkspaceMetadata {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: Some(last_request_at),
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: format!("/tmp/enclave-sweeper-{id}"),
         filesystem_path: format!("/tmp/enclave-sweeper-{id}/fs"),
@@ -136,6 +164,9 @@ fn workspace(id: &str, last_request_at: String) -> WorkspaceMetadata {
         destroy_after_secs: None,
         limits: Default::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     }
 }
 
@@ -367,4 +398,41 @@ fn an_ordinary_background_job_does_not_pin_the_workspace() {
     .expect("list idle candidates")
     .is_empty());
     let _ = std::fs::remove_dir_all(state_dir);
+}
+
+#[test]
+fn auto_snapshot_due_dates_follow_the_interval() {
+    let now = Utc::now();
+    assert!(auto_snapshot_due(None, 60, now));
+    assert!(!auto_snapshot_due(None, 0, now));
+    assert!(auto_snapshot_due(Some("2026-01-01T00:00:00.000Z"), 60, now));
+    assert!(!auto_snapshot_due(
+        Some(&now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        3_600,
+        now
+    ));
+    assert!(!auto_snapshot_due(Some("not-a-time"), 0, now));
+}
+
+#[test]
+fn disk_pressure_guards_its_inputs() {
+    assert!(!disk_pressured(std::path::Path::new("/tmp"), 0));
+    assert!(!disk_pressured(std::path::Path::new("/tmp"), 101));
+    assert!(!disk_pressured(
+        std::path::Path::new("/nonexistent-enclave-path"),
+        50
+    ));
+}
+
+#[test]
+fn project_lookup_failure_falls_back_to_default() {
+    let dir = std::env::temp_dir().join(format!("enclave-sweep-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("not-a-dir");
+    std::fs::write(&file, "x").expect("write file");
+    assert_eq!(
+        sweep_project(&file, "sb", "ws"),
+        crate::project::DEFAULT_PROJECT
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }

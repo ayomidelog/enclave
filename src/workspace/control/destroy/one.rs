@@ -60,6 +60,19 @@ pub(super) fn destroy_one(
         else {
             return Ok(None);
         };
+        if crate::workspace::clone::clone_source_busy(&sandbox.id, &workspace.id)
+            || crate::workspace::clone::clone_source_busy_at(std::path::Path::new(
+                &workspace.workspace_path,
+            ))
+        {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::CloneSourceBusy,
+                format!(
+                    "workspace '{}' is the source of an in-progress clone",
+                    workspace.name
+                ),
+            ));
+        }
         if let Some(journal) = journal.as_deref_mut() {
             journal.phase("cleanup")?;
         }
@@ -97,13 +110,22 @@ pub(super) fn destroy_one(
             crate::workspace::verify_workspace_destroyed(&workspace, network_complete)
                 .with_inventory(inventory);
         if !mode.is_force() && !certificate.is_complete() {
-            return Err(crate::error::coded(
+            let residual: Vec<crate::workspace::RetainedResource> = certificate
+                .failures
+                .iter()
+                .map(|failure| crate::workspace::RetainedResource {
+                    resource: failure.resource.clone(),
+                    detail: failure.detail.clone(),
+                })
+                .collect();
+            return Err(crate::error::coded_detailed(
                 crate::error::ErrorCode::CleanupIncomplete,
                 format!(
                     "workspace '{}' destroy left resources behind, retaining its registry record: {}",
                     workspace.id,
                     certificate.failure_summary()
                 ),
+                crate::workspace::recovery_details(&residual),
             ));
         }
         if let Some(journal) = journal.as_deref_mut() {
@@ -214,11 +236,16 @@ pub fn destroy_workspace_with_mode(
     })?;
 
     let workspace_id = workspace.id.clone();
+    crate::network::dns_proxy::invalidate_workspace(&workspace_id);
     let mut journal = crate::operation::Journal::begin(
         state_dir,
         "workspace.destroy",
         format!("{}/{}", sandbox.id, workspace_id),
     )?;
+    if let Err(error) = journal.check_cancelled() {
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
     let destroyed = match destroy_one(
         state_dir,
         &sandbox.id,
@@ -242,6 +269,22 @@ pub fn destroy_workspace_with_mode(
         }
     };
     journal.succeed()?;
+    if let Err(error) = crate::workspace::services::refresh_sandbox_services(
+        state_dir,
+        &destroyed.workspace.sandbox_id,
+    ) {
+        tracing::warn!(
+            "failed to refresh service discovery for sandbox '{}': {error:#}",
+            destroyed.workspace.sandbox_id
+        );
+    }
+    if let Err(error) = crate::network::mesh::prune_workspace(
+        state_dir,
+        &destroyed.workspace.sandbox_id,
+        &destroyed.workspace.id,
+    ) {
+        tracing::warn!("failed to prune mesh links: {error:#}");
+    }
 
     Ok(WorkspaceDestroyReport {
         workspace_id,

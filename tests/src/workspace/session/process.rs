@@ -300,11 +300,19 @@ fn a_surviving_group_is_signalled_after_its_leader_exits() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let child_pid = std::fs::read_to_string(&marker)
-        .expect("read descendant pid")
-        .trim()
-        .parse::<u32>()
-        .expect("parse descendant pid");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let child_pid = loop {
+        if let Ok(value) = std::fs::read_to_string(&marker) {
+            if let Ok(pid) = value.trim().parse::<u32>() {
+                break pid;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the descendant pid file stayed empty"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while process_group_id(child_pid).ok() != Some(pgid) {
         assert!(
@@ -387,11 +395,19 @@ fn a_reused_leader_pid_does_not_expose_an_unrelated_group() {
     }
     assert!(process_is_zombie(leader_pid));
 
-    let child_pid = std::fs::read_to_string(&marker)
-        .expect("read descendant pid")
-        .trim()
-        .parse::<u32>()
-        .expect("parse descendant pid");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let child_pid = loop {
+        if let Ok(value) = std::fs::read_to_string(&marker) {
+            if let Ok(pid) = value.trim().parse::<u32>() {
+                break pid;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the descendant pid file stayed empty"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while process_group_id(child_pid).ok() != Some(pgid) {
         assert!(

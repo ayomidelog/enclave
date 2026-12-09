@@ -1,0 +1,150 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CompileReport",
+  "type": "object",
+  "required": [
+    "diagnostics",
+    "digest",
+    "hosts",
+    "rules"
+  ],
+  "properties": {
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Diagnostic"
+      }
+    },
+    "digest": {
+      "type": "string"
+    },
+    "hosts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/HostReport"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/RuleReport"
+      }
+    }
+  },
+  "definitions": {
+    "Diagnostic": {
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "severity"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "$ref": "#/definitions/Severity"
+        }
+      }
+    },
+    "HostMode": {
+      "type": "string",
+      "enum": [
+        "sni-splice",
+        "url-mode"
+      ]
+    },
+    "HostReport": {
+      "type": "object",
+      "required": [
+        "mode",
+        "pattern",
+        "rules"
+      ],
+      "properties": {
+        "mode": {
+          "$ref": "#/definitions/HostMode"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Layer": {
+      "type": "string",
+      "enum": [
+        "system",
+        "project",
+        "template",
+        "workspace"
+      ]
+    },
+    "RuleReport": {
+      "type": "object",
+      "required": [
+        "action",
+        "blind_spots",
+        "id",
+        "layer",
+        "tier"
+      ],
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "blind_spots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expired": {
+          "description": "True when the rule already expired at compile time (it matches nothing; kept in the report so `show --effective` can say so).",
+          "default": false,
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "layer": {
+          "$ref": "#/definitions/Layer"
+        },
+        "tier": {
+          "$ref": "#/definitions/Tier"
+        }
+      }
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "error",
+        "warning"
+      ]
+    },
+    "Tier": {
+      "type": "string",
+      "enum": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ]
+    }
+  }
+}

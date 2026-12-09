@@ -40,12 +40,18 @@ pub(super) fn run_workspace_cp(
             PathSide::Workspace => "workspace_to_host",
         },
         "gzip": args.gzip,
+        "overwrite": args.overwrite,
+        "recursive": !args.no_recursive,
+        "preserve_mode": !args.no_preserve_mode,
     });
     let response = if args.progress {
         send_with_progress(ctx.socket, request)?
     } else {
         send_managed(ctx.socket, "workspace.cp", request)?
     };
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     let result: WorkspaceCpResult = serde_json::from_value(response)?;
     println!(
         "copied {} logical bytes in {:.3}s",

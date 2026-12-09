@@ -2,6 +2,19 @@
 pub(super) enum Action {
     Ping,
     DaemonHealth,
+    NetworkLog,
+    NetworkSummary,
+    AuditList,
+    AuditVerify,
+    PluginList,
+    PluginInstall,
+    PluginEnable,
+    PluginDisable,
+    PluginLogs,
+    PluginConfig,
+    PluginPermissions,
+    PluginKeyList,
+    PluginKeyRemove,
     DaemonDoctor,
     DaemonDoctorRepair,
     Init,
@@ -24,11 +37,17 @@ pub(super) enum Action {
     SandboxList,
     SandboxRemove,
     SandboxExecSetup,
+    SandboxTemplateBuild,
+    SandboxTemplateList,
+    SandboxTemplateRemove,
     ProcessList,
     WorkspaceCreate,
+    WorkspaceClone,
     WorkspaceStart,
     WorkspaceStartMany,
     WorkspaceStop,
+    WorkspacePause,
+    WorkspaceResume,
     WorkspaceDestroy,
     WorkspaceWipe,
     WorkspaceStatus,
@@ -37,6 +56,18 @@ pub(super) enum Action {
     WorkspaceList,
     WorkspaceRemove,
     WorkspaceUpdate,
+    WorkspaceNetworkGet,
+    WorkspaceNetworkSet,
+    WorkspaceNetworkSummary,
+    WorkspaceNetworkLog,
+    WorkspaceNetworkMonitor,
+    WorkspaceNetworkRulesAdd,
+    WorkspaceNetworkRuleRemove,
+    WorkspaceNetworkMode,
+    WorkspaceNetworkValidate,
+    WorkspaceNetworkExplain,
+    WorkspaceNetworkProfileSave,
+    WorkspaceNetworkProfileUse,
     WorkspaceResize,
     WorkspaceExec,
     /// Stop the command a workspace is currently running.
@@ -54,6 +85,25 @@ pub(super) enum Action {
     WorkspaceSnapshotList,
     WorkspaceRestore,
     WorkspaceSnapshotGc,
+    WorkspaceSnapshotDelete,
+    WorkspaceSnapshotVerify,
+    WorkspaceSnapshotDiff,
+    TemplateBuild,
+    TemplateBuildFile,
+    TemplateList,
+    TemplateGet,
+    TemplateInstantiate,
+    TemplateRemove,
+    TemplateExport,
+    TemplateImport,
+    TemplateFetch,
+    NetworkFeedsSet,
+    NetworkListsRollback,
+    NetworkBlock,
+    NetworkCaInit,
+    NetworkCaRotate,
+    NetworkCaAttach,
+    NetworkCaDetach,
     WorkspaceSnapshotExport,
     WorkspaceSnapshotImport,
     RegistryRepair,
@@ -66,12 +116,6 @@ pub(super) enum Action {
 }
 
 impl Action {
-    /// Whether this action changes lifecycle state and so has to be serialized
-    /// against other actions on the same resources.
-    pub(super) fn is_lifecycle(self) -> bool {
-        self.is_sandbox_lifecycle() || self.is_workspace_lifecycle() || self.is_global_lifecycle()
-    }
-
     /// Actions scoped to one sandbox, or to every workspace it holds.
     pub(super) fn is_sandbox_lifecycle(self) -> bool {
         matches!(
@@ -86,6 +130,8 @@ impl Action {
                 | Self::SandboxDestroy
                 | Self::SandboxRemove
                 | Self::SandboxExecSetup
+                | Self::SandboxTemplateBuild
+                | Self::SandboxTemplateRemove
                 // The bulk start touches every workspace it is given, so it is
                 // treated as a sandbox-wide operation rather than one workspace.
                 | Self::WorkspaceStartMany
@@ -97,17 +143,34 @@ impl Action {
         matches!(
             self,
             Self::WorkspaceCreate
+                | Self::WorkspaceClone
                 | Self::WorkspaceStart
                 | Self::WorkspaceStop
+                | Self::WorkspacePause
+                | Self::WorkspaceResume
                 | Self::WorkspaceDestroy
                 | Self::WorkspaceRemove
                 | Self::WorkspaceUpdate
+                | Self::WorkspaceNetworkSet
+                | Self::WorkspaceNetworkMonitor
+                | Self::WorkspaceNetworkRulesAdd
+                | Self::WorkspaceNetworkRuleRemove
+                | Self::WorkspaceNetworkMode
+                | Self::WorkspaceNetworkProfileSave
+                | Self::WorkspaceNetworkProfileUse
                 | Self::WorkspaceResize
                 | Self::WorkspaceRestore
                 | Self::WorkspaceSnapshot
                 | Self::WorkspaceSnapshotGc
+                | Self::WorkspaceSnapshotDelete
                 | Self::WorkspaceSnapshotExport
                 | Self::WorkspaceSnapshotImport
+                | Self::TemplateBuild
+                | Self::TemplateBuildFile
+                | Self::TemplateInstantiate
+                | Self::TemplateExport
+                | Self::TemplateImport
+                | Self::TemplateFetch
                 | Self::WorkspacePortPublish
                 | Self::WorkspacePortUnpublish
         )
@@ -128,6 +191,20 @@ impl Action {
         let action = match raw {
             "ping" => Self::Ping,
             "daemon.health" => Self::DaemonHealth,
+            "network.log" => Self::NetworkLog,
+            "network.summary" => Self::NetworkSummary,
+            "audit.list" => Self::AuditList,
+            "audit.verify" => Self::AuditVerify,
+            "plugin.list" => Self::PluginList,
+            "plugin.install" => Self::PluginInstall,
+            "plugin.enable" => Self::PluginEnable,
+            "plugin.disable" => Self::PluginDisable,
+            "plugin.logs" => Self::PluginLogs,
+            "plugin.config.get" => Self::PluginConfig,
+            "plugin.config.set" => Self::PluginConfig,
+            "plugin.permissions" => Self::PluginPermissions,
+            "plugin.key.list" => Self::PluginKeyList,
+            "plugin.key.remove" => Self::PluginKeyRemove,
             "daemon.doctor" => Self::DaemonDoctor,
             "daemon.doctor.repair" => Self::DaemonDoctorRepair,
             "init" => Self::Init,
@@ -144,11 +221,17 @@ impl Action {
             "sandbox.list" => Self::SandboxList,
             "sandbox.remove" => Self::SandboxRemove,
             "sandbox.exec_setup" => Self::SandboxExecSetup,
+            "sandbox.template.build" => Self::SandboxTemplateBuild,
+            "sandbox.template.list" => Self::SandboxTemplateList,
+            "sandbox.template.remove" => Self::SandboxTemplateRemove,
             "process.list" => Self::ProcessList,
             "workspace.create" => Self::WorkspaceCreate,
+            "workspace.clone" => Self::WorkspaceClone,
             "workspace.start" => Self::WorkspaceStart,
             "workspace.start_many" => Self::WorkspaceStartMany,
             "workspace.stop" => Self::WorkspaceStop,
+            "workspace.pause" => Self::WorkspacePause,
+            "workspace.resume" => Self::WorkspaceResume,
             "workspace.destroy" => Self::WorkspaceDestroy,
             "workspace.wipe" => Self::WorkspaceWipe,
             "workspace.status" => Self::WorkspaceStatus,
@@ -157,6 +240,18 @@ impl Action {
             "workspace.list" => Self::WorkspaceList,
             "workspace.remove" => Self::WorkspaceRemove,
             "workspace.update" | "workspace.update_auth" => Self::WorkspaceUpdate,
+            "workspace.network.get" => Self::WorkspaceNetworkGet,
+            "workspace.network.set" => Self::WorkspaceNetworkSet,
+            "workspace.network.summary" => Self::WorkspaceNetworkSummary,
+            "workspace.network.log" => Self::WorkspaceNetworkLog,
+            "workspace.network.monitor" => Self::WorkspaceNetworkMonitor,
+            "workspace.network.rules.add" => Self::WorkspaceNetworkRulesAdd,
+            "workspace.network.rules.remove" => Self::WorkspaceNetworkRuleRemove,
+            "workspace.network.mode" => Self::WorkspaceNetworkMode,
+            "workspace.network.validate" => Self::WorkspaceNetworkValidate,
+            "workspace.network.explain" => Self::WorkspaceNetworkExplain,
+            "workspace.network.profile.save" => Self::WorkspaceNetworkProfileSave,
+            "workspace.network.profile.use" => Self::WorkspaceNetworkProfileUse,
             "workspace.resize" => Self::WorkspaceResize,
             "workspace.exec" => Self::WorkspaceExec,
             "workspace.exec.cancel" => Self::WorkspaceExecCancel,
@@ -173,6 +268,25 @@ impl Action {
             "workspace.snapshot.list" => Self::WorkspaceSnapshotList,
             "workspace.restore" => Self::WorkspaceRestore,
             "workspace.snapshot.gc" => Self::WorkspaceSnapshotGc,
+            "workspace.snapshot.delete" => Self::WorkspaceSnapshotDelete,
+            "workspace.snapshot.verify" => Self::WorkspaceSnapshotVerify,
+            "template.build" => Self::TemplateBuild,
+            "template.build_file" => Self::TemplateBuildFile,
+            "template.list" => Self::TemplateList,
+            "template.get" => Self::TemplateGet,
+            "template.instantiate" => Self::TemplateInstantiate,
+            "template.remove" => Self::TemplateRemove,
+            "template.export" => Self::TemplateExport,
+            "template.import" => Self::TemplateImport,
+            "template.fetch" => Self::TemplateFetch,
+            "network.feeds.set" => Self::NetworkFeedsSet,
+            "network.lists.rollback" => Self::NetworkListsRollback,
+            "network.block" => Self::NetworkBlock,
+            "network.ca.init" => Self::NetworkCaInit,
+            "network.ca.rotate" => Self::NetworkCaRotate,
+            "network.ca.attach" => Self::NetworkCaAttach,
+            "network.ca.detach" => Self::NetworkCaDetach,
+            "workspace.snapshot.diff" => Self::WorkspaceSnapshotDiff,
             "workspace.snapshot.export" => Self::WorkspaceSnapshotExport,
             "workspace.snapshot.import" => Self::WorkspaceSnapshotImport,
             "registry.repair" => Self::RegistryRepair,

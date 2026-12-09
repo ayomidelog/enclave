@@ -8,6 +8,14 @@
 
 use super::*;
 
+mod secrets;
+
+#[derive(Debug, Deserialize)]
+struct ExecSecret {
+    name: String,
+    value: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct PersistentCommandRequest {
     auth_token: String,
@@ -17,6 +25,12 @@ struct PersistentCommandRequest {
     workspace_id: String,
     cwd: String,
     command: Vec<String>,
+    #[serde(default)]
+    stdin_base64: Option<String>,
+    #[serde(default)]
+    secret_env: Vec<ExecSecret>,
+    #[serde(default)]
+    env: Vec<(String, String)>,
 }
 
 impl PersistentCommandRequest {
@@ -37,6 +51,7 @@ impl PersistentCommandRequest {
 #[derive(Debug, Serialize)]
 struct PersistentCommandResponse {
     exit_code: i32,
+    signal: Option<String>,
     stdout: String,
     stderr: String,
 }
@@ -44,6 +59,9 @@ struct PersistentCommandResponse {
 pub(crate) fn run_workspace_session_persistent_helper(
     args: WorkspaceSessionPersistentHelperArgs,
 ) -> Result<()> {
+    // The token arrived via the environment (see spawn); drop it from the
+    // inherited environment so commands forked from this helper never see it.
+    std::env::remove_var("ENCLAVE_HELPER_AUTH_TOKEN");
     if !crate::workspace::session_process_matches(
         args.runtime_pid,
         Some(args.runtime_starttime_ticks),
@@ -62,8 +80,13 @@ pub(crate) fn run_workspace_session_persistent_helper(
                 .with_context(|| format!("failed to remove {}", socket_path.display()));
         }
     }
-    let listener = UnixListener::bind(socket_path)
-        .with_context(|| format!("failed to bind {}", socket_path.display()))?;
+    // Bind under a tight umask so the socket is never group/world-visible
+    // in the window before the explicit chmod below.
+    let previous_umask = unsafe { libc::umask(0o077) };
+    let bind_result = UnixListener::bind(socket_path);
+    unsafe { libc::umask(previous_umask) };
+    let listener =
+        bind_result.with_context(|| format!("failed to bind {}", socket_path.display()))?;
     fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))
         .with_context(|| format!("failed to secure {}", socket_path.display()))?;
 

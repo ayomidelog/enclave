@@ -59,8 +59,8 @@ pub(crate) fn restore_disk_image_snapshot(
         reset_path(paths.work_path)?;
         reset_path(paths.merged_path)?;
         crate::workspace::ensure_workspace_storage_ready(workspace)?;
-        let copy_result = copy_dir_recursive(paths.snapshot_fs, paths.fs_path)
-            .and_then(|_| copy_dir_recursive(paths.snapshot_home_upper, paths.upper_path));
+        let copy_result = copy_dir_recursive(paths.snapshot_fs, paths.fs_path, None)
+            .and_then(|_| copy_dir_recursive(paths.snapshot_home_upper, paths.upper_path, None));
         let unmount_result = crate::workspace::ensure_workspace_storage_unmounted(workspace);
 
         copy_result?;

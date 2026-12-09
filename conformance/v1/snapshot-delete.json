@@ -1,0 +1,56 @@
+{
+  "name": "snapshot-delete",
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-snapshot",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "bootstrap_method": "cached_rootfs", "suite": "bookworm" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-snapshot/workspaces/app",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "start": true, "limits": { "memory_mb": 256, "max_procs": 64 } }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sandboxes/conf-snapshot/workspaces/app/snapshots",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "name": "conf-snapshot" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true, "data.name": "conf-snapshot" } }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conf-snapshot/workspaces/app/snapshots/conf-snapshot",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/conf-snapshot/workspaces/app/snapshots",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true, "data": [] } }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conf-snapshot",
+        "headers": { "Enclave-Protocol": "1" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    }
+  ]
+}

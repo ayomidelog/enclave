@@ -22,6 +22,9 @@ pub(in crate::commands::workspace) fn run_workspace_start(
             "workspace": args.workspace,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     println!("started workspace");
     print_state_transition(&response);
     print_operation_id();
@@ -45,6 +48,9 @@ pub(in crate::commands::workspace) fn run_workspace_stop(
             "workspace": args.workspace,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     println!("stopped workspace");
     print_state_transition(&response);
     print_operation_id();
@@ -68,6 +74,48 @@ pub(in crate::commands::workspace) fn run_workspace_stop(
             "cleanup verified: runtime exited, cgroup removed, mounts released, loop device detached, runtime files removed, network and ports released"
         );
     }
+    Ok(())
+}
+
+pub(in crate::commands::workspace) fn run_workspace_pause(
+    ctx: &WorkspaceCommandContext<'_>,
+    args: WorkspaceTargetArgs,
+) -> Result<()> {
+    let response = send_managed(
+        ctx.socket,
+        "workspace.pause",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!("paused workspace");
+    print_state_transition(&response);
+    print_operation_id();
+    Ok(())
+}
+
+pub(in crate::commands::workspace) fn run_workspace_resume(
+    ctx: &WorkspaceCommandContext<'_>,
+    args: WorkspaceTargetArgs,
+) -> Result<()> {
+    let response = send_managed(
+        ctx.socket,
+        "workspace.resume",
+        json!({
+            "sandbox": args.sandbox,
+            "workspace": args.workspace,
+        }),
+    )?;
+    if is_json() {
+        return emit_json(response);
+    }
+    println!("resumed workspace");
+    print_state_transition(&response);
+    print_operation_id();
     Ok(())
 }
 
@@ -95,6 +143,9 @@ pub(in crate::commands::workspace) fn run_workspace_destroy(
             "force": force,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let report: crate::workspace::WorkspaceDestroyReport =
         serde_json::from_value(response.clone())?;
     println!("destroyed workspace {}", report.workspace_id);
@@ -130,6 +181,9 @@ pub(in crate::commands::workspace) fn run_workspace_status(
             "workspace": args.workspace,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let status: crate::workspace::WorkspaceStatusReport = serde_json::from_value(response)?;
     display::print_workspace_status(&status);
     Ok(())
@@ -149,6 +203,9 @@ pub(in crate::commands::workspace) fn run_workspace_stats(
             "workspace": workspace,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let status: crate::workspace::WorkspaceStatsReport = serde_json::from_value(response)?;
     display::print_workspace_stats(&status);
     Ok(())

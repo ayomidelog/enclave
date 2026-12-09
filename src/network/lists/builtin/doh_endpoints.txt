@@ -1,0 +1,13 @@
+# Well-known DNS-over-HTTPS endpoints (built-in `doh-endpoints`).
+# Answers for these names feed the T1 doh sets, so DoH stays blocked
+# even when a policy allows the name: protocol drops keep precedence
+# over portless allows. Static IPs live in doh_networks.txt; the two
+# files evolve together with the binary.
+cloudflare-dns.com
+one.one.one.one
+dns.google
+dns.quad9.net
+doh.opendns.com
+dns.adguard.com
+doh.cleanbrowsing.org
+dns.nextdns.io

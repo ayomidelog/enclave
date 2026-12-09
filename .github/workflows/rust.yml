@@ -34,7 +34,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Lint the workflows and the local action
         uses: docker://rhysd/actionlint:1.7.12
         with:
@@ -50,26 +52,38 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
 
       - name: Formatting
         run: cargo fmt --all -- --check
 
+      - name: Protocol schemas are current
+        run: |
+          make schemas
+          git diff --exit-code -- schemas
+
+      - name: Error reference is current
+        run: |
+          make errors
+          git diff --exit-code -- docs/errors.md
+
       # `check` before `clippy` on purpose: a type error reported by rustc is
       # easier to read than the same error reported through a lint, and the second
       # command is cheap once the first has built the crate.
       - name: Compiles, all targets
-        run: cargo check --all-targets --locked
+        run: cargo check --workspace --all-targets --locked
 
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # Documentation is code here: the module docs are where the decisions and the
       # measurements behind them are recorded, so an unclosed tag or a broken
       # intra-doc link is a defect rather than a cosmetic one.
       - name: Documentation
-        run: cargo doc --no-deps --locked
+        run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -94,8 +108,101 @@ jobs:
       # skipped prefixes are the suites that need root; they run below.
       - name: Tests
         run: |
-          cargo test --all-targets --locked --no-fail-fast \
+          cargo test --workspace --all-targets --locked --no-fail-fast \
             -- --skip integration:: --skip stress::
+
+  # Dependency policy is a product gate, not a periodic report: an advisory,
+  # yanked crate, disallowed license, or unknown source blocks the branch. The
+  # audit step is intentionally separate from cargo-deny so a RustSec database
+  # update is visible under its own step name.
+  supply-chain:
+    name: supply-chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependency, license, and advisory policy
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+      - uses: ./.github/actions/setup
+      - name: Install the current toolchain for the audit
+        run: rustup toolchain install stable --profile minimal
+      - name: Install cargo-audit
+        run: cargo +stable install cargo-audit --version 0.22.2 --locked
+      - name: RustSec advisory database
+        run: |
+          cargo +stable audit \
+            --ignore RUSTSEC-2026-0009 \
+            --ignore RUSTSEC-2026-0543
+
+  # One leg per TypeScript package, so a failure names its package and a new
+  # package only extends the matrix. fail-fast is off so one red package does
+  # not hide the rest.
+  sdk:
+    name: typescript-sdk (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [sdk, testing, mcp, runtime, adapter-kit, ai-tools, testcontainers]
+    defaults:
+      run:
+        working-directory: packages/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: packages/${{ matrix.package }}/package-lock.json
+      - name: Install
+        run: npm ci --ignore-scripts
+      - name: Generated protocol types are current
+        if: matrix.package == 'sdk'
+        run: |
+          npm run generate
+          git diff --exit-code -- src/generated.ts
+      # Local file: dependencies (@enclave/sdk, adapter-kit) are unpublished,
+      # so their dist/ must be built from this checkout first - they are
+      # built, never fetched. ai-tools additionally needs adapter-kit.
+      - name: Build workspace dependencies
+        run: |
+          package="${{ matrix.package }}"
+          if [[ "$package" != "sdk" ]]; then
+            (cd ../sdk && npm ci --ignore-scripts && npm run build)
+          fi
+          if [[ "$package" == "ai-tools" ]]; then
+            (cd ../adapter-kit && npm ci --ignore-scripts && npm run build)
+          fi
+
+      - name: Build and test
+        run: npm test
+
+  python-sdk:
+    name: python-sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -e packages/python
+      - name: Generated protocol types are current
+        run: |
+          python3 packages/python/scripts/generate_types.py
+          git diff --exit-code -- packages/python/enclave_sdk/generated.py
+      - name: Test
+        run: python -m unittest discover -s packages/python/tests -v
 
   # The performance gate and the published report. The gate fails on a regression
   # rather than requiring an improvement. The report check compares commit times,
@@ -105,8 +212,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup
 
@@ -133,23 +241,55 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
 
       # The fixture rootfs is built from a static shell, and the suite shells out
       # to the same tools the daemon does. tools/ci/privileged-suite.sh checks for
-      # these before it runs and names any that are missing.
+      # these before it runs and names any that are missing. The SSH server is
+      # listed explicitly because the runners do not ship it: the tunnel tests
+      # run their own sshd on loopback rather than touching the host config.
       - name: Install the host tools the suite needs
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar
+            busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar \
+            openssl openssh-client openssh-server musl-tools minisign
 
       - name: Build the test binaries
-        run: cargo build --tests --locked
+        run: |
+          cargo build --tests --locked
+          # Netpolicy tests need the static (musl) tlsprobe inside the
+          # fixture rootfs; the suite runs privileged where the invoking
+          # toolchain may not exist, so build it here unprivileged first
+          # (fixtures.rs prefers the prebuilt binary when present).
+          rustup target add x86_64-unknown-linux-musl
+          cargo build -p enclave-tlsprobe --target x86_64-unknown-linux-musl --locked
 
       - name: Run the privileged lifecycle suite
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/privileged-suite.sh
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # The same fixtures the Rust runner replays, through each SDK: a daemon
+      # that drifts from the suite fails here even when the Rust suite passes.
+      - name: Replay conformance through the SDK adapters
+        run: |
+          cargo build -p enclave-client --example conformance --locked
+          cd packages/sdk && npm ci --ignore-scripts && npm run build && cd ../..
+          sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/sdk-conformance.sh
+
+      # The runner is fresh, so anything Enclave owns that is still on the host
+      # is a test that did not clean up or a daemon path that leaks.
+      - name: Fail on leaked host resources
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/check-no-leaks.sh
 
       # The runner is destroyed when the job ends, and a lifecycle failure is a
       # statement about host state. Capture that state before it goes.
@@ -159,7 +299,7 @@ jobs:
 
       - name: Upload the host state
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: privileged-host-state
           path: host-state
@@ -174,22 +314,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
 
       - name: Install the host tools the suite needs
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar
+            busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar \
+            openssl openssh-client openssh-server musl-tools minisign
 
       - name: Build the test binaries
-        run: cargo build --tests --locked
+        run: |
+          cargo build --tests --locked
+          # Netpolicy tests need the static (musl) tlsprobe inside the
+          # fixture rootfs; the suite runs privileged where the invoking
+          # toolchain may not exist, so build it here unprivileged first
+          # (fixtures.rs prefers the prebuilt binary when present).
+          rustup target add x86_64-unknown-linux-musl
+          cargo build -p enclave-tlsprobe --target x86_64-unknown-linux-musl --locked
 
       - name: Run the stress suite
         run: |
           sudo -E env "PATH=$PATH" "HOME=$HOME" ENCLAVE_SUITE=stress_suite \
             bash tools/ci/privileged-suite.sh
+
+      - name: Fail on leaked host resources
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/check-no-leaks.sh
 
       - name: Collect the host state the run left behind
         if: failure()
@@ -197,10 +350,50 @@ jobs:
 
       - name: Upload the host state
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stress-host-state
           path: host-state
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Each fuzz target gets the fixed budget the fuzz README states, on its own
+  # runner so one target's corpus cannot starve another. libfuzzer needs the
+  # nightly sanitizer runtime, which is why this job does not use the pinned
+  # stable toolchain from the setup action.
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - fuzz-frame-decode
+          - fuzz-http-parse
+          - fuzz-template-parse
+          - fuzz-policy-parse
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: nightly
+
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Run ${{ matrix.target }} for the fixed budget
+        working-directory: fuzz
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=300
+
+      - name: Upload crashing artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}-artifacts
+          path: fuzz/artifacts
           if-no-files-found: ignore
           retention-days: 7
 
@@ -210,7 +403,7 @@ jobs:
   summary:
     name: summary
     if: always()
-    needs: [workflows, checks, perf, privileged, stress]
+    needs: [workflows, checks, supply-chain, sdk, python-sdk, perf, privileged, stress, fuzz]
     runs-on: ubuntu-latest
     steps:
       - name: Write the job table
@@ -222,9 +415,13 @@ jobs:
             echo '| --- | --- |'
             echo '| workflows | ${{ needs.workflows.result }} |'
             echo '| checks | ${{ needs.checks.result }} |'
+            echo '| supply-chain | ${{ needs.supply-chain.result }} |'
+            echo '| typescript-sdk | ${{ needs.sdk.result }} |'
+            echo '| python-sdk | ${{ needs.python-sdk.result }} |'
             echo '| perf | ${{ needs.perf.result }} |'
             echo '| privileged | ${{ needs.privileged.result }} |'
             echo '| stress | ${{ needs.stress.result }} |'
+            echo '| fuzz | ${{ needs.fuzz.result }} |'
           } >>"$GITHUB_STEP_SUMMARY"
 
       # `always()` above means this job runs even when the others failed, which is

@@ -1,0 +1,10 @@
+[plugin]
+name = "sink-syslog"
+version = "0.1.0"
+kind = "sink"
+mode = "long_lived"
+sinks = ["audit", "events"]
+command = "/usr/bin/python3"
+args = ["-B", "/etc/enclave/plugins.d/sink-syslog/sink.py"]
+timeout_secs = 10
+enabled = true

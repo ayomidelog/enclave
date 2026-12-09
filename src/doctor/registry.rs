@@ -14,7 +14,6 @@ pub(crate) fn check_registry_consistency(state_dir: &Path) -> DoctorCheck {
 
     match with_registry(state_dir, |registry| {
         let mut issues = Vec::new();
-        let sandboxes_dir = state_dir.join("sandboxes");
 
         for (sandbox_id, sandbox) in &registry.sandboxes {
             let sandbox_path = std::path::PathBuf::from(&sandbox.metadata.sandbox_path);
@@ -64,7 +63,10 @@ pub(crate) fn check_registry_consistency(state_dir: &Path) -> DoctorCheck {
             }
         }
 
-        if sandboxes_dir.exists() {
+        for (_, sandboxes_dir) in crate::project::sandbox_roots(state_dir)? {
+            if !sandboxes_dir.exists() {
+                continue;
+            }
             if let Ok(entries) = fs::read_dir(&sandboxes_dir) {
                 for entry in entries.flatten() {
                     let dir_name = entry.file_name().to_string_lossy().to_string();

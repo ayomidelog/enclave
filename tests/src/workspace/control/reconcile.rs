@@ -97,6 +97,7 @@ fn reconcile_clears_dead_runtime_and_namespace_references() {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_dir.to_string_lossy().to_string(),
         filesystem_path: workspace_dir.join("fs").to_string_lossy().to_string(),
@@ -132,6 +133,9 @@ fn reconcile_clears_dead_runtime_and_namespace_references() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: Some("10.88.0.99".to_string()),
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
 
     assert!(
@@ -340,4 +344,29 @@ fn reap_within(child: &mut Child, timeout: Duration) -> bool {
     let _ = child.kill();
     let _ = child.wait();
     false
+}
+
+#[test]
+fn reconcile_marks_a_paused_record_without_a_runtime_as_stopped() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("enclave-reconcile-paused-{}", uuid::Uuid::new_v4()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let sandbox = reconcile_sandbox(&temp_dir);
+    fs::create_dir_all(&sandbox.sandbox_path).unwrap();
+    let workspace_dir = std::path::PathBuf::from(&sandbox.workspaces_path).join("workspace-id");
+    fs::create_dir_all(&workspace_dir).unwrap();
+    let mut workspace = workspace_metadata(&sandbox, &workspace_dir, None);
+    workspace.status = WorkspaceStatus::Paused;
+    workspace.runtime_pid = None;
+    workspace.runtime_starttime_ticks = None;
+    workspace.assigned_ip = None;
+    workspace.namespace_refs = Default::default();
+
+    assert!(
+        reconcile_workspace_runtime_state(&sandbox, &mut workspace).unwrap(),
+        "a paused record without a runtime must be repaired"
+    );
+    assert_eq!(workspace.status, WorkspaceStatus::Stopped);
+    assert!(!reconcile_workspace_runtime_state(&sandbox, &mut workspace).unwrap());
+    let _ = fs::remove_dir_all(temp_dir);
 }

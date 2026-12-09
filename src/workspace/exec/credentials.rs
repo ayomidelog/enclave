@@ -5,7 +5,8 @@
 //! the answer current, and the scrub is what stops the answer leaving with the
 //! output.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 
@@ -37,22 +38,102 @@ pub(super) fn refresh(
     )
 }
 
-/// Replace every injected value in `text` with `[REDACTED]`.
+/// Resolve the per-command secret references for one command.
+///
+/// A reference with no stored value fails the command rather than running it
+/// without the credential the caller asked for. That is the opposite of a
+/// workspace declaration, which may legitimately be absent and simply omit the
+/// variable.
+pub(super) fn resolve_exec_secrets(
+    state_dir: &Path,
+    workspace: &WorkspaceMetadata,
+    secrets: &[super::WorkspaceExecSecret],
+) -> Result<Vec<crate::auth::WorkspaceAuthToken>> {
+    if secrets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let manager = crate::auth::AuthManager::new(state_dir.to_path_buf());
+    let mut resolved = Vec::with_capacity(secrets.len());
+    for secret in secrets {
+        let token = manager
+            .resolve_exec_secret(workspace.owner.as_deref(), &secret.name, &secret.source)?
+            .ok_or_else(|| {
+                crate::error::coded(
+                    crate::error::ErrorCode::InvalidRequest,
+                    format!(
+                        "secret '{}' from '{}' has no stored value",
+                        secret.name, secret.source
+                    ),
+                )
+            })?;
+        if resolved
+            .iter()
+            .any(|existing: &crate::auth::WorkspaceAuthToken| existing.env_var == token.env_var)
+        {
+            return Err(crate::error::coded(
+                crate::error::ErrorCode::InvalidRequest,
+                format!("secret '{}' is requested more than once", secret.name),
+            ));
+        }
+        resolved.push(token);
+    }
+    Ok(resolved)
+}
+
+/// Every value scrubbed from the persisted records of one command: the
+/// injected tokens plus the caller-supplied env values and stdin, each of
+/// which can surface in captured output or in the recorded argv. Files are
+/// never shown raw, so over-scrubbing them is safe and under-scrubbing
+/// them leaks.
+pub(super) fn scrub_set(
+    injected: &[crate::auth::WorkspaceAuthToken],
+    env: &[(String, String)],
+    stdin: Option<&[u8]>,
+) -> Vec<String> {
+    let mut values: Vec<String> = injected
+        .iter()
+        .map(|credential| credential.token.clone())
+        .collect();
+    values.extend(env.iter().map(|(_, value)| value.clone()));
+    if let Some(stdin) = stdin {
+        values.push(String::from_utf8_lossy(stdin).into_owned());
+    }
+    values
+        .into_iter()
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// The values scrubbed from the copy returned to the caller: the injected
+/// tokens, which the caller may never have seen.
+///
+/// Caller-supplied env and stdin are deliberately absent: the caller sent
+/// those bytes and expects them back, so redacting them would break `echo`
+/// and `cat`. Returning the caller's own bytes to the caller is not a
+/// leak; persisting them where others can read them would be, and the
+/// records above already cover that.
+pub(super) fn output_scrub_set(injected: &[crate::auth::WorkspaceAuthToken]) -> Vec<String> {
+    injected
+        .iter()
+        .map(|credential| credential.token.clone())
+        .filter(|token| !token.is_empty())
+        .collect()
+}
+
+/// Replace every known value in `text` with `[REDACTED]`.
 ///
 /// The values are the ones the command was actually run with, so a workspace is
 /// scrubbed of the credentials it held rather than of the ones it was configured
 /// with. This is separate from the audit below because the two answer different
 /// questions: a caller can ask to see the unscrubbed output, but nothing in the tree
 /// may write a token into a file, so the log is always given the scrubbed copy.
-pub(super) fn redact(credentials: &[crate::auth::WorkspaceAuthToken], text: &str) -> String {
-    if credentials.is_empty() {
+/// A secret embedded literally in argv is only scrubbed when the same value
+/// travelled another channel; argv alone gives the daemon nothing to match on.
+pub(super) fn redact(values: &[String], text: &str) -> String {
+    if values.is_empty() {
         return text.to_string();
     }
-    let secrets: Vec<String> = credentials
-        .iter()
-        .map(|credential| credential.token.clone())
-        .collect();
-    crate::auth::scrub_secrets(text, &secrets)
+    crate::auth::scrub_secrets(text, values)
 }
 
 /// Record that each credential reached the command.
@@ -86,6 +167,77 @@ pub(super) fn record_injection(
             "failed to record the auth injection for workspace {}: {err:#}",
             workspace.id
         );
+    }
+}
+
+/// The credential values that must be scrubbed from a workspace's streamed output.
+pub(crate) fn stream_secrets(
+    state_dir: &Path,
+    sandbox_selector: &str,
+    workspace_selector: &str,
+) -> Result<(WorkspaceMetadata, Vec<String>)> {
+    let workspace =
+        crate::workspace::workspace_metadata(state_dir, sandbox_selector, workspace_selector)?;
+    let secrets = secrets_for_workspace(state_dir, &workspace);
+    Ok((workspace, secrets))
+}
+
+pub(crate) fn secrets_for_workspace(
+    state_dir: &Path,
+    workspace: &WorkspaceMetadata,
+) -> Vec<String> {
+    let manager = crate::auth::AuthManager::new(state_dir.to_path_buf());
+    manager
+        .resolve_workspace_credentials(
+            workspace.owner.as_deref(),
+            &workspace.auth_providers,
+            &workspace.env_tokens,
+        )
+        .into_iter()
+        .map(|token| token.token)
+        .filter(|token| !token.is_empty())
+        .collect()
+}
+
+/// A scrubber that picks up credentials rotated while a stream is open.
+///
+/// The refresh is lazy and rate-limited: it runs before a chunk is scrubbed, so
+/// an idle follow stream pays nothing, and an active stream re-resolves at most
+/// once per second.
+pub(crate) struct RotatingScrubber {
+    scrubber: crate::auth::StreamingScrubber,
+    state_dir: PathBuf,
+    workspace: WorkspaceMetadata,
+    checked: Instant,
+}
+
+impl RotatingScrubber {
+    pub(crate) fn new(state_dir: &Path, workspace: WorkspaceMetadata, secrets: &[String]) -> Self {
+        Self {
+            scrubber: crate::auth::StreamingScrubber::new(secrets),
+            state_dir: state_dir.to_path_buf(),
+            workspace,
+            checked: Instant::now(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.refresh();
+        self.scrubber.push(bytes)
+    }
+
+    pub(crate) fn finish(&mut self) -> Vec<u8> {
+        self.refresh();
+        self.scrubber.finish()
+    }
+
+    fn refresh(&mut self) {
+        if self.checked.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.checked = Instant::now();
+        let secrets = secrets_for_workspace(&self.state_dir, &self.workspace);
+        self.scrubber.add_secrets(&secrets);
     }
 }
 

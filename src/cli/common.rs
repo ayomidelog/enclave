@@ -1,12 +1,38 @@
+use std::path::PathBuf;
+
 use clap::Args;
 
 use crate::resource_limits::validate_cpu_percent;
 use crate::sandbox::{BootstrapMethod, DEFAULT_DEBIAN_MIRROR, DEFAULT_DEBIAN_SUITE};
 
+#[derive(Args, Debug, Clone, Default)]
+pub struct TlsServerArgs {
+    /// Bind the TLS control listener on HOST:PORT. Peers authenticate with
+    /// a client certificate, a bearer token, or either when both are set.
+    #[arg(long, value_name = "HOST:PORT")]
+    pub tls_bind: Option<String>,
+    /// PEM server certificate chain for the TLS listener.
+    #[arg(long, value_name = "PATH", requires = "tls_bind")]
+    pub tls_cert: Option<PathBuf>,
+    /// PEM private key for the TLS server certificate.
+    #[arg(long, value_name = "PATH", requires = "tls_bind")]
+    pub tls_key: Option<PathBuf>,
+    /// PEM CA used to verify client certificates. Without it the listener
+    /// is token-only and every connection needs a bearer token.
+    #[arg(long, value_name = "PATH", requires = "tls_bind")]
+    pub tls_client_ca: Option<PathBuf>,
+    /// Map a client certificate common name to a UID: CN=UID.
+    #[arg(long, value_name = "CN=UID", requires = "tls_bind", action = clap::ArgAction::Append)]
+    pub tls_principal: Vec<String>,
+}
+
 #[derive(Args, Debug)]
 pub struct DoctorArgs {
     #[arg(long)]
     pub repair: bool,
+    /// Run the host preflight checklist instead of the daemon diagnostics.
+    #[arg(long)]
+    pub host: bool,
 }
 
 #[derive(Args, Debug)]
@@ -20,6 +46,15 @@ pub struct UpArgs {
     /// makes the command run again.
     #[arg(long)]
     pub cache_setup: bool,
+    /// Reconcile the sandbox only; do not create or start workspaces.
+    #[arg(long)]
+    pub sandbox_only: bool,
+    /// Reconcile only these workspace names (comma separated).
+    #[arg(long, value_name = "NAMES")]
+    pub workspaces: Option<String>,
+    /// Create selected workspaces without starting their runtimes.
+    #[arg(long)]
+    pub no_start_workspaces: bool,
 }
 
 #[derive(Args, Debug)]
@@ -29,6 +64,15 @@ pub struct RestartArgs {
     /// Skip a setup command whose result is already recorded for this sandbox.
     #[arg(long)]
     pub cache_setup: bool,
+    /// Reconcile the sandbox only; do not create or start workspaces.
+    #[arg(long)]
+    pub sandbox_only: bool,
+    /// Reconcile only these workspace names (comma separated).
+    #[arg(long, value_name = "NAMES")]
+    pub workspaces: Option<String>,
+    /// Create selected workspaces without starting their runtimes.
+    #[arg(long)]
+    pub no_start_workspaces: bool,
 }
 
 #[derive(Args, Debug)]
@@ -41,6 +85,9 @@ pub struct CreateArgs {
     pub mirror: String,
     #[arg(long, default_value = "debootstrap", value_parser = parse_bootstrap_method)]
     pub bootstrap_method: BootstrapMethod,
+    /// Image reference for plugin bootstraps (e.g. an OCI image).
+    #[arg(long, value_name = "REF")]
+    pub image: Option<String>,
     #[arg(long)]
     pub memory_mb: Option<u64>,
     #[arg(long, value_parser = parse_cpu_percent_arg)]
@@ -116,6 +163,12 @@ pub struct WipeArgs {
     /// Remove registry records even when host resources could not be released
     #[arg(long, default_value_t = false)]
     pub force: bool,
+    /// Wipe every project on the host instead of only the current one
+    #[arg(long, default_value_t = false)]
+    pub all: bool,
+    /// Confirm a host-wide wipe; required together with --all
+    #[arg(long, default_value_t = false)]
+    pub yes_i_mean_all: bool,
 }
 
 pub(super) fn parse_bootstrap_method(s: &str) -> Result<BootstrapMethod, String> {
@@ -190,9 +243,15 @@ pub(super) fn parse_shell_path(s: &str) -> Result<String, String> {
 
 #[derive(Args, Debug)]
 pub struct PsArgs {
-    #[arg(long, visible_alias = "project")]
+    #[arg(long)]
     pub local: bool,
     /// Include every process in each workspace, not just the workspace rows.
     #[arg(long)]
     pub processes: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ValidateArgs {
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<std::path::PathBuf>,
 }

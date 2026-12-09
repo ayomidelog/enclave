@@ -14,13 +14,47 @@ pub fn launch_workspace_runtime(
     apparmor_profile: Option<&str>,
     selinux_label: Option<&str>,
     reserved_ip: &str,
+    skip_anti_spoof: bool,
 ) -> Result<WorkspaceRuntimeStart> {
+    // Policy plugins may patch the start's limits. Patched limits persist like
+    // an admission webhook's mutation, so later syncs enforce the same values
+    // the start applied instead of silently restoring the pre-policy ones.
+    let mut workspace_snapshot = workspace_snapshot.clone();
+    let admission = {
+        let _timer = crate::perf::Timer::new("workspace.start.plugin_admission");
+        crate::plugin::authorize_workspace_start(
+            state_dir,
+            crate::operation::current().as_deref(),
+            sandbox_snapshot,
+            &workspace_snapshot,
+        )?
+    };
+    if admission.limits != workspace_snapshot.limits {
+        super::super::update::set_workspace_limits(
+            state_dir,
+            &sandbox_snapshot.id,
+            &workspace_snapshot.id,
+            admission.limits.clone(),
+        )?;
+        workspace_snapshot.limits = admission.limits;
+        crate::operation::set_audit_details(serde_json::json!({
+            "policy_patches": admission.patches.iter().map(|applied| {
+                serde_json::json!({"plugin": applied.plugin, "patch": applied.patch})
+            }).collect::<Vec<_>>(),
+        }));
+    }
+    let workspace_snapshot = &workspace_snapshot;
+    crate::operation::check_cancelled()?;
+
     // Each phase below is on the user-visible startup critical path. Timing
     // them separately is what makes a slow start attributable to storage,
     // namespace launch, cgroups, auth, or networking instead of "startup".
     let storage = crate::perf::Timer::new("workspace.start.storage");
     crate::workspace::ensure_workspace_storage_ready(workspace_snapshot)?;
     crate::workspace::verify_workspace_source(workspace_snapshot)?;
+    let network_policy = crate::network::policy::WorkspaceNetworkPolicy::read(
+        std::path::Path::new(&workspace_snapshot.workspace_path),
+    )?;
     drop(storage);
 
     let launch = crate::perf::Timer::new("workspace.start.session");
@@ -93,10 +127,15 @@ pub fn launch_workspace_runtime(
     // The address was reserved under the registry lock before the launch began,
     // so a concurrent start cannot hand the same one to another workspace.
     let assigned_ip = network::setup_reserved_workspace_network(
+        state_dir,
         session_info.pid,
         reserved_ip,
         &workspace_rootfs,
         &workspace_snapshot.id,
+        &workspace_snapshot.name,
+        std::path::Path::new(&workspace_snapshot.workspace_path),
+        &network_policy,
+        skip_anti_spoof,
     );
     let assigned_ip = match assigned_ip {
         Ok(ip) => ip,

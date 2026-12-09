@@ -155,6 +155,21 @@ for token_file in /run/enclave/env/*; do
   token="$(cat "$token_file")"
   export "${env_name}=${token}"
 done
+if [ -n "${ENCLAVE_EXEC_SECRETS_DIR:-}" ]; then
+  for token_file in "$ENCLAVE_EXEC_SECRETS_DIR"/*; do
+    if [ ! -f "$token_file" ] || [ ! -r "$token_file" ]; then
+      continue
+    fi
+    env_name="${token_file##*/}"
+    case "$env_name" in
+      ""|[0-9]*|*[!A-Z0-9_]*)
+        continue
+        ;;
+    esac
+    token="$(cat "$token_file")"
+    export "${env_name}=${token}"
+  done
+fi
 cd "$1" && shift && exec "$@""#,
     );
     script

@@ -64,8 +64,6 @@ pub(super) fn start_helper(
         workspace.sandbox_id.clone(),
         "--workspace-id".to_string(),
         workspace.id.clone(),
-        "--auth-token".to_string(),
-        auth_token.clone(),
     ];
     // Commands forked by the helper inherit its cgroup, so attaching the helper
     // here is what makes a daemon-managed workspace exec respect the workspace's
@@ -89,6 +87,10 @@ pub(super) fn start_helper(
     }
     let mut command = Command::new(current_exe);
     command.args(args);
+    // The auth token travels in the environment, not argv: /proc/<pid>/cmdline
+    // is world-readable, /proc/<pid>/environ is not. The helper unsets it
+    // before serving so forked commands do not inherit it either.
+    command.env("ENCLAVE_HELPER_AUTH_TOKEN", &auth_token);
     // The helper is the leader of a private process group. A command forked by
     // the helper inherits that group, so cancelling the helper can signal the
     // command and every descendant that stayed in the group without guessing at

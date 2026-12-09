@@ -7,7 +7,7 @@
 
 use super::*;
 
-pub(in crate::workspace::session) fn send_signal(pid: u32, signal: i32) -> Result<()> {
+pub(crate) fn send_signal(pid: u32, signal: i32) -> Result<()> {
     let rc = unsafe { libc::kill(pid as i32, signal) };
     if rc == 0 {
         return Ok(());
@@ -24,6 +24,78 @@ pub(in crate::workspace::session) fn send_signal(pid: u32, signal: i32) -> Resul
         pid,
         err
     ))
+}
+
+/// SIGKILL a session leader and every descendant currently under it.
+///
+/// This is only the fallback for hosts without `cgroup.kill` (cgroup v1 or
+/// kernels predating it): there the session has no cgroup to kill, and
+/// signalling the leader alone would orphan every child. The tree is
+/// snapshotted and signalled promptly; a pid that exits and is recycled in
+/// that millisecond window could in principle receive a stray SIGKILL, so
+/// callers must prefer `cgroup.kill` whenever the kernel offers it. Never
+/// signals pid 1 or this process itself.
+pub(in crate::workspace::session) fn kill_process_tree(root: u32) -> Result<()> {
+    tracing::warn!("cgroup.kill unavailable; killing the process tree of pid {root} directly");
+    let me = std::process::id();
+    let mut order = vec![root];
+    let mut index = 0;
+    while index < order.len() {
+        let parent = order[index];
+        index += 1;
+        for child in child_pids(parent) {
+            if child != 1 && child != me && !order.contains(&child) {
+                order.push(child);
+            }
+        }
+    }
+    // Children first so nothing is reparented mid-walk onto an init that
+    // outlives the stop; the leader last. Every pid is attempted even when
+    // one fails: the caller re-checks survivors afterwards, so a single
+    // EPERM must not spare the rest of the tree.
+    let mut first_error = None;
+    for pid in order.iter().rev() {
+        if let Err(error) = send_signal(*pid, libc::SIGKILL) {
+            if first_error.is_none() {
+                first_error = Some(error);
+            }
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Live pids whose parent is `parent`, via one `/proc` scan.
+fn child_pids(parent: u32) -> Vec<u32> {
+    let mut children = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return children;
+    };
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if pid == parent {
+            continue;
+        }
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        // comm may contain spaces and parens; the ppid is the field after it.
+        let Some(rest) = stat.rsplit_once(')').map(|(_, tail)| tail) else {
+            continue;
+        };
+        let ppid = rest
+            .split_whitespace()
+            .nth(1)
+            .and_then(|f| f.parse::<u32>().ok());
+        if ppid == Some(parent) {
+            children.push(pid);
+        }
+    }
+    children
 }
 
 /// Whether a recorded pid is one this process may signal.
@@ -115,3 +187,7 @@ pub(in crate::workspace::session) fn verify_signal_target(
 
     Ok(SignalTarget::Signallable)
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/src/workspace/session/process/signal.rs"]
+mod tests;

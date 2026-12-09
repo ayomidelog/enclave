@@ -1,0 +1,15 @@
+{
+  "name": "daemon-health",
+  "request": {
+    "method": "GET",
+    "path": "/v1/daemon/health",
+    "headers": { "Enclave-Protocol": "1" }
+  },
+  "expect": {
+    "status": 200,
+    "json": {
+      "schema_version": 1,
+      "ok": true
+    }
+  }
+}

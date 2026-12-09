@@ -26,21 +26,17 @@ pub struct BootstrapParams<'a> {
     pub mirror: &'a str,
     pub name: &'a str,
     pub state_dir: &'a Path,
+    pub image: Option<&'a str>,
 }
 
 mod cached;
 mod copy;
 mod paths;
 
-pub(crate) use copy::{copy_cached_rootfs, has_rootfs_content};
+pub(crate) use copy::{copy_cached_rootfs, copy_dir_recursive, has_rootfs_content};
 pub(crate) use paths::{ensure_rootfs_cache, rootfs_cache_dir};
 
 pub(crate) use cached::{bootstrap_cached_rootfs, cache_rootfs_suite};
-
-// The tests reach the copy helper directly, because it is the part of this module
-// that has edge cases worth pinning: symlinks, fifos, and an empty source.
-#[cfg(test)]
-pub(crate) use copy::copy_dir_recursive;
 /// How the sandbox rootfs was produced.
 #[derive(Debug)]
 pub struct BootstrapOutcome {
@@ -52,7 +48,7 @@ pub struct BootstrapOutcome {
 }
 
 impl BootstrapOutcome {
-    fn local() -> Self {
+    pub(crate) fn local() -> Self {
         Self { shared_lower: None }
     }
 
@@ -79,6 +75,12 @@ pub fn bootstrap_rootfs(params: &BootstrapParams<'_>) -> Result<BootstrapOutcome
         BootstrapMethod::CachedRootfs => {
             bootstrap_cached_rootfs(params.name, params.suite, params.state_dir)
         }
+        BootstrapMethod::Plugin(plugin) => crate::plugin::bootstrap::build(
+            params.state_dir,
+            plugin,
+            params.image.unwrap_or_default(),
+            params.rootfs_dir,
+        ),
     }
 }
 

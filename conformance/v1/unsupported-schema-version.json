@@ -1,0 +1,17 @@
+{
+  "name": "unsupported-schema-version",
+  "request": {
+    "method": "GET",
+    "path": "/v1/daemon",
+    "headers": { "Enclave-Protocol": "9" }
+  },
+  "expect": {
+    "status": 400,
+    "json": {
+      "schema_version": 1,
+      "ok": false,
+      "error.code": "UNSUPPORTED_SCHEMA_VERSION",
+      "error.retryable": false
+    }
+  }
+}

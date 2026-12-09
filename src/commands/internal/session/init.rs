@@ -4,11 +4,6 @@
 //! step, which runs inside them. It applies the workspace resource limits, makes
 //! the mount tree private, sets the hostname, records the namespace references
 //! and the host pid, and then becomes the hardened bootstrap helper.
-//!
-//! This used to be a shell script. Every step the script could not do itself —
-//! the private mount, the hostname, each namespace reference — was a process, and
-//! those processes were on the critical path of every workspace start. Doing the
-//! same work in this process removes them without changing what happens.
 
 use super::*;
 
@@ -26,7 +21,6 @@ pub(crate) fn run_workspace_session_init(args: WorkspaceSessionInitArgs) -> Resu
     // These steps run between the namespace unshare and the bootstrap helper, so
     // they are inside the readiness wait the daemon is blocked on.
     apply_workspace_limits(&args);
-    make_mounts_private()?;
     set_workspace_hostname(&args.workspace_hostname);
     let refs = crate::perf::Timer::new("session.init.namespace_refs");
     write_namespace_references(&args.mount_ref, &args.pid_ref)?;
@@ -89,7 +83,12 @@ fn parse_limit(raw: &str, what: &str) -> Option<u64> {
     }
 }
 
-fn set_limit(resource: libc::__rlimit_resource_t, value: Option<u64>, also_hard: bool, what: &str) {
+#[cfg(target_env = "gnu")]
+type RlimitResource = libc::__rlimit_resource_t;
+#[cfg(target_env = "musl")]
+type RlimitResource = libc::c_int;
+
+fn set_limit(resource: RlimitResource, value: Option<u64>, also_hard: bool, what: &str) {
     let Some(value) = value else {
         return;
     };
@@ -109,28 +108,6 @@ fn set_limit(resource: libc::__rlimit_resource_t, value: Option<u64>, also_hard:
         let error = std::io::Error::last_os_error();
         tracing::warn!("failed to set {what} to {value}: {error}");
     }
-}
-
-/// Stop this namespace's mount tree from propagating changes to the host.
-///
-/// This has to happen before anything else mounts, and it is the step that keeps
-/// a workspace from altering the host mount tree.
-fn make_mounts_private() -> Result<()> {
-    let target = CString::new("/").expect("literal contains no nul");
-    let rc = unsafe {
-        libc::mount(
-            std::ptr::null(),
-            target.as_ptr(),
-            std::ptr::null(),
-            libc::MS_REC | libc::MS_PRIVATE,
-            std::ptr::null(),
-        )
-    };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error())
-            .context("failed to make the workspace mount tree private");
-    }
-    Ok(())
 }
 
 /// Give the workspace its own hostname.
@@ -211,6 +188,23 @@ fn write_host_pid(pid_file: &str) -> Result<()> {
 /// it is the last thing this process does. When an LSM profile is configured the
 /// helper is entered through setpriv, which is the only way to apply it at exec.
 fn exec_bootstrap_helper(args: &WorkspaceSessionInitArgs) -> Result<()> {
+    if args.apparmor_profile.is_empty() && args.selinux_label.is_empty() {
+        // No LSM label to apply and the plain exec path set no no_new_privs,
+        // so running the bootstrap step in-process is the same process state
+        // without the execve. With a label, setpriv must apply it at execve.
+        return run_workspace_session_bootstrap(WorkspaceSessionBootstrapArgs {
+            rootfs: args.rootfs.clone(),
+            workspace_fs: args.workspace_fs.clone(),
+            workspace_id: args.workspace_id.clone(),
+            mount_target: args.mount_target.clone(),
+            workspace_idmap_option: args.workspace_idmap_option.clone(),
+            disk_backed_tmp: args.disk_backed_tmp,
+            root_overlay_upper: args.root_overlay_upper.clone(),
+            root_overlay_work: args.root_overlay_work.clone(),
+            root_overlay_merged: args.root_overlay_merged.clone(),
+            ready_file: args.ready_file.clone(),
+        });
+    }
     let mut command = if args.apparmor_profile.is_empty() && args.selinux_label.is_empty() {
         Command::new(&args.session_helper)
     } else {

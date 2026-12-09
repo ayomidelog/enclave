@@ -35,7 +35,7 @@ runs:
         printf 'lock=%s\n' "$lock" >>"$GITHUB_OUTPUT"
         printf 'pinned toolchain %s, Cargo.lock %s\n' "$channel" "$lock"
 
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
       with:
         toolchain: ${{ steps.pin.outputs.channel }}
         components: clippy, rustfmt
@@ -45,7 +45,7 @@ runs:
     # everything else and spend longer being uploaded and restored than the
     # rebuild it saves. The registry is what a cold runner actually waits on.
     - name: Cache the cargo download cache
-      uses: actions/cache@v4
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cargo/registry

@@ -21,30 +21,27 @@ pub(super) fn has_required_dirs(path: &Path) -> bool {
 }
 
 pub(super) fn fingerprint(path: &Path) -> Result<CacheFingerprint> {
-    let mut values = Vec::with_capacity(REQUIRED_ROOTFS_DIRS.len());
-    for name in REQUIRED_ROOTFS_DIRS {
-        let metadata = fs::metadata(path.join(name))?;
-        values.push((
-            metadata.dev(),
-            metadata.ino(),
-            metadata.len(),
-            metadata.mtime(),
-            metadata.mtime_nsec(),
-        ));
-    }
-    let (device, inode, size, modified_seconds, modified_nanos) = values.into_iter().fold(
+    // Recursive metadata fold over every entry: the previous form folded
+    // only the bin/etc/usr directory entries themselves, so an in-place
+    // or deeper edit to a cached rootfs still evaluated as a Hit and was
+    // shared into every new sandbox. Metadata (not content) keeps this
+    // far cheaper than content_digest while catching edits, additions,
+    // and removals anywhere in the tree.
+    let mut paths = Vec::new();
+    collect_paths(path, &mut paths)?;
+    let (device, inode, size, modified_seconds, modified_nanos) = paths.iter().try_fold(
         (0u64, 0u64, 0u64, 0i64, 0i64),
-        |(device, inode, size, seconds, nanos),
-         (next_device, next_inode, next_size, next_seconds, next_nanos)| {
-            (
-                device ^ next_device,
-                inode ^ next_inode,
-                size.saturating_add(next_size),
-                seconds ^ next_seconds,
-                nanos ^ next_nanos,
-            )
+        |(device, inode, size, seconds, nanos), child| {
+            let metadata = fs::symlink_metadata(child)?;
+            Ok::<_, anyhow::Error>((
+                device ^ metadata.dev(),
+                inode ^ metadata.ino(),
+                size.saturating_add(metadata.len()),
+                seconds ^ metadata.mtime(),
+                nanos ^ metadata.mtime_nsec(),
+            ))
         },
-    );
+    )?;
     Ok(CacheFingerprint {
         device,
         inode,

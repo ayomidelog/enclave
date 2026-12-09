@@ -28,6 +28,9 @@ pub(super) fn scope_for(
     let workspace_scoped = action.is_workspace_lifecycle();
     let global_scoped = action.is_global_lifecycle();
 
+    if matches!(action, Action::WorkspaceStartMany) {
+        return start_many_scope(state_dir, params);
+    }
     if global_scoped {
         return Ok(Some(LeaseScope::Global));
     }
@@ -85,3 +88,23 @@ fn resolve_workspace_key(state_dir: &Path, sandbox: &str, selector: &str) -> Str
 #[cfg(test)]
 #[path = "../../../tests/src/daemon/lease_scope.rs"]
 mod tests;
+
+fn start_many_scope(state_dir: &Path, params: &serde_json::Value) -> Result<Option<LeaseScope>> {
+    let Some(specs) = params
+        .get("workspaces")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Ok(None);
+    };
+    let mut sandboxes = specs
+        .iter()
+        .filter_map(|spec| selector_param(spec, &["sandbox", "sandbox_id"]))
+        .map(|selector| resolve_sandbox_key(state_dir, selector));
+    let Some(first) = sandboxes.next() else {
+        return Ok(None);
+    };
+    if sandboxes.any(|sandbox| sandbox != first) {
+        return Ok(Some(LeaseScope::Global));
+    }
+    Ok(Some(LeaseScope::Sandbox(first)))
+}

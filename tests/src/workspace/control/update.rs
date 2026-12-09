@@ -115,7 +115,7 @@ fn lifecycle_window_updates_distinguish_omitted_from_cleared() {
     };
 
     update(crate::workspace::WorkspaceLimitsUpdate {
-        keep_running: Some(true),
+        keep_running: Some(Some(true)),
         idle_stop_after_secs: Some(Some(120)),
         destroy_after_secs: Some(Some(3600)),
         ..Default::default()

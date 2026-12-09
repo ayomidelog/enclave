@@ -1,0 +1,39 @@
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile is unmaintained (no vulnerability; no maintained drop-in for PEM cert parsing yet - migration tracked in the limitations notes)" },
+    { id = "RUSTSEC-2026-0009", reason = "time is reached through x509-parser ASN.1 date handling; the RFC 2822 parser named by the advisory is not used" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is used for daemon-controlled timestamp formatting and parsing; migration is tracked in the limitations notes" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC",
+    "LGPL-2.1-or-later",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

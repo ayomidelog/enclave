@@ -120,22 +120,38 @@ fn resolve_providers(
     report: Report,
 ) -> Vec<WorkspaceAuthToken> {
     let scope = TokenScope::for_owner(owner);
+    let plugin_tokens = crate::plugin::auth::tokens(state_dir, owner, auth_providers);
     let mut tokens = Vec::new();
     for provider in auth_providers {
-        let Some(env_var) = providers::provider_env_var(provider) else {
-            if report.warns() {
-                tracing::warn!(
-                    "workspace requested unsupported auth provider '{}'; skipping",
-                    provider
-                );
-            }
-            continue;
+        let env_var = match providers::provider_env_var(provider) {
+            Some(env_var) => env_var.to_string(),
+            None => match crate::plugin::auth::custom_env_var(state_dir, provider) {
+                Some(env_var) => env_var,
+                None => {
+                    if report.warns() {
+                        tracing::warn!(
+                            "workspace requested unsupported auth provider '{}'; skipping",
+                            provider
+                        );
+                    }
+                    continue;
+                }
+            },
         };
+
+        if let Some(token) = plugin_tokens.get(provider) {
+            tokens.push(WorkspaceAuthToken {
+                name: provider.clone(),
+                env_var: env_var.clone(),
+                token: token.clone(),
+            });
+            continue;
+        }
 
         match storage::load_token(state_dir, &scope, provider) {
             Ok(Some(token)) => tokens.push(WorkspaceAuthToken {
                 name: provider.clone(),
-                env_var: env_var.to_string(),
+                env_var: env_var.clone(),
                 token,
             }),
             Ok(None) if report.warns() => {
@@ -202,6 +218,44 @@ fn resolve_env_tokens(
         }
     }
     tokens
+}
+
+/// Resolve one per-command secret reference to the value it names.
+///
+/// A per-command secret is not part of the workspace's declaration, so it is
+/// resolved on demand from the same store and scope a workspace credential uses.
+/// The requested environment variable is the name the command sees; the source
+/// chooses the store slot, which is what lets one credential be exposed under a
+/// different variable for one command.
+pub(super) fn exec_secret(
+    state_dir: &Path,
+    owner: Option<&str>,
+    env_var: &str,
+    source: &str,
+) -> Result<Option<WorkspaceAuthToken>> {
+    names::validate_env_token_name(env_var)?;
+    let (channel, name) = source
+        .split_once(':')
+        .ok_or_else(|| anyhow::anyhow!("secret source must be provider:<name> or env:<name>"))?;
+    if name.is_empty() {
+        anyhow::bail!("secret source must name a stored credential");
+    }
+    let mut token = match channel {
+        "provider" => {
+            names::validate_token_name(name)?;
+            resolve_providers(state_dir, owner, &[name.to_string()], Report::Quiet)
+                .into_iter()
+                .next()
+        }
+        "env" => resolve_env_tokens(state_dir, owner, &[name.to_string()], Report::Quiet)
+            .into_iter()
+            .next(),
+        _ => anyhow::bail!("secret source must be provider:<name> or env:<name>"),
+    };
+    if let Some(token) = token.as_mut() {
+        token.env_var = env_var.to_string();
+    }
+    Ok(token)
 }
 
 /// The store slot an environment token reads its value from.

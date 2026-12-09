@@ -15,9 +15,23 @@ use super::current;
 #[serde(rename_all = "snake_case")]
 pub enum OperationStatus {
     Planned,
+    Queued,
     Running,
     Succeeded,
     Failed,
+    Cancelled,
+}
+
+impl OperationStatus {
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordedPhase {
+    pub name: String,
+    pub ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,6 +45,16 @@ pub struct OperationRecord {
     pub updated_at: String,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub error_code: Option<String>,
+    #[serde(default)]
+    pub result: Option<serde_json::Value>,
+    #[serde(default)]
+    pub actor_uid: u32,
+    #[serde(default = "default_project")]
+    pub project: String,
+    #[serde(default)]
+    pub phases: Vec<RecordedPhase>,
 }
 
 impl OperationRecord {
@@ -45,6 +69,11 @@ impl OperationRecord {
             started_at: now.clone(),
             updated_at: now,
             error: None,
+            error_code: None,
+            result: None,
+            actor_uid: current::actor().unwrap_or(0),
+            project: crate::project::current(),
+            phases: Vec::new(),
         }
     }
 
@@ -53,6 +82,8 @@ impl OperationRecord {
         self.phase = phase.into();
         self.updated_at = timestamp();
         self.error = None;
+        self.error_code = None;
+        self.result = None;
     }
 
     pub fn phase(&mut self, phase: impl Into<String>) {
@@ -72,6 +103,15 @@ impl OperationRecord {
         self.phase = "failed".to_string();
         self.updated_at = timestamp();
         self.error = Some(error.into());
+        self.result = None;
+    }
+
+    pub fn cancel(&mut self, reason: impl Into<String>) {
+        self.status = OperationStatus::Cancelled;
+        self.phase = "cancelled".to_string();
+        self.updated_at = timestamp();
+        self.error = Some(reason.into());
+        self.result = None;
     }
 }
 
@@ -87,4 +127,8 @@ pub(super) fn record_for(kind: impl Into<String>, target: impl Into<String>) -> 
 
 fn timestamp() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn default_project() -> String {
+    crate::project::DEFAULT_PROJECT.to_string()
 }

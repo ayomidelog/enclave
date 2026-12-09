@@ -20,13 +20,17 @@ use crate::cli::SandboxResizeArgs;
 use crate::sandbox::SandboxResizeReport;
 
 use super::super::{
-    print_operation_id, print_state_transition, report_retained_resources, send_managed,
+    emit_json, is_json, print_operation_id, print_state_transition, report_retained_resources,
+    send_managed,
 };
 
 /// Run one state-changing request and report the transition it made.
 fn run_sandbox_state_change(socket: &Path, action: &str, sandbox: &str, verb: &str) -> Result<()> {
     tracing::info!("{verb} sandbox '{sandbox}'...");
     let response = send_managed(socket, action, json!({ "sandbox": sandbox }))?;
+    if is_json() {
+        return emit_json(response);
+    }
     println!("{verb} sandbox '{sandbox}'");
     print_state_transition(&response);
     print_operation_id();
@@ -99,6 +103,9 @@ pub(crate) fn run_resize(socket: &Path, args: SandboxResizeArgs) -> Result<()> {
         );
     }
     let response = send_managed(socket, "sandbox.resize", serde_json::Value::Object(params))?;
+    if is_json() {
+        return emit_json(response);
+    }
     let report: SandboxResizeReport = serde_json::from_value(response)?;
     println!("resized sandbox '{}'", report.sandbox.id);
     let limits = &report.sandbox.limits;
@@ -159,6 +166,9 @@ pub(crate) fn run_destroy(socket: &Path, args: DestroyArgs) -> Result<()> {
         "sandbox.destroy",
         json!({ "sandbox": sandbox, "force": force }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let report: crate::sandbox::SandboxDestroyReport = serde_json::from_value(response.clone())?;
     println!("destroyed sandbox '{}'", report.sandbox_id);
     print_state_transition(&response);

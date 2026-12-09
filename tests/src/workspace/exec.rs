@@ -1,4 +1,4 @@
-use super::credentials::redact;
+use super::credentials::{output_scrub_set, redact, scrub_set};
 use super::{runtime_exec_command_args, workspace_file_receive_args};
 use crate::workspace::{WorkspaceLimits, WorkspaceMetadata, WorkspaceStatus};
 
@@ -21,13 +21,20 @@ fn the_logged_copy_has_every_credential_removed() {
         credential("github", "ghp_secret_value"),
         credential("npm", "npm_secret"),
     ];
-    let output = "token=ghp_secret_value and npm_secret, plus unrelated text";
+    let output = "token=ghp_secret_value and npm_secret, plus extra_secret, plus unrelated text";
 
-    let redacted = redact(&credentials, output);
+    let set = scrub_set(
+        &credentials,
+        &[("EXTRA".to_string(), "extra_secret".to_string())],
+        None,
+    );
+
+    let redacted = redact(&set, output);
 
     assert!(!redacted.contains("ghp_secret_value"), "{redacted}");
     assert!(!redacted.contains("npm_secret"), "{redacted}");
-    assert_eq!(redacted.matches("[REDACTED]").count(), 2, "{redacted}");
+    assert!(!redacted.contains("extra_secret"), "{redacted}");
+    assert_eq!(redacted.matches("[REDACTED]").count(), 3, "{redacted}");
     assert!(redacted.contains("unrelated text"), "{redacted}");
 }
 
@@ -44,8 +51,13 @@ fn redaction_with_no_credentials_returns_the_text_unchanged() {
 /// the copy the log gets.
 #[test]
 fn an_empty_credential_does_not_redact_everything() {
-    let credentials = vec![credential("blank", "")];
-    assert_eq!(redact(&credentials, "a normal line"), "a normal line");
+    let set = scrub_set(
+        &[credential("blank", "")],
+        &[("EMPTY".to_string(), String::new())],
+        None,
+    );
+    assert!(set.is_empty());
+    assert_eq!(redact(&set, "a normal line"), "a normal line");
 }
 
 #[test]
@@ -57,6 +69,7 @@ fn runtime_exec_clears_environment_before_running_wrapper() {
         created_at: "2026-01-01T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: "/tmp/ws".to_string(),
         filesystem_path: "/tmp/ws/fs".to_string(),
@@ -81,6 +94,9 @@ fn runtime_exec_clears_environment_before_running_wrapper() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
     let args = runtime_exec_command_args(
         1234,
@@ -171,4 +187,21 @@ fn file_receiver_omits_cgroup_path_without_a_workspace_cgroup() {
 
     assert!(!args.iter().any(|arg| arg == "--cgroup-path"));
     assert_eq!(args[8], "--root-fd");
+}
+
+/// The copy returned to the caller scrubs injected tokens but keeps the
+/// caller's own env and stdin: redacting those would break `echo` and `cat`,
+/// and returning the caller's own bytes to the caller is not a leak.
+#[test]
+fn the_caller_copy_keeps_env_and_stdin_but_not_injected_tokens() {
+    let credentials = vec![credential("github", "gh_secret")];
+    let output = output_scrub_set(&credentials);
+    assert_eq!(
+        redact(&output, "token=gh_secret plus plain text"),
+        "token=[REDACTED] plus plain text"
+    );
+    assert_eq!(
+        redact(&output, "caller env and stdin pass through untouched"),
+        "caller env and stdin pass through untouched"
+    );
 }

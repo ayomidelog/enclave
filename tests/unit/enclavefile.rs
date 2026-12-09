@@ -1,4 +1,8 @@
-use enclave::enclavefile::{parse_enclavefile, scaffold_enclavefile};
+use std::fs;
+
+use enclave::enclavefile::{
+    diagnostics, find_enclavefile, parse_enclavefile, scaffold_enclavefile, ENCLAVEFILE_NAME,
+};
 
 #[test]
 fn parse_minimal_enclavefile() {
@@ -202,4 +206,171 @@ fn parse_enclavefile_rejects_an_unusable_mirror() {
             "the error must name the mirror for {mirror:?}: {err}"
         );
     }
+}
+
+#[test]
+fn parse_workspace_network_policy() {
+    let content = r#"
+[sandbox]
+name = "devbox"
+suite = "bookworm"
+
+[workspace.api]
+name = "api"
+
+[workspace.api.network]
+default = "deny"
+
+[[workspace.api.network.egress]]
+to = ["1.1.1.1/32"]
+ports = [80]
+protocol = "tcp"
+"#;
+    let ef = parse_enclavefile(content).unwrap();
+    let section = ef.workspace["api"]
+        .network
+        .as_ref()
+        .expect("network policy");
+    let enclave::enclavefile::NetworkSection::Legacy(policy) = section else {
+        panic!("legacy section must parse as legacy");
+    };
+    assert_eq!(policy.default, enclave::workspace::PolicyDefault::Deny);
+    assert_eq!(policy.egress.len(), 1);
+    assert_eq!(policy.egress[0].ports, vec![80]);
+}
+
+#[test]
+fn parse_new_model_network_section() {
+    let content = r#"
+[sandbox]
+name = "devbox"
+suite = "bookworm"
+
+[workspace.api]
+name = "api"
+
+[workspace.api.network]
+mode = "enforce"
+default = "deny"
+
+[[workspace.api.network.rule]]
+id = "npm"
+action = "allow"
+domains = ["registry.npmjs.org"]
+ports = [443]
+
+[workspace.api.network.ingress]
+publish = ["127.0.0.1:3001:3000/tcp"]
+allow_from = ["127.0.0.1/32"]
+"#;
+    let ef = parse_enclavefile(content).unwrap();
+    let section = ef.workspace["api"]
+        .network
+        .as_ref()
+        .expect("network section");
+    let enclave::enclavefile::NetworkSection::New(file) = section else {
+        panic!("new-model section must parse as new");
+    };
+    assert_eq!(file.mode, Some(enclave_netpolicy::policy::Mode::Enforce));
+    assert_eq!(file.rule.len(), 1);
+    assert_eq!(file.rule[0].id.as_deref(), Some("npm"));
+    assert_eq!(file.ingress.allow_from, vec!["127.0.0.1/32"]);
+    let wire = section.wire().expect("wire split");
+    assert!(
+        wire.network.get("mode").is_some(),
+        "wire carries the bundle"
+    );
+    assert!(
+        wire.network.get("layers").is_some(),
+        "wire carries the bundle"
+    );
+    assert!(wire.preset.is_none());
+    assert_eq!(wire.publish, vec!["127.0.0.1:3001:3000/tcp"]);
+}
+
+#[test]
+fn new_model_sections_reject_bad_content_and_bad_publish() {
+    let bad_rule = r#"
+[sandbox]
+name = "devbox"
+
+[workspace.api]
+name = "api"
+
+[workspace.api.network]
+mode = "enforce"
+default = "deny"
+
+[[workspace.api.network.rule]]
+id = "broken"
+action = "allow"
+"#;
+    let error = parse_enclavefile(bad_rule).expect_err("matcher-less rule");
+    assert!(format!("{error:#}").contains("network"), "{error:#}");
+
+    let bad_publish = r#"
+[sandbox]
+name = "devbox"
+
+[workspace.api]
+name = "api"
+
+[workspace.api.network]
+mode = "enforce"
+
+[workspace.api.network.ingress]
+publish = ["not-a-spec"]
+"#;
+    let error = parse_enclavefile(bad_publish).expect_err("bad publish");
+    assert!(format!("{error:#}").contains("network"), "{error:#}");
+}
+
+#[test]
+fn reject_invalid_network_policy() {
+    let content = r#"
+[sandbox]
+name = "devbox"
+suite = "bookworm"
+
+[workspace.api]
+name = "api"
+
+[[workspace.api.network.egress]]
+to = ["bad..address"]
+"#;
+    let error = parse_enclavefile(content).expect_err("invalid target");
+    assert!(format!("{error:#}").contains("network"));
+}
+
+#[test]
+fn diagnostics_include_code_field_and_line() {
+    let content = r#"
+[sandbox]
+name = "devbox"
+cpu_percent = 200
+"#;
+    let diagnostics = diagnostics(content);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "ENCLAVEFILE_SANDBOX_CPU");
+    assert_eq!(diagnostics[0].field.as_deref(), Some("sandbox.cpu_percent"));
+    assert_eq!(diagnostics[0].line, Some(4));
+}
+
+#[test]
+fn diagnostics_report_toml_syntax_line() {
+    let diagnostics = diagnostics("[sandbox\nname = \"devbox\"\n");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "ENCLAVEFILE_TOML");
+    assert!(diagnostics[0].line.is_some());
+}
+
+#[test]
+fn find_enclavefile_walks_up_from_a_nested_directory() {
+    let root = std::env::temp_dir().join(format!("enclave-enclavefile-{}", uuid::Uuid::new_v4()));
+    let nested = root.join("one/two");
+    fs::create_dir_all(&nested).expect("nested directory");
+    let path = root.join(ENCLAVEFILE_NAME);
+    fs::write(&path, scaffold_enclavefile()).expect("enclavefile");
+    assert_eq!(find_enclavefile(&nested), Some(path));
+    let _ = fs::remove_dir_all(root);
 }

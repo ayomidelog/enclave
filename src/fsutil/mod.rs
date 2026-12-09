@@ -7,6 +7,7 @@ mod loopback;
 mod mounts;
 mod paths;
 mod permissions;
+mod space;
 
 pub use copies::{copy_file_range_file, reflink_copy_file};
 #[cfg(test)]
@@ -32,21 +33,53 @@ pub(crate) use mounts::{
 pub use paths::{ensure_path_within, slugify};
 pub(crate) use permissions::temporary_path_for;
 pub use permissions::{ensure_secure_dir, verify_secure_socket};
+pub(crate) use space::{filesystem_usage, free_bytes};
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
-const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(25);
+/// Poll interval while another holder has the lock. Holds are one fsync
+/// (~10 ms), so a 25 ms poll quantized every waiter to a full extra interval
+/// (measured: 96 ms median commit wait at eight workers). 2 ms keeps the
+/// wakeup latency below one hold; the only cost is spinning for the rare
+/// genuinely wedged holder, bounded by LOCK_TIMEOUT.
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(2);
+
+#[derive(Debug)]
+pub struct LockTimeout {
+    pub path: PathBuf,
+    pub waited: Duration,
+}
+
+impl std::fmt::Display for LockTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "timed out after {:?} waiting for the lock at {}",
+            self.waited,
+            self.path.display()
+        )
+    }
+}
+
+impl std::error::Error for LockTimeout {}
 
 pub fn with_file_lock<T, F>(lock_path: &Path, operation: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T>,
+{
+    with_file_lock_timeout(lock_path, LOCK_TIMEOUT, operation)
+}
+
+pub fn with_file_lock_timeout<T, F>(lock_path: &Path, timeout: Duration, operation: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
 {
@@ -75,9 +108,15 @@ where
         let err = std::io::Error::last_os_error();
         let err_no = err.raw_os_error().unwrap_or_default();
         let would_block = err_no == libc::EWOULDBLOCK || err_no == libc::EAGAIN;
-        if would_block && started.elapsed() < LOCK_TIMEOUT {
+        if would_block && started.elapsed() < timeout {
             thread::sleep(LOCK_RETRY_INTERVAL);
             continue;
+        }
+        if would_block {
+            return Err(anyhow::Error::new(LockTimeout {
+                path: lock_path.to_path_buf(),
+                waited: timeout,
+            }));
         }
         return Err(anyhow!("failed to lock {}: {}", lock_path.display(), err));
     }
@@ -143,16 +182,25 @@ pub fn write_file_atomic_with(
         .mode(mode)
         .open(&temp_path)
         .with_context(|| format!("failed to create temp file {}", temp_path.display()))?;
-    temp.write_all(content)
-        .with_context(|| format!("failed to write temp file {}", temp_path.display()))?;
-    if durability == Durability::Required {
-        temp.sync_all()
-            .with_context(|| format!("failed to fsync temp file {}", temp_path.display()))?;
+    // Every failure before the rename removes the temp file: repeated
+    // failures otherwise accumulate orphan temp files beside registry and
+    // journal records (the rename path below already cleans up).
+    let written = (|| -> Result<()> {
+        temp.write_all(content)
+            .with_context(|| format!("failed to write temp file {}", temp_path.display()))?;
+        if durability == Durability::Required {
+            temp.sync_all()
+                .with_context(|| format!("failed to fsync temp file {}", temp_path.display()))?;
+        }
+        drop(temp);
+        fs::set_permissions(&temp_path, fs::Permissions::from_mode(mode))
+            .with_context(|| format!("failed to set mode on {}", temp_path.display()))?;
+        Ok(())
+    })();
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temp_path);
+        return Err(error);
     }
-    drop(temp);
-
-    fs::set_permissions(&temp_path, fs::Permissions::from_mode(mode))
-        .with_context(|| format!("failed to set mode on {}", temp_path.display()))?;
     if let Err(err) = fs::rename(&temp_path, path) {
         let cleanup_err = fs::remove_file(&temp_path).err();
         return Err(err).with_context(|| {

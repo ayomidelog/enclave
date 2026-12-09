@@ -80,7 +80,12 @@ pub(super) fn scan_workspaces(
                     metadata_path.display()
                 );
             }
-            remove_orphan_directory(&workspace_dir)?;
+            if let Err(err) = remove_orphan_directory(&workspace_dir) {
+                tracing::warn!(
+                    "registry repair retained orphaned workspace {} it could not remove: {err:#}",
+                    workspace_dir.display()
+                );
+            }
             continue;
         }
 
@@ -94,7 +99,12 @@ pub(super) fn scan_workspaces(
                     "registry repair removed workspace with invalid metadata {}: {err:#}",
                     metadata_path.display()
                 );
-                remove_orphan_directory(&workspace_dir)?;
+                if let Err(err) = remove_orphan_directory(&workspace_dir) {
+                    tracing::warn!(
+                    "registry repair retained orphaned workspace {} it could not remove: {err:#}",
+                    workspace_dir.display()
+                );
+                }
                 continue;
             }
         };

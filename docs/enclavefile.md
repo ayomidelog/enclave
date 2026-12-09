@@ -62,7 +62,7 @@ Because setup commands are re-run, they should be idempotent (for example `apt i
 
 ### Setup Cache
 
-By default every setup command runs on every `enclave up` and `enclave restart`. That is the always-run contract: setup is re-applied so Enclavefile changes reach an existing sandbox, and commands must stay idempotent.
+By default every setup command runs on every `enclave up` and `enclave restart` (the always-run contract above).
 
 Pass `--cache-setup` to skip a command whose result is already recorded for the sandbox. The cache key covers every input that can change what a command does:
 
@@ -106,6 +106,11 @@ Each `[workspace.*]` block defines a workspace. The key after `workspace.` is th
 | `owner` | No | — | The auth namespace this workspace's tokens are read from, e.g. `owner = "alice"`. Omitted means the shared namespace at `<state_dir>/auth`, which is what every workspace used before namespaces existed. |
 | `env_tokens` | No | `[]` | List of environment variables to inject into this workspace. Any well-formed variable name is accepted: uppercase letters, digits, and `_`. `GITHUB_TOKEN` reads the `github` provider's token; any other name reads the store slot it derives (`NETFLIX_PASSWORD` reads `netflix-password`). |
 | `ports` | No | `[]` | Loopback-only published port mappings. Format: `127.0.0.1:HOST_PORT:WORKSPACE_PORT/tcp`. `tcp` is the only supported protocol in v1. |
+| `snapshot_before_destroy` | No | `false` | Snapshot automatically before destroying the workspace. |
+| `snapshot_before_idle_stop` | No | `false` | Snapshot automatically before an idle runtime is stopped. |
+| `snapshot_before_resize_shrink` | No | `false` | Snapshot automatically before a disk resize shrinks the managed image. |
+| `snapshot_auto_interval_secs` | No | — | Take a scheduled snapshot this often, in seconds. |
+| `snapshot_retain_latest` | No | — | Snapshots the sweeper retains; older unpinned ones are collected. |
 
 ### Workspace Auth Providers
 
@@ -122,9 +127,7 @@ When `env_tokens` are declared and configured, Enclave injects matching read-onl
 
 ### Credentials that are not providers
 
-`auth` names one of the three providers, because the wrapper inside a workspace is
-generated from that table. A credential Enclave has no provider for is declared as
-an environment token instead, and named by the variable the workspace asks for:
+`auth` names one of the three providers, because the wrapper inside a workspace is generated from that table. A credential Enclave has no provider for is declared as an environment token instead, and named by the variable the workspace asks for:
 
 ```toml
 [workspace.vault]
@@ -133,8 +136,7 @@ owner = "alice"
 env_tokens = ["NETFLIX_PASSWORD", "GTBANK_CARD_NUMBER"]
 ```
 
-The value comes from the store slot the variable name derives: the name
-lowercased, with `_` written as `-`.
+The value comes from the store slot the variable name derives: the name lowercased, with `_` written as `-`.
 
 | Variable | Store slot | Stored with |
 |----------|-----------|-------------|
@@ -143,23 +145,13 @@ lowercased, with `_` written as `-`.
 | `_INTERNAL` | `_internal` (a leading `_` is kept) | `enclave auth store --user alice --provider _internal` |
 | `GITHUB_TOKEN` | `github` (the provider) | `enclave auth store --user alice --provider github` |
 
-The mapping is what lets a name the provider table has never heard of be stored
-and injected at all, and it is one to one: two environment tokens never read the
-same slot. The name is checked when the workspace is defined, so a name that could
-never be written into the workspace — `netflix_password`, `NETFLIX-PASSWORD`,
-`1TOKEN` — is refused rather than stored and silently never used. A leading `_` is
-kept in the slot rather than written as `-`, because a token file may not begin
-with `-`.
+The mapping is what lets a name the provider table has never heard of be stored and injected at all, and it is one to one: two environment tokens never read the same slot. The name is checked when the workspace is defined, so a name that could never be written into the workspace — `NETFLIX-PASSWORD`, `1TOKEN` — is refused rather than stored and silently never used. (Case is normalized, not refused: `netflix_password` declares the same slot as `NETFLIX_PASSWORD`.) A leading `_` is kept in the slot rather than written as `-`, because a token file may not begin with `-`.
 
-The variable is injected and scrubbed exactly like a provider token: it reaches
-the workspace only as a `0400` file under `/run/enclave/env/`, it is exported for
-the command being run, and its value is replaced with `[REDACTED]` in captured
-`workspace exec` output.
+The variable is injected and scrubbed exactly like a provider token: it reaches the workspace only as a `0400` file under `/run/enclave/env/`, it is exported for the command being run, and its value is replaced with `[REDACTED]` in captured `workspace exec` output.
 
 ### Per-user token namespaces
 
-`owner` scopes a workspace's tokens to one namespace, so two workspaces on the
-same sandbox can hold different credentials for the same provider:
+`owner` scopes a workspace's tokens to one namespace, so two workspaces on the same sandbox can hold different credentials for the same provider:
 
 ```toml
 [workspace.api]
@@ -173,21 +165,11 @@ owner = "bob"
 auth = ["github"]
 ```
 
-Each workspace is given the token stored at
-`<state_dir>/auth/users/<owner>/github.token`. Store them with
-`enclave auth store --user alice --provider github`, which reads the value from
-standard input.
+Each workspace is given the token stored at `<state_dir>/auth/users/<owner>/github.token`. Store them with `enclave auth store --user alice --provider github`, which reads the value from standard input.
 
-An owner with nothing stored gets nothing. Enclave does not fall back to the
-shared token, because the fallback would hand one user another user's credential;
-the start warns and continues. A workspace with no `owner` reads
-`<state_dir>/auth/github.token` and behaves exactly as it did before namespaces
-existed.
+An owner with nothing stored gets nothing. Enclave does not fall back to the shared token, because the fallback would hand one user another user's credential; the start warns and continues. A workspace with no `owner` reads `<state_dir>/auth/github.token` and behaves exactly as it did before namespaces existed.
 
-`owner` is part of the workspace's definition, so `enclave up` reconciles it the
-way it reconciles `auth`: a declared owner is applied, and removing the line
-unbinds the workspace, which moves it back to the shared namespace on its next
-start. Changing a binding on a running workspace takes effect when it restarts.
+`owner` is part of the workspace's definition, so `enclave up` reconciles it the way it reconciles `auth`: a declared owner is applied, and removing the line unbinds the workspace, which moves it back to the shared namespace on its next start. Changing a binding on a running workspace takes effect when it restarts.
 
 When `enclave` is declared and a token exists, Enclave injects:
 
@@ -224,17 +206,40 @@ This binds `127.0.0.1:3001` on the host and forwards it to port `3000` inside th
 
 ### Host-backed workspace directories
 
-When `workspace_dir` / `path` is set, Enclave mounts that directory into `/home`
-through an idmapped bind mount tied to the workspace user namespace. This keeps
-the runtime off host-root privileges while still allowing the workspace to work
-against a real host project tree.
+When `workspace_dir` / `path` is set, Enclave mounts that directory into `/home` through an idmapped bind mount tied to the workspace user namespace. This keeps the runtime off host-root privileges while still allowing the workspace to work against a real host project tree.
 
 Practical notes:
 
 - The host directory must already exist.
 - The host needs kernel + `mount` support for idmapped mounts.
-- The common single-owner project-directory case is the target behavior. Mixed
-  ownership trees may expose some files as overflow IDs inside the workspace.
+- The common single-owner project-directory case is the target behavior. Mixed ownership trees may expose some files as overflow IDs inside the workspace.
+
+### Workspace Network Policy
+
+A workspace can declare a network preset:
+
+```toml
+[workspace.api.network]
+preset = "internet-no-lan"
+```
+
+Presets are `internet` (default), `host-bridge`, `none`, `loopback-only`, `internet-no-lan`, and `package-registries`. A custom egress policy uses `default` and ordered rules:
+
+```toml
+[workspace.api.network]
+default = "deny"
+
+[[workspace.api.network.egress]]
+to = ["203.0.113.0/24"]
+ports = [443]
+protocol = "tcp"
+
+[[workspace.api.network.egress]]
+action = "deny"
+to = ["198.51.100.0/24"]
+```
+
+`to` accepts IP addresses, CIDRs, and FQDNs (including `*.` wildcards, resolved through the gateway DNS proxy). `ports` require `protocol = "tcp"` or `"udp"`. A `[workspace.*.network]` section with a `mode` key is the newer domain-policy document instead of this legacy shape; see the network-policy docs. Rules are enforced in the workspace network namespace and can be changed while it runs.
 
 ### Workspace Names
 
@@ -245,14 +250,7 @@ Workspace names must:
 
 ## Lifecycle Commands
 
-| Command | Description |
-|---------|-------------|
-| `enclave init` | Scaffold a blank Enclavefile in the current directory. |
-| `enclave up` | Create sandbox, run setup, create and start all workspaces. |
-| `enclave up --rebuild` | Force sandbox recreation and rerun setup. |
-| `enclave down` | Stop all workspaces and the sandbox. |
-| `enclave restart` | Stop and restart the entire environment. |
-| `enclave restart --rebuild` | Rebuild from scratch on restart. |
+See the lifecycle commands in [Command Reference](commands.md) (`init`, `up`, `down`, `restart`), plus `enclave validate` for checking an Enclavefile without applying it and `enclave dev` for the development loop. `up`/`restart` also accept `--cache-setup`, `--sandbox-only`, `--workspaces`, and `--no-start-workspaces`.
 
 ## Behavior
 
@@ -267,6 +265,6 @@ Workspace names must:
 
 ## File Location
 
-The CLI looks for a file named `Enclavefile` in the current working directory. The file must be valid TOML.
+The CLI looks for a file named `Enclavefile` in the current working directory, walking up parent directories. The file must be valid TOML.
 
 `enclave init` creates a scaffold Enclavefile with commented examples to help you get started.

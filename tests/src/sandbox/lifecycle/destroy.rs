@@ -16,11 +16,13 @@ fn destroy_keeps_registry_entry_until_unmount_cleanup_succeeds() {
     fs::create_dir_all(&temp_dir).unwrap();
 
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),
@@ -80,11 +82,13 @@ fn destroy_with_missing_sandbox_path_preserves_live_workspace_runtime_record() {
     let sandbox_path = state_dir.join("sandboxes/sandbox-id");
     let workspace_path = sandbox_path.join("workspaces/workspace-id");
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_path.to_string_lossy().to_string(),
         rootfs_path: sandbox_path.join("rootfs").to_string_lossy().to_string(),
@@ -111,6 +115,7 @@ fn destroy_with_missing_sandbox_path_preserves_live_workspace_runtime_record() {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_path.to_string_lossy().to_string(),
         filesystem_path: workspace_path.join("fs").to_string_lossy().to_string(),
@@ -144,6 +149,9 @@ fn destroy_with_missing_sandbox_path_preserves_live_workspace_runtime_record() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
     with_registry_mut(&state_dir, |registry| {
         registry.sandboxes.insert(
@@ -186,11 +194,13 @@ fn destroy_with_live_workspace_retains_sandbox_and_registry() {
     fs::create_dir_all(sandbox_path.join("rootfs")).unwrap();
 
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_path.to_string_lossy().to_string(),
         rootfs_path: sandbox_path.join("rootfs").to_string_lossy().to_string(),
@@ -217,6 +227,7 @@ fn destroy_with_live_workspace_retains_sandbox_and_registry() {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_path.to_string_lossy().to_string(),
         filesystem_path: workspace_path.join("fs").to_string_lossy().to_string(),
@@ -250,6 +261,9 @@ fn destroy_with_live_workspace_retains_sandbox_and_registry() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
     with_registry_mut(&state_dir, |registry| {
         registry.sandboxes.insert(

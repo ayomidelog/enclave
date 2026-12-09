@@ -10,29 +10,27 @@
 
 use anyhow::Result;
 
-use crate::sandbox::SandboxLimits;
-
+use super::super::activity::idle_threshold;
+use super::super::activity_service::ActivityService;
 use super::super::session;
-use super::super::types::{WorkspaceMetadata, WorkspaceStatsReport, WorkspaceStatus};
+use super::super::types::{
+    CpuStats, DiskStats, IoStats, LifecycleStats, MemoryStats, NetworkStats, PidsStats,
+    WorkspaceMetadata, WorkspaceStatsReport, WorkspaceStatus,
+};
 use super::readers::{
-    parse_limit_value, read_cgroup_io_stats, read_network_stats, read_proc_io_stats,
-    read_proc_status, IoStats, NetworkStats, ProcStatusMetrics,
+    count_cgroup_processes, count_connections, parse_limit_value, read_cgroup_io_stats,
+    read_cpu_stat, read_memory_details, read_network_stats, read_proc_io_stats, read_proc_status,
 };
 
 pub(super) fn build_workspace_stats(
     workspace: WorkspaceMetadata,
-    sandbox_limits: SandboxLimits,
     pid: Option<u32>,
-    cpu_percent: Option<f64>,
+    activity: &ActivityService,
+    daemon_idle_default: Option<u64>,
 ) -> Result<WorkspaceStatsReport> {
     // Every read below is best effort: a process that exited between the
     // registry read and this call is a normal race, and the report still has to
     // be produced for the workspaces that are still running.
-    let process_count = pid
-        .and_then(|runtime_pid| session::count_processes_in_pid_namespace(runtime_pid).ok())
-        .unwrap_or(0);
-    let proc_status: Option<ProcStatusMetrics> =
-        pid.and_then(|runtime_pid| read_proc_status(runtime_pid).ok());
     let cgroup_path = pid
         .map(crate::sandbox::cgroup::runtime_cgroup_path)
         .transpose()?
@@ -40,12 +38,34 @@ pub(super) fn build_workspace_stats(
     let cgroup_stats = cgroup_path
         .as_ref()
         .and_then(|path| crate::sandbox::cgroup::read_cgroup_stats(path).ok());
-    let io_stats: Option<IoStats> = cgroup_path
+
+    let process_count = cgroup_path
+        .as_ref()
+        .and_then(|path| count_cgroup_processes(path))
+        .or_else(|| {
+            pid.and_then(|runtime_pid| session::count_processes_in_pid_namespace(runtime_pid).ok())
+        })
+        .unwrap_or(0);
+    let proc_status = pid.and_then(|runtime_pid| read_proc_status(runtime_pid).ok());
+    let cpu_stat = cgroup_path
+        .as_ref()
+        .map(|path| read_cpu_stat(path))
+        .unwrap_or_default();
+    let memory_details = cgroup_path
+        .as_ref()
+        .map(|path| read_memory_details(path))
+        .unwrap_or_default();
+
+    let percent = cpu_stat.usage_usec.and_then(|usage| {
+        activity.cpu_percent_for_usage(&workspace.sandbox_id, &workspace.id, usage)
+    });
+
+    let io_stats = cgroup_path
         .as_ref()
         .and_then(|path| read_cgroup_io_stats(path).ok())
         .or_else(|| pid.and_then(|runtime_pid| read_proc_io_stats(runtime_pid).ok()));
-    let net_stats: Option<NetworkStats> =
-        pid.and_then(|runtime_pid| read_network_stats(runtime_pid).ok());
+    let net_stats = pid.and_then(|runtime_pid| read_network_stats(runtime_pid).ok());
+    let connections = pid.and_then(count_connections);
 
     let memory_usage_bytes = cgroup_stats
         .as_ref()
@@ -59,54 +79,103 @@ pub(super) fn build_workspace_stats(
         .as_ref()
         .and_then(|stats| parse_limit_value(stats.memory_max_bytes.as_deref()))
         .or(workspace.limits.memory_bytes);
-    let memory_percent = match (memory_usage_bytes, memory_limit_bytes) {
-        // A limit of zero would make the ratio meaningless, so it is reported as
-        // unknown rather than as an infinite percentage.
-        (Some(usage), Some(limit)) if limit > 0 => Some((usage as f64 / limit as f64) * 100.0),
-        _ => None,
-    };
-    let task_count = cgroup_stats
-        .as_ref()
-        .and_then(|stats| stats.pids_current)
-        .or_else(|| {
-            // Without a cgroup, the PID-namespace process count is the best
-            // available task figure. It is still labeled as tasks because the
-            // stats report never presents it as a distinct process count.
-            u64::try_from(process_count).ok()
-        });
+    let task_count = cgroup_stats.as_ref().and_then(|stats| stats.pids_current);
     let pids_limit = cgroup_stats
         .as_ref()
         .and_then(|stats| parse_limit_value(stats.pids_max.as_deref()))
         .or(workspace.limits.max_processes);
 
+    let disk_used =
+        crate::fsutil::filesystem_usage(std::path::Path::new(&workspace.filesystem_path)).ok();
+
+    let now = chrono::Utc::now();
+    let last_activity = [
+        workspace.last_request_at.as_deref(),
+        workspace.last_process_activity_at.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|at| at.parse::<chrono::DateTime<chrono::Utc>>().ok())
+    .max();
+    let idle_for_ms =
+        last_activity.map(|at| now.signed_duration_since(at).num_milliseconds().max(0) as u64);
+    let idle_threshold = idle_threshold(&workspace, daemon_idle_default);
+    let idle_stop_in_ms = match (idle_threshold, idle_for_ms) {
+        (Some(threshold), Some(idle)) if !workspace.keep_running && threshold > 0 => {
+            Some(threshold.saturating_mul(1000).saturating_sub(idle))
+        }
+        _ => None,
+    };
+
+    let paused = workspace.status == WorkspaceStatus::Paused;
+    // The status reported here is what the numbers were read from, not what
+    // the registry says: a workspace whose runtime is gone reports stopped
+    // even if the registry has not caught up.
+    let status = if paused && pid.is_some() {
+        WorkspaceStatus::Paused
+    } else if pid.is_some() {
+        WorkspaceStatus::Running
+    } else {
+        WorkspaceStatus::Stopped
+    };
+    let state = status.as_str().to_string();
+
     Ok(WorkspaceStatsReport {
-        id: workspace.id,
-        sandbox_id: workspace.sandbox_id,
-        name: workspace.name,
-        // The status reported here is what the numbers were read from, not what
-        // the registry says: a workspace whose runtime is gone reports stopped
-        // even if the registry has not caught up.
-        status: if pid.is_some() {
-            WorkspaceStatus::Running
-        } else {
-            WorkspaceStatus::Stopped
-        },
+        id: workspace.id.clone(),
+        sandbox_id: workspace.sandbox_id.clone(),
+        name: workspace.name.clone(),
+        status,
         pid,
-        process_count,
-        task_count,
-        threads: proc_status.as_ref().and_then(|status| status.threads),
-        cpu_percent,
-        cpu_limit_percent: workspace.limits.cpu_percent,
-        sandbox_cpu_limit_percent: sandbox_limits.cpu_percent,
-        memory_usage_bytes,
-        memory_limit_bytes,
-        sandbox_memory_limit_bytes: sandbox_limits.memory_bytes,
-        memory_percent,
-        net_rx_bytes: net_stats.as_ref().map(|stats| stats.rx_bytes),
-        net_tx_bytes: net_stats.as_ref().map(|stats| stats.tx_bytes),
-        block_read_bytes: io_stats.as_ref().map(|stats| stats.read_bytes),
-        block_write_bytes: io_stats.as_ref().map(|stats| stats.write_bytes),
-        pids_current: task_count,
-        pids_limit,
+        cpu: CpuStats {
+            usage_usec: cpu_stat.usage_usec,
+            percent,
+            limit_percent: workspace.limits.cpu_percent,
+            throttled_usec: cpu_stat.throttled_usec,
+        },
+        memory: MemoryStats {
+            current_bytes: memory_usage_bytes,
+            peak_bytes: memory_details.peak_bytes,
+            limit_bytes: memory_limit_bytes,
+            oom_kills: memory_details.oom_kills,
+            swap_bytes: memory_details.swap_bytes,
+        },
+        disk: DiskStats {
+            used_bytes: disk_used.as_ref().map(|usage| usage.used_bytes),
+            limit_bytes: workspace.limits.disk_bytes,
+            inodes_used: disk_used.as_ref().map(|usage| usage.inodes_used),
+            quota_backed: super::super::storage::workspace_uses_disk_image(&workspace),
+        },
+        pids: PidsStats {
+            process_count,
+            task_count,
+            limit: pids_limit,
+        },
+        io: IoStats {
+            read_bytes: io_stats.as_ref().map(|stats| stats.read_bytes),
+            write_bytes: io_stats.as_ref().map(|stats| stats.write_bytes),
+            read_iops: io_stats
+                .as_ref()
+                .and_then(|stats| stats.has_iops.then_some(stats.read_iops)),
+            write_iops: io_stats
+                .as_ref()
+                .and_then(|stats| stats.has_iops.then_some(stats.write_iops)),
+        },
+        network: NetworkStats {
+            rx_bytes: net_stats.as_ref().map(|stats| stats.rx_bytes),
+            tx_bytes: net_stats.as_ref().map(|stats| stats.tx_bytes),
+            connections,
+        },
+        lifecycle: LifecycleStats {
+            state,
+            last_activity_at: last_activity
+                .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+            idle_for_ms,
+            idle_stop_in_ms,
+            keep_running: workspace.keep_running,
+        },
     })
 }
+
+#[cfg(test)]
+#[path = "../../../tests/src/workspace/stats_report.rs"]
+mod tests;

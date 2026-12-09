@@ -23,6 +23,9 @@ fn run_registry_repair(socket: &Path, args: RegistryRepairArgs) -> Result<()> {
             "strict": args.strict,
         }),
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     let report: RepairReport = serde_json::from_value(response)?;
     println!(
         "repair complete (added_sandboxes={}, removed_sandboxes={}, added_workspaces={}, removed_workspaces={}, reconciled_runtime_records={})",

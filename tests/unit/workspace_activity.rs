@@ -9,6 +9,7 @@ fn workspace() -> WorkspaceMetadata {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: "/tmp/enclave-activity/ws".to_string(),
         filesystem_path: "/tmp/enclave-activity/ws/fs".to_string(),
@@ -33,6 +34,9 @@ fn workspace() -> WorkspaceMetadata {
         destroy_after_secs: None,
         limits: Default::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     }
 }
 
@@ -116,11 +120,14 @@ fn status_report_carries_policy_and_activity_fields() {
         last_process_activity_at: Some("2026-08-06T00:00:02Z".to_string()),
         last_stopped_at: Some("2026-08-06T00:00:03Z".to_string()),
         keep_running: true,
+        clear_tmp_on_restart: false,
         idle_stop_after_secs: Some(60),
         destroy_after_secs: Some(600),
         limits: Default::default(),
         sandbox_limits: Default::default(),
         published_ports: Vec::new(),
+        template: None,
+        template_update: None,
     };
     let json = serde_json::to_value(&report).expect("serialize status report");
     assert_eq!(json["task_count"], 4);

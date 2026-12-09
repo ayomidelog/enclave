@@ -18,11 +18,13 @@ fn transitional_sandbox(
     let sandbox_path = state_dir.join("sandboxes").join(id);
     fs::create_dir_all(&sandbox_path).unwrap();
     SandboxMetadata {
+        mesh_links: Vec::new(),
         id: id.to_string(),
         name: id.to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_path.to_string_lossy().to_string(),
         rootfs_path: sandbox_path.join("rootfs").to_string_lossy().to_string(),
@@ -45,3 +47,4 @@ fn transitional_sandbox(
 mod budget;
 mod destroy;
 mod reconcile;
+mod usage_cache;

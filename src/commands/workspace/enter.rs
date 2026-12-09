@@ -8,13 +8,19 @@ use crate::cli::{WorkspaceEnterArgs, WorkspaceExecArgs};
 use crate::workspace::sanitize_workspace_cwd;
 use crate::workspace::WorkspaceRuntimeInfo;
 
-use super::super::send_managed;
+use super::super::{emit_json, is_json, send_managed};
 use super::WorkspaceCommandContext;
 
 pub(super) fn run_workspace_enter(
     ctx: &WorkspaceCommandContext<'_>,
     args: WorkspaceEnterArgs,
 ) -> Result<()> {
+    if is_json() {
+        return Err(anyhow::Error::new(enclave_protocol::ApiError::new(
+            enclave_protocol::ErrorCode::UnsupportedCapability,
+            "workspace enter is interactive and has no JSON envelope",
+        )));
+    }
     tracing::info!(
         "entering workspace '{}' in sandbox '{}'...",
         args.workspace,
@@ -30,7 +36,8 @@ pub(super) fn run_workspace_enter(
         .or_else(|| std::env::var("SHELL").ok())
         .unwrap_or_else(|| "/bin/sh".to_string());
     let shell = choose_shell_in_rootfs(&runtime.sandbox_rootfs_path, &requested_shell)?;
-    let result = run_internal_workspace_command(runtime, &args.cwd, &[shell, "-i".to_string()]);
+    let result =
+        run_internal_workspace_command(runtime, &args.cwd, &[shell, "-i".to_string()], true);
     release_command_lease(ctx, lease.as_deref());
     exit_with_command_status(result)
 }
@@ -55,8 +62,12 @@ pub(super) fn run_workspace_exec_direct(
                 "background": true,
                 "keep_running": args.keep_running,
                 "ttl_secs": args.ttl_secs,
+                "strict_cwd": !args.no_strict_cwd,
             }),
         )?;
+        if is_json() {
+            return emit_json(response);
+        }
         println!(
             "job {}",
             response
@@ -72,13 +83,14 @@ pub(super) fn run_workspace_exec_direct(
     // daemon, which is the only side that holds the values, so this asks for the
     // command to be run there. `--no-scrub` keeps the direct streaming path,
     // which is what a caller who wants a terminal or a pipe needs.
-    if args.no_scrub {
+    if args.no_scrub && !is_json() {
         tracing::warn!(
             "--no-scrub: the output of this command is printed exactly as it was written, including any injected token value"
         );
         let runtime = request_runtime_with_lease(ctx.socket, &args.sandbox_id, &args.workspace_id)?;
         let lease = runtime.command_lease.clone();
-        let result = run_internal_workspace_command(runtime, &args.cwd, &args.command);
+        let result =
+            run_internal_workspace_command(runtime, &args.cwd, &args.command, !args.no_strict_cwd);
         release_command_lease(ctx, lease.as_deref());
         return exit_with_command_status(result);
     }
@@ -91,10 +103,33 @@ pub(super) fn run_workspace_exec_direct(
             "workspace": args.workspace_id,
             "cwd": args.cwd,
             "command": args.command,
-            "scrub": true,
+            "scrub": !args.no_scrub,
+            "strict_cwd": !args.no_strict_cwd,
         }),
     )?;
     let result: crate::workspace::WorkspaceExecResult = serde_json::from_value(response)?;
+    if is_json() {
+        let engine = base64::Engine::encode;
+        emit_json(serde_json::json!({
+            "exit_code": result.exit_code,
+            "signal": serde_json::Value::Null,
+            "stdout_base64": engine(
+                &base64::engine::general_purpose::STANDARD,
+                result.stdout.as_bytes()
+            ),
+            "stderr_base64": engine(
+                &base64::engine::general_purpose::STANDARD,
+                result.stderr.as_bytes()
+            ),
+            "truncated": false,
+            "effective_cwd": sanitize_workspace_cwd(&args.cwd),
+            "job_id": result.job_id,
+        }))?;
+        if result.exit_code != 0 {
+            std::process::exit(result.exit_code);
+        }
+        return Ok(());
+    }
     let mut stdout = std::io::stdout();
     stdout.write_all(result.stdout.as_bytes())?;
     stdout.flush()?;
@@ -215,12 +250,30 @@ fn process_starttime_ticks(pid: u32) -> Result<u64> {
 /// CLI, and an interactive shell that the operator exits non-zero is the shell's
 /// own answer about the session. There is no case where the caller wants this to
 /// swallow the code, which is what the parameter this replaced was for.
+fn check_direct_cwd(runtime_pid: u32, cwd: &str) -> Result<()> {
+    let effective = crate::workspace::strict_cwd_effective(cwd);
+    let reachable = effective.as_deref().is_some_and(|effective| {
+        crate::workspace::cwd_reachable_in_runtime(runtime_pid, effective)
+    });
+    if reachable {
+        return Ok(());
+    }
+    Err(crate::commands::exit::CliExit::error(
+        crate::commands::exit::EXIT_INVALID_INPUT,
+        format!("cwd {cwd} is not reachable in the workspace"),
+    ))
+}
+
 fn run_internal_workspace_command(
     runtime: WorkspaceRuntimeInfo,
     cwd: &str,
     command: &[String],
+    strict_cwd: bool,
 ) -> Result<()> {
     let exe = std::env::current_exe().context("failed to resolve current executable")?;
+    if strict_cwd {
+        check_direct_cwd(runtime.runtime_pid, cwd)?;
+    }
     let effective_cwd = sanitize_workspace_cwd(cwd);
     let status = Command::new(exe)
         .args(internal_workspace_command_args(
@@ -311,11 +364,42 @@ fn is_executable_in_rootfs(rootfs: &str, absolute_binary_path: &str) -> bool {
     if !absolute_binary_path.starts_with('/') {
         return false;
     }
-    let full_path = Path::new(rootfs).join(absolute_binary_path.trim_start_matches('/'));
-    match full_path.symlink_metadata() {
-        Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111 != 0),
-        Err(_) => false,
+    let rootfs_path = Path::new(rootfs);
+    let mut current = rootfs_path.join(absolute_binary_path.trim_start_matches('/'));
+    // Follow symlinks (/bin/sh -> dash is the common case the metadata
+    // check rejected): absolute targets re-root inside the rootfs,
+    // relative targets resolve against the link's directory. The final
+    // target must still canonicalize inside the rootfs.
+    for _ in 0..8 {
+        let Ok(meta) = current.symlink_metadata() else {
+            return false;
+        };
+        if !meta.file_type().is_symlink() {
+            if !meta.is_file() || (meta.permissions().mode() & 0o111 == 0) {
+                return false;
+            }
+            return match (current.canonicalize(), rootfs_path.canonicalize()) {
+                (Ok(resolved), Ok(root)) => resolved.starts_with(&root),
+                _ => false,
+            };
+        }
+        let Ok(target) = std::fs::read_link(&current) else {
+            return false;
+        };
+        current = if target.is_absolute() {
+            let relative: std::path::PathBuf = target
+                .components()
+                .filter(|component| !matches!(component, std::path::Component::RootDir))
+                .collect();
+            rootfs_path.join(relative)
+        } else {
+            match current.parent() {
+                Some(parent) => parent.join(target),
+                None => return false,
+            }
+        };
     }
+    false
 }
 
 #[cfg(test)]

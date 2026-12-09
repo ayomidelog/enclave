@@ -8,15 +8,15 @@ that a lifecycle of this shape costs this much on a host like this one.
 
 | | |
 |---|---|
-| measured | 2026-09-26T08:43:55+02:00 |
-| kernel | Linux 6.8.0-138-generic x86_64 GNU/Linux |
-| cpu | AMD EPYC Processor (with IBPB) |
-| load | 3.20/4 (1-minute average / CPUs) |
+| measured | 2026-12-09T00:01:18+00:00 |
+| kernel | Linux 7.0.0-1020-azure x86_64 GNU/Linux |
+| cpu | AMD EPYC 7763 64-Core Processor |
+| load | 4.05/2 (1-minute average / CPUs) |
 | filesystem | ext2/ext3 |
 | rust | rustc 1.85.0 (4d91de4e4 2025-02-17) |
-| binary | /home/ayoraph/enclave/target/release/enclave |
+| binary | target/release/enclave |
 | up workers | 1 |
-| fixture | /home/ayoraph/enclave/tools/perf/live-heavy.Enclavefile |
+| fixture | tools/perf/live-heavy.Enclavefile |
 | cycles | 12 (1 cold + 11 warm) |
 
 Provenance: the binary matched the tree it was measured from.
@@ -30,23 +30,23 @@ would describe neither.
 
 | phase | p50 | p95 | p99 | max |
 |---|---|---|---|---|
-| workspace boot | 1.915s | 2.310s | 2.310s | 2.865s |
-| sandbox shutdown | 0.725s | 0.927s | 0.927s | 1.263s |
+| workspace boot | 0.958s | 1.120s | 1.120s | 4.755s |
+| sandbox shutdown | 0.419s | 0.489s | 0.489s | 0.524s |
 
 Cold tier, first cycle only:
 
 | phase | seconds |
 |---|---|
-| workspace boot | 2.363 |
-| sandbox shutdown | 0.656 |
+| workspace boot | 0.861 |
+| sandbox shutdown | 0.381 |
 
 ## Raw samples
 
 Every sample is kept so a percentile can be re-derived rather than only read.
 
 ```
-boot_seconds = 2.363 2.058 2.865 1.848 1.675 1.915 1.886 2.152 1.652 2.310 2.025 1.751
-shutdown_seconds = 0.656 0.734 0.651 0.681 0.619 0.725 0.764 0.770 0.927 0.568 1.263 0.681
+boot_seconds = 0.861 0.798 0.963 0.981 0.835 0.841 0.968 1.120 0.817 0.958 0.842 4.755
+shutdown_seconds = 0.381 0.419 0.420 0.404 0.381 0.408 0.431 0.382 0.429 0.489 0.399 0.524
 ```
 
 ## Reproducing

@@ -146,7 +146,15 @@ pub(super) fn check_workspace_loop_devices(state_dir: &Path) -> DoctorCheck {
         Ok(devices) => devices,
         Err(err) => return DoctorCheck::warn(NAME, &format!("loop inventory unknown: {err:#}")),
     };
-    let leaked = leaked_loop_devices(state_dir, &expected, &devices);
+    let leaked = match leaked_loop_devices(state_dir, &expected, &devices) {
+        Ok(leaked) => leaked,
+        Err(err) => {
+            return DoctorCheck::warn(
+                NAME,
+                &format!("failed to enumerate project sandbox roots: {err:#}"),
+            )
+        }
+    };
     if leaked.is_empty() {
         return DoctorCheck::ok(
             NAME,
@@ -266,11 +274,14 @@ fn leaked_loop_devices(
     state_dir: &Path,
     expected: &BTreeMap<PathBuf, (String, bool)>,
     devices: &[(String, PathBuf)],
-) -> Vec<String> {
-    let sandboxes_root = state_dir.join("sandboxes");
+) -> Result<Vec<String>> {
+    let sandboxes_roots = crate::project::sandbox_roots(state_dir)?
+        .into_iter()
+        .map(|(_, root)| root)
+        .collect::<Vec<_>>();
     let mut leaked = Vec::new();
     for (device, backing) in devices {
-        if !backing.starts_with(&sandboxes_root) {
+        if !sandboxes_roots.iter().any(|root| backing.starts_with(root)) {
             continue;
         }
         match expected.get(backing) {
@@ -281,7 +292,7 @@ fn leaked_loop_devices(
             None => leaked.push(format!("{device} -> {}", backing.display())),
         }
     }
-    leaked
+    Ok(leaked)
 }
 
 #[cfg(test)]

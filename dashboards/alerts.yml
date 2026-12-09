@@ -1,0 +1,85 @@
+# Reference alert rules for the Enclave daemon.
+#
+# Load this file with `rule_files` in Prometheus. Every expression below
+# names series the daemon renders on GET /v1/metrics when started with
+# --metrics-enabled; thresholds are starting points and every rule says
+# what to look at first. See README.md in this directory.
+
+groups:
+  - name: enclave
+    interval: 30s
+    rules:
+      - alert: EnclaveWedgeSuspected
+        expr: enclave_queue_oldest_ms > 60000
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Enclave worker queue wedged ({{ $labels.class }})"
+          description: >-
+            A {{ $labels.class }} request has waited {{ $value | humanize }}ms.
+            The daemon flags itself wedged past the wedge_quiet deadline;
+            check `enclave doctor`, the queue-depth panels, and whether
+            ENCLAVE_WEDGE_ACTION=restart is set.
+
+      - alert: EnclaveCleanupIncomplete
+        expr: enclave_reconciler_lag_ms > 900000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Enclave reconciler has not run for {{ $value | humanize }}ms"
+          description: >-
+            The reconciler normally passes every 5 minutes; a 15-minute lag
+            means orphaned mounts, cgroups, or snapshots are piling up.
+            Check the daemon log for reconciler errors and
+            enclave_reconciler_repairs_total for repair volume.
+
+      - alert: EnclaveQueueSaturating
+        expr: |
+          enclave_queue_depth / on (class) enclave_queue_capacity > 0.75
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Enclave {{ $labels.class }} queue past 75% capacity"
+          description: >-
+            The {{ $labels.class }} pool is close to shedding load with
+            QUEUE_FULL. Break down enclave_project_queue_depth by project to
+            find the noisy neighbor, then raise ENCLAVE_*_WORKERS or set a
+            per-project max_requests_per_minute quota.
+
+      - alert: EnclaveDiskLow
+        expr: enclave_disk_free_bytes < 5e9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Enclave state filesystem below 5 GiB free"
+          description: >-
+            {{ $value | humanize }}B free on the state directory filesystem.
+            Snapshots, rootfs images, and audit segments live here; prune
+            snapshots and old audit segments before the daemon cannot write.
+
+      - alert: EnclaveDiskCritical
+        expr: enclave_disk_free_bytes < 1e9
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Enclave state filesystem below 1 GiB free"
+          description: >-
+            {{ $value | humanize }}B free on the state directory filesystem.
+            The daemon is close to failing writes; free space immediately.
+
+      - alert: EnclaveLeaseChurnHigh
+        expr: sum(rate(enclave_lease_events_total[5m])) > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Enclave lease churn above 10 events/s"
+          description: >-
+            Sustained lease acquire/release/expire volume usually means a
+            client is flapping instead of holding leases. Break down
+            enclave_lease_events_total by event and find the holder.

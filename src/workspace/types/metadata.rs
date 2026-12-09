@@ -1,5 +1,6 @@
 //! The record of one workspace, and the namespace references it holds.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::limits::WorkspaceLimits;
@@ -10,6 +11,35 @@ use crate::workspace::ports::PublishedPortSpec;
 pub struct NamespaceRefs {
     pub mount: String,
     pub pid: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceSnapshotPolicy {
+    /// Create a snapshot before the workspace is destroyed.
+    #[serde(default)]
+    pub before_destroy: bool,
+    /// Create a snapshot before an idle runtime is stopped.
+    #[serde(default)]
+    pub before_idle_stop: bool,
+    /// Create a snapshot before a disk resize shrinks the managed image.
+    #[serde(default)]
+    pub before_resize_shrink: bool,
+    /// Take a scheduled snapshot this often, in seconds.
+    #[serde(default)]
+    pub auto_interval_secs: Option<u64>,
+    /// Snapshots the sweeper retains per workspace; older unpinned ones go.
+    #[serde(default)]
+    pub retain_latest: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClonedFrom {
+    pub sandbox_id: String,
+    pub workspace_id: String,
+    #[serde(default)]
+    pub snapshot: Option<String>,
+    #[serde(default)]
+    pub template: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +58,9 @@ pub struct WorkspaceMetadata {
     /// The last time a command or detached job made observable progress.
     #[serde(default)]
     pub last_process_activity_at: Option<String>,
+    /// The last scheduled snapshot the sweeper took.
+    #[serde(default)]
+    pub last_auto_snapshot_at: Option<String>,
     /// When the runtime was last stopped. This survives the stop so the separate
     /// destroy-after policy can measure a stopped workspace's age.
     #[serde(default)]
@@ -76,11 +109,29 @@ pub struct WorkspaceMetadata {
     /// daemon default and zero keeps its files indefinitely.
     #[serde(default)]
     pub destroy_after_secs: Option<u64>,
+    /// Automatic snapshot policy for this workspace.
+    #[serde(default)]
+    pub snapshot_policy: WorkspaceSnapshotPolicy,
     #[serde(default)]
     pub limits: WorkspaceLimits,
 
     #[serde(default)]
     pub assigned_ip: Option<String>,
+    /// Lineage for a workspace created by cloning another.
+    #[serde(default)]
+    pub cloned_from: Option<ClonedFrom>,
+    /// The template version this workspace was instantiated from, if any.
+    #[serde(default)]
+    pub template: Option<TemplateRef>,
+}
+
+/// A template version recorded on the workspace it created.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct TemplateRef {
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub digest: String,
 }
 
 impl Default for NamespaceRefs {

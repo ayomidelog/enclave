@@ -20,6 +20,9 @@ pub(crate) fn transition_of(response: &Value) -> Option<(&str, &str)> {
 
 /// Print the state change a lifecycle response describes, when there is one.
 pub(crate) fn print_state_transition(response: &Value) {
+    if crate::commands::is_json() {
+        return;
+    }
     let Some((previous, current)) = transition_of(response) else {
         return;
     };

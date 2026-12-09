@@ -154,7 +154,9 @@ pub struct WorkspaceSessionPersistentHelperArgs {
     pub sandbox_id: String,
     #[arg(long)]
     pub workspace_id: String,
-    #[arg(long)]
+    /// Delivered via environment, never argv: cmdline is world-readable in
+    /// /proc, environ is owner-only, and the helper unsets it before serving.
+    #[arg(long, env = "ENCLAVE_HELPER_AUTH_TOKEN")]
     pub auth_token: String,
     #[arg(long, default_value = "")]
     pub cgroup_path: String,
@@ -191,6 +193,17 @@ pub struct WorkspaceCommandInternalArgs {
     pub hold_process_group: bool,
     #[arg(long, default_value = "")]
     pub cgroup_path: String,
+    /// Attach this pty slave as stdin, stdout, and stderr before exec.
+    #[arg(long)]
+    pub pty_slave_fd: Option<i32>,
+    /// Report the pty command's host pid on this descriptor after forking.
+    #[arg(long)]
+    pub ready_fd: Option<i32>,
+    /// Read a JSON `{"env":[[k,v],...]}` document of extra environment to
+    /// EOF from this descriptor before exec (never argv: values may be
+    /// secrets and cmdline is same-uid readable).
+    #[arg(long)]
+    pub env_fd: Option<i32>,
     #[arg(long)]
     pub root_fd: Option<i32>,
     #[arg(long)]
@@ -217,6 +230,17 @@ pub struct WorkspaceFileReceiveArgs {
     pub target: String,
     #[arg(long, default_value = "")]
     pub cgroup_path: String,
+    /// Attach this pty slave as stdin, stdout, and stderr before exec.
+    #[arg(long)]
+    pub pty_slave_fd: Option<i32>,
+    /// Report the pty command's host pid on this descriptor after forking.
+    #[arg(long)]
+    pub ready_fd: Option<i32>,
+    /// Read a JSON `{"env":[[k,v],...]}` document of extra environment to
+    /// EOF from this descriptor before exec (never argv: values may be
+    /// secrets and cmdline is same-uid readable).
+    #[arg(long)]
+    pub env_fd: Option<i32>,
     #[arg(long)]
     pub root_fd: Option<i32>,
     #[arg(long)]

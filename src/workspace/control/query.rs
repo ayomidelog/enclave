@@ -13,9 +13,14 @@ pub fn list_workspaces(
                 .sandboxes
                 .get(&sandbox_id)
                 .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-            workspaces.extend(sandbox.workspaces.values().cloned());
+            if crate::project::sandbox_project(&sandbox.metadata) == crate::project::current() {
+                workspaces.extend(sandbox.workspaces.values().cloned());
+            }
         } else {
             for sandbox in registry.sandboxes.values() {
+                if crate::project::sandbox_project(&sandbox.metadata) != crate::project::current() {
+                    continue;
+                }
                 workspaces.extend(sandbox.workspaces.values().cloned());
             }
         }
@@ -34,6 +39,9 @@ pub fn list_workspace_items(
             .sandboxes
             .get(&sandbox_id)
             .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
+        if crate::project::sandbox_project(&sandbox.metadata) != crate::project::current() {
+            anyhow::bail!("sandbox '{}' was not found", sandbox_selector);
+        }
 
         let mut items = Vec::new();
         for workspace in sandbox.workspaces.values() {
@@ -41,6 +49,12 @@ pub fn list_workspace_items(
                 id: workspace.id.clone(),
                 name: workspace.name.clone(),
                 status: workspace.status.clone(),
+                last_request_at: workspace.last_request_at.clone(),
+                last_process_activity_at: workspace.last_process_activity_at.clone(),
+                last_stopped_at: workspace.last_stopped_at.clone(),
+                keep_running: workspace.keep_running,
+                leased: false,
+                lease_id: None,
             });
         }
         items.sort_by(|a, b| a.id.cmp(&b.id));
@@ -99,12 +113,22 @@ pub fn workspace_status(
             None
         };
 
+        let template_update = workspace
+            .template
+            .as_ref()
+            .and_then(|template| template_drift(state_dir, template));
         Ok(WorkspaceStatusReport {
             id: workspace.id.clone(),
             name: workspace.name.clone(),
             created_at: workspace.created_at.clone(),
             allocated_path: workspace.workspace_path.clone(),
-            status: if workspace.status == WorkspaceStatus::Running && !runtime_is_active {
+            template: workspace.template.clone(),
+            template_update,
+            status: if matches!(
+                workspace.status,
+                WorkspaceStatus::Running | WorkspaceStatus::Paused
+            ) && !runtime_is_active
+            {
                 WorkspaceStatus::Stopped
             } else {
                 workspace.status.clone()
@@ -116,6 +140,7 @@ pub fn workspace_status(
             last_process_activity_at: workspace.last_process_activity_at.clone(),
             last_stopped_at: workspace.last_stopped_at.clone(),
             keep_running: workspace.keep_running,
+            clear_tmp_on_restart: workspace.clear_tmp_on_restart,
             idle_stop_after_secs: workspace.idle_stop_after_secs,
             destroy_after_secs: workspace.destroy_after_secs,
             limits: workspace.limits.clone(),
@@ -126,6 +151,25 @@ pub fn workspace_status(
             ),
         })
     })
+}
+
+/// The newest template version compatible with the one a workspace recorded,
+/// when one is newer. Any failure to resolve reads as no drift rather than
+/// failing the status call.
+fn template_drift(
+    state_dir: &std::path::Path,
+    template: &crate::workspace::TemplateRef,
+) -> Option<String> {
+    let used = semver::Version::parse(&template.version).ok()?;
+    let (_, newest) = crate::workspace::resolve_template_version(
+        state_dir,
+        &template.name,
+        &format!("^{}", template.version),
+        None,
+    )
+    .ok()?;
+    let newest_parsed = semver::Version::parse(&newest).ok()?;
+    (newest_parsed > used).then_some(newest)
 }
 
 pub fn workspace_metadata(
@@ -178,12 +222,14 @@ pub(crate) fn collect_all_used_ip_octets(
 }
 
 pub fn workspace_runtime_is_active(workspace: &WorkspaceMetadata) -> bool {
-    workspace.status == WorkspaceStatus::Running
-        && workspace
-            .runtime_pid
-            .zip(workspace.runtime_starttime_ticks)
-            .is_some_and(|(pid, starttime)| {
-                session::process_matches(pid, Some(starttime))
-                    && session::namespace_refs_match_runtime(workspace, pid)
-            })
+    matches!(
+        workspace.status,
+        WorkspaceStatus::Running | WorkspaceStatus::Paused
+    ) && workspace
+        .runtime_pid
+        .zip(workspace.runtime_starttime_ticks)
+        .is_some_and(|(pid, starttime)| {
+            session::process_matches(pid, Some(starttime))
+                && session::namespace_refs_match_runtime(workspace, pid)
+        })
 }

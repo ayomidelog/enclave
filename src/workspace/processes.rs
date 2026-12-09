@@ -22,12 +22,18 @@ pub struct WorkspaceProcess {
     #[serde(default)]
     pub process_group: u32,
     pub command: String,
+    #[serde(default)]
+    pub state: String,
     pub age_secs: Option<u64>,
+    #[serde(default)]
+    pub age_ms: Option<u64>,
     pub cpu_percent: Option<f64>,
     pub rss_bytes: Option<u64>,
     pub threads: Option<u64>,
     pub detached: bool,
     pub job_id: Option<String>,
+    #[serde(default)]
+    pub exec_operation_id: Option<String>,
 }
 
 /// The host PIDs in one workspace PID namespace.
@@ -79,6 +85,7 @@ pub fn job_process_count(runtime_pid: u32, job_pids: &BTreeMap<u32, String>) -> 
 pub fn list_workspace_processes(
     runtime_pid: u32,
     job_pids: &BTreeMap<u32, String>,
+    exec_operations: &BTreeMap<u32, String>,
 ) -> Result<Vec<WorkspaceProcess>> {
     let pids = pids_in_namespace(runtime_pid)?;
     let mut processes = Vec::with_capacity(pids.len());
@@ -89,17 +96,23 @@ pub fn list_workspace_processes(
         let command = read_command(pid).unwrap_or_else(|| "<unknown>".to_string());
         let rss_bytes = read_rss_bytes(pid);
         let job_id = job_pids.get(&identity.process_group).cloned();
+        let exec_operation_id = exec_operations.get(&identity.process_group).cloned();
         processes.push(WorkspaceProcess {
             pid,
             ppid: identity.ppid,
             process_group: identity.process_group,
             command,
+            state: identity.state,
             age_secs: identity.age_secs,
+            age_ms: identity
+                .age_secs
+                .map(|seconds| seconds.saturating_mul(1000)),
             cpu_percent: identity.cpu_percent,
             rss_bytes,
             threads: identity.threads,
             detached: job_id.is_some(),
             job_id,
+            exec_operation_id,
         });
     }
     Ok(processes)
@@ -108,6 +121,7 @@ pub fn list_workspace_processes(
 struct ProcessIdentity {
     ppid: u32,
     process_group: u32,
+    state: String,
     age_secs: Option<u64>,
     cpu_percent: Option<f64>,
     threads: Option<u64>,
@@ -120,6 +134,7 @@ fn read_process_identity(pid: u32) -> Result<ProcessIdentity> {
         .map(|(_, rest)| rest)
         .context("stat")?;
     let fields = rest.split_whitespace().collect::<Vec<_>>();
+    let state = fields.first().copied().unwrap_or("?").to_string();
     let ppid = fields.get(1).and_then(|v| v.parse().ok()).unwrap_or(0);
     let process_group = fields.get(2).and_then(|v| v.parse().ok()).unwrap_or(0);
     let starttime = fields.get(19).and_then(|v| v.parse::<u64>().ok());
@@ -129,6 +144,7 @@ fn read_process_identity(pid: u32) -> Result<ProcessIdentity> {
     Ok(ProcessIdentity {
         ppid,
         process_group,
+        state,
         age_secs,
         cpu_percent,
         threads,
@@ -279,3 +295,135 @@ pub fn process_matches(pid: u32, starttime_ticks: Option<u64>) -> bool {
 #[cfg(test)]
 #[path = "../../tests/src/workspace/processes.rs"]
 mod tests;
+
+/// The PID a process has inside its own PID namespace.
+pub fn namespace_pid(host_pid: u32) -> Option<u32> {
+    let status = fs::read_to_string(format!("/proc/{host_pid}/status")).ok()?;
+    let line = status.lines().find(|line| line.starts_with("NSpid:"))?;
+    line.split_whitespace().skip(1).last()?.parse().ok()
+}
+
+/// Signal one process after proving it is inside the workspace namespace and
+/// that the host pid still names the process the namespace lookup described.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct KillAllOutcome {
+    pub signaled: usize,
+    pub killed: usize,
+    pub remaining: usize,
+}
+
+/// Terminate every process in the workspace PID namespace except its init.
+///
+/// The init process is the workspace runtime; signalling it would stop the
+/// workspace rather than clean up one command's descendants. Signals are sent by
+/// namespace pid so the same identity checks as a single-process signal apply.
+pub fn kill_all_workspace_processes(
+    state_dir: &std::path::Path,
+    sandbox: &str,
+    workspace: &str,
+    grace_ms: u64,
+) -> anyhow::Result<KillAllOutcome> {
+    let metadata = crate::workspace::workspace_metadata(state_dir, sandbox, workspace)?;
+    if !metadata.status.is_running() {
+        anyhow::bail!("workspace {} is not running", metadata.name);
+    }
+    let runtime_pid = metadata
+        .runtime_pid
+        .ok_or_else(|| anyhow::anyhow!("workspace {} has no runtime pid", metadata.name))?;
+    let targets = namespace_targets(runtime_pid)?;
+    let mut signaled = 0usize;
+    for pid in &targets {
+        if signal_workspace_process(state_dir, sandbox, workspace, *pid, libc::SIGTERM).is_ok() {
+            signaled += 1;
+        }
+    }
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(grace_ms.min(60_000));
+    loop {
+        if std::time::Instant::now() >= deadline || namespace_targets(runtime_pid)?.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let mut killed = 0usize;
+    for pid in namespace_targets(runtime_pid)? {
+        if signal_workspace_process(state_dir, sandbox, workspace, pid, libc::SIGKILL).is_ok() {
+            killed += 1;
+        }
+    }
+    Ok(KillAllOutcome {
+        signaled,
+        killed,
+        remaining: namespace_targets(runtime_pid)?.len(),
+    })
+}
+
+fn namespace_targets(runtime_pid: u32) -> anyhow::Result<Vec<u32>> {
+    Ok(pids_in_namespace(runtime_pid)?
+        .into_iter()
+        .filter_map(namespace_pid)
+        .filter(|pid| *pid != 1)
+        .collect())
+}
+
+pub fn signal_workspace_process(
+    state_dir: &std::path::Path,
+    sandbox: &str,
+    workspace: &str,
+    namespace_pid_value: u32,
+    signal: i32,
+) -> anyhow::Result<u32> {
+    let metadata = crate::workspace::workspace_metadata(state_dir, sandbox, workspace)?;
+    if !metadata.status.is_running() {
+        anyhow::bail!("workspace {} is not running", metadata.name);
+    }
+    let runtime_pid = metadata
+        .runtime_pid
+        .ok_or_else(|| anyhow::anyhow!("workspace {} has no runtime pid", metadata.name))?;
+    let host_pid = pids_in_namespace(runtime_pid)?
+        .into_iter()
+        .find(|pid| namespace_pid(*pid) == Some(namespace_pid_value))
+        .ok_or_else(|| anyhow::anyhow!("process {namespace_pid_value} not found in workspace"))?;
+    if host_pid == 1 {
+        anyhow::bail!("the workspace init process cannot be signalled directly");
+    }
+    let started = read_starttime(host_pid)?;
+    if let Some(fd) = crate::pidfd::open_pidfd(host_pid) {
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                fd,
+                signal,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        };
+        unsafe { libc::close(fd) };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error())
+                .with_context(|| format!("failed to signal process {namespace_pid_value}"));
+        }
+    } else {
+        if read_starttime(host_pid)? != started {
+            anyhow::bail!("process {namespace_pid_value} changed before it could be signalled");
+        }
+        let result = unsafe { libc::kill(host_pid as i32, signal) };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error())
+                .with_context(|| format!("failed to signal process {namespace_pid_value}"));
+        }
+    }
+    Ok(host_pid)
+}
+
+fn read_starttime(pid: u32) -> anyhow::Result<u64> {
+    let raw = fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    let rest = raw
+        .rsplit_once(") ")
+        .map(|(_, rest)| rest)
+        .ok_or_else(|| anyhow::anyhow!("invalid stat for {pid}"))?;
+    rest.split_whitespace()
+        .nth(19)
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| anyhow::anyhow!("invalid start time for {pid}"))
+}

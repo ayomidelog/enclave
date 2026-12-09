@@ -48,11 +48,13 @@ fn doctor_reports_a_workspace_whose_metadata_copies_disagree() {
     fs::create_dir_all(sandbox_dir.join("rootfs")).expect("create rootfs dir");
 
     let sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sb-doctor".to_string(),
         name: "sb-doctor".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: crate::sandbox::BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-01-01T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),
@@ -79,6 +81,7 @@ fn doctor_reports_a_workspace_whose_metadata_copies_disagree() {
         created_at: "2026-01-01T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_dir.to_string_lossy().to_string(),
         filesystem_path: workspace_dir.join("fs").to_string_lossy().to_string(),
@@ -103,6 +106,9 @@ fn doctor_reports_a_workspace_whose_metadata_copies_disagree() {
         clear_tmp_on_restart: false,
         limits: crate::workspace::WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
 
     // The file claims a running workspace; the registry record says stopped.

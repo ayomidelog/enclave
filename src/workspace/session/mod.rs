@@ -21,17 +21,21 @@ use anyhow::{bail, Context, Result};
 use super::types::WorkspaceMetadata;
 
 pub(crate) use idmap::workspace_bind_mount_idmap_option;
+pub(crate) use namespace_cache::invalidate as namespace_cache_invalidate;
 pub(crate) use namespace_cache::{duplicate_for_child, make_inheritable, raw_fds};
 pub(crate) use persistent::{
-    execute_persistent_command, output_to_string, MAX_HELPER_OUTPUT_BYTES,
+    execute_persistent_command, invalidate as persistent_invalidate, output_to_string,
+    MAX_HELPER_OUTPUT_BYTES,
 };
 pub(crate) use process::read_pid_file;
+pub(crate) use process::send_signal;
 pub use process::{
     count_processes_in_pid_namespace, process_alive, process_group_id, process_matches,
     process_resource_usage, process_starttime_ticks, read_namespace_refs, signal_process_group,
 };
 pub(crate) use security::{
-    apply_exec_restrictions, apply_session_restrictions, detach_old_root, mask_runtime_paths,
+    apply_exec_restrictions, apply_session_restrictions, build_deny_filter,
+    clear_capabilities_through, detach_old_root, install_raw_filter, mask_runtime_paths,
     tighten_namespace_mounts,
 };
 pub(crate) use userns::{detect_user_namespace_mode, UserNamespaceMode};

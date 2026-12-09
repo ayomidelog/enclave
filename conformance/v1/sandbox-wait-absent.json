@@ -1,0 +1,12 @@
+{
+  "name": "sandbox-wait-absent",
+  "request": {
+    "method": "GET",
+    "path": "/v1/sandboxes/conf-absent/wait?condition=absent&timeout_ms=1000",
+    "headers": { "Enclave-Protocol": "1" }
+  },
+  "expect": {
+    "status": 200,
+    "json": { "schema_version": 1, "ok": true, "data.satisfied": true }
+  }
+}

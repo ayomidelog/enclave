@@ -16,6 +16,31 @@ pub(super) fn run(manager: &AuthManager, args: AuthListArgs) -> Result<()> {
     let scope = scope_from(args.user.as_deref());
     let tokens = manager.list_tokens(&scope)?;
     let names: Vec<String> = tokens.iter().map(|token| token.name.clone()).collect();
+    if crate::commands::is_json() {
+        let providers = crate::auth::supported_providers()
+            .iter()
+            .map(|provider| {
+                serde_json::json!({
+                    "name": provider,
+                    "configured": names.iter().any(|item| item == provider),
+                })
+            })
+            .collect::<Vec<_>>();
+        let stored = tokens
+            .iter()
+            .map(|token| {
+                serde_json::json!({
+                    "name": token.name,
+                    "stored_at": stored_at(token),
+                })
+            })
+            .collect::<Vec<_>>();
+        return crate::commands::emit_json(serde_json::json!({
+            "user": args.user,
+            "providers": providers,
+            "tokens": stored,
+        }));
+    }
 
     let mut output = String::new();
     match args.user.as_deref() {

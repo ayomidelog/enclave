@@ -25,37 +25,55 @@ use super::record::{OperationRecord, OperationStatus};
 /// the targets' actual state first, so the reason it passes describes what
 /// recovery did rather than only that something stopped.
 pub fn close_unfinished_records(state_dir: &Path, reason: &str) -> Result<Vec<String>> {
-    let root = state_dir.join("operations");
-    let entries = match fs::read_dir(&root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("failed to read operation journal {}", root.display()))
-        }
-    };
-
     let mut closed = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
-            continue;
-        }
-        // A record that cannot be read or parsed is a separate finding that
-        // doctor reports; it is not a reason to stop closing the others.
-        let Ok(raw) = fs::read(&path) else { continue };
-        let Ok(mut record) = serde_json::from_slice::<OperationRecord>(&raw) else {
-            continue;
+    for root in crate::project::operation_roots(state_dir)? {
+        let entries = match fs::read_dir(&root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("failed to read operation journal {}", root.display())
+                })
+            }
         };
-        if !matches!(
-            record.status,
-            OperationStatus::Planned | OperationStatus::Running
-        ) {
-            continue;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+                continue;
+            }
+            let raw = match fs::read(&path) {
+                Ok(raw) => raw,
+                Err(error) => {
+                    // Named loudly: silently skipping here leaves the record
+                    // planned forever - the stuck state this function exists
+                    // to clear - with no operator-visible trace.
+                    tracing::warn!(
+                        "skipping unreadable operation journal {}: {error}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            let mut record: OperationRecord = match serde_json::from_slice(&raw) {
+                Ok(record) => record,
+                Err(error) => {
+                    tracing::warn!(
+                        "skipping unparseable operation journal {}: {error}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            if !matches!(
+                record.status,
+                OperationStatus::Planned | OperationStatus::Queued | OperationStatus::Running
+            ) {
+                continue;
+            }
+            record.fail(reason);
+            persist_record(&root, &record, Durability::Required)?;
+            closed.push(record.id);
         }
-        record.fail(reason);
-        persist_record(&root, &record, Durability::Required)?;
-        closed.push(record.id);
     }
     Ok(closed)
 }
@@ -80,8 +98,15 @@ pub(crate) const JOURNAL_TERMINAL_LIMIT: usize = 1000;
 /// in place: doctor reports it, and removing a file this function does not
 /// understand is not its job.
 pub fn prune_terminal_records(state_dir: &Path) -> Result<usize> {
-    let root = state_dir.join("operations");
-    let entries = match fs::read_dir(&root) {
+    let mut removed = 0;
+    for root in crate::project::operation_roots(state_dir)? {
+        removed += prune_root(&root)?;
+    }
+    Ok(removed)
+}
+
+fn prune_root(root: &Path) -> Result<usize> {
+    let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => {
@@ -89,7 +114,6 @@ pub fn prune_terminal_records(state_dir: &Path) -> Result<usize> {
                 .with_context(|| format!("failed to read operation journal {}", root.display()))
         }
     };
-
     let mut terminal: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -102,17 +126,15 @@ pub fn prune_terminal_records(state_dir: &Path) -> Result<usize> {
         };
         if matches!(
             record.status,
-            OperationStatus::Planned | OperationStatus::Running
+            OperationStatus::Planned | OperationStatus::Queued | OperationStatus::Running
         ) {
             continue;
         }
         terminal.push((record.updated_at, path));
     }
-
     if terminal.len() <= JOURNAL_TERMINAL_LIMIT {
         return Ok(0);
     }
-    // Newest first, so everything past the limit is the oldest.
     terminal.sort_by(|left, right| right.0.cmp(&left.0));
     let mut removed = 0;
     for (_, path) in terminal.into_iter().skip(JOURNAL_TERMINAL_LIMIT) {
@@ -128,8 +150,36 @@ pub fn prune_terminal_records(state_dir: &Path) -> Result<usize> {
     Ok(removed)
 }
 
+pub fn list(state_dir: &Path, limit: usize) -> Result<Vec<OperationRecord>> {
+    let root = crate::project::operations_dir(state_dir, &crate::project::current());
+    let entries = match fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to read operation journal {}", root.display()))
+        }
+    };
+    let mut records = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read(&path) else { continue };
+        let Ok(record) = serde_json::from_slice::<OperationRecord>(&raw) else {
+            continue;
+        };
+        records.push(record);
+    }
+    records.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    records.truncate(limit);
+    Ok(records)
+}
+
 pub fn load(state_dir: &Path, id: &str) -> Result<OperationRecord> {
-    let path = state_dir.join("operations").join(format!("{id}.json"));
+    let path = crate::project::operations_dir(state_dir, &crate::project::current())
+        .join(format!("{id}.json"));
     let data = fs::read(&path)
         .with_context(|| format!("failed to read operation journal {}", path.display()))?;
     serde_json::from_slice(&data)
@@ -142,8 +192,132 @@ pub fn load(state_dir: &Path, id: &str) -> Result<OperationRecord> {
 /// unexpectedly: the last thing the daemon did, and whether it finished. The
 /// record is chosen by its update time rather than by file name, because the file
 /// name is a UUID and carries no ordering.
+/// Attach the client-visible result or error code to a journal record.
+///
+/// The dispatch layer writes the record while the work runs; the API layer knows
+/// the envelope that was actually returned. This updates the record once that is
+/// known, and does nothing when the action did not create a journal record.
+pub fn record_outcome(
+    state_dir: &Path,
+    project: &str,
+    id: &str,
+    result: Option<serde_json::Value>,
+    error_code: Option<&str>,
+) -> Result<()> {
+    let root = crate::project::operations_dir(state_dir, project);
+    let path = root.join(format!("{id}.json"));
+    let data = match fs::read(&path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to read operation journal {}", path.display()))
+        }
+    };
+    let mut record: OperationRecord = serde_json::from_slice(&data)
+        .with_context(|| format!("failed to parse operation journal {}", path.display()))?;
+    record.result = result;
+    record.error_code = error_code.map(str::to_string);
+    // Best-effort: the terminal status was already persisted durably by the
+    // journal itself; this second write only attaches the client-visible
+    // outcome payload. Losing it in a crash degrades the audit detail, never
+    // the recorded outcome state — and skipping its fsync saves a full disk
+    // round trip on every mutating request.
+    persist_record(&root, &record, Durability::BestEffort)
+}
+
+/// Record a mutation that has been accepted but has not started its work yet.
+pub fn queue_record(
+    state_dir: &Path,
+    project: &str,
+    id: &str,
+    kind: &str,
+    target: &str,
+    actor_uid: u32,
+) -> Result<OperationRecord> {
+    let root = crate::project::operations_dir(state_dir, project);
+    fs::create_dir_all(&root)
+        .with_context(|| format!("failed to create operation journal {}", root.display()))?;
+    let mut record = OperationRecord::new(kind, target);
+    record.id = id.to_string();
+    record.project = project.to_string();
+    record.actor_uid = actor_uid;
+    record.status = OperationStatus::Queued;
+    record.phase = "queued".to_string();
+    persist_record(&root, &record, Durability::Required)?;
+    Ok(record)
+}
+
+/// Write the terminal outcome for work that has no lifecycle journal.
+///
+/// Lifecycle operations persist their own terminal record. Other mutations rely
+/// on this after their background work completes, and a record that is already
+/// terminal keeps the status the lifecycle code chose.
+pub fn finish_record(
+    state_dir: &Path,
+    project: &str,
+    id: &str,
+    error: Option<(&str, &str)>,
+    result: Option<serde_json::Value>,
+) -> Result<()> {
+    let root = crate::project::operations_dir(state_dir, project);
+    let path = root.join(format!("{id}.json"));
+    let data = fs::read(&path)
+        .with_context(|| format!("failed to read operation journal {}", path.display()))?;
+    let mut record: OperationRecord = serde_json::from_slice(&data)
+        .with_context(|| format!("failed to parse operation journal {}", path.display()))?;
+    if !record.status.is_terminal() {
+        match &error {
+            Some((_, message)) => record.fail(*message),
+            None => record.succeed(),
+        }
+    }
+    record.result = result;
+    record.error_code = error.map(|(code, _)| code.to_string());
+    persist_record(&root, &record, Durability::Required)
+}
+
+/// Record that a cancellation request was accepted while the work continues.
+pub fn mark_cancelling(state_dir: &Path, id: &str) -> Result<()> {
+    let mut record = load(state_dir, id)?;
+    if record.status.is_terminal() || record.phase == "cancelling" {
+        return Ok(());
+    }
+    record.phase("cancelling");
+    persist_record(
+        &crate::project::operations_dir(state_dir, &crate::project::current()),
+        &record,
+        Durability::BestEffort,
+    )
+}
+
+/// Close a record whose work is no longer running.
+pub fn cancel_record(state_dir: &Path, id: &str, reason: &str) -> Result<OperationRecord> {
+    let mut record = load(state_dir, id)?;
+    if record.status.is_terminal() {
+        return Ok(record);
+    }
+    record.cancel(reason);
+    persist_record(
+        &crate::project::operations_dir(state_dir, &crate::project::current()),
+        &record,
+        Durability::Required,
+    )?;
+    Ok(record)
+}
+
 pub fn latest(state_dir: &Path) -> Result<Option<OperationRecord>> {
-    let root = state_dir.join("operations");
+    latest_in(state_dir, None)
+}
+
+pub fn latest_for(state_dir: &Path, project: &str) -> Result<Option<OperationRecord>> {
+    latest_in(state_dir, Some(project))
+}
+
+fn latest_in(state_dir: &Path, project: Option<&str>) -> Result<Option<OperationRecord>> {
+    let root = project
+        .map(|project| crate::project::operations_dir(state_dir, project))
+        .unwrap_or_else(|| crate::project::operations_dir(state_dir, &crate::project::current()));
     let entries = match fs::read_dir(&root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -171,6 +345,9 @@ pub fn latest(state_dir: &Path) -> Result<Option<OperationRecord>> {
         let Ok(record) = serde_json::from_slice::<OperationRecord>(&raw) else {
             continue;
         };
+        if project.is_some_and(|project| record.project != project) {
+            continue;
+        }
         let newer = latest
             .as_ref()
             .is_none_or(|current| record.updated_at > current.updated_at);

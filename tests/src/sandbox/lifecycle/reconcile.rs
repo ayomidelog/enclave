@@ -71,6 +71,7 @@ fn reconcile_runtime_state_reports_every_repaired_record() {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_path.to_string_lossy().to_string(),
         filesystem_path: workspace_path.join("fs").to_string_lossy().to_string(),
@@ -95,6 +96,9 @@ fn reconcile_runtime_state_reports_every_repaired_record() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
     with_registry_mut(&state_dir, |registry| {
         registry.sandboxes.insert(
@@ -152,6 +156,7 @@ fn init_storage_does_not_roll_back_an_in_flight_start() {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_path.to_string_lossy().to_string(),
         filesystem_path: workspace_path.join("fs").to_string_lossy().to_string(),
@@ -188,6 +193,9 @@ fn init_storage_does_not_roll_back_an_in_flight_start() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
     fs::write(
         std::path::PathBuf::from(&sandbox.sandbox_path).join("sandbox.json"),

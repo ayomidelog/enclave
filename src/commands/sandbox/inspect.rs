@@ -18,8 +18,8 @@ use crate::cli::WipeArgs;
 use crate::sandbox::{RootfsTier, SandboxListItem, SandboxStatusReport};
 
 use super::super::{
-    confirm_destructive_action, daemon, print_operation_id, print_state_transition,
-    report_retained_resources, require_confirmation, send, send_managed,
+    confirm_destructive_action, daemon, emit_json, is_json, print_operation_id,
+    print_state_transition, report_retained_resources, require_confirmation, send, send_managed,
 };
 
 /// What `sandbox.wipe` removed, failed on, and had to leave behind.
@@ -35,6 +35,9 @@ struct SandboxWipeReport {
 
 pub(crate) fn run_list(socket: &Path) -> Result<()> {
     let response = send_managed(socket, "sandbox.list", json!({}))?;
+    if is_json() {
+        return emit_json(response);
+    }
     let sandboxes: Vec<SandboxListItem> = serde_json::from_value(response)?;
 
     if sandboxes.is_empty() {
@@ -82,6 +85,9 @@ pub(crate) fn run_list(socket: &Path) -> Result<()> {
 
 pub(crate) fn run_status(socket: &Path, sandbox: &str) -> Result<()> {
     let response = send_managed(socket, "sandbox.status", json!({ "sandbox": sandbox }))?;
+    if is_json() {
+        return emit_json(response);
+    }
     let status: SandboxStatusReport = serde_json::from_value(response)?;
     println!("id: {}", status.id);
     println!("name: {}", status.name);
@@ -162,31 +168,64 @@ pub(crate) fn run_remove(socket: &Path, sandbox_id: &str) -> Result<()> {
 
 pub(crate) fn run_wipe(socket: &Path, args: WipeArgs) -> Result<()> {
     daemon::ensure_daemon_running_for_action(socket, "sandbox.wipe")?;
-    let response = send(socket, "sandbox.list", json!({}))?;
-    let sandboxes: Vec<SandboxListItem> = serde_json::from_value(response)?;
-    if sandboxes.is_empty() {
-        println!("no sandboxes");
-        return Ok(());
+    if args.all && !args.yes_i_mean_all {
+        return Err(crate::commands::declined(
+            "a host-wide wipe needs both --all and --yes-i-mean-all",
+        ));
+    }
+    let project = std::env::var("ENCLAVE_PROJECT")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| crate::project::DEFAULT_PROJECT.to_string());
+    if !args.all {
+        let response = send(socket, "sandbox.list", json!({}))?;
+        let sandboxes: Vec<SandboxListItem> = serde_json::from_value(response)?;
+        if sandboxes.is_empty() {
+            println!("no sandboxes");
+            return Ok(());
+        }
+        require_confirmation(
+            confirm_destructive_action(
+                &format!(
+                    "this will permanently delete all {} sandboxes and their workspaces in project '{project}'.{}",
+                    sandboxes.len(),
+                    if args.force {
+                        " force mode removes the records even when host resources cannot be released."
+                    } else {
+                        ""
+                    }
+                ),
+                "delete all sandboxes",
+            )?,
+            "wipe",
+            "Run it from a terminal, or destroy the sandboxes one at a time with `enclave destroy`.",
+        )?;
+    } else {
+        require_confirmation(
+            confirm_destructive_action(
+                &format!(
+                    "this will permanently delete every sandbox and workspace in every project on this host.{}",
+                    if args.force {
+                        " force mode removes the records even when host resources cannot be released."
+                    } else {
+                        ""
+                    }
+                ),
+                "delete every sandbox",
+            )?,
+            "wipe",
+            "Run it from a terminal, or destroy the sandboxes one at a time with `enclave destroy`.",
+        )?;
     }
 
-    require_confirmation(
-        confirm_destructive_action(
-            &format!(
-                "this will permanently delete all {} sandboxes and their workspaces.{}",
-                sandboxes.len(),
-                if args.force {
-                    " force mode removes the records even when host resources cannot be released."
-                } else {
-                    ""
-                }
-            ),
-            "delete all sandboxes",
-        )?,
-        "wipe",
-        "Run it from a terminal, or destroy the sandboxes one at a time with `enclave destroy`.",
+    let response = send_managed(
+        socket,
+        "sandbox.wipe",
+        json!({ "force": args.force, "all": args.all }),
     )?;
-
-    let response = send_managed(socket, "sandbox.wipe", json!({ "force": args.force }))?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(response);
+    }
     let report: SandboxWipeReport = serde_json::from_value(response)?;
     println!(
         "deleted {} sandboxes; {} failed",
@@ -202,6 +241,45 @@ pub(crate) fn run_wipe(socket: &Path, args: WipeArgs) -> Result<()> {
         bail!(
             "sandbox wipe completed with {} error(s)",
             report.errors.len()
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn run_services(socket: &Path, sandbox: &str) -> Result<()> {
+    daemon::ensure_daemon_running_for_action(socket, "sandbox.status")?;
+    let client = enclave_client::Client::new(socket);
+    let response = client
+        .get(&format!("/v1/sandboxes/{sandbox}/services"))
+        .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+    if is_json() {
+        return emit_json(response);
+    }
+    let entries: Vec<crate::workspace::services::ServiceEntry> = serde_json::from_value(response)?;
+    if entries.is_empty() {
+        println!("no workspaces");
+        return Ok(());
+    }
+    println!("SERVICE  WORKSPACE  STATUS  BRIDGE_IP  PORTS");
+    for entry in entries {
+        let ports = entry
+            .published_ports
+            .iter()
+            .map(|port| {
+                format!(
+                    "{}:{}/{}",
+                    port.host_port, port.workspace_port, port.protocol
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        println!(
+            "{}  {}  {}  {}  {}",
+            entry.service_name,
+            entry.workspace_name,
+            entry.status,
+            entry.bridge_ip.as_deref().unwrap_or("-"),
+            if ports.is_empty() { "-" } else { &ports }
         );
     }
     Ok(())

@@ -5,7 +5,29 @@ use anyhow::{bail, Result};
 
 pub const SUBNET_PREFIX: [u8; 3] = [10, 200, 0];
 pub const GATEWAY_IP: &str = "10.200.0.1";
+pub const GATEWAY_CIDR: &str = "10.200.0.1/32";
 pub const SUBNET_CIDR: &str = "10.200.0.0/24";
+/// Second infrastructure address on the workspace subnet: the resolver
+/// address workspaces in monitor mode point at (`enclave-netd`).
+pub const NETD_IP: &str = "10.200.0.2";
+/// Transparent-proxy (T3) port, bound by `netd` inside each workspace
+/// netns: 80/443 REDIRECT here for SNI/Host decisions, then splice
+/// upstream. In-netns because conntrack is per-netns: a cross-namespace
+/// DNAT would leave `SO_ORIGINAL_DST` blind to the real destination.
+/// Workspaces must not bind it (a conflict fails the T3 listener
+/// loudly, leaving the port refused rather than uninspected).
+pub const NETD_PROXY_PORT: u16 = 8443;
+/// Packet mark on `netd`'s own upstream sockets. The proxy dials from the
+/// workspace netns (so T1 gates the upstream leg), and without this the
+/// T3 DNAT rules would catch the dial and loop it back into the proxy.
+/// Mirrored in `enclave-netd`'s proxy; the two must agree.
+///
+/// In-netns only: `skb_scrub_packet` clears marks where the packet
+/// crosses the netns boundary, so host-side rules must never match on
+/// this mark (proven live: marked dials arrive unmarked). The T3
+/// exclusion works because it sits in the same netns as the socket.
+pub const NETD_UPSTREAM_MARK: u32 = 0xEAC1;
+pub const NETD_CIDR: &str = "10.200.0.2/32";
 
 const POOL_START: u8 = 10;
 

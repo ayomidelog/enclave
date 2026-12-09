@@ -79,17 +79,44 @@ pub(crate) fn apply_session_restrictions() -> Result<()> {
 fn apply_capability_policy(keep_caps: &[u32]) -> Result<()> {
     let keep: BTreeSet<u32> = keep_caps.iter().copied().collect();
     let last_cap = read_cap_last_cap().unwrap_or(40);
-    for cap in 0..=last_cap {
+    drop_bounding_through(last_cap, &keep)
+        .with_context(|| "failed to drop capabilities from bounding set")?;
+    capset_keep(&keep).context("capset failed")?;
+    Ok(())
+}
+
+/// Zero every capability set and the bounding set up to `last`, without
+/// reading or allocating: safe to call after `fork` in a `pre_exec` hook.
+///
+/// Callers that already dropped privileges (a `setuid` plugin) skip this: a
+/// non-root process holds no capabilities and may not drop from the set.
+pub(crate) fn clear_capabilities_through(last: u32) -> std::io::Result<()> {
+    drop_bounding_through(last, &BTreeSet::new())?;
+    capset_keep(&BTreeSet::new())
+}
+
+fn drop_bounding_through(last: u32, keep: &BTreeSet<u32>) -> std::io::Result<()> {
+    for cap in 0..=last {
         if keep.contains(&cap) {
             continue;
         }
         let rc = unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap as libc::c_ulong, 0, 0, 0) };
         if rc != 0 {
-            return Err(std::io::Error::last_os_error())
-                .with_context(|| format!("failed to drop capability {} from bounding set", cap));
+            let error = std::io::Error::last_os_error();
+            // Capabilities are contiguous: EINVAL means `cap` is past this
+            // kernel's ceiling (older kernels lack the newest capabilities
+            // the hardcoded range assumes), so nothing above it exists to
+            // drop either. Any other failure is real.
+            if error.raw_os_error() == Some(libc::EINVAL) {
+                return Ok(());
+            }
+            return Err(error);
         }
     }
+    Ok(())
+}
 
+fn capset_keep(keep: &BTreeSet<u32>) -> std::io::Result<()> {
     // `capset` takes the two 32-bit words that cover capabilities 0 through 63.
     let mut data = [
         CapUserData {
@@ -122,9 +149,8 @@ fn apply_capability_policy(keep_caps: &[u32]) -> Result<()> {
         )
     };
     if rc != 0 {
-        return Err(std::io::Error::last_os_error()).context("capset failed");
+        return Err(std::io::Error::last_os_error());
     }
-
     Ok(())
 }
 
@@ -145,6 +171,17 @@ fn set_no_new_privs() -> Result<()> {
 /// syscall number against the denied list, return `EPERM` for a match, and allow
 /// everything else.
 fn install_seccomp_filter(allow_clone3: bool) -> Result<()> {
+    let mut filter = build_deny_filter(allow_clone3, false);
+    install_raw_filter(&mut filter).context("failed to install seccomp filter")?;
+    Ok(())
+}
+
+/// Build the deny-list filter without installing it, so callers that must not
+/// allocate after `fork` (a plugin `pre_exec` hook) can build it beforehand.
+pub(crate) fn build_deny_filter(
+    allow_clone3: bool,
+    deny_signals_and_ns_clone: bool,
+) -> Vec<libc::sock_filter> {
     let deny_action = SECCOMP_RET_ERRNO | libc::EPERM as u32;
     let mut filter = vec![
         stmt((libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16, 4),
@@ -161,7 +198,7 @@ fn install_seccomp_filter(allow_clone3: bool) -> Result<()> {
         stmt((libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16, 0),
     ];
 
-    for syscall in denied_syscalls(allow_clone3) {
+    for syscall in denied_syscalls(allow_clone3, deny_signals_and_ns_clone) {
         filter.push(jump(
             (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
             syscall,
@@ -171,15 +208,56 @@ fn install_seccomp_filter(allow_clone3: bool) -> Result<()> {
         filter.push(stmt((libc::BPF_RET | libc::BPF_K) as u16, deny_action));
     }
 
+    if deny_signals_and_ns_clone {
+        // clone() with namespace flags creates namespaces the unshare/setns
+        // denials cannot see. Inspect arg0's low word: any CLONE_NEW* bit
+        // (NS, UTS, IPC, USER, PID, NET, CGROUP) is refused. Plain clone
+        // (thread/process creation) passes through to ALLOW below.
+        const CLONE_NS_MASK: u32 = 0x0002_0000
+            | 0x0400_0000
+            | 0x0800_0000
+            | 0x1000_0000
+            | 0x2000_0000
+            | 0x4000_0000
+            | 0x0200_0000;
+        filter.push(stmt((libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16, 0));
+        filter.push(jump(
+            (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
+            libc::SYS_clone as u32,
+            0,
+            4,
+        ));
+        filter.push(stmt(
+            (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16,
+            16,
+        ));
+        filter.push(stmt(
+            (libc::BPF_ALU | libc::BPF_AND | libc::BPF_K) as u16,
+            CLONE_NS_MASK,
+        ));
+        filter.push(jump(
+            (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
+            0,
+            1,
+            0,
+        ));
+        filter.push(stmt((libc::BPF_RET | libc::BPF_K) as u16, deny_action));
+    }
+
     filter.push(stmt(
         (libc::BPF_RET | libc::BPF_K) as u16,
         SECCOMP_RET_ALLOW,
     ));
+    filter
+}
+
+/// Install a prebuilt filter with raw syscalls only: safe after `fork`.
+/// Requires `no_new_privs`, which the caller sets first.
+pub(crate) fn install_raw_filter(filter: &mut [libc::sock_filter]) -> std::io::Result<()> {
     let prog = libc::sock_fprog {
         len: filter.len() as u16,
         filter: filter.as_mut_ptr(),
     };
-
     let rc = unsafe {
         libc::prctl(
             libc::PR_SET_SECCOMP,
@@ -188,7 +266,7 @@ fn install_seccomp_filter(allow_clone3: bool) -> Result<()> {
         )
     };
     if rc != 0 {
-        return Err(std::io::Error::last_os_error()).context("failed to install seccomp filter");
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -199,7 +277,7 @@ fn install_seccomp_filter(allow_clone3: bool) -> Result<()> {
 /// manipulation, kernel modules, keys, tracing another process, the block layer,
 /// the newer mount API, io_uring, and the syslog. `clone3` is excluded from an
 /// exec because a user command may still start a runtime that uses it.
-pub(super) fn denied_syscalls(allow_clone3: bool) -> Vec<u32> {
+pub(super) fn denied_syscalls(allow_clone3: bool, deny_signals_and_ns_clone: bool) -> Vec<u32> {
     let mut syscalls = vec![
         libc::SYS_acct as u32,
         libc::SYS_add_key as u32,
@@ -217,7 +295,6 @@ pub(super) fn denied_syscalls(allow_clone3: bool) -> Vec<u32> {
         libc::SYS_kexec_file_load as u32,
         libc::SYS_kexec_load as u32,
         libc::SYS_keyctl as u32,
-        libc::SYS_mknod as u32,
         libc::SYS_mknodat as u32,
         libc::SYS_mount as u32,
         libc::SYS_mount_setattr as u32,
@@ -245,6 +322,17 @@ pub(super) fn denied_syscalls(allow_clone3: bool) -> Vec<u32> {
     if !allow_clone3 {
         syscalls.push(libc::SYS_clone3 as u32);
     }
+    if deny_signals_and_ns_clone {
+        // A plugin running as the daemon's uid could otherwise SIGKILL the
+        // daemon or sibling plugins. Workspace sessions keep kill: shells
+        // and job control signal their own children legitimately.
+        syscalls.push(libc::SYS_kill as u32);
+        syscalls.push(libc::SYS_tkill as u32);
+        syscalls.push(libc::SYS_tgkill as u32);
+    }
+    // aarch64 has no mknod syscall (asm-generic provides mknodat only).
+    #[cfg(not(target_arch = "aarch64"))]
+    syscalls.push(libc::SYS_mknod as u32);
     syscalls
 }
 

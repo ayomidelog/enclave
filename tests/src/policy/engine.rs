@@ -1,7 +1,39 @@
 use super::authorize::{is_policy_exempt, is_root_only, POLICY_EXEMPT_ACTIONS, ROOT_ONLY_ACTIONS};
-use super::decision::evaluate_policy_decision;
+use super::decision::{evaluate_policy_decision, RequestScope, ScopeIdentity};
 use crate::policy::types::Policy;
 use crate::policy::types::PolicyRule;
+
+fn unscoped() -> RequestScope {
+    RequestScope::default()
+}
+
+fn scope(sandbox_id: &str, sandbox_name: &str) -> RequestScope {
+    RequestScope {
+        sandbox: Some(ScopeIdentity {
+            id: sandbox_id.to_string(),
+            name: sandbox_name.to_string(),
+        }),
+        workspace: None,
+    }
+}
+
+fn workspace_scope(
+    sandbox_id: &str,
+    sandbox_name: &str,
+    workspace_id: &str,
+    workspace_name: &str,
+) -> RequestScope {
+    RequestScope {
+        sandbox: Some(ScopeIdentity {
+            id: sandbox_id.to_string(),
+            name: sandbox_name.to_string(),
+        }),
+        workspace: Some(ScopeIdentity {
+            id: workspace_id.to_string(),
+            name: workspace_name.to_string(),
+        }),
+    }
+}
 
 #[test]
 fn uid_specific_deny_overrides_wildcard_allow() {
@@ -12,17 +44,21 @@ fn uid_specific_deny_overrides_wildcard_allow() {
                 uid: None,
                 allow: vec!["sandbox.*".to_string()],
                 deny: vec![],
+                sandboxes: vec![],
+                workspaces: vec![],
             },
             PolicyRule {
                 uid: Some(1000),
                 allow: vec![],
                 deny: vec!["sandbox.destroy".to_string()],
+                sandboxes: vec![],
+                workspaces: vec![],
             },
         ],
         ..Policy::default()
     };
 
-    let decision = evaluate_policy_decision(&policy, 1000, "sandbox.destroy");
+    let decision = evaluate_policy_decision(&policy, 1000, "sandbox.destroy", &unscoped());
     assert_eq!(decision, Some(false));
 }
 
@@ -34,16 +70,18 @@ fn deny_precedence_within_rule_group() {
             uid: Some(1000),
             allow: vec!["workspace.*".to_string()],
             deny: vec!["workspace.destroy".to_string()],
+            sandboxes: vec![],
+            workspaces: vec![],
         }],
         ..Policy::default()
     };
 
     assert_eq!(
-        evaluate_policy_decision(&policy, 1000, "workspace.destroy"),
+        evaluate_policy_decision(&policy, 1000, "workspace.destroy", &unscoped()),
         Some(false)
     );
     assert_eq!(
-        evaluate_policy_decision(&policy, 1000, "workspace.status"),
+        evaluate_policy_decision(&policy, 1000, "workspace.status", &unscoped()),
         Some(true)
     );
 }
@@ -57,8 +95,156 @@ fn default_deny_without_matching_rules() {
     };
 
     assert_eq!(
-        evaluate_policy_decision(&policy, 1000, "sandbox.list"),
+        evaluate_policy_decision(&policy, 1000, "sandbox.list", &unscoped()),
         None
+    );
+}
+
+#[test]
+fn sandbox_scoped_rules_match_ids_and_names_only() {
+    let policy = Policy {
+        default_allow: false,
+        rules: vec![PolicyRule {
+            uid: Some(1000),
+            allow: vec!["workspace.*".to_string()],
+            deny: vec![],
+            sandboxes: vec!["devbox".to_string()],
+            workspaces: vec![],
+        }],
+        ..Policy::default()
+    };
+
+    // A caller spelling the id is still inside a name-scoped grant.
+    assert_eq!(
+        evaluate_policy_decision(
+            &policy,
+            1000,
+            "workspace.exec",
+            &workspace_scope("devbox-abc123", "devbox", "app-def456", "app")
+        ),
+        Some(true)
+    );
+    // Another sandbox is outside the grant.
+    assert_eq!(
+        evaluate_policy_decision(
+            &policy,
+            1000,
+            "workspace.exec",
+            &workspace_scope("other-000000", "other", "app-def456", "app")
+        ),
+        None
+    );
+    // A scoped grant never matches a request that names no sandbox.
+    assert_eq!(
+        evaluate_policy_decision(&policy, 1000, "workspace.exec", &unscoped()),
+        None
+    );
+}
+
+#[test]
+fn workspace_scopes_match_pairs_and_bare_names() {
+    let policy = Policy {
+        default_allow: false,
+        rules: vec![
+            PolicyRule {
+                uid: Some(1000),
+                allow: vec!["workspace.exec".to_string()],
+                deny: vec![],
+                sandboxes: vec![],
+                workspaces: vec!["devbox/app".to_string()],
+            },
+            PolicyRule {
+                uid: Some(1001),
+                allow: vec!["workspace.exec".to_string()],
+                deny: vec![],
+                sandboxes: vec![],
+                workspaces: vec!["shared".to_string()],
+            },
+        ],
+        ..Policy::default()
+    };
+
+    // The pair pins both sides.
+    assert_eq!(
+        evaluate_policy_decision(
+            &policy,
+            1000,
+            "workspace.exec",
+            &workspace_scope("devbox-abc123", "devbox", "app-def456", "app")
+        ),
+        Some(true)
+    );
+    assert_eq!(
+        evaluate_policy_decision(
+            &policy,
+            1000,
+            "workspace.exec",
+            &workspace_scope("other-000000", "other", "app-def456", "app")
+        ),
+        None
+    );
+    // A bare name matches that workspace in any sandbox.
+    assert_eq!(
+        evaluate_policy_decision(
+            &policy,
+            1001,
+            "workspace.exec",
+            &workspace_scope("other-000000", "other", "shared-111111", "shared")
+        ),
+        Some(true)
+    );
+    // A sandbox-level request carries no workspace, so workspace rules skip it.
+    assert_eq!(
+        evaluate_policy_decision(
+            &policy,
+            1001,
+            "workspace.exec",
+            &scope("other-000000", "other")
+        ),
+        None
+    );
+}
+
+#[test]
+fn scoped_deny_beats_unscoped_allow() {
+    let policy = Policy {
+        default_allow: false,
+        rules: vec![
+            PolicyRule {
+                uid: Some(1000),
+                allow: vec!["workspace.*".to_string()],
+                deny: vec![],
+                sandboxes: vec![],
+                workspaces: vec![],
+            },
+            PolicyRule {
+                uid: Some(1000),
+                allow: vec![],
+                deny: vec!["workspace.exec".to_string()],
+                sandboxes: vec!["prod-999999".to_string()],
+                workspaces: vec![],
+            },
+        ],
+        ..Policy::default()
+    };
+
+    assert_eq!(
+        evaluate_policy_decision(
+            &policy,
+            1000,
+            "workspace.exec",
+            &workspace_scope("prod-999999", "prod", "app-1", "app")
+        ),
+        Some(false)
+    );
+    assert_eq!(
+        evaluate_policy_decision(
+            &policy,
+            1000,
+            "workspace.exec",
+            &workspace_scope("devbox-abc123", "devbox", "app-1", "app")
+        ),
+        Some(true)
     );
 }
 
@@ -95,6 +281,10 @@ fn the_policy_is_only_editable_by_root() {
             "policy.allow",
             "policy.deny",
             "policy.clear",
+            "workspace.snapshot.export",
+            "workspace.snapshot.import",
+            "template.export",
+            "template.import",
         ],
         "the set of actions only root may run changed"
     );

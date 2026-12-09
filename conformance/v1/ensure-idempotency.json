@@ -1,0 +1,34 @@
+{
+  "name": "ensure-idempotency",
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conf-idem",
+        "headers": { "Enclave-Protocol": "1" },
+        "body": { "bootstrap_method": "cached_rootfs", "suite": "bookworm" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conf-idem",
+        "headers": { "Enclave-Protocol": "1", "Idempotency-Key": "conf-delete" }
+      },
+      "expect": { "status": 200, "json": { "schema_version": 1, "ok": true } },
+      "capture": { "operation": "operation_id" }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conf-idem",
+        "headers": { "Enclave-Protocol": "1", "Idempotency-Key": "conf-delete" }
+      },
+      "expect": {
+        "status": 200,
+        "json": { "schema_version": 1, "ok": true, "operation_id": "{{operation}}" }
+      }
+    }
+  ]
+}

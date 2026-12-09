@@ -175,11 +175,13 @@ fn a_request_without_a_target_takes_no_lease() {
 fn a_named_sandbox_resolves_to_the_same_lease_as_its_id() {
     let dir = state_dir("resolved");
     let mut sandbox = crate::sandbox::SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "box-abc123".to_string(),
         name: "box".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: crate::sandbox::BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: dir
             .join("sandboxes/box-abc123")
@@ -223,5 +225,28 @@ fn a_named_sandbox_resolves_to_the_same_lease_as_its_id() {
     assert_eq!(by_id, by_name);
     assert_eq!(by_id, Some(LeaseScope::Sandbox("box-abc123".to_string())));
 
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn start_many_takes_the_scope_of_its_items() {
+    let dir = state_dir("start-many");
+
+    let one = json!({"workspaces": [{"sandbox": "box"}, {"sandbox": "box"}]});
+    assert_eq!(
+        scope_for(&dir, Action::WorkspaceStartMany, &one).unwrap(),
+        Some(LeaseScope::Sandbox("box".to_string()))
+    );
+
+    let many = json!({"workspaces": [{"sandbox": "one"}, {"sandbox": "two"}]});
+    assert_eq!(
+        scope_for(&dir, Action::WorkspaceStartMany, &many).unwrap(),
+        Some(LeaseScope::Global)
+    );
+
+    assert_eq!(
+        scope_for(&dir, Action::WorkspaceStartMany, &json!({})).unwrap(),
+        None
+    );
     let _ = fs::remove_dir_all(dir);
 }

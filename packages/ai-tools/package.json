@@ -1,0 +1,23 @@
+{
+  "name": "@enclave/ai-tools",
+  "version": "3.0.0",
+  "description": "Agent-framework tool definitions over Enclave workspaces",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@enclave/adapter-kit": "file:../adapter-kit",
+    "@enclave/sdk": "file:../sdk"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

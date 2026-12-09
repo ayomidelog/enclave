@@ -13,6 +13,29 @@ const FALLBACK_RESOLV_CONF: &str = "";
 const DEFAULT_HOSTS_CONTENT: &str =
     "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n";
 
+/// The DNS servers the provisioned `resolv.conf` points at.
+///
+/// Network policy allows these destinations so a workspace can resolve names
+/// without opening port 53 to the whole internet. A stub resolver in
+/// `/etc/resolv.conf` is replaced by the upstream file, matching provisioning.
+#[allow(dead_code)]
+pub(crate) fn resolver_ips() -> Vec<std::net::IpAddr> {
+    let Ok(source) = resolver_source_content() else {
+        return Vec::new();
+    };
+    source
+        .content
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            (parts.next() == Some("nameserver"))
+                .then(|| parts.next())
+                .flatten()
+                .and_then(|raw| raw.parse::<std::net::IpAddr>().ok())
+        })
+        .collect()
+}
+
 pub fn provision_resolv_conf(rootfs: &Path) -> Result<()> {
     validate_rootfs_path(rootfs)?;
 
@@ -23,6 +46,30 @@ pub fn provision_resolv_conf(rootfs: &Path) -> Result<()> {
         "{ENCLAVE_DNS_HEADER} — {source}\n{}",
         source.content.trim_end()
     );
+    write_if_changed(&target, content.as_bytes())?;
+    Ok(())
+}
+
+/// Point a proxy-mode workspace at the policy DNS proxy.
+///
+/// Every query goes through the gateway address so the proxy can allow or
+/// refuse it before anything is resolved.
+pub fn provision_proxy_resolv_conf(rootfs: &Path, gateway_ip: &str) -> Result<()> {
+    provision_pointed_resolv_conf(rootfs, gateway_ip, "policy DNS proxy")
+}
+
+/// Point a monitor-mode workspace at the `netd` resolver.
+///
+/// Queries are forwarded untouched and logged; nothing is blocked.
+pub fn provision_netd_resolv_conf(rootfs: &Path, netd_ip: &str) -> Result<()> {
+    provision_pointed_resolv_conf(rootfs, netd_ip, "monitor DNS (enclave-netd)")
+}
+
+fn provision_pointed_resolv_conf(rootfs: &Path, nameserver: &str, label: &str) -> Result<()> {
+    validate_rootfs_path(rootfs)?;
+    let target_etc = ensure_rootfs_etc(rootfs)?;
+    let target = target_etc.join("resolv.conf");
+    let content = format!("{ENCLAVE_DNS_HEADER} — {label}\nnameserver {nameserver}\n",);
     write_if_changed(&target, content.as_bytes())?;
     Ok(())
 }

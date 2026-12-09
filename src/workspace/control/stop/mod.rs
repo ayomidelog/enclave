@@ -51,6 +51,7 @@ pub fn stop_workspace_with_certificate(
             // the lock, so it is captured here rather than read again later.
             Ok((sandbox_id, workspace_id, current, sandbox.metadata.clone()))
         })?;
+    crate::network::dns_proxy::invalidate_workspace(&workspace_id);
 
     // Take the inventory before the runtime is signalled: it is the list of what
     // this workspace owned, and the certificate re-checks it afterwards so a stop
@@ -70,9 +71,15 @@ pub fn stop_workspace_with_certificate(
     // out rather than chained: each half is undone on its own below.
     let intent_timer = crate::perf::Timer::new("workspace.stop.intent");
     let journal_target = format!("{}/{}", sandbox_id, workspace_id);
+    let journal_operation = crate::operation::current();
     let (journal_result, stopping_result) = std::thread::scope(|scope| {
         let journal = scope.spawn(|| {
-            crate::operation::Journal::begin(state_dir, "workspace.stop", journal_target)
+            crate::operation::Journal::begin_for(
+                state_dir,
+                "workspace.stop",
+                journal_target,
+                journal_operation.as_deref(),
+            )
         });
         let stopping =
             scope.spawn(|| mark_workspace_stopping(state_dir, &sandbox_id, &workspace_id));
@@ -105,10 +112,21 @@ pub fn stop_workspace_with_certificate(
     // The phase note is the last thing the stop writes before it commits to tearing
     // the runtime down, so a failure here gives the `Stopping` transition back the
     // same way a journal failure does.
-    if let Err(error) = journal.phase("stop_runtime") {
+    let stop_phase = journal
+        .check_cancelled()
+        .and_then(|_| journal.phase("stop_runtime"));
+    if let Err(error) = stop_phase {
         let _ = journal.fail(format!("{error:#}"));
         rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
         return Err(error);
+    }
+    if current.status == WorkspaceStatus::Paused {
+        let cgroup = crate::workspace::workspace_cgroup_path(&sandbox_id, &workspace_id);
+        if let Err(error) = crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, false) {
+            let _ = journal.fail(format!("{error:#}"));
+            rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
+            return Err(error);
+        }
     }
     let stop_runtime = crate::perf::Timer::new("workspace.stop.runtime");
     // A workspace left `Starting` by an interrupted launch has no pid in its
@@ -133,12 +151,20 @@ pub fn stop_workspace_with_certificate(
         if let Err(error) = session::stop_session(pid, starttime_ticks) {
             drop(stop_runtime);
             let _ = journal.fail(format!("{error:#}"));
+            rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
             return Err(error);
         }
     }
     drop(stop_runtime);
 
-    journal.phase("cleanup_resources")?;
+    // No rollback from here on: the runtime is already stopped, so the
+    // pre-stop status would be a lie. A cleanup failure leaves the record
+    // `Stopping` as recovery evidence (the journal names why), which the
+    // next stop attempt or a repair resolves - see rollback_workspace_stopping.
+    if let Err(error) = journal.phase("cleanup_resources") {
+        let _ = journal.fail(format!("{error:#}"));
+        return Err(error);
+    }
     let cleanup_phase = crate::perf::Timer::new("workspace.stop.cleanup");
     // The host cleanup runs before the registry lock is taken. It unmounts
     // storage, tears down the network, and removes cgroups: none of that reads or
@@ -207,7 +233,28 @@ pub fn stop_workspace_with_certificate(
                     workspace_id
                 );
             }
-            journal.succeed()?;
+            {
+                let _timer = crate::perf::Timer::new("workspace.stop.journal_succeed");
+                journal.succeed()?;
+            }
+            {
+                let _timer = crate::perf::Timer::new("workspace.stop.services_refresh");
+                if let Err(error) =
+                    crate::workspace::services::refresh_sandbox_services(state_dir, &sandbox_id)
+                {
+                    tracing::warn!(
+                        "failed to refresh service discovery for sandbox '{sandbox_id}': {error:#}"
+                    );
+                }
+            }
+            // A stopped endpoint drops out of its links at once, so its
+            // address never inherits an old flow if it is reused.
+            {
+                let _timer = crate::perf::Timer::new("workspace.stop.mesh_reconcile");
+                if let Err(error) = crate::network::mesh::reconcile_if_linked(state_dir) {
+                    tracing::warn!("failed to reconcile mesh links: {error:#}");
+                }
+            }
             Ok((metadata, certificate))
         }
         Err(error) => {
@@ -245,7 +292,7 @@ pub(crate) fn mark_workspace_stopping(
 /// transition that has already moved the workspace on is not clobbered. The rollback
 /// is best effort: the caller is already returning the error that stopped the stop,
 /// and a failure to write the rollback is reported rather than replacing it.
-fn rollback_workspace_stopping(
+pub(crate) fn rollback_workspace_stopping(
     state_dir: &std::path::Path,
     sandbox_id: &str,
     workspace_id: &str,
@@ -268,5 +315,13 @@ fn rollback_workspace_stopping(
             "failed to put workspace '{}' back to its pre-stop status after a stop could not begin: {error:#}",
             workspace_id
         );
+    } else if previous_status == &WorkspaceStatus::Paused {
+        let cgroup = crate::workspace::workspace_cgroup_path(sandbox_id, workspace_id);
+        if let Err(error) = crate::sandbox::cgroup::set_cgroup_frozen(&cgroup, true) {
+            tracing::warn!(
+                "failed to re-freeze workspace '{}' after rolling back its stop: {error:#}",
+                workspace_id
+            );
+        }
     }
 }

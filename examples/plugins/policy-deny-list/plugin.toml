@@ -1,0 +1,8 @@
+[plugin]
+name = "policy-deny-list"
+version = "0.1.0"
+kind = "policy"
+command = "/bin/sh"
+args = ["/etc/enclave/plugins.d/policy-deny-list/check.sh"]
+timeout_secs = 5
+enabled = true

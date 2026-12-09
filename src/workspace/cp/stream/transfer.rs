@@ -6,11 +6,15 @@ pub(crate) fn run_host_to_workspace(
     destination: &DestinationPlan,
     source_name: &str,
     logical_bytes: u64,
-    gzip: bool,
-    client_stream: Option<&UnixStream>,
+    context: TransferContext<'_>,
 ) -> Result<TransferOutput> {
-    let stage =
-        create_workspace_staging_directory(workspace, destination, source_name, client_stream)?;
+    let stage = create_workspace_staging_directory(
+        workspace,
+        destination,
+        source_name,
+        context.overwrite,
+        context.client_stream,
+    )?;
     let result = if is_regular_file(source)? {
         run_host_regular_file_to_workspace(
             workspace,
@@ -19,20 +23,10 @@ pub(crate) fn run_host_to_workspace(
             source_name,
             logical_bytes,
             &stage,
-            client_stream,
+            context,
         )
     } else {
-        run_host_archive_to_workspace(
-            workspace,
-            source,
-            destination,
-            source_name,
-            &stage,
-            TransferContext {
-                gzip,
-                client_stream,
-            },
-        )
+        run_host_archive_to_workspace(workspace, source, destination, source_name, &stage, context)
     };
     remove_workspace_staging_directory(workspace, &stage);
     result
@@ -45,7 +39,7 @@ pub(crate) fn run_host_regular_file_to_workspace(
     source_name: &str,
     logical_bytes: u64,
     stage: &str,
-    client_stream: Option<&UnixStream>,
+    context: TransferContext<'_>,
 ) -> Result<TransferOutput> {
     let source_metadata =
         fs::metadata(source).with_context(|| format!("failed to stat host source '{}'", source))?;
@@ -66,20 +60,43 @@ pub(crate) fn run_host_regular_file_to_workspace(
         File::open(source).with_context(|| format!("failed to open host source '{}'", source))?;
     sendfile_to_pipe(&mut source_file, stdin.as_raw_fd(), logical_bytes)?;
     drop(stdin);
-    let workspace_output = wait_child_output(&mut workspace_writer, client_stream)
+    let workspace_output = wait_child_output(&mut workspace_writer, context.client_stream)
         .context("failed to run workspace direct file writer")?;
     ensure_transfer_success("workspace direct file writer", &workspace_output)?;
     restore_workspace_metadata(workspace, &target, &source_metadata)?;
-    move_workspace_path(
-        workspace,
-        &target,
-        &destination.final_path(source_name).to_string_lossy(),
-        client_stream,
-    )?;
+    let final_path = destination
+        .final_path(source_name)
+        .to_string_lossy()
+        .to_string();
+    if context.overwrite {
+        remove_workspace_destination(workspace, &final_path, context.client_stream)?;
+    }
+    move_workspace_path(workspace, &target, &final_path, context.client_stream)?;
     Ok(TransferOutput {
         logical_bytes,
         files: 1,
     })
+}
+
+pub(crate) fn set_default_host_modes(path: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("failed to inspect {}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        return Ok(());
+    }
+    if metadata.is_dir() {
+        for entry in
+            fs::read_dir(path).with_context(|| format!("failed to read {}", path.display()))?
+        {
+            set_default_host_modes(&entry?.path())?;
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("failed to set default mode on {}", path.display()))?;
+    } else if metadata.is_file() {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644))
+            .with_context(|| format!("failed to set default mode on {}", path.display()))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn is_regular_file(path: &str) -> Result<bool> {
@@ -226,10 +243,17 @@ pub(crate) fn run_host_archive_to_workspace(
             &source_metadata,
         )?;
     }
+    let final_path = destination
+        .final_path(source_name)
+        .to_string_lossy()
+        .to_string();
+    if context.overwrite {
+        remove_workspace_destination(workspace, &final_path, context.client_stream)?;
+    }
     move_workspace_path(
         workspace,
         &format!("{stage}/{source_name}"),
-        &destination.final_path(source_name).to_string_lossy(),
+        &final_path,
         context.client_stream,
     )?;
     Ok(TransferOutput {
@@ -243,14 +267,13 @@ pub(crate) fn run_workspace_to_host(
     source: &str,
     destination: &DestinationPlan,
     source_name: &str,
-    gzip: bool,
-    client_stream: Option<&UnixStream>,
+    context: TransferContext<'_>,
 ) -> Result<TransferOutput> {
     let stage = HostStagingDirectory::create(&destination.parent)?;
     let mut workspace_tar = ChildGuard::new(spawn_workspace_command(
         workspace,
         "/home",
-        &workspace_tar_command(tar_create_args(source, source_name, gzip)),
+        &workspace_tar_command(tar_create_args(source, source_name, context.gzip)),
         Stdio::null(),
         Stdio::piped(),
         Stdio::piped(),
@@ -261,12 +284,12 @@ pub(crate) fn run_workspace_to_host(
         .take()
         .context("workspace tar stdout unavailable")?;
     set_pipe_capacity(stream.as_raw_fd());
-    let extracted = if gzip {
+    let extracted = if context.gzip {
         extract_workspace_archive_with_stats(GzDecoder::new(stream), &stage, source_name)
     } else {
         extract_workspace_archive_with_stats(stream, &stage, source_name)
     };
-    let workspace_output = wait_child_output(&mut workspace_tar, client_stream)
+    let workspace_output = wait_child_output(&mut workspace_tar, context.client_stream)
         .context("failed to wait for workspace tar")?;
     // Report what tar said before reporting what the archive looked like. A tar
     // that failed because the source is missing produces an empty archive, and the
@@ -274,7 +297,11 @@ pub(crate) fn run_workspace_to_host(
     // path does not exist - stayed in tar's stderr. The caller gets tar's reason.
     ensure_transfer_success("workspace tar", &workspace_output)?;
     let (logical_bytes, files) = extracted.context("failed to validate workspace tar archive")?;
-    stage.commit(source_name, destination.final_name(source_name))?;
+    stage.commit(
+        source_name,
+        destination.final_name(source_name),
+        context.overwrite,
+    )?;
     Ok(TransferOutput {
         logical_bytes,
         files,

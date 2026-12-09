@@ -3,11 +3,13 @@ use std::fs;
 
 fn sandbox_fixture(root: &std::path::Path) -> SandboxMetadata {
     SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: super::super::BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-09-01T00:00:00Z".to_string(),
         sandbox_path: root.to_string_lossy().to_string(),
         rootfs_path: root.join("rootfs").to_string_lossy().to_string(),

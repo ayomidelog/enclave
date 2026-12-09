@@ -18,6 +18,7 @@ fn status_with_disk(disk_bytes: Option<u64>) -> WorkspaceStatusReport {
         last_process_activity_at: None,
         last_stopped_at: None,
         keep_running: false,
+        clear_tmp_on_restart: false,
         idle_stop_after_secs: None,
         destroy_after_secs: None,
         limits: WorkspaceLimits {
@@ -26,6 +27,8 @@ fn status_with_disk(disk_bytes: Option<u64>) -> WorkspaceStatusReport {
         },
         sandbox_limits: Default::default(),
         published_ports: Vec::new(),
+        template: None,
+        template_update: None,
     }
 }
 

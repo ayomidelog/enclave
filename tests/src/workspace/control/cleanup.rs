@@ -25,11 +25,13 @@ fn cleanup_workspace_artifacts_removes_stale_workspace_resources() {
     fs::write(workspace_dir.join("workspace.json"), "{}").unwrap();
 
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: crate::sandbox::BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),
@@ -51,6 +53,7 @@ fn cleanup_workspace_artifacts_removes_stale_workspace_resources() {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_dir.to_string_lossy().to_string(),
         filesystem_path: workspace_dir.join("fs").to_string_lossy().to_string(),
@@ -84,6 +87,9 @@ fn cleanup_workspace_artifacts_removes_stale_workspace_resources() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
 
     cleanup_workspace_artifacts(&sandbox, &workspace, CleanupMode::Normal).unwrap();
@@ -103,11 +109,13 @@ fn cleanup_workspace_artifacts_accepts_missing_workspace_root() {
     fs::create_dir_all(&sandbox_dir).unwrap();
 
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: crate::sandbox::BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),
@@ -129,6 +137,7 @@ fn cleanup_workspace_artifacts_accepts_missing_workspace_root() {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: None,
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: sandbox_dir
             .join("workspaces")
@@ -162,6 +171,9 @@ fn cleanup_workspace_artifacts_accepts_missing_workspace_root() {
         clear_tmp_on_restart: false,
         limits: WorkspaceLimits::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
 
     cleanup_workspace_artifacts(&sandbox, &workspace, CleanupMode::Normal).unwrap();

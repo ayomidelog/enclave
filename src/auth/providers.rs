@@ -1,10 +1,11 @@
 //! The providers Enclave knows, and the environment variable each maps to.
 //!
-//! The set is fixed rather than configurable: a provider is only useful if
-//! Enclave knows which variable to export for it, and the wrapper that runs
-//! inside a workspace is generated from this table. A credential that is not one
-//! of these is an environment token instead, named by the variable a workspace
-//! asks for; see [`super::names`].
+//! Built-ins stay fixed: the wrapper that runs inside a workspace is generated
+//! from this table. Auth plugins may additionally declare custom providers
+//! with an explicit variable mapping (`provider_env`), which resolution
+//! consults when a name is not in this table. A credential that is neither is
+//! an environment token instead, named by the variable a workspace asks for;
+//! see [`super::names`].
 
 /// Each provider, and the environment variable a workspace sees it as.
 pub(super) const PROVIDERS: [(&str, &str); 3] = [

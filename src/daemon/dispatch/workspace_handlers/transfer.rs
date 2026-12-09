@@ -1,5 +1,7 @@
 //! Running commands in a workspace and moving data in and out of it.
 
+use base64::Engine;
+
 use super::*;
 
 /// Register a direct CLI command so an idle sweep cannot stop the workspace
@@ -80,15 +82,41 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
     let sandbox = require_param_str(params, &["sandbox", "sandbox_id"])?;
     let workspace_selector = require_param_str(params, &["workspace", "workspace_id", "name"])?;
     let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or("/home");
+    let strict_cwd = params
+        .get("strict_cwd")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if strict_cwd {
+        check_legacy_exec_cwd(&config.state_dir, sandbox, workspace_selector, cwd)?;
+    }
     let command = parse_string_array(params, "command")?;
     // Scrubbing is on unless the caller turns it off, so a caller that says
     // nothing gets the safe behaviour.
     let scrub = params.get("scrub").and_then(Value::as_bool).unwrap_or(true);
-    let ttl_secs = params.get("ttl_secs").and_then(Value::as_u64);
+    // SDKs send `timeout_ms`; honor it as the job TTL (second granularity,
+    // enforced by the job reaper) when ttl_secs is not set explicitly.
+    let ttl_secs = params.get("ttl_secs").and_then(Value::as_u64).or_else(|| {
+        params
+            .get("timeout_ms")
+            .and_then(Value::as_u64)
+            .map(|ms| ms.div_ceil(1000))
+    });
     let background = params
         .get("background")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let stdin = parse_exec_stdin(params)?;
+    let secrets = workspace::parse_exec_secrets(params)?;
+    let env = workspace::parse_exec_env(params)?;
+    if background && stdin.is_some() {
+        bail!("background exec does not support stdin");
+    }
+    if background && !secrets.is_empty() {
+        bail!("background exec does not support per-command secrets");
+    }
+    if background && !env.is_empty() {
+        bail!("background exec does not support per-command environment variables");
+    }
 
     let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace_selector)?;
     let client_stream = match client_stream {
@@ -122,13 +150,9 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
             ttl_secs,
             keep_running,
             Arc::clone(&services.activity),
+            true,
         )?;
-        workspace::touch_activity(
-            &config.state_dir,
-            &metadata.sandbox_id,
-            &metadata.id,
-            workspace::ActivityKind::Process,
-        )?;
+        // The spawn already stamped the workspace; no second touch.
         return Ok(serde_json::json!({
             "job_id": job.id,
             "status": job.status,
@@ -145,13 +169,13 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
             scrub,
             ttl_secs,
             client_stream,
+            stdin,
+            secrets,
+            env,
         },
     )?;
-    if let Some(job_id) = result.job_id.as_deref() {
-        if let Ok(job) = workspace::jobs::load(&config.state_dir, job_id) {
-            services.activity.update_job(job);
-        }
-    }
+    // The finished record stays on disk for `workspace jobs`; the live map
+    // holds running jobs only, so a finished foreground exec is not inserted.
     workspace::touch_activity(
         &config.state_dir,
         &metadata.sandbox_id,
@@ -159,6 +183,51 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
         workspace::ActivityKind::Process,
     )?;
     Ok(serde_json::to_value(result)?)
+}
+
+fn check_legacy_exec_cwd(
+    state_dir: &std::path::Path,
+    sandbox: &str,
+    workspace: &str,
+    cwd: &str,
+) -> Result<()> {
+    let invalid =
+        |message: String| crate::error::coded(crate::error::ErrorCode::InvalidRequest, message);
+    let Some(effective) = crate::workspace::strict_cwd_effective(cwd) else {
+        return Err(invalid(format!(
+            "cwd {cwd} is outside the workspace /home view"
+        )));
+    };
+    if let Ok(metadata) = crate::workspace::workspace_metadata(state_dir, sandbox, workspace) {
+        if let Some(pid) = metadata.runtime_pid {
+            if !crate::workspace::cwd_reachable_in_runtime(pid, &effective) {
+                return Err(invalid(format!(
+                    "cwd {cwd} is not reachable in the workspace"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_exec_stdin(params: &Value) -> Result<Option<Vec<u8>>> {
+    let Some(stdin) = params.get("stdin") else {
+        return Ok(None);
+    };
+    if stdin.is_null() {
+        return Ok(None);
+    }
+    let encoded = stdin
+        .get("inline_base64")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("stdin requires 'inline_base64'"))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|error| anyhow::anyhow!("stdin is not valid base64: {error}"))?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        bail!("stdin exceeds 16 MiB");
+    }
+    Ok(Some(bytes))
 }
 
 /// Stop the command a workspace is running right now.
@@ -194,6 +263,18 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_cp(
     let dst = require_param_str(params, &["dst"])?;
     let direction = require_param_str(params, &["direction"])?;
     let gzip = params.get("gzip").and_then(Value::as_bool).unwrap_or(false);
+    let overwrite = params
+        .get("overwrite")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let recursive = params
+        .get("recursive")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let preserve_mode = params
+        .get("preserve_mode")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let metadata = workspace::workspace_metadata(&config.state_dir, sandbox, workspace)?;
     // A copy can run for minutes. Hold the same activity lease a command holds
     // for its whole transfer, so an idle sweep cannot stop the runtime halfway
@@ -214,6 +295,9 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_cp(
         direction,
         workspace::CopyOptions {
             gzip,
+            overwrite,
+            recursive,
+            preserve_mode,
             client_stream,
         },
     )?;

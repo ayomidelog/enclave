@@ -8,8 +8,10 @@ fi
 
 INSTALL_DIR="/usr/local/bin"
 SYSTEM_BIN="$INSTALL_DIR/enclave"
+SYSTEM_NETD="$INSTALL_DIR/enclave-netd"
 CARGO_BIN_DIR="${CARGO_HOME:-$HOME/.cargo}/bin"
 CARGO_BIN="$CARGO_BIN_DIR/enclave"
+CARGO_NETD="$CARGO_BIN_DIR/enclave-netd"
 
 current_uid() {
   id -u
@@ -67,15 +69,15 @@ fi
 
 
 if command -v pgrep >/dev/null 2>&1; then
-  PIDS="$(pgrep -x enclave 2>/dev/null || true)"
-  if [ -n "$PIDS" ]; then
+  PIDS="$(pgrep -x enclave 2>/dev/null || true) $(pgrep -x enclave-netd 2>/dev/null || true)"
+  if [ -n "${PIDS// /}" ]; then
     echo "Killing lingering enclave processes..."
     for pid in $PIDS; do
       run_as_root kill "$pid" 2>/dev/null || true
     done
     sleep 1
 
-    PIDS="$(pgrep -x enclave 2>/dev/null || true)"
+    PIDS="$(pgrep -x enclave 2>/dev/null || true) $(pgrep -x enclave-netd 2>/dev/null || true)"
     for pid in $PIDS; do
       run_as_root kill -9 "$pid" 2>/dev/null || true
     done
@@ -97,10 +99,22 @@ if [ -f "$CARGO_BIN" ]; then
   echo "Removed $CARGO_BIN"
 fi
 
+if [ -f "$CARGO_NETD" ]; then
+  rm -f "$CARGO_NETD"
+  BINARY_REMOVED=1
+  echo "Removed $CARGO_NETD"
+fi
+
 if [ -f "$SYSTEM_BIN" ]; then
   run_as_root rm -f "$SYSTEM_BIN"
   BINARY_REMOVED=1
   echo "Removed $SYSTEM_BIN"
+fi
+
+if [ -f "$SYSTEM_NETD" ]; then
+  run_as_root rm -f "$SYSTEM_NETD"
+  BINARY_REMOVED=1
+  echo "Removed $SYSTEM_NETD"
 fi
 
 if [ "$BINARY_REMOVED" -eq 0 ]; then

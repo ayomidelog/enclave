@@ -48,3 +48,27 @@ fn the_latest_operation_ignores_malformed_records() {
 
     fs::remove_dir_all(state).expect("remove journal fixture");
 }
+
+#[test]
+fn a_project_reads_only_its_own_latest_operation() {
+    let state = std::env::temp_dir().join(format!(
+        "enclave-operation-project-latest-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let alpha_scope = crate::project::ProjectScope::enter(Some("alpha"));
+    let alpha = Journal::begin(&state, "workspace.start", "sb/alpha").expect("alpha journal");
+    let alpha_id = alpha.id().to_string();
+    alpha.succeed().expect("finish alpha journal");
+    drop(alpha_scope);
+
+    let default = Journal::begin(&state, "workspace.start", "sb/default").expect("default journal");
+    default.succeed().expect("finish default journal");
+
+    let alpha_latest = latest_for(&state, "alpha")
+        .expect("read alpha latest")
+        .expect("alpha record");
+    assert_eq!(alpha_latest.id, alpha_id);
+    assert_eq!(alpha_latest.project, "alpha");
+
+    fs::remove_dir_all(state).expect("remove journal fixture");
+}

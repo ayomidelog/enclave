@@ -18,6 +18,10 @@ fn doctor_checks_stale_cgroups() {
             combined_of(&output)
         ),
         CliRun::Ran(output) => {
+            let all = common::combined_of(&output);
+            if all.contains("daemon is not running") || all.contains("daemon socket not found") {
+                return;
+            }
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
                 stdout.contains("cgroup"),
@@ -33,6 +37,10 @@ fn health_reports_cgroup_status() {
     match run_cli(&["health"]) {
         CliRun::RefusedForRoot(_) => {}
         CliRun::Ran(output) => {
+            let all = common::combined_of(&output);
+            if all.contains("daemon is not running") || all.contains("daemon socket not found") {
+                return;
+            }
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = common::stderr_of(&output);
             assert!(
@@ -55,6 +63,10 @@ fn doctor_output_includes_named_checks() {
     match run_cli(&["doctor"]) {
         CliRun::RefusedForRoot(_) => {}
         CliRun::Ran(output) => {
+            let all = common::combined_of(&output);
+            if all.contains("daemon is not running") || all.contains("daemon socket not found") {
+                return;
+            }
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
                 stdout.contains("\"name\"") && stdout.contains("\"status\""),

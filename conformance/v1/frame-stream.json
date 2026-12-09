@@ -1,0 +1,52 @@
+{
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conformance-frames",
+        "body": {
+          "bootstrap_method": "cached_rootfs",
+          "suite": "bookworm"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conformance-frames/workspaces/app",
+        "body": {
+          "limits": {
+            "memory_mb": 256,
+            "max_procs": 64
+          }
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "frames": {
+        "sandbox": "conformance-frames",
+        "workspace": "app",
+        "argv": ["/bin/sh", "-c", "printf frame-ok"],
+        "cwd": "/home",
+        "expect_stdout": "frame-ok",
+        "expect_exit": 0,
+        "timeout_ms": 10000
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conformance-frames"
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

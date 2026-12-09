@@ -12,6 +12,10 @@ use crate::workspace::ActivityService;
 /// Launch a long-running command without keeping the daemon request open.
 /// The helper wrapper is attached to the workspace cgroup before it forks the
 /// command, so descendants follow the workspace lifecycle.
+///
+/// `record_activity` stamps the workspace's activity clock; the batch driver
+/// passes false and stamps every run in one mutation instead.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_workspace_command_detached(
     state_dir: &std::path::Path,
     workspace: &WorkspaceMetadata,
@@ -20,6 +24,7 @@ pub(crate) fn spawn_workspace_command_detached(
     ttl_secs: Option<u64>,
     keep_running: bool,
     activity: Arc<ActivityService>,
+    record_activity: bool,
 ) -> Result<crate::workspace::JobRecord> {
     let mut job = crate::workspace::JobRecord::new(
         &workspace.sandbox_id,
@@ -45,7 +50,7 @@ pub(crate) fn spawn_workspace_command_detached(
             job.error = Some(format!("{error:#}"));
             job.finished_at = Some(crate::workspace::activity_now());
             crate::workspace::jobs::persist(state_dir, &job)?;
-            activity.update_job(job);
+            activity.evict_job(&job.id);
             return Err(error);
         }
     };
@@ -62,7 +67,7 @@ pub(crate) fn spawn_workspace_command_detached(
             ));
             job.finished_at = Some(crate::workspace::activity_now());
             crate::workspace::jobs::persist(state_dir, &job)?;
-            activity.update_job(job);
+            activity.evict_job(&job.id);
             return Err(error).context("failed to record detached command start time");
         }
     };
@@ -87,12 +92,14 @@ pub(crate) fn spawn_workspace_command_detached(
     }
     crate::workspace::jobs::persist(state_dir, &job)?;
     activity.update_job(job.clone());
-    crate::workspace::touch_activity(
-        state_dir,
-        &workspace.sandbox_id,
-        &workspace.id,
-        crate::workspace::ActivityKind::Process,
-    )?;
+    if record_activity {
+        crate::workspace::touch_activity(
+            state_dir,
+            &workspace.sandbox_id,
+            &workspace.id,
+            crate::workspace::ActivityKind::Process,
+        )?;
+    }
     let state_dir = state_dir.to_path_buf();
     let job_id = job.id.clone();
     let job_process_group = job.process_group;

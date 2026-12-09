@@ -21,11 +21,13 @@ fn running_workspace_fixture(name: &str, runtime_pid: u32) -> std::path::PathBuf
     let workspace_dir = sandbox_dir.join("workspaces").join("workspace-id");
     std::fs::create_dir_all(&workspace_dir).expect("create workspace fixture");
     let sandbox = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "box".to_string(),
         suite: "bookworm".to_string(),
         mirror: "http://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),
@@ -43,6 +45,7 @@ fn running_workspace_fixture(name: &str, runtime_pid: u32) -> std::path::PathBuf
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: Some(chrono::Utc::now().to_rfc3339()),
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: workspace_dir.to_string_lossy().to_string(),
         filesystem_path: workspace_dir.join("fs").to_string_lossy().to_string(),
@@ -68,6 +71,9 @@ fn running_workspace_fixture(name: &str, runtime_pid: u32) -> std::path::PathBuf
         destroy_after_secs: None,
         limits: Default::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
     crate::registry::with_registry_mut(&state, |registry| {
         registry.sandboxes.insert(
@@ -120,11 +126,13 @@ fn workspace_activity_reports_idle_but_skips_live_ports_and_pins() {
     crate::registry::ensure_registry(&state).expect("create registry");
     let sandbox_dir = state.join("sandboxes/sandbox-id");
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "box".to_string(),
         suite: "bookworm".to_string(),
         mirror: "http://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),
@@ -143,6 +151,7 @@ fn workspace_activity_reports_idle_but_skips_live_ports_and_pins() {
         created_at: "2026-08-06T00:00:00Z".to_string(),
         last_request_at: Some(old.clone()),
         last_process_activity_at: None,
+        last_auto_snapshot_at: None,
         last_stopped_at: None,
         workspace_path: sandbox_dir
             .join("workspaces")
@@ -171,6 +180,9 @@ fn workspace_activity_reports_idle_but_skips_live_ports_and_pins() {
         destroy_after_secs: None,
         limits: Default::default(),
         assigned_ip: None,
+        snapshot_policy: Default::default(),
+        cloned_from: None,
+        template: None,
     };
     let mut workspaces = BTreeMap::new();
     for id in ["idle", "pinned", "serving"] {
@@ -253,11 +265,13 @@ fn check_sandbox_rootfs_reports_an_active_sandbox_without_a_rootfs_mount() {
     std::fs::create_dir_all(sandbox_dir.join("runtime")).unwrap();
 
     let metadata = SandboxMetadata {
+        mesh_links: Vec::new(),
         id: "sandbox-id".to_string(),
         name: "sandbox".to_string(),
         suite: "bookworm".to_string(),
         mirror: "https://deb.debian.org/debian".to_string(),
         bootstrap_method: BootstrapMethod::CachedRootfs,
+        image: None,
         created_at: "2026-08-06T00:00:00Z".to_string(),
         sandbox_path: sandbox_dir.to_string_lossy().to_string(),
         rootfs_path: sandbox_dir.join("rootfs").to_string_lossy().to_string(),
@@ -418,4 +432,27 @@ fn operation_journal_check_does_not_report_a_running_operation() {
     assert_eq!(check.status, "warn");
     assert!(check.detail.contains(&record.id), "{}", check.detail);
     std::fs::remove_dir_all(state_dir).expect("remove journal fixture");
+}
+
+#[test]
+fn cleanup_incomplete_entries_warn_until_pruned() {
+    let state = std::env::temp_dir().join(format!(
+        "enclave-doctor-incomplete-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let _ = std::fs::remove_dir_all(&state);
+    std::fs::create_dir_all(&state).expect("create fixture");
+    let check = check_cleanup_incomplete(&state);
+    assert_eq!(check.status, "ok", "{}", check.detail);
+
+    crate::workspace::record_incomplete(&state, "box", "app", "workspace.stop", "a mount stayed");
+    let check = check_cleanup_incomplete(&state);
+    assert_eq!(check.status, "warn", "{}", check.detail);
+    assert!(check.detail.contains("box/app"), "{}", check.detail);
+
+    let entries = crate::workspace::read_incomplete(&state);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].phase, "workspace.stop");
+    std::fs::remove_dir_all(&state).expect("remove fixture");
 }

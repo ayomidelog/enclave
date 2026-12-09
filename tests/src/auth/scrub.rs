@@ -46,3 +46,57 @@ fn a_secret_at_the_very_start_and_end_is_replaced() {
     let output = scrub_secrets("abc123 middle abc123", &secrets(&["abc123"]));
     assert_eq!(output, "[REDACTED] middle [REDACTED]");
 }
+
+#[test]
+fn a_streaming_secret_split_across_chunks_is_redacted() {
+    let mut scrubber = StreamingScrubber::new(&["ghp_secret_value".to_string()]);
+    let mut output = scrubber.push(b"before ghp_sec");
+    output.extend(scrubber.push(b"ret_val"));
+    output.extend(scrubber.push(b"ue after"));
+    output.extend(scrubber.finish());
+    assert!(!output
+        .windows(16)
+        .any(|window| window == b"ghp_secret_value"));
+    assert_eq!(
+        String::from_utf8(output).expect("utf8"),
+        "before [REDACTED] after"
+    );
+}
+
+#[test]
+fn streaming_redaction_waits_for_the_longest_secret_at_end_of_stream() {
+    let mut scrubber = StreamingScrubber::new(&["abc".to_string(), "abcdef".to_string()]);
+    let mut output = scrubber.push(b"x abc");
+    output.extend(scrubber.finish());
+    assert_eq!(String::from_utf8(output).expect("utf8"), "x [REDACTED]");
+
+    let mut scrubber = StreamingScrubber::new(&["abc".to_string(), "abcdef".to_string()]);
+    let mut output = scrubber.push(b"x abc");
+    output.extend(scrubber.push(b"def"));
+    output.extend(scrubber.finish());
+    assert_eq!(String::from_utf8(output).expect("utf8"), "x [REDACTED]");
+}
+
+#[test]
+fn streaming_text_without_secrets_is_unchanged() {
+    let mut scrubber = StreamingScrubber::new(&[]);
+    assert_eq!(scrubber.push(b"plain "), b"plain ");
+    assert_eq!(scrubber.finish(), b"");
+}
+
+#[test]
+fn secrets_added_after_the_stream_opened_are_redacted_and_old_ones_stay_redacted() {
+    let mut scrubber = StreamingScrubber::new(&["old-token".to_string()]);
+    assert_eq!(
+        String::from_utf8(scrubber.push(b"old-token ")).expect("utf8"),
+        "[REDACTED] "
+    );
+    scrubber.add_secrets(&["new-token".to_string()]);
+    let mut output = scrubber.push(b"new-token");
+    output.extend(scrubber.push(b" old-token"));
+    output.extend(scrubber.finish());
+    assert_eq!(
+        String::from_utf8(output).expect("utf8"),
+        "[REDACTED] [REDACTED]"
+    );
+}

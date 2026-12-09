@@ -6,6 +6,15 @@ pub(super) struct WorkspacePublishKey {
     pub(super) workspace_id: String,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct PublicationTarget<'a> {
+    pub(super) sandbox_id: &'a str,
+    pub(super) workspace_id: &'a str,
+    pub(super) runtime_pid: u32,
+    pub(super) workspace_ip: &'a str,
+    pub(super) workspace_path: Option<&'a std::path::Path>,
+}
+
 pub(super) struct ActivePublication {
     spec: PublishedPortSpec,
     workspace_ip: String,
@@ -25,11 +34,8 @@ impl WorkspacePublishKey {
 
 impl ActivePublication {
     pub(super) fn bind(
+        target: PublicationTarget<'_>,
         spec: PublishedPortSpec,
-        sandbox_id: &str,
-        workspace_id: &str,
-        runtime_pid: u32,
-        workspace_ip: &str,
         global_connections: Arc<ConnectionLimiter>,
         activity: Option<ActivityCallback>,
     ) -> Result<Self> {
@@ -53,9 +59,11 @@ impl ActivePublication {
         let accept_live = Arc::clone(&live);
         let thread_name = format!("enclave-port-{}-{}", spec.host_port, spec.workspace_port);
         let workspace_port = spec.workspace_port;
+        let runtime_pid = target.runtime_pid;
         let activity = PublishedPortActivity {
-            sandbox_id: sandbox_id.to_string(),
-            workspace_id: workspace_id.to_string(),
+            sandbox_id: target.sandbox_id.to_string(),
+            workspace_id: target.workspace_id.to_string(),
+            workspace_path: target.workspace_path.map(std::path::Path::to_path_buf),
             callback: activity,
         };
         let accept_thread = thread::Builder::new()
@@ -75,7 +83,7 @@ impl ActivePublication {
 
         Ok(Self {
             spec,
-            workspace_ip: workspace_ip.to_string(),
+            workspace_ip: target.workspace_ip.to_string(),
             shutdown,
             connections: live,
             accept_thread: Some(accept_thread),

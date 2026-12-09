@@ -14,6 +14,36 @@ pub struct WorkspaceDefinitionUpdate {
     pub env_tokens: Option<Vec<String>>,
     pub published_ports: Option<Vec<PublishedPortSpec>>,
     pub limits: WorkspaceLimitsUpdate,
+    pub snapshot_policy: Option<crate::workspace::WorkspaceSnapshotPolicy>,
+}
+
+/// Persist policy-patched start limits without any other definition change.
+///
+/// Admission mutation only ever touches cgroup-enforced fields, so unlike a
+/// user resize this never needs image or cgroup work here; the launch that
+/// follows applies the stored values.
+pub fn set_workspace_limits(
+    state_dir: &std::path::Path,
+    sandbox_id: &str,
+    workspace_id: &str,
+    limits: crate::workspace::WorkspaceLimits,
+) -> Result<()> {
+    with_registry_mut(state_dir, |registry| {
+        let sandbox = registry
+            .sandboxes
+            .get_mut(sandbox_id)
+            .ok_or_else(|| anyhow::anyhow!("sandbox '{sandbox_id}' not found"))?;
+        let workspace = sandbox
+            .workspaces
+            .get_mut(workspace_id)
+            .ok_or_else(|| anyhow::anyhow!("workspace '{workspace_id}' not found"))?;
+        workspace.limits = limits;
+        // Validate and persist like every other limits mutation: plugin-
+        // patched values must not reach a launch unvalidated, and the
+        // workspace file must not diverge from the registry.
+        workspace.limits.validate()?;
+        persist_workspace_metadata(workspace)
+    })
 }
 
 pub fn update_workspace_definition(
@@ -22,12 +52,14 @@ pub fn update_workspace_definition(
     workspace_selector: &str,
     update: WorkspaceDefinitionUpdate,
 ) -> Result<WorkspaceMetadata> {
+    crate::operation::check_cancelled()?;
     let WorkspaceDefinitionUpdate {
         auth_providers,
         owner,
         env_tokens,
         published_ports,
         limits: limits_update,
+        snapshot_policy,
     } = update;
     let auth_providers = auth_providers
         .map(crate::workspace::create::normalize_auth_providers)
@@ -89,12 +121,14 @@ pub fn update_workspace_definition(
             }
         }
         if let Some(clear_tmp_on_restart) = limits_update.clear_tmp_on_restart {
+            let clear_tmp_on_restart = clear_tmp_on_restart.unwrap_or(false);
             if workspace.clear_tmp_on_restart != clear_tmp_on_restart {
                 workspace.clear_tmp_on_restart = clear_tmp_on_restart;
                 changed = true;
             }
         }
         if let Some(keep_running) = limits_update.keep_running {
+            let keep_running = keep_running.unwrap_or(false);
             if workspace.keep_running != keep_running {
                 workspace.keep_running = keep_running;
                 changed = true;
@@ -109,6 +143,12 @@ pub fn update_workspace_definition(
         if let Some(destroy_after_secs) = &limits_update.destroy_after_secs {
             if workspace.destroy_after_secs != *destroy_after_secs {
                 workspace.destroy_after_secs = *destroy_after_secs;
+                changed = true;
+            }
+        }
+        if let Some(policy) = snapshot_policy {
+            if workspace.snapshot_policy != policy {
+                workspace.snapshot_policy = policy;
                 changed = true;
             }
         }

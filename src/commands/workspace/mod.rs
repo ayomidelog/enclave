@@ -4,6 +4,7 @@ mod enter;
 mod exec;
 mod lifecycle;
 mod logs;
+mod network;
 mod ports;
 mod snapshots;
 
@@ -23,8 +24,9 @@ use crate::cli::{
     WorkspaceExecArgs, WorkspaceJobArgs, WorkspaceKeepArgs, WorkspaceListArgs, WorkspaceLogsArgs,
     WorkspacePortCommands, WorkspacePortPublishArgs, WorkspacePortUnpublishArgs,
     WorkspaceRemoveArgs, WorkspaceResizeArgs, WorkspaceRestoreArgs, WorkspaceSnapshotArgs,
-    WorkspaceSnapshotExportArgs, WorkspaceSnapshotGcArgs, WorkspaceSnapshotImportArgs,
-    WorkspaceTargetArgs, WorkspaceTargetOrLocalArgs, WorkspaceWipeArgs,
+    WorkspaceSnapshotDeleteArgs, WorkspaceSnapshotExportArgs, WorkspaceSnapshotGcArgs,
+    WorkspaceSnapshotImportArgs, WorkspaceTargetArgs, WorkspaceTargetOrLocalArgs,
+    WorkspaceWipeArgs,
 };
 use crate::workspace::{
     PublishedPortStatus, WorkspaceListItem, WorkspaceLogsResult, WorkspaceMetadata,
@@ -32,21 +34,24 @@ use crate::workspace::{
 };
 
 use super::{
-    confirm_destructive_action, daemon, print_operation_id, print_state_transition,
-    report_retained_resources, require_confirmation, send, send_managed,
+    confirm_destructive_action, daemon, emit_json, is_json, print_operation_id,
+    print_state_transition, report_retained_resources, require_confirmation, send, send_managed,
 };
 
 use exec::{resolve_workspace_target_from_optional, run_workspace_cancel, run_workspace_exec};
 use lifecycle::{
-    run_workspace_create, run_workspace_destroy, run_workspace_list, run_workspace_remove,
-    run_workspace_resize, run_workspace_start, run_workspace_stats, run_workspace_status,
-    run_workspace_stop, run_workspace_wipe,
+    run_workspace_clone, run_workspace_create, run_workspace_destroy, run_workspace_list,
+    run_workspace_pause, run_workspace_remove, run_workspace_resize, run_workspace_resume,
+    run_workspace_start, run_workspace_stats, run_workspace_status, run_workspace_stop,
+    run_workspace_wipe,
 };
 use logs::run_workspace_logs;
+use network::run_workspace_network_command;
 use ports::run_workspace_port_command;
 use snapshots::{
-    run_workspace_restore, run_workspace_snapshot, run_workspace_snapshot_export,
-    run_workspace_snapshot_gc, run_workspace_snapshot_import, run_workspace_snapshot_list,
+    run_snapshot_diff, run_snapshot_verify, run_workspace_restore, run_workspace_snapshot,
+    run_workspace_snapshot_delete, run_workspace_snapshot_export, run_workspace_snapshot_gc,
+    run_workspace_snapshot_import, run_workspace_snapshot_list,
 };
 
 struct WorkspaceCommandContext<'a> {
@@ -60,6 +65,7 @@ pub(crate) fn run_workspace_command(socket: &Path, command: WorkspaceCommands) -
     let ctx = WorkspaceCommandContext { socket };
     match command {
         WorkspaceCommands::Create(args) => run_workspace_create(&ctx, args),
+        WorkspaceCommands::Clone(args) => run_workspace_clone(&ctx, args),
         WorkspaceCommands::Resize(args) => run_workspace_resize(&ctx, args),
         WorkspaceCommands::Cp(args) => cp::run_workspace_cp(&ctx, args),
         WorkspaceCommands::List(args) => run_workspace_list(&ctx, args),
@@ -67,6 +73,8 @@ pub(crate) fn run_workspace_command(socket: &Path, command: WorkspaceCommands) -
         WorkspaceCommands::Wipe(args) => run_workspace_wipe(&ctx, args),
         WorkspaceCommands::Start(args) => run_workspace_start(&ctx, args),
         WorkspaceCommands::Stop(args) => run_workspace_stop(&ctx, args),
+        WorkspaceCommands::Pause(args) => run_workspace_pause(&ctx, args),
+        WorkspaceCommands::Resume(args) => run_workspace_resume(&ctx, args),
         WorkspaceCommands::Destroy(args) => run_workspace_destroy(&ctx, args),
         WorkspaceCommands::Status(args) => run_workspace_status(&ctx, args),
         WorkspaceCommands::Stats(args) => run_workspace_stats(&ctx, args),
@@ -82,6 +90,7 @@ pub(crate) fn run_workspace_command(socket: &Path, command: WorkspaceCommands) -
         WorkspaceCommands::Jobs(args) => run_workspace_jobs(&ctx, args),
         WorkspaceCommands::Keep(args) => run_workspace_keep(&ctx, args),
         WorkspaceCommands::Port { command } => run_workspace_port_command(&ctx, command),
+        WorkspaceCommands::Network { command } => run_workspace_network_command(&ctx, command),
     }
 }
 
@@ -95,6 +104,9 @@ fn run_workspace_jobs(ctx: &WorkspaceCommandContext<'_>, args: WorkspaceJobArgs)
             "job": args.job,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     println!("{}", serde_json::to_string_pretty(&response)?);
     Ok(())
 }
@@ -116,7 +128,10 @@ fn run_workspace_keep(ctx: &WorkspaceCommandContext<'_>, args: WorkspaceKeepArgs
     if let Some(seconds) = args.destroy_after_secs {
         request["destroy_after_secs"] = json!(seconds);
     }
-    send_managed(ctx.socket, "workspace.update", request)?;
+    let response = send_managed(ctx.socket, "workspace.update", request)?;
+    if is_json() {
+        return emit_json(response);
+    }
     println!("updated workspace lifecycle policy");
     Ok(())
 }
@@ -129,5 +144,8 @@ pub(crate) fn run_snapshot_command(socket: &Path, command: SnapshotCommands) -> 
         SnapshotCommands::Restore(args) => run_workspace_restore(&ctx, args),
         SnapshotCommands::Export(args) => run_workspace_snapshot_export(&ctx, args),
         SnapshotCommands::Import(args) => run_workspace_snapshot_import(&ctx, args),
+        SnapshotCommands::Verify(args) => run_snapshot_verify(&ctx, args),
+        SnapshotCommands::Diff(args) => run_snapshot_diff(&ctx, args),
+        SnapshotCommands::Delete(args) => run_workspace_snapshot_delete(&ctx, args),
     }
 }

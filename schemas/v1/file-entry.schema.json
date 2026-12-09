@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "FileKind": {
+      "description": "The POSIX kind of a listed entry: anything that is not a file, directory, or symlink reports as `other`.",
+      "enum": [
+        "file",
+        "directory",
+        "symlink",
+        "other"
+      ],
+      "type": "string"
+    }
+  },
+  "description": "One directory entry from a file listing: names, POSIX kind, byte size, permission bits, and RFC 3339 modification time (null when the platform cannot report one).",
+  "properties": {
+    "kind": {
+      "$ref": "#/definitions/FileKind"
+    },
+    "mode": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "mtime": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "size": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "kind",
+    "mode",
+    "name",
+    "path",
+    "size"
+  ],
+  "title": "FileEntry",
+  "type": "object"
+}

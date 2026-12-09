@@ -52,8 +52,9 @@ pub fn idle_for_secs(workspace: &WorkspaceMetadata, now: DateTime<Utc>) -> Optio
     last_activity(workspace).map(|last| (now - last).num_seconds().max(0))
 }
 
-/// Update one workspace's activity timestamp, and persist both copies of its
-/// record. A missing workspace is an ordinary race with destroy, so it is not
+/// Update one workspace's activity timestamp, persisting the registry
+/// (Required) and the per-workspace projection (BestEffort; see touch_many).
+/// A missing workspace is an ordinary race with destroy, so it is not
 /// turned into an error here.
 pub fn touch(
     state_dir: &Path,
@@ -61,28 +62,70 @@ pub fn touch(
     workspace_id: &str,
     kind: ActivityKind,
 ) -> Result<()> {
-    let stamp = now();
-    let updated = with_registry_mut(state_dir, |registry| {
-        let Some(sandbox) = registry.sandboxes.get_mut(sandbox_id) else {
-            return Ok(false);
-        };
-        let Some(workspace) = sandbox.workspaces.get_mut(workspace_id) else {
-            return Ok(false);
-        };
-        match kind {
-            ActivityKind::Request => workspace.last_request_at = Some(stamp.clone()),
-            ActivityKind::Process => {
-                workspace.last_request_at = Some(stamp.clone());
-                workspace.last_process_activity_at = Some(stamp.clone());
-            }
-        }
-        crate::workspace::control::persist_workspace_metadata(workspace)?;
-        Ok(true)
-    })?;
-    if !updated {
+    touch_many(state_dir, &[(sandbox_id, workspace_id, kind)])
+}
+
+/// Stamp every listed workspace in one registry mutation. The batch driver
+/// collects one touch per started item plus one per run command instead of
+/// paying a lock hold and a save per stamp.
+pub fn touch_many(state_dir: &Path, touches: &[(&str, &str, ActivityKind)]) -> Result<()> {
+    if touches.is_empty() {
         return Ok(());
     }
-    Ok(())
+    let _timer = crate::perf::Timer::new("workspace.start_many.touch");
+    let stamp = now();
+    with_registry_mut(state_dir, |registry| {
+        let mut files = Vec::new();
+        for (sandbox_id, workspace_id, kind) in touches {
+            let Some(sandbox) = registry.sandboxes.get_mut(*sandbox_id) else {
+                continue;
+            };
+            let Some(workspace) = sandbox.workspaces.get_mut(*workspace_id) else {
+                continue;
+            };
+            match *kind {
+                ActivityKind::Request => workspace.last_request_at = Some(stamp.clone()),
+                ActivityKind::Process => {
+                    workspace.last_request_at = Some(stamp.clone());
+                    workspace.last_process_activity_at = Some(stamp.clone());
+                }
+            }
+            files.push(workspace.clone());
+        }
+        // Independent files go down concurrently under the one hold; the scope
+        // joins before the registry saves, so a persist failure still aborts
+        // the whole mutation like the sequential version.
+        let file_errors = std::thread::scope(|scope| {
+            files
+                .iter()
+                .map(|record| {
+                    scope.spawn(move || {
+                        // BestEffort: the registry save closing this
+                        // mutation is Required; workspace.json is the
+                        // projection the next lifecycle mutation rewrites
+                        // (same trade touch_registry_only documents). Eight
+                        // serial fsyncs here cost most of the touch phase.
+                        crate::workspace::control::persist_workspace_metadata_with(
+                            record,
+                            crate::fsutil::Durability::BestEffort,
+                        )
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .filter_map(|result| result.err())
+                .collect::<Vec<_>>()
+        });
+        if let Some(error) = file_errors.into_iter().next() {
+            return Err(error);
+        }
+        Ok(())
+    })
 }
 
 /// Update a workspace timestamp without writing the per-workspace metadata file.

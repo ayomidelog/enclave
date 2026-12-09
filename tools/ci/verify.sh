@@ -22,17 +22,21 @@ step() {
 
 step 'formatting' cargo fmt --all -- --check
 
+step 'protocol schemas' bash -c 'make schemas && git diff --exit-code -- schemas'
+
+step 'error catalogue' bash -c 'make errors && git diff --exit-code -- docs/errors.md'
+
 # `check` before `clippy` on purpose: a type error reported by rustc is easier to
 # read than the same error reported through a lint, and the second command is
 # cheap once the first has built the crate.
-step 'compiles, all targets' cargo check --all-targets --locked
+step 'compiles, all targets' cargo check --workspace --all-targets --locked
 
-step 'clippy' cargo clippy --all-targets --locked -- -D warnings
+step 'clippy' cargo clippy --workspace --all-targets --locked -- -D warnings
 
 # Documentation is code here: the module docs are where the decisions and the
 # measurements behind them are written down, so a broken intra-doc link or an
 # unclosed tag is a defect rather than a cosmetic one.
-step 'documentation' env RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked
+step 'documentation' env RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
 
 # The scripts in scripts/, tools/ci/, and tools/perf/ are part of the product:
 # the release workflow and the published benchmarks run them. Warnings are the
@@ -48,7 +52,7 @@ step 'markdown fences' bash tools/ci/check-markdown-fences.sh
 
 # `--no-fail-fast` so one failing test does not hide the rest, and the two skipped
 # prefixes are the suites that need root; they run in the privileged job.
-step 'tests' cargo test --all-targets --locked --no-fail-fast \
+step 'tests' cargo test --workspace --all-targets --locked --no-fail-fast \
   -- --skip integration:: --skip stress::
 
 printf '\nverified\n'

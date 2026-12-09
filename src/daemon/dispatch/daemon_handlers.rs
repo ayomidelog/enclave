@@ -5,31 +5,84 @@
 
 use super::*;
 
+pub(super) fn dispatch_network_log(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let verdict = params
+        .get("verdict")
+        .and_then(Value::as_str)
+        .map(crate::network::decision_log::parse_verdict)
+        .transpose()
+        .map_err(|message| anyhow::anyhow!("{message}"))?;
+    let entries = crate::network::decision_log::read_recent(
+        &config.state_dir,
+        params.get("sandbox").and_then(Value::as_str),
+        params.get("workspace").and_then(Value::as_str),
+        verdict,
+        params.get("since_seq").and_then(Value::as_u64).unwrap_or(0),
+        params.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize,
+    );
+    let name = params.get("name").and_then(Value::as_str);
+    let entries: Vec<Value> = entries
+        .into_iter()
+        .filter(|entry| {
+            name.is_none_or(|pattern| {
+                crate::network::decision_log::matches_name(entry.name.as_deref(), pattern)
+            })
+        })
+        .map(|entry| serde_json::to_value(entry).unwrap_or(Value::Null))
+        .collect();
+    Ok(serde_json::json!({ "entries": entries }))
+}
+
+pub(super) fn dispatch_network_summary(params: &Value, config: &DaemonConfig) -> Result<Value> {
+    let entries = crate::network::decision_log::read_recent(
+        &config.state_dir,
+        params.get("sandbox").and_then(Value::as_str),
+        params.get("workspace").and_then(Value::as_str),
+        None,
+        0,
+        usize::MAX,
+    );
+    let top = params
+        .get("top")
+        .and_then(Value::as_u64)
+        .unwrap_or(20)
+        .clamp(1, 200) as usize;
+    Ok(crate::network::decision_log::summarize(&entries, top))
+}
+
 pub(super) fn dispatch_daemon_health(
     config: &DaemonConfig,
     services: &crate::daemon::services::DaemonServices,
 ) -> Result<Value> {
-    Ok(json!({
-        "status": "ok",
+    let project = crate::project::current();
+    let default = project == crate::project::DEFAULT_PROJECT;
+    let active = services
+        .active_operations
+        .in_flight()
+        .into_iter()
+        .filter(|operation| default || operation.project == project)
+        .map(|operation| operation.describe())
+        .collect::<Vec<_>>();
+    let last = if default {
+        crate::operation::latest(&config.state_dir)?
+    } else {
+        crate::operation::latest_for(&config.state_dir, &project)?
+    };
+    let draining = services.draining.load(std::sync::atomic::Ordering::SeqCst);
+    let mut health = json!({
+        "status": if draining { "draining" } else { "ok" },
+        "draining": draining,
         "pid": std::process::id(),
-        "state_dir": config.state_dir.to_string_lossy(),
-        "socket_path": config.socket_path.to_string_lossy(),
-        // Lifecycle operations running right now, so a slow daemon can be
-        // explained without reading the log.
-        "active_operations": services
-            .active_operations
-            .in_flight()
-            .iter()
-            .map(crate::daemon::active_operations::ActiveOperation::describe)
-            .collect::<Vec<_>>(),
-        // The last lifecycle operation the daemon ran, so a status report can
-        // name it without the operator reading the journal directory.
-        "last_operation": crate::operation::latest(&config.state_dir)?,
-        // The deadlines actually in force, so a wait that ended early or late
-        // can be explained without reading the environment of the daemon.
-        "deadlines": crate::deadlines::describe_all(),
-        "metrics": crate::perf::metrics(),
-    }))
+        "active_operations": active,
+        "last_operation": last,
+    });
+    if default {
+        health["state_dir"] = json!(config.state_dir.to_string_lossy());
+        health["socket_path"] = json!(config.socket_path.to_string_lossy());
+        health["deadlines"] = crate::deadlines::describe_all();
+        health["metrics"] = crate::perf::metrics();
+    }
+    Ok(health)
 }
 
 pub(super) fn dispatch_daemon_doctor(
@@ -88,4 +141,35 @@ pub(super) fn dispatch_shutdown(shutdown: &Arc<AtomicBool>) -> Result<Value> {
     crate::daemon::shutdown::SIGNAL_SHUTDOWN.store(true, Ordering::SeqCst);
     crate::daemon::shutdown::wake_shutdown_wait();
     Ok(json!({"status": "shutting_down"}))
+}
+
+pub(super) fn dispatch_audit_list(
+    params: &Value,
+    services: &crate::daemon::services::DaemonServices,
+) -> Result<Value> {
+    let since = params.get("since").and_then(Value::as_u64);
+    let action = params.get("action").and_then(Value::as_str);
+    let actor = params
+        .get("actor")
+        .and_then(Value::as_u64)
+        .map(|value| {
+            u32::try_from(value).map_err(|_| anyhow::anyhow!("audit actor must be a 32-bit uid"))
+        })
+        .transpose()?;
+    let operation_id = params.get("operation_id").and_then(Value::as_str);
+    Ok(serde_json::to_value(services.audit.list(
+        since,
+        action,
+        actor,
+        operation_id,
+        &crate::project::current(),
+    )?)?)
+}
+
+pub(super) fn dispatch_audit_verify(
+    services: &crate::daemon::services::DaemonServices,
+) -> Result<Value> {
+    Ok(serde_json::to_value(
+        services.audit.verify(&crate::project::current())?,
+    )?)
 }

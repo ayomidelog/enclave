@@ -6,6 +6,7 @@
 //! shutdown either waited silently or gave no clue about what it interrupted.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,11 @@ pub(crate) struct ActiveOperation {
     pub(crate) id: String,
     pub(crate) action: String,
     pub(crate) target: String,
+    pub(crate) project: String,
+    pub(crate) actor_uid: u32,
     started: Instant,
+    pub(crate) started_at: String,
+    cancel: Arc<AtomicBool>,
 }
 
 impl ActiveOperation {
@@ -29,6 +34,8 @@ impl ActiveOperation {
             "operation_id": self.id,
             "action": self.action,
             "target": self.target,
+            "project": self.project,
+            "actor_uid": self.actor_uid,
             "elapsed_secs": self.elapsed().as_secs(),
         })
     }
@@ -36,7 +43,10 @@ impl ActiveOperation {
 
 #[derive(Default)]
 pub(crate) struct ActiveOperations {
-    state: Mutex<BTreeMap<String, ActiveOperation>>,
+    // One entry per begin() call, keyed by operation id: duplicate ids
+    // (caller-supplied, or a double-begin) each keep their own cancel
+    // token instead of silently overwriting the first registration.
+    state: Mutex<BTreeMap<String, Vec<ActiveOperation>>>,
     idle: Condvar,
 }
 
@@ -47,23 +57,80 @@ impl ActiveOperations {
         id: &str,
         action: &str,
         target: &str,
+        project: &str,
+        actor_uid: u32,
     ) -> ActiveOperationGuard {
+        let cancel = Arc::new(AtomicBool::new(false));
         let operation = ActiveOperation {
             id: id.to_string(),
             action: action.to_string(),
             target: target.to_string(),
+            project: project.to_string(),
+            actor_uid,
             started: Instant::now(),
+            started_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            cancel: Arc::clone(&cancel),
         };
-        self.lock().insert(operation.id.clone(), operation);
+        self.lock()
+            .entry(operation.id.clone())
+            .or_default()
+            .push(operation);
         ActiveOperationGuard {
             active: Arc::clone(self),
             id: id.to_string(),
+            cancel,
+        }
+    }
+
+    /// Ask an in-flight operation to stop at its next cancellation point.
+    pub(crate) fn request_cancel(&self, id: &str) -> bool {
+        let state = self.lock();
+        match state.get(id) {
+            Some(operations) => {
+                for operation in operations {
+                    operation.cancel.store(true, Ordering::SeqCst);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// One operation, when it is still running (the latest registration
+    /// when an id was begun more than once).
+    pub(crate) fn get(&self, id: &str) -> Option<ActiveOperation> {
+        self.lock()
+            .get(id)
+            .and_then(|operations| operations.last())
+            .cloned()
+    }
+
+    /// Sleep until `id` leaves the registry or `timeout` lapses.
+    /// Completion wakes the waiter at once instead of on the next
+    /// poll slice; ids that never register resolve through the
+    /// caller's own re-check when the slice lapses.
+    pub(crate) fn wait_for_removal(&self, id: &str, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.lock();
+        while state.contains_key(id) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return;
+            }
+            let (next, _) = self
+                .idle
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(|error| error.into_inner());
+            state = next;
         }
     }
 
     /// The operations running now.
     pub(crate) fn in_flight(&self) -> Vec<ActiveOperation> {
-        self.lock().values().cloned().collect()
+        self.lock()
+            .values()
+            .flat_map(|operations| operations.iter().cloned())
+            .collect()
     }
 
     /// Wait up to the grace period for every operation to finish, then report
@@ -82,10 +149,13 @@ impl ActiveOperations {
                 .unwrap_or_else(|error| error.into_inner());
             state = next;
         }
-        state.values().cloned().collect()
+        state
+            .values()
+            .flat_map(|operations| operations.iter().cloned())
+            .collect()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ActiveOperation>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Vec<ActiveOperation>>> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
     }
 }
@@ -94,11 +164,27 @@ impl ActiveOperations {
 pub(crate) struct ActiveOperationGuard {
     active: Arc<ActiveOperations>,
     id: String,
+    cancel: Arc<AtomicBool>,
+}
+
+impl ActiveOperationGuard {
+    pub(crate) fn cancellation_token(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
 }
 
 impl Drop for ActiveOperationGuard {
     fn drop(&mut self) {
-        self.active.lock().remove(&self.id);
+        let mut state = self.active.lock();
+        // Remove only this guard's own registration: with duplicate ids,
+        // dropping one guard must not unregister the other's token.
+        if let Some(operations) = state.get_mut(&self.id) {
+            operations.retain(|operation| !Arc::ptr_eq(&operation.cancel, &self.cancel));
+            if operations.is_empty() {
+                let _ = state.remove(&self.id);
+            }
+        }
+        drop(state);
         self.active.idle.notify_all();
     }
 }

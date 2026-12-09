@@ -48,7 +48,14 @@ pub fn destroy_all_workspaces(
             let plan = Arc::clone(&plan);
             let results = Arc::clone(&results);
             scope.spawn(move || loop {
-                let Some(index) = queue.lock().ok().and_then(|mut queue| queue.pop_front()) else {
+                // Recover a poisoned lock instead of silently dropping the
+                // remaining queue: a panicked sibling must not make this
+                // worker vanish with workspaces unaccounted for.
+                let Some(index) = queue
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .pop_front()
+                else {
                     break;
                 };
                 let (sandbox, workspace) = &plan[index];
@@ -65,9 +72,9 @@ pub fn destroy_all_workspaces(
                         destroyed.map(|destroyed| (destroyed.workspace.id, destroyed.outcome))
                     },
                 );
-                if let Ok(mut results) = results.lock() {
-                    results[index] = Some(result);
-                }
+                results
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())[index] = Some(result);
             });
         }
     });
@@ -77,6 +84,23 @@ pub fn destroy_all_workspaces(
         .into_inner()
         .map_err(|_| anyhow!("workspace cleanup result lock poisoned"))?;
     let mut report = BatchDestroyReport::default();
+    // Backstop: any index still None after every worker finished was
+    // neither destroyed nor errored (worker panic). Report it as an
+    // error instead of silently omitting it from the Ok report.
+    let results: Vec<_> = results
+        .into_iter()
+        .enumerate()
+        .map(|(index, result)| {
+            result.or_else(|| {
+                let (sandbox, workspace) = &plan[index];
+                Some(Err(anyhow::anyhow!(
+                    "destroy worker did not report a result for workspace {} in sandbox {}",
+                    workspace.id,
+                    sandbox.id
+                )))
+            })
+        })
+        .collect();
     for result in results.into_iter().flatten() {
         match result {
             Ok(Some((workspace_id, outcome))) => {

@@ -117,7 +117,8 @@ fn release_workflow_runs_verification_before_release() {
         "the release must run the same verification a branch runs"
     );
     assert!(workflow.contains("cargo build --release --locked"));
-    assert!(workflow.contains("softprops/action-gh-release@v2"));
+    assert!(workflow.contains("softprops/action-gh-release@"));
+    assert!(workflow.contains("# v3."));
 
     // The commands themselves live in the script, so that the release workflow and
     // the pull-request workflow cannot drift apart. Checking the workflow alone
@@ -127,9 +128,9 @@ fn release_workflow_runs_verification_before_release() {
         .expect("read the verification script");
     for check in [
         "cargo fmt --all -- --check",
-        "cargo check --all-targets --locked",
-        "cargo clippy --all-targets --locked -- -D warnings",
-        "cargo test --all-targets --locked",
+        "cargo check --workspace --all-targets --locked",
+        "cargo clippy --workspace --all-targets --locked -- -D warnings",
+        "cargo test --workspace --all-targets --locked",
         "--skip integration:: --skip stress::",
         "RUSTDOCFLAGS",
         "shellcheck",
@@ -323,4 +324,24 @@ fn the_privileged_suite_runner_is_committed_and_executable() {
             "the runner must name {expected} as a host requirement"
         );
     }
+}
+
+#[test]
+fn openapi_matches_the_implemented_control_routes() {
+    let schema = fs::read_to_string(repo_root().join("schemas/v1/openapi.json"))
+        .expect("read OpenAPI schema");
+    for path in [
+        "/v1/daemon/stop",
+        "/v1/operations/{id}/logs",
+        "/v1/sandboxes/{sandbox}/wait",
+        "/v1/sandboxes/{sandbox}/workspaces/{workspace}/snapshots/{name}",
+        "/v1/sandboxes/{sandbox}/workspaces/{workspace}/files",
+        "/v1/sandboxes/{sandbox}/workspaces/{workspace}/ls",
+    ] {
+        assert!(schema.contains(path), "OpenAPI is missing {path}");
+    }
+    assert!(
+        !schema.contains("/workspaces/{workspace}/v1/files"),
+        "OpenAPI still advertises the malformed file path"
+    );
 }

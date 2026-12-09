@@ -1,0 +1,84 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "EventType": {
+      "enum": [
+        "daemon_state_changed",
+        "sandbox_state_changed",
+        "workspace_state_changed",
+        "operation_started",
+        "operation_phase",
+        "operation_finished",
+        "workspace_idle_stop",
+        "workspace_retention_destroy",
+        "resource_limit_hit",
+        "port_published",
+        "port_closed",
+        "cleanup_incomplete",
+        "network_denied",
+        "network_policy_applied",
+        "network_policy_apply_failed",
+        "network_mode_changed",
+        "network_set_capacity_high",
+        "network_flows_revoked",
+        "network_list_updated",
+        "network_list_update_failed",
+        "network_list_shrink_held",
+        "network_enforcer_unhealthy",
+        "network_enforcer_recovered",
+        "network_ca_rotated",
+        "network_rule_expired",
+        "stream_gap",
+        "lease_acquired",
+        "lease_released",
+        "lease_expired",
+        "startup_repair"
+      ],
+      "type": "string"
+    }
+  },
+  "properties": {
+    "at": {
+      "type": "string"
+    },
+    "data": true,
+    "operation_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "project": {
+      "type": "string"
+    },
+    "sandbox": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "seq": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "type": {
+      "$ref": "#/definitions/EventType"
+    },
+    "workspace": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "at",
+    "data",
+    "project",
+    "seq",
+    "type"
+  ],
+  "title": "Event",
+  "type": "object"
+}

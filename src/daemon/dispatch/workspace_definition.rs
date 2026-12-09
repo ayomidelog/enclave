@@ -38,12 +38,13 @@ pub(super) fn ensure_workspace_ports_started(
         )
     })?;
 
-    if let Err(err) = port_publisher.apply_workspace_ports_strict(
+    if let Err(err) = port_publisher.apply_workspace_ports_strict_with_workspace(
         &metadata.sandbox_id,
         &metadata.id,
         runtime_pid,
         workspace_ip,
         &metadata.published_ports,
+        Some(std::path::Path::new(&metadata.workspace_path)),
     ) {
         port_publisher.clear_workspace_ports(&metadata.sandbox_id, &metadata.id);
         let _ = workspace::stop_workspace(state_dir, &metadata.sandbox_id, &metadata.id);
@@ -72,6 +73,7 @@ pub(super) fn update_workspace_definition_with_runtime(
         env_tokens,
         published_ports,
         limits_update,
+        snapshot_policy,
     } = request;
     let current = workspace::workspace_metadata(state_dir, sandbox, workspace_selector)?;
     let updated = workspace::update_workspace_definition(
@@ -84,6 +86,7 @@ pub(super) fn update_workspace_definition_with_runtime(
             env_tokens,
             published_ports: published_ports.clone(),
             limits: limits_update.clone(),
+            snapshot_policy,
         },
     )?;
 
@@ -113,12 +116,13 @@ pub(super) fn update_workspace_definition_with_runtime(
                 updated.id
             )
         })?;
-        port_publisher.apply_workspace_ports_strict(
+        port_publisher.apply_workspace_ports_strict_with_workspace(
             &updated.sandbox_id,
             &updated.id,
             runtime_pid,
             workspace_ip,
             &updated.published_ports,
+            Some(std::path::Path::new(&updated.workspace_path)),
         )
     } else {
         port_publisher.clear_workspace_ports(&updated.sandbox_id, &updated.id);
@@ -150,6 +154,7 @@ pub(super) struct WorkspaceDefinitionUpdateRequest<'a> {
     pub(super) env_tokens: Option<Vec<String>>,
     pub(super) published_ports: Option<Vec<workspace::PublishedPortSpec>>,
     pub(super) limits_update: workspace::WorkspaceLimitsUpdate,
+    pub(super) snapshot_policy: Option<workspace::WorkspaceSnapshotPolicy>,
 }
 
 pub(super) fn rollback_workspace_definition_update(
@@ -167,8 +172,8 @@ pub(super) fn rollback_workspace_definition_update(
             env_tokens: Some(previous.env_tokens.clone()),
             published_ports: Some(previous.published_ports.clone()),
             limits: workspace::WorkspaceLimitsUpdate {
-                clear_tmp_on_restart: Some(previous.clear_tmp_on_restart),
-                keep_running: Some(previous.keep_running),
+                clear_tmp_on_restart: Some(Some(previous.clear_tmp_on_restart)),
+                keep_running: Some(Some(previous.keep_running)),
                 idle_stop_after_secs: Some(previous.idle_stop_after_secs),
                 destroy_after_secs: Some(previous.destroy_after_secs),
                 cpu_seconds: Some(previous.limits.cpu_seconds),
@@ -182,6 +187,7 @@ pub(super) fn rollback_workspace_definition_update(
                 // with the refusal rather than restore the definition.
                 disk_bytes: None,
             },
+            snapshot_policy: Some(previous.snapshot_policy.clone()),
         },
     ) {
         tracing::warn!(
@@ -205,12 +211,13 @@ pub(super) fn rollback_workspace_definition_update(
                 port_publisher.clear_workspace_ports(&previous.sandbox_id, &previous.id);
                 return;
             };
-            if let Err(err) = port_publisher.apply_workspace_ports_strict(
+            if let Err(err) = port_publisher.apply_workspace_ports_strict_with_workspace(
                 &previous.sandbox_id,
                 &previous.id,
                 runtime_pid,
                 workspace_ip,
                 &previous.published_ports,
+                Some(std::path::Path::new(&previous.workspace_path)),
             ) {
                 tracing::warn!(
                     "failed to restore published ports for {} after rollback: {err:#}",

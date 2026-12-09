@@ -32,8 +32,13 @@ minimum_speedup=1.05
 check_speedup() {
   local benchmark=$1
   local output
-  output=$(cargo test --test perf_suite "$benchmark" -- --ignored --nocapture 2>&1)
+  local status=0
+  output=$(cargo test --test perf_suite "$benchmark" -- --ignored --nocapture 2>&1) || status=$?
   printf '%s\n' "$output"
+  if [[ $status -ne 0 ]]; then
+    printf 'performance gate: %s benchmark test failed (exit %s)\n' "$benchmark" "$status" >&2
+    return 1
+  fi
 
   local speedup
   speedup=$(printf '%s\n' "$output" | awk -F= '/speedup=/{gsub(/x/, "", $2); print $2; exit}')
@@ -48,4 +53,31 @@ check_speedup() {
 }
 
 check_speedup single_file_archive_benchmark
+
+# Absolute smoke floors for the API benches. These are deliberately generous:
+# they catch a catastrophic transport regression (100x slower), not a 5%
+# drift, which absolute timings on shared CI runners cannot distinguish from
+# noise. The published numbers above are the real regression signal.
+check_floor() {
+  local benchmark=$1 metric=$2 floor=$3
+  local output value
+  local status=0
+  output=$(cargo test --test perf_suite "$benchmark" -- --ignored --nocapture 2>&1) || status=$?
+  printf '%s\n' "$output"
+  if [[ $status -ne 0 ]]; then
+    printf 'performance gate: %s benchmark test failed (exit %s)\n' "$benchmark" "$status" >&2
+    return 1
+  fi
+  value=$(printf '%s\n' "$output" | awk -F= -v metric="$metric" '$1 == metric { print $2; exit }')
+  if [[ -z $value ]]; then
+    printf 'performance gate: %s reported no %s\n' "$benchmark" "$metric" >&2
+    return 1
+  fi
+  awk -v value="$value" -v floor="$floor" -v benchmark="$benchmark" -v metric="$metric" \
+    'BEGIN { if (value < floor) { printf "performance gate: %s %s %s is below %s\n", benchmark, metric, value, floor > "/dev/stderr"; exit 1 } }'
+  printf '%s_%s=%s\n' "$benchmark" "$metric" "$value"
+}
+
+check_floor envelope_round_trip_benchmark requests_per_second 500
+check_floor frame_stream_throughput_benchmark mebibytes_per_second 5
 printf 'performance_gate=PASS\n'

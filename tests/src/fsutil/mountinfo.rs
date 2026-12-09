@@ -74,6 +74,18 @@ fn enclave_state_root_anchors_every_path_enclave_manages() {
             "{path} should resolve to the state directory"
         );
     }
+    let project = PathBuf::from("/root/.local/state/enclave/projects/alpha");
+    for path in [
+        "/root/.local/state/enclave/projects/alpha/sandboxes",
+        "/root/.local/state/enclave/projects/alpha/sandboxes/sb-1",
+        "/root/.local/state/enclave/projects/alpha/sandboxes/sb-1/workspaces/ws-1/fs",
+    ] {
+        assert_eq!(
+            enclave_state_root(Path::new(path)),
+            Some(project.clone()),
+            "{path} should resolve to the project storage root"
+        );
+    }
     // A path that is not below a `sandboxes` directory has no provable owner, so
     // nothing can be attributed to Enclave.
     assert_eq!(enclave_state_root(Path::new("/tmp/elsewhere/ws")), None);

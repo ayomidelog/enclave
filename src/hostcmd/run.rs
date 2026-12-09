@@ -12,17 +12,21 @@ impl HostCommand {
     /// The child is placed in its own process group so a timeout stops the whole
     /// tree rather than only the process that was started.
     pub(crate) fn run(self) -> Result<HostOutput> {
+        self.run_inner(false)
+    }
+
+    fn run_inner(self, cancellable: bool) -> Result<HostOutput> {
         // Every host command is a fork and an exec, and on a loaded host that is
         // where a lifecycle operation's time goes. Timing the whole call is what
         // makes that attributable, and it is gated on the perf switch so a normal
         // daemon pays nothing for it.
         let timing = crate::perf::enabled().then(|| crate::perf::Timer::new("hostcmd.run"));
-        let result = self.run_timed();
+        let result = self.run_timed(cancellable);
         drop(timing);
         result
     }
 
-    fn run_timed(mut self) -> Result<HostOutput> {
+    fn run_timed(mut self, cancellable: bool) -> Result<HostOutput> {
         let program = self.program.to_string_lossy().into_owned();
         let args = self
             .args
@@ -30,7 +34,18 @@ impl HostCommand {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
 
-        let mut command = Command::new(&self.program);
+        // Resolve bare program names to absolute paths before spawning: the
+        // daemon runs as root, so execvp over an inherited PATH would run
+        // whatever a user-writable directory planted first. Unresolvable
+        // names keep the bare form so the spawn failure names the program.
+        let resolved = resolve_program_cached(&program, &self.program);
+        let mut command = Command::new(&resolved);
+        // Children inherit a standard PATH for any nested lookups they make,
+        // for the same reason.
+        command.env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
+        for (key, value) in &self.envs {
+            command.env(key, value);
+        }
         command.args(&self.args);
         command.stdin(if self.stdin.is_some() {
             Stdio::piped()
@@ -104,8 +119,22 @@ impl HostCommand {
             None
         };
 
-        let finished = wait_until_deadline(&mut child, self.timeout)
-            .with_context(|| format!("failed to wait for host command {}", self.describe()))?;
+        let outcome = if cancellable {
+            wait_until_deadline_cancellable(&mut child, self.timeout, &mut || {
+                crate::operation::cancellation_requested()
+            })
+        } else {
+            wait_until_deadline(&mut child, self.timeout).map(|finished| {
+                if finished {
+                    WaitOutcome::Exited
+                } else {
+                    WaitOutcome::TimedOut
+                }
+            })
+        }
+        .with_context(|| format!("failed to wait for host command {}", self.describe()))?;
+        let cancelled = matches!(outcome, WaitOutcome::Cancelled);
+        let finished = matches!(outcome, WaitOutcome::Exited);
 
         if !finished {
             // Stop the group, then the process itself in case the group change
@@ -116,9 +145,12 @@ impl HostCommand {
         let status = child
             .wait()
             .with_context(|| format!("failed to reap host command {}", self.describe()))?;
-        if let Some(writer) = stdin_writer {
-            let _ = writer.join();
-        }
+        // Detach the stdin writer instead of joining: a descendant that
+        // inherited the stdin read-end after the child was killed would
+        // block join() forever past the deadline. Dropping the handle
+        // detaches the thread; its write fails with EPIPE once the pipe
+        // closes and the thread exits on its own.
+        drop(stdin_writer);
         let (stdout, stderr) = match readers {
             Some((stdout_receiver, stderr_receiver)) => (
                 stdout_receiver
@@ -132,8 +164,11 @@ impl HostCommand {
         };
 
         let failed = !status.success() || !finished;
-        crate::perf::record_host_command(!finished, failed);
+        crate::perf::record_host_command(!finished || cancelled, failed);
 
+        if cancelled {
+            return Err(crate::operation::cancelled_error());
+        }
         if !finished {
             return Err(HostCommandError {
                 program,
@@ -155,6 +190,14 @@ impl HostCommand {
 
     /// Run the command and fail unless it exited successfully.
     pub(crate) fn run_checked(self) -> Result<HostOutput> {
+        self.run_checked_inner(false)
+    }
+
+    pub(crate) fn run_checked_cancellable(self) -> Result<HostOutput> {
+        self.run_checked_inner(true)
+    }
+
+    fn run_checked_inner(self, cancellable: bool) -> Result<HostOutput> {
         let program = self.program.to_string_lossy().into_owned();
         let args = self
             .args
@@ -162,7 +205,7 @@ impl HostCommand {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
         let timeout = self.timeout;
-        let output = self.run()?;
+        let output = self.run_inner(cancellable)?;
         if output.status.success() {
             return Ok(output);
         }
@@ -175,5 +218,32 @@ impl HostCommand {
             timeout,
         }
         .into())
+    }
+}
+
+/// Positive PATH resolutions, cached for the process lifetime: scanning
+/// PATH (stat per directory) on every spawn cost two ENOENT probes per
+/// missed lookup, and the daemon's PATH does not change under it. Negative
+/// results are not cached, so a program installed later is found.
+fn resolve_program_cached(program: &str, raw: &std::ffi::OsString) -> std::path::PathBuf {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, std::path::PathBuf>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    if let Ok(hit) = cache.lock() {
+        if let Some(path) = hit.get(program) {
+            return path.clone();
+        }
+    }
+    match super::command_on_path(program) {
+        Some(resolved) => {
+            if let Ok(mut map) = cache.lock() {
+                map.insert(program.to_string(), resolved.clone());
+            }
+            resolved
+        }
+        // Negative results are NOT cached (per the comment above): a
+        // program installed later must be found without a daemon restart.
+        None => std::path::PathBuf::from(raw),
     }
 }

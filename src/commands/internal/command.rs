@@ -13,6 +13,36 @@ pub(crate) fn run_workspace_command(args: WorkspaceCommandInternalArgs) -> Resul
 
     attach_helper_to_workspace_cgroup(&args.cgroup_path)?;
 
+    // Extra environment (incl. resolved per-command secrets) arrives as
+    // JSON on a passed fd, read to EOF here in the parent helper before
+    // either fork so both children inherit the same parsed set.
+    let extra_env: Vec<(String, String)> = match args.env_fd {
+        None => Vec::new(),
+        Some(fd) => {
+            use std::io::Read as _;
+            let mut file = unsafe { File::from_raw_fd(fd) };
+            let mut raw = String::new();
+            file.read_to_string(&mut raw)
+                .context("failed to read env descriptor")?;
+            let parsed: serde_json::Value =
+                serde_json::from_str(&raw).context("env descriptor is not valid JSON")?;
+            let mut env = Vec::new();
+            if let Some(items) = parsed.get("env").and_then(serde_json::Value::as_array) {
+                for item in items {
+                    if let Some(pair) = item.as_array() {
+                        if let (Some(name), Some(value)) = (
+                            pair.first().and_then(serde_json::Value::as_str),
+                            pair.get(1).and_then(serde_json::Value::as_str),
+                        ) {
+                            env.push((name.to_string(), value.to_string()));
+                        }
+                    }
+                }
+            }
+            env
+        }
+    };
+
     let namespaces = NamespaceHandles::from_optional_fds(
         args.runtime_pid,
         [
@@ -25,6 +55,57 @@ pub(crate) fn run_workspace_command(args: WorkspaceCommandInternalArgs) -> Resul
         ],
     )?;
     enter_workspace_namespaces(&namespaces)?;
+
+    if let Some(slave) = args.pty_slave_fd {
+        if args.hold_process_group {
+            bail!("a pty command cannot be a detached process-group supervisor");
+        }
+        let child = unsafe { fork() }.context("failed to fork the pty command")?;
+        match child {
+            ForkResult::Parent { child } => {
+                unsafe {
+                    libc::close(slave);
+                }
+                if let Some(ready) = args.ready_fd {
+                    let mut ready = unsafe { File::from_raw_fd(ready) };
+                    if let Err(error) = writeln!(ready, "{}", child.as_raw()) {
+                        unsafe {
+                            libc::kill(child.as_raw(), libc::SIGKILL);
+                        }
+                        let _ = wait_pid_exit_code(child);
+                        return Err(error).context("failed to report the pty pid");
+                    }
+                }
+                let code = wait_pid_exit_code(child)?;
+                std::process::exit(code);
+            }
+            ForkResult::Child => {
+                if let Some(ready) = args.ready_fd {
+                    unsafe {
+                        libc::close(ready);
+                    }
+                }
+                if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 {
+                    return Err(std::io::Error::last_os_error())
+                        .context("failed to set the pty parent-death signal");
+                }
+                crate::workspace::attach_slave(slave)?;
+                if let Err(err) = run_workspace_command_child(
+                    &namespaces.root_dir,
+                    &args.cwd,
+                    &args.sandbox_id,
+                    &args.workspace_id,
+                    &args.command,
+                    None,
+                    &extra_env,
+                ) {
+                    eprintln!("enclave: {err:#}");
+                    std::process::exit(1);
+                }
+                unreachable!("pty workspace command child should exec or exit with an error");
+            }
+        }
+    }
 
     let child = unsafe { fork() }.context("failed to fork after namespace entry")?;
     match child {
@@ -52,6 +133,8 @@ pub(crate) fn run_workspace_command(args: WorkspaceCommandInternalArgs) -> Resul
                 &args.sandbox_id,
                 &args.workspace_id,
                 &args.command,
+                None,
+                &extra_env,
             ) {
                 eprintln!("enclave: {err:#}");
                 std::process::exit(1);
@@ -173,6 +256,8 @@ pub(crate) fn run_workspace_command_child(
     sandbox_id: &str,
     workspace_id: &str,
     command: &[String],
+    secrets_dir: Option<&std::path::Path>,
+    extra_env: &[(String, String)],
 ) -> Result<()> {
     if command.is_empty() {
         bail!("workspace command helper requires a command");
@@ -193,8 +278,14 @@ pub(crate) fn run_workspace_command_child(
         .arg("TERM=xterm")
         .arg(format!("PATH={}", crate::workspace::DEFAULT_WORKSPACE_PATH))
         .arg(format!("SANDBOX_ID={sandbox_id}"))
-        .arg(format!("WORKSPACE_ID={workspace_id}"))
-        .arg("/bin/sh")
+        .arg(format!("WORKSPACE_ID={workspace_id}"));
+    if let Some(secret_dir) = secrets_dir {
+        cmd.arg(format!("ENCLAVE_EXEC_SECRETS_DIR={}", secret_dir.display()));
+    }
+    for (name, value) in extra_env {
+        cmd.arg(format!("{name}={value}"));
+    }
+    cmd.arg("/bin/sh")
         .arg("-c")
         .arg(crate::auth::workspace_env_wrapper_script())
         .arg("sh")

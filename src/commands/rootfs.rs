@@ -37,6 +37,14 @@ fn run_rootfs_export(args: RootfsExportArgs) -> Result<()> {
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
     export_rootfs_archive(&source, &target.archive_entry, &args.output)?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(serde_json::json!({
+            "action": "export",
+            "cache": target.label,
+            "source": source,
+            "output": args.output,
+        }));
+    }
     println!(
         "exported rootfs cache '{}' from {} to {}",
         target.label,
@@ -54,6 +62,13 @@ fn run_rootfs_import(args: RootfsImportArgs) -> Result<()> {
         &target.label,
         &target.cache_path,
     )?;
+    if crate::commands::is_json() {
+        return crate::commands::emit_json(serde_json::json!({
+            "action": "import",
+            "cache": target.label,
+            "path": target.cache_path,
+        }));
+    }
     println!(
         "imported rootfs cache '{}' into {}",
         target.label,

@@ -25,7 +25,7 @@ fn reject_obvious_capacity_conflict(
         workspace.id != workspace_id
             && matches!(
                 workspace.status,
-                WorkspaceStatus::Starting | WorkspaceStatus::Running
+                WorkspaceStatus::Starting | WorkspaceStatus::Running | WorkspaceStatus::Paused
             )
     };
     if sandbox
@@ -63,7 +63,7 @@ fn reject_obvious_capacity_conflict(
     Ok(())
 }
 
-pub(super) fn resolve_start_target(
+pub(crate) fn resolve_start_target(
     state_dir: &std::path::Path,
     sandbox_selector: &str,
     workspace_selector: &str,
@@ -74,13 +74,8 @@ pub(super) fn resolve_start_target(
             .sandboxes
             .get(&sandbox_id)
             .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-        if sandbox.metadata.status != SandboxStatus::Running {
-            bail!(
-                "sandbox '{}' is stopped; start sandbox first",
-                sandbox.metadata.id
-            );
-        }
-        let workspace_id = resolve_workspace_id(sandbox, workspace_selector)?;
+        // Transitional first: a Starting/Stopping sandbox is not "stopped",
+        // and checking != Running first made this branch unreachable.
         if sandbox.metadata.status.is_transitional() {
             bail!(
                 "sandbox '{}' is {:?}; wait for it to settle before starting workspaces",
@@ -88,6 +83,13 @@ pub(super) fn resolve_start_target(
                 sandbox.metadata.status
             );
         }
+        if sandbox.metadata.status != SandboxStatus::Running {
+            bail!(
+                "sandbox '{}' is stopped; start sandbox first",
+                sandbox.metadata.id
+            );
+        }
+        let workspace_id = resolve_workspace_id(sandbox, workspace_selector)?;
         let mut workspace_snapshot = sandbox
             .workspaces
             .get(&workspace_id)
@@ -98,6 +100,12 @@ pub(super) fn resolve_start_target(
                 "workspace '{}' is {:?}; wait for the current operation to finish",
                 workspace_id,
                 workspace_snapshot.status
+            );
+        }
+        if workspace_snapshot.status == WorkspaceStatus::Paused {
+            bail!(
+                "workspace '{}' is paused; resume it first",
+                workspace_snapshot.name
             );
         }
         if workspace_snapshot.status != WorkspaceStatus::Running {
@@ -117,7 +125,7 @@ pub(super) fn resolve_start_target(
 ///
 /// `None` means the process the record names is gone, so the caller has to treat
 /// the record as a dead runtime instead.
-pub(super) fn refresh_live_runtime(
+pub(crate) fn refresh_live_runtime(
     state_dir: &std::path::Path,
     sandbox_id: &str,
     workspace_snapshot: &WorkspaceMetadata,
@@ -161,7 +169,7 @@ pub(super) fn refresh_live_runtime(
 /// than leaked to a later `doctor --repair`: a plain `workspace start` after a
 /// crash is the command an operator runs first, and it must not leave the host
 /// dirtier than it found it.
-pub(super) fn release_dead_runtime(
+pub(crate) fn release_dead_runtime(
     state_dir: &std::path::Path,
     sandbox_id: &str,
     workspace_id: &str,

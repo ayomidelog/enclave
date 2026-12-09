@@ -16,7 +16,7 @@
 //! is not part of the result the command reports, and a caller reading stdout
 //! must not mistake a partial teardown for a clean one.
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 use std::io::Write;
 
@@ -36,6 +36,13 @@ pub(crate) fn confirm_destructive_action(
 ) -> Result<Confirmation> {
     eprintln!("{summary}");
     tracing::warn!("{summary}");
+
+    if crate::commands::assume_yes() {
+        return Ok(Confirmation::Confirmed);
+    }
+    if crate::commands::non_interactive() {
+        return Ok(Confirmation::Declined);
+    }
 
     match prompt_exact("Type 'y' then press Enter to continue: ", "y")? {
         Answer::Matched => {}
@@ -65,13 +72,12 @@ pub(crate) fn require_confirmation(
 ) -> Result<()> {
     match confirmation {
         Confirmation::Confirmed => Ok(()),
-        Confirmation::Declined => {
-            println!("aborted");
-            Ok(())
-        }
-        Confirmation::Unanswerable => bail!(
+        Confirmation::Declined => Err(crate::commands::declined(format!(
+            "{action} was declined and nothing was deleted"
+        ))),
+        Confirmation::Unanswerable => Err(crate::commands::declined(format!(
             "{action} was not confirmed and nothing was deleted: the confirmation prompt could not be read because standard input is not a terminal. {without_a_prompt}"
-        ),
+        ))),
     }
 }
 

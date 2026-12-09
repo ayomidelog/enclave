@@ -51,6 +51,28 @@ impl AuthManager {
         Ok(outcome)
     }
 
+    /// Re-seal every stored token under the current key version.
+    ///
+    /// Resumable: already-current tokens are skipped and failures are
+    /// reported per token, so fixing a key problem and rerunning finishes
+    /// exactly the remainder. Each re-sealed token is audited.
+    pub fn rewrap_tokens(&self) -> Result<Vec<storage::RewrapEntry>> {
+        let outcomes = storage::rewrap_all_tokens(&self.state_dir)?;
+        for entry in &outcomes {
+            if entry.outcome == storage::RewrapOutcome::Rewrapped {
+                audit::record(
+                    &self.state_dir,
+                    &AuditEvent::for_namespace(
+                        AuditAction::Rewrap,
+                        entry.scope.user_id(),
+                        &entry.name,
+                    ),
+                )?;
+            }
+        }
+        Ok(outcomes)
+    }
+
     pub fn list_tokens(&self, scope: &TokenScope) -> Result<Vec<StoredToken>> {
         storage::list_tokens(&self.state_dir, scope)
     }
@@ -132,6 +154,28 @@ impl AuthManager {
             })
             .collect();
         audit::record_many(&self.state_dir, &events)
+    }
+
+    /// Record that a plugin was refused a provider at the permission boundary.
+    ///
+    /// Best-effort: the denial itself already happened by not calling the
+    /// plugin, so a broken audit trail warns instead of failing the start.
+    pub fn audit_plugin_denial(&self, owner: Option<&str>, provider: &str, plugin: &str) {
+        let event = AuditEvent::for_namespace(AuditAction::Deny, owner, provider)
+            .with_detail(format!("plugin '{plugin}' lacks secrets_read"));
+        if let Err(error) = audit::record(&self.state_dir, &event) {
+            tracing::warn!("failed to record plugin denial: {error:#}");
+        }
+    }
+
+    /// Resolve a per-command secret reference without changing the workspace.
+    pub fn resolve_exec_secret(
+        &self,
+        owner: Option<&str>,
+        env_var: &str,
+        source: &str,
+    ) -> Result<Option<WorkspaceAuthToken>> {
+        resolution::exec_secret(&self.state_dir, owner, env_var, source)
     }
 
     /// The provider tokens a workspace's `auth` declaration resolves to.

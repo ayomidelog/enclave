@@ -1,0 +1,49 @@
+{
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/conformance-events",
+        "body": {
+          "bootstrap_method": "cached_rootfs",
+          "suite": "bookworm"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "events": {
+        "path": "/v1/events?since=0",
+        "trigger": {
+          "request": {
+            "method": "POST",
+            "path": "/v1/sandboxes/conformance-events/start",
+            "body": {}
+          },
+          "expect": {
+            "status": 200
+          },
+          "capture": {
+            "operation_id": "operation_id"
+          }
+        },
+        "expect": [
+          "{{operation_id}}",
+          "event: operation_finished"
+        ],
+        "timeout_ms": 10000
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/conformance-events"
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

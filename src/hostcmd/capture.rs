@@ -15,6 +15,16 @@ pub(super) const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 /// Poll interval used only when the kernel cannot provide a pidfd.
 const FALLBACK_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+/// Cancellation is checked on this cadence rather than at the command deadline.
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// How a bounded wait ended.
+pub(super) enum WaitOutcome {
+    Exited,
+    TimedOut,
+    Cancelled,
+}
+
 /// Collect up to `cap` bytes from a pipe while always draining it.
 ///
 /// Draining matters even after the cap is reached: a child that keeps writing
@@ -44,29 +54,55 @@ pub(super) fn read_capped<R: Read>(mut reader: R, cap: usize) -> Vec<u8> {
 /// kernel reports the exit instead of on the next poll tick. Kernels without
 /// pidfd support fall back to polling `try_wait` inside the same budget.
 pub(super) fn wait_until_deadline(child: &mut Child, timeout: Duration) -> std::io::Result<bool> {
-    if let Some(pidfd) = crate::pidfd::open_pidfd(child.id()) {
-        let ready = poll_pidfd(pidfd, timeout);
-        unsafe { libc::close(pidfd) };
-        if ready {
-            // Reaping here is what makes the exit observable; `wait` later
-            // returns the status this call cached.
-            child.try_wait()?;
-            return Ok(true);
+    match wait(child, timeout, None)? {
+        WaitOutcome::Exited => Ok(true),
+        WaitOutcome::TimedOut | WaitOutcome::Cancelled => {
+            child.try_wait().map(|status| status.is_some())
         }
-        return child.try_wait().map(|status| status.is_some());
     }
+}
 
+pub(super) fn wait_until_deadline_cancellable(
+    child: &mut Child,
+    timeout: Duration,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> std::io::Result<WaitOutcome> {
+    wait(child, timeout, Some(cancelled))
+}
+
+fn wait(
+    child: &mut Child,
+    timeout: Duration,
+    mut cancelled: Option<&mut dyn FnMut() -> bool>,
+) -> std::io::Result<WaitOutcome> {
     let deadline = Instant::now() + timeout;
-    loop {
+    let pidfd = crate::pidfd::open_pidfd(child.id());
+    let outcome = loop {
         if child.try_wait()?.is_some() {
-            return Ok(true);
+            break WaitOutcome::Exited;
         }
-        if Instant::now() >= deadline {
-            return Ok(false);
+        if cancelled.as_mut().is_some_and(|check| check()) {
+            break WaitOutcome::Cancelled;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        thread::sleep(remaining.min(FALLBACK_POLL_INTERVAL));
+        if remaining.is_zero() {
+            break WaitOutcome::TimedOut;
+        }
+        let slice = if cancelled.is_some() {
+            remaining.min(CANCEL_POLL_INTERVAL)
+        } else {
+            remaining
+        };
+        if let Some(descriptor) = pidfd {
+            poll_pidfd(descriptor, slice);
+        } else {
+            thread::sleep(slice.min(FALLBACK_POLL_INTERVAL));
+        }
+    };
+    if let Some(descriptor) = pidfd {
+        unsafe { libc::close(descriptor) };
     }
+    Ok(outcome)
 }
 
 /// Poll a pidfd for exit, returning true when it became readable.

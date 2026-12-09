@@ -8,6 +8,20 @@ fn veth_names_format() {
 }
 
 #[test]
+fn v6_route_parsing_needs_a_default_line() {
+    assert!(has_default_v6_route(
+        "default via fe80::1 dev eth0 proto ra metric 1024 expires 1792sec hoplimit 64\n"
+    ));
+    assert!(has_default_v6_route("default dev eth0 scope link\n"));
+    assert!(!has_default_v6_route(""));
+    assert!(!has_default_v6_route(
+        "fe80::/64 dev eth0 proto kernel metric 256\nff00::/8 dev eth0 metric 256\n"
+    ));
+    // A destination merely starting with "default" is not the default route.
+    assert!(!has_default_v6_route("default-route-via-tunnel dev eth0\n"));
+}
+
+#[test]
 fn veth_host_name_within_ifnamsiz() {
     for octet in 10..=254u8 {
         let (host, _) = veth_names(octet, "workspace-1");

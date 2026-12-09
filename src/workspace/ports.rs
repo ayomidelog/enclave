@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use anyhow::{bail, Result};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const LOOPBACK_HOST_IP: &str = "127.0.0.1";
 pub const TCP_PROTOCOL: &str = "tcp";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PublishedPortSpec {
     pub host_ip: String,
     pub host_port: u16,
@@ -138,7 +139,7 @@ impl fmt::Display for PublishedPortBinding {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PublishedPortState {
     Configured,
@@ -146,7 +147,7 @@ pub enum PublishedPortState {
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct PublishedPortStatus {
     pub host_ip: String,
     pub host_port: u16,

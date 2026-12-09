@@ -44,7 +44,12 @@ pub(super) fn read_token_line() -> Result<String> {
     if read == 0 {
         bail!("no token provided on stdin");
     }
-    Ok(line.trim_end_matches('\n').to_string())
+    // CRLF-piped tokens keep a trailing '\r' under a '\n'-only trim and
+    // then fail authentication.
+    Ok(line
+        .trim_end_matches('\n')
+        .trim_end_matches('\r')
+        .to_string())
 }
 
 /// Prompt on stderr, so a token read from a pipe is not preceded by a prompt.

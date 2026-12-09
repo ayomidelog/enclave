@@ -1,0 +1,167 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "RootfsTier": {
+      "description": "Which base-image backend a sandbox root filesystem is on.\n\nThis is the one property of a sandbox that decides what creating it cost, and it is a durable choice rather than a per-operation one: a sandbox either was created from the cache as an overlay or had its rootfs copied, and it stays that way for its whole life. It is reported as a value rather than as a sentence so a caller can branch on it, with the sentence in the command output where a person reads it.",
+      "oneOf": [
+        {
+          "description": "The rootfs is an OverlayFS mount whose lower layer is the shared cached rootfs, so creating the sandbox did not copy the tree and writes never reach the shared base.",
+          "enum": [
+            "shared_overlay"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The rootfs is a private copy of the tree, which is the fallback for a host where the overlay cannot be set up.",
+          "enum": [
+            "copied"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "SandboxLimits": {
+      "properties": {
+        "cpu_percent": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "disk_bytes": {
+          "default": null,
+          "description": "The most workspace disk this sandbox's workspaces may allocate between them.\n\nThis is a budget rather than a size: a sandbox rootfs is a shared lower layer on the host filesystem, and what Enclave actually allocates per sandbox is the sum of its workspaces' quota images. Capping that sum is what makes a sandbox disk size something an operator can set, raise, and lower.\n\nIt is enforced where an allocation is granted — creating a workspace with `disk_mb`, and resizing one up — so a sandbox can never hold more than its budget, and lowering the budget below what is already allocated is refused rather than silently exceeded.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_processes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_running_workspaces": {
+          "default": null,
+          "description": "The most workspace runtimes this sandbox may have running at once.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SandboxStatus": {
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "paused",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A start or resume transition is in progress.",
+          "enum": [
+            "starting"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A stop transition is in progress.",
+          "enum": [
+            "stopping"
+          ],
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "created_at": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "limits": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/SandboxLimits"
+        }
+      ],
+      "default": {
+        "cpu_percent": null,
+        "disk_bytes": null,
+        "max_processes": null,
+        "max_running_workspaces": null,
+        "memory_bytes": null
+      }
+    },
+    "name": {
+      "type": "string"
+    },
+    "rootfs_disk_usage_bytes": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "rootfs_lower_path": {
+      "default": null,
+      "description": "The shared immutable base layer, when this sandbox has one.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "rootfs_path": {
+      "type": "string"
+    },
+    "rootfs_tier": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/RootfsTier"
+        }
+      ],
+      "description": "Which backend the rootfs is on, and the base it shares when it shares one."
+    },
+    "status": {
+      "$ref": "#/definitions/SandboxStatus"
+    },
+    "workspace_count": {
+      "format": "uint",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "created_at",
+    "id",
+    "name",
+    "rootfs_disk_usage_bytes",
+    "rootfs_path",
+    "rootfs_tier",
+    "status",
+    "workspace_count"
+  ],
+  "title": "SandboxStatusReport",
+  "type": "object"
+}

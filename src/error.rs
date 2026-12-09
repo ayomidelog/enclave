@@ -27,15 +27,52 @@ pub enum ErrorCode {
     Conflict,
     /// The caller exceeded its request budget.
     RateLimited,
+    /// The daemon queue that would run the request is full.
+    QueueFull,
+    /// The daemon is draining and refuses new mutations.
+    DaemonDraining,
     /// The caller is not permitted to run this action.
     PolicyDenied,
+    /// The caller is not a member of the project, or the resource belongs to
+    /// another project.
+    ProjectForbidden,
     /// The host cannot provide something the request needs, such as cgroup v2
     /// or a required host program.
     Unsupported,
     /// A wait hit its deadline before the condition it waited for was met.
     Timeout,
+    /// A cooperative cancellation request stopped the operation.
+    Cancelled,
     /// The operation ran but could not release every resource it owns.
     CleanupIncomplete,
+    /// A plugin failed, timed out, or is restarting.
+    PluginUnavailable,
+    /// The workspace is the source of an in-progress clone.
+    CloneSourceBusy,
+    /// A runtime archive failed hash or signature verification.
+    RuntimeVerificationFailed,
+    /// A workspace network policy failed validation.
+    NetworkPolicyInvalid,
+    /// The host cannot enforce the requested network policy.
+    NetworkPolicyUnsupported,
+    /// A compiled network policy did not apply; the old ruleset stays in force.
+    NetworkPolicyApplyFailed,
+    /// A ceiling administration crossed a higher ceiling.
+    NetworkCeilingExceeded,
+    /// The named network list does not exist.
+    NetworkListNotFound,
+    /// A list feed fetch failed upstream.
+    NetworkListFetchFailed,
+    /// Fetched list content did not match its pinned digest.
+    NetworkListDigestMismatch,
+    /// A shrinking or destructive list change needs explicit confirmation.
+    NetworkListConfirmationRequired,
+    /// The interception CA is missing, corrupt, or unusable.
+    NetworkCaUnavailable,
+    /// The requested network mode is forbidden by administration.
+    NetworkModeForbidden,
+    /// The network enforcer (enclave-netd) is not reachable.
+    NetworkEnforcerUnavailable,
     /// Anything the raising code did not classify.
     Internal,
 }
@@ -48,10 +85,28 @@ impl ErrorCode {
             Self::NotFound => "not_found",
             Self::Conflict => "conflict",
             Self::RateLimited => "rate_limited",
+            Self::QueueFull => "queue_full",
+            Self::DaemonDraining => "daemon_draining",
             Self::PolicyDenied => "policy_denied",
+            Self::ProjectForbidden => "project_forbidden",
             Self::Unsupported => "unsupported",
             Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
             Self::CleanupIncomplete => "cleanup_incomplete",
+            Self::PluginUnavailable => "plugin_unavailable",
+            Self::CloneSourceBusy => "clone_source_busy",
+            Self::RuntimeVerificationFailed => "runtime_verification_failed",
+            Self::NetworkPolicyInvalid => "network_policy_invalid",
+            Self::NetworkPolicyUnsupported => "network_policy_unsupported",
+            Self::NetworkPolicyApplyFailed => "network_policy_apply_failed",
+            Self::NetworkCeilingExceeded => "network_ceiling_exceeded",
+            Self::NetworkListNotFound => "network_list_not_found",
+            Self::NetworkListFetchFailed => "network_list_fetch_failed",
+            Self::NetworkListDigestMismatch => "network_list_digest_mismatch",
+            Self::NetworkListConfirmationRequired => "network_list_confirmation_required",
+            Self::NetworkCaUnavailable => "network_ca_unavailable",
+            Self::NetworkModeForbidden => "network_mode_forbidden",
+            Self::NetworkEnforcerUnavailable => "network_enforcer_unavailable",
             Self::Internal => "internal",
         }
     }
@@ -66,11 +121,16 @@ impl ErrorCode {
 pub struct Coded {
     code: ErrorCode,
     message: String,
+    details: Option<serde_json::Value>,
 }
 
 impl Coded {
     pub fn code(&self) -> ErrorCode {
         self.code
+    }
+
+    pub fn details(&self) -> Option<&serde_json::Value> {
+        self.details.as_ref()
     }
 }
 
@@ -87,6 +147,23 @@ pub fn coded(code: ErrorCode, message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(Coded {
         code,
         message: message.into(),
+        details: None,
+    })
+}
+
+/// Build an error with a known category and machine-readable details.
+///
+/// The details travel to the API boundary, where they become the error's
+/// `details` object beside the sandbox and workspace the request named.
+pub fn coded_detailed(
+    code: ErrorCode,
+    message: impl Into<String>,
+    details: serde_json::Value,
+) -> anyhow::Error {
+    anyhow::Error::new(Coded {
+        code,
+        message: message.into(),
+        details: Some(details),
     })
 }
 
@@ -102,6 +179,18 @@ pub fn code_of(error: &anyhow::Error) -> ErrorCode {
         }
     }
     ErrorCode::Internal
+}
+
+/// The machine-readable details attached to an error, if any.
+pub fn details_of(error: &anyhow::Error) -> Option<serde_json::Value> {
+    for cause in error.chain() {
+        if let Some(coded) = cause.downcast_ref::<Coded>() {
+            if let Some(details) = coded.details() {
+                return Some(details.clone());
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

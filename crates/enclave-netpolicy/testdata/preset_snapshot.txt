@@ -1,0 +1,631 @@
+=== none v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "deny",
+      "rules": [],
+      "lists": [],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "ip",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}
+=== loopback-only v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "deny",
+      "rules": [],
+      "lists": [],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "ip",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}
+=== package-registries v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "deny",
+      "rules": [
+        {
+          "id": "npm",
+          "action": "allow",
+          "domains": [
+            "registry.npmjs.org",
+            "registry.yarnpkg.com"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "npm registry",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "pypi",
+          "action": "allow",
+          "domains": [
+            "pypi.org",
+            "files.pythonhosted.org"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "Python package index",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "crates",
+          "action": "allow",
+          "domains": [
+            "crates.io",
+            "index.crates.io",
+            "static.crates.io"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "Rust crates registry",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "maven",
+          "action": "allow",
+          "domains": [
+            "repo.maven.apache.org",
+            "repo1.maven.org"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "Maven Central",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "go-proxy",
+          "action": "allow",
+          "domains": [
+            "proxy.golang.org"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "Go module proxy",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "rubygems",
+          "action": "allow",
+          "domains": [
+            "rubygems.org"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "Ruby gems",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "nuget",
+          "action": "allow",
+          "domains": [
+            "registry.nuget.org"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "NuGet gallery",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "packagist",
+          "action": "allow",
+          "domains": [
+            "packagist.org"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "PHP packagist",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "github-releases",
+          "action": "allow",
+          "domains": [
+            "objects.githubusercontent.com",
+            "codeload.github.com",
+            "raw.githubusercontent.com",
+            "gist.githubusercontent.com",
+            "avatars.githubusercontent.com"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "GitHub release artifacts",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "debian",
+          "action": "allow",
+          "domains": [
+            "deb.debian.org",
+            "security.debian.org"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "Debian package mirrors",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "ubuntu",
+          "action": "allow",
+          "domains": [
+            "archive.ubuntu.com",
+            "security.ubuntu.com"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "Ubuntu package mirrors",
+          "expires_at": null,
+          "labels": {}
+        }
+      ],
+      "lists": [],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "sni",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}
+=== git-hosts v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "deny",
+      "rules": [
+        {
+          "id": "github",
+          "action": "allow",
+          "domains": [
+            "github.com",
+            "api.github.com",
+            "codeload.github.com",
+            "objects.githubusercontent.com",
+            "raw.githubusercontent.com",
+            "gist.github.com"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "github.com and its API, raw, and artifact hosts",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "gitlab",
+          "action": "allow",
+          "domains": [
+            "gitlab.com",
+            "registry.gitlab.com"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "gitlab.com and its container registry",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "bitbucket",
+          "action": "allow",
+          "domains": [
+            "bitbucket.org",
+            "api.bitbucket.org"
+          ],
+          "urls": [],
+          "cidrs": [],
+          "ports": [
+            443
+          ],
+          "protocol": "tcp",
+          "methods": [],
+          "enforcement": null,
+          "comment": "bitbucket.org and its API",
+          "expires_at": null,
+          "labels": {}
+        }
+      ],
+      "lists": [],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "sni",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}
+=== internet v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "allow",
+      "rules": [],
+      "lists": [],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "sni",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}
+=== internet-no-lan v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "allow",
+      "rules": [
+        {
+          "id": "no-rfc1918",
+          "action": "deny",
+          "domains": [],
+          "urls": [],
+          "cidrs": [
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16"
+          ],
+          "ports": [],
+          "protocol": null,
+          "methods": [],
+          "enforcement": null,
+          "comment": "private IPv4 ranges are unreachable",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "no-special-v4",
+          "action": "deny",
+          "domains": [],
+          "urls": [],
+          "cidrs": [
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "100.64.0.0/10",
+            "224.0.0.0/4"
+          ],
+          "ports": [],
+          "protocol": null,
+          "methods": [],
+          "enforcement": null,
+          "comment": "loopback, link-local, CGNAT, and multicast IPv4",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "no-special-v6",
+          "action": "deny",
+          "domains": [],
+          "urls": [],
+          "cidrs": [
+            "::1/128",
+            "fc00::/7",
+            "fe80::/10",
+            "ff00::/8"
+          ],
+          "ports": [],
+          "protocol": null,
+          "methods": [],
+          "enforcement": null,
+          "comment": "loopback, ULA, link-local, and multicast IPv6",
+          "expires_at": null,
+          "labels": {}
+        }
+      ],
+      "lists": [],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "sni",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}
+=== internet-blocklists v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "allow",
+      "rules": [
+        {
+          "id": "no-rfc1918",
+          "action": "deny",
+          "domains": [],
+          "urls": [],
+          "cidrs": [
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16"
+          ],
+          "ports": [],
+          "protocol": null,
+          "methods": [],
+          "enforcement": null,
+          "comment": "private IPv4 ranges are unreachable",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "no-special-v4",
+          "action": "deny",
+          "domains": [],
+          "urls": [],
+          "cidrs": [
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "100.64.0.0/10",
+            "224.0.0.0/4"
+          ],
+          "ports": [],
+          "protocol": null,
+          "methods": [],
+          "enforcement": null,
+          "comment": "loopback, link-local, CGNAT, and multicast IPv4",
+          "expires_at": null,
+          "labels": {}
+        },
+        {
+          "id": "no-special-v6",
+          "action": "deny",
+          "domains": [],
+          "urls": [],
+          "cidrs": [
+            "::1/128",
+            "fc00::/7",
+            "fe80::/10",
+            "ff00::/8"
+          ],
+          "ports": [],
+          "protocol": null,
+          "methods": [],
+          "enforcement": null,
+          "comment": "loopback, ULA, link-local, and multicast IPv6",
+          "expires_at": null,
+          "labels": {}
+        }
+      ],
+      "lists": [
+        {
+          "use": "doh-endpoints@stable",
+          "action": "deny",
+          "exceptions": [],
+          "categories": []
+        },
+        {
+          "use": "doh-networks@stable",
+          "action": "deny",
+          "exceptions": [],
+          "categories": []
+        }
+      ],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "sni",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}
+=== host-bridge v1 ===
+{
+  "layers": {
+    "workspace": {
+      "default": "deny",
+      "rules": [],
+      "lists": [],
+      "ceiling": null
+    }
+  },
+  "mode": "enforce",
+  "enforcement": "ip",
+  "dns": {
+    "upstream": [],
+    "on_deny": "nxdomain",
+    "sinkhole_address": null,
+    "block_private_answers": true,
+    "strip_ech": true,
+    "cname": "chain-aware"
+  },
+  "response": {
+    "tcp": "reset",
+    "http": "403-page",
+    "tls": "close"
+  },
+  "quic": {
+    "mode": "block"
+  }
+}

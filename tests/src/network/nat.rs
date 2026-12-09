@@ -255,6 +255,28 @@ fn bridge_rules_keep_the_match_each_shared_rule_needs() {
         })
     };
     assert!(has("filter", "INPUT", "addrtype"));
+    assert!(has("filter", "INPUT", "--dport"));
+    // The T3 upstream dial to host-local destinations needs its own
+    // holes above the LOCAL drop, port-matched: marks do not survive
+    // the netns crossing (`skb_scrub_packet` clears them), so no
+    // bridge rule may match on the upstream mark.
+    assert!(!rules.iter().any(|rule| {
+        rule.legacy_args
+            .iter()
+            .any(|arg| arg == "mark" || arg == "0xeac1")
+    }));
+    for port in ["80", "443"] {
+        assert!(
+            rules.iter().any(|rule| {
+                rule.table == "filter"
+                    && rule.chain == "INPUT"
+                    && rule.legacy_args.contains(&"--dport".to_string())
+                    && rule.legacy_args.contains(&port.to_string())
+                    && rule.description.contains("host-local")
+            }),
+            "missing host-local hole for TCP {port}"
+        );
+    }
     assert!(has("filter", "FORWARD", "conntrack"));
     assert!(has("filter", "FORWARD", METADATA_IPV4_CIDR));
     assert!(has("nat", "POSTROUTING", "MASQUERADE"));
@@ -292,4 +314,9 @@ fn stale_bridge_rules_retire_other_shapes_and_ignore_workspace_rules() {
     assert_eq!(stale[0].chain, "FORWARD");
     // An empty expected set retires every shared rule, which a teardown needs.
     assert_eq!(stale_bridge_rules(&[], &owned).len(), 2);
+}
+
+#[test]
+fn combined_ensure_of_nothing_is_a_noop() {
+    super::anti_spoof::ensure_workspaces_anti_spoofing(&[]).unwrap();
 }

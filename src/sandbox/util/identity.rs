@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::registry::Registry;
 
 pub(crate) fn sandboxes_dir(state_dir: &Path) -> PathBuf {
-    state_dir.join("sandboxes")
+    crate::project::sandboxes_dir(state_dir, &crate::project::current())
 }
 
 pub(crate) fn validate_name(name: &str) -> Result<()> {
@@ -132,26 +132,43 @@ pub fn resolve_sandbox_id(registry: &Registry, selector: &str) -> Result<String>
         return Ok(selector.to_string());
     }
 
+    let project = crate::project::current();
     let mut matches = Vec::new();
+    let mut in_project = Vec::new();
     for (id, sandbox) in &registry.sandboxes {
-        if sandbox.metadata.name == selector {
-            matches.push(id.clone());
+        if sandbox.metadata.name != selector {
+            continue;
+        }
+        matches.push(id.clone());
+        if crate::project::sandbox_project(&sandbox.metadata) == project {
+            in_project.push(id.clone());
         }
     }
 
-    match matches.len() {
-        0 => Err(crate::error::coded(
+    // A name is scoped to a project. When the same name exists in more than one
+    // project, the caller's project decides which one it means. A single match
+    // in another project is returned so the daemon's project boundary can
+    // report PROJECT_FORBIDDEN rather than pretending the object does not exist.
+    let mut candidates = if in_project.is_empty() {
+        matches
+    } else {
+        in_project
+    };
+    match candidates.len() {
+        0 => Err(crate::error::coded_detailed(
             crate::error::ErrorCode::NotFound,
             format!("sandbox '{}' not found (by id or name)", selector),
+            serde_json::json!({ "resource": "sandbox" }),
         )),
-        1 => Ok(matches.remove(0)),
-        _ => Err(crate::error::coded(
+        1 => Ok(candidates.remove(0)),
+        _ => Err(crate::error::coded_detailed(
             crate::error::ErrorCode::Conflict,
             format!(
                 "sandbox name '{}' is ambiguous; use id instead (matches: {})",
                 selector,
-                matches.join(", ")
+                candidates.join(", ")
             ),
+            serde_json::json!({ "resource": "sandbox", "conflict": "ambiguous" }),
         )),
     }
 }

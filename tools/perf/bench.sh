@@ -24,6 +24,8 @@ Commands:
   registry   Measure registry read throughput with the unit benchmark.
   archive    Measure single-file archive creation overhead.
   many-files Measure many-file archive creation overhead.
+  envelope   Measure control-plane round-trip rate against testd.
+  stream     Measure framed-stream throughput against testd.
   stress     Exercise concurrent daemon control requests.
   lock-wait  Contend for the registry lock and report its wait p99 against the budget.
   cp         Run the namespace-dependent copy benchmark (requires root and selectors).
@@ -43,7 +45,7 @@ case "$command_name" in
     host_metadata
     exit 0
     ;;
-  ping|health|list|stats|ps|doctor|workspace-list|registry|archive|many-files|stress|lock-wait|cp) ;;
+  ping|health|list|stats|ps|doctor|workspace-list|registry|archive|many-files|envelope|stream|stress|lock-wait|cp) ;;
   *) usage; exit 2 ;;
 esac
 
@@ -120,6 +122,12 @@ case "$command_name" in
     ;;
   many-files)
     cargo test --test perf_suite many_file_archive_benchmark -- --ignored --nocapture
+    ;;
+  envelope)
+    cargo test --test perf_suite envelope_round_trip_benchmark -- --ignored --nocapture
+    ;;
+  stream)
+    cargo test --test perf_suite frame_stream_throughput_benchmark -- --ignored --nocapture
     ;;
   stress)
     if [[ $(id -u) -ne 0 ]] && ! sudo -n true 2>/dev/null; then

@@ -2,9 +2,13 @@ mod activity;
 pub mod activity_service;
 mod cancel;
 mod certificate;
+mod clone;
 #[cfg(test)]
 #[path = "../../tests/src/workspace/concurrency.rs"]
 mod concurrency_tests;
+mod network_policy;
+mod template;
+mod template_spec;
 
 #[cfg(test)]
 #[path = "../../tests/src/workspace/cancel.rs"]
@@ -20,10 +24,11 @@ pub mod jobs;
 mod logs;
 mod orphans;
 mod ports;
-mod processes;
+pub(crate) mod processes;
 pub mod ps;
 mod runtime;
 mod runtime_limits;
+pub mod services;
 pub(crate) mod session;
 mod snapshot;
 mod stats;
@@ -101,6 +106,7 @@ pub(crate) fn daemon_max_running_workspaces() -> Option<usize> {
     MAX_RUNNING_WORKSPACES.get().copied().flatten()
 }
 
+pub use crate::network::policy::{EgressAction, EgressRule, PolicyDefault, WorkspaceNetworkPolicy};
 pub use crate::network::publish::PortPublisher;
 #[cfg(test)]
 pub(crate) use cancel::command_marker_dir;
@@ -109,7 +115,32 @@ pub(crate) use certificate::{
     verify_workspace_cleanup, verify_workspace_destroyed, WorkspaceCleanupCertificate,
 };
 pub(crate) use cleanup::retained_summary;
-pub use cleanup::{CleanupMode, RetainedResource};
+pub(crate) use cleanup::{read_incomplete, record_incomplete, write_incomplete};
+pub use cleanup::{recovery_details, CleanupMode, RetainedResource};
+pub use clone::{clone_count, clone_workspace, CloneOptions};
+pub use network_policy::{
+    add_netpolicy_rule, clear_netpolicy_doc, explain_netpolicy_request, network_log,
+    network_summary, remove_netpolicy_rule, save_netpolicy_profile, set_netpolicy_doc,
+    set_netpolicy_mode, set_workspace_network_policy, use_netpolicy_profile,
+    validate_netpolicy_candidate, ExplainRequest, LogFilter,
+};
+pub(crate) use network_policy::{
+    apply_netpolicy_to_target, network_monitor_enabled, reapply_all_documented,
+    reapply_all_documented_count, reapply_profile_consumers, reapply_project_documented,
+    reapply_workspace_network_policy, set_network_monitor, set_workspace_network_policy_committed,
+    template_network_drift, ApplyTarget,
+};
+pub use snapshot::{
+    diff_workspace_snapshots, verify_workspace_snapshot, SnapshotDiffEntry, SnapshotVerification,
+};
+pub(crate) use template::project_root as template_project_root;
+pub use template::{
+    build as build_template, build_from_spec, count as count_templates, get as get_template,
+    instantiate as instantiate_template, list as list_templates, manifest_digest, read_lockfile,
+    remove as remove_template, resolve_template_version, InstantiatedTemplate, LockedBase,
+    TemplateLockfile, TemplateManifest, TemplateProvenance, TemplateScope, TemplateWorkspace,
+};
+pub use template::{export_template, fetch_template, import_template, FetchSource};
 
 /// Resolve a sandbox and workspace selector to the workspace's host directory.
 pub(crate) fn resolve_workspace_path(
@@ -135,7 +166,7 @@ pub(crate) fn resolve_workspace_path(
 }
 pub use activity::{
     destroy_threshold, idle_for_secs, idle_threshold, is_idle, last_activity, mark_stopped,
-    now as activity_now, parse_timestamp, touch as touch_activity,
+    now as activity_now, parse_timestamp, touch as touch_activity, touch_many as touch_activities,
     touch_registry_only as touch_activity_registry_only, ActivityKind,
 };
 pub use activity_service::{ActivityService, CommandLease};
@@ -143,24 +174,36 @@ pub use control::resize_workspace_disk;
 pub use control::resize_workspace_memory;
 pub(crate) use control::start_workspace_with_security;
 pub use control::stop_workspace_with_certificate;
+pub(crate) use control::{
+    begin_start_journal, commit_started_workspaces, freeze_workspaces_in_sandbox,
+    launch_started_runtime, mark_workspace_start_failed, mark_workspaces_starting,
+    persist_started_workspace_runtime, reconcile_workspace_runtime_state, record_auto_snapshot_at,
+    refresh_live_runtime, release_dead_runtime, reset_workspaces_to_stopped,
+    resize_workspace_with_security, resolve_start_target, rollback_commit_failed_start,
+    rollback_uncommitted_start, stop_running_workspaces_in_sandbox, update_workspace_definition,
+    workspace_runtime_is_active, StartedCommit, WorkspaceDefinitionUpdate, WorkspaceRuntimeStart,
+};
 pub use control::{
     destroy_all_workspaces, destroy_workspace, destroy_workspace_with_mode, list_workspace_items,
-    list_workspaces, remove_workspace, start_workspace, stop_workspace, workspace_status,
-    BatchDestroyReport, WorkspaceDestroyReport,
-};
-pub(crate) use control::{
-    freeze_workspaces_in_sandbox, reconcile_workspace_runtime_state,
-    resize_workspace_with_security, stop_running_workspaces_in_sandbox,
-    update_workspace_definition, workspace_metadata, workspace_runtime_is_active,
-    WorkspaceDefinitionUpdate,
+    list_workspaces, pause_workspace, remove_workspace, resume_workspace, start_workspace,
+    stop_workspace, workspace_metadata, workspace_status, BatchDestroyReport,
+    WorkspaceDestroyReport,
 };
 pub use cp::copy_workspace_path;
 pub(crate) use cp::copy_workspace_path_with_connection;
 pub(crate) use cp::CopyOptions;
 pub(crate) use create::sandbox_workspace_disk_bytes;
+pub(crate) use create::{commit_prepared_creates, prepare_workspace_create_resolved};
 pub use create::{create_workspace, create_workspace_with_options, WorkspaceCreateOptions};
 pub(crate) use exec::spawn_workspace_command_detached;
-pub use exec::{exec_workspace_command, exec_workspace_command_with_options, WorkspaceExecOptions};
+pub(crate) use exec::{
+    attach_slave, cancel_group, parse_exec_env, parse_exec_secrets, resize_pty, spawn_streaming,
+    stream_secrets, RotatingScrubber, StreamInput, StreamingOptions,
+};
+pub use exec::{
+    exec_workspace_command, exec_workspace_command_with_options, WorkspaceExecOptions,
+    WorkspaceExecSecret,
+};
 pub use inventory::{ResourceIdentity, ResourceInventory, ResourceKind};
 pub use jobs::{JobMode, JobRecord, JobStatus};
 pub use logs::workspace_logs;
@@ -179,18 +222,27 @@ pub(crate) use runtime_limits::{
     existing_workspace_cgroup_path, sync_sandbox_runtime_limits, sync_workspace_runtime_limits,
     workspace_cgroup_path,
 };
-pub(crate) use snapshot::temporary_workspace;
+pub(crate) use snapshot::{
+    copy_dir_recursive, create_workspace_snapshot_unmirrored, temporary_workspace,
+    validate_snapshot_name, verify_snapshot_directory,
+};
 pub use snapshot::{
-    create_workspace_snapshot, export_workspace_snapshot_archive, gc_workspace_snapshots,
+    count_project_snapshots, create_workspace_snapshot, create_workspace_snapshot_with_options,
+    delete_workspace_snapshot, export_workspace_snapshot_archive, gc_workspace_snapshots,
     import_workspace_snapshot_archive, list_workspace_snapshots, restore_workspace_snapshot,
-    DEFAULT_SNAPSHOT_KEEP,
+    restore_workspace_snapshot_from, SnapshotOptions, DEFAULT_SNAPSHOT_KEEP,
 };
 pub use stats::{list_running_workspace_stats, workspace_stats};
+pub use template_spec::{
+    parse_template_ref, resolve_version, LifecycleSpec, LimitsSpec, SeedSpec, TemplateFile,
+    TemplateSpec, WorkspaceSpec,
+};
 pub use types::{
-    WorkspaceCpResult, WorkspaceExecResult, WorkspaceLimits, WorkspaceLimitsUpdate,
-    WorkspaceListItem, WorkspaceLogsResult, WorkspaceMetadata, WorkspaceResizeResult,
-    WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo, WorkspaceSnapshotInfo,
-    WorkspaceStatsReport, WorkspaceStatus, WorkspaceStatusReport,
+    ClonedFrom, MissingStats, StatsCollection, TemplateRef, WorkspaceCpResult, WorkspaceExecResult,
+    WorkspaceLimits, WorkspaceLimitsUpdate, WorkspaceListItem, WorkspaceLogsResult,
+    WorkspaceMetadata, WorkspaceResizeResult, WorkspaceRuntimeInfo, WorkspaceSnapshotArchiveInfo,
+    WorkspaceSnapshotInfo, WorkspaceSnapshotPolicy, WorkspaceStatsReport, WorkspaceStatus,
+    WorkspaceStatusReport,
 };
 
 pub fn session_process_matches(pid: u32, expected_starttime_ticks: Option<u64>) -> bool {
@@ -201,7 +253,7 @@ pub fn session_process_matches(pid: u32, expected_starttime_ticks: Option<u64>) 
 #[cfg(test)]
 pub(crate) use session as session_for_tests;
 
-pub(crate) use cwd::sanitize_workspace_cwd;
+pub(crate) use cwd::{cwd_reachable_in_runtime, sanitize_workspace_cwd, strict_cwd_effective};
 pub(crate) use storage::disk_backend_available;
 #[cfg(test)]
 pub(crate) use storage::LEGACY_WORKSPACE_TMP_DIR;
@@ -212,3 +264,7 @@ pub(crate) use storage::{
     verify_workspace_source, with_workspace_storage_mounted, workspace_disk_image_path,
     workspace_tmp_path, workspace_uses_disk_image, WORKSPACE_TMP_DIR,
 };
+
+#[cfg(test)]
+#[path = "../../tests/src/workspace/cancellation.rs"]
+mod cancellation_tests;

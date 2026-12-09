@@ -1,0 +1,209 @@
+use super::*;
+
+/// The workspace policy document.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolicyDocument {
+    pub bundle: RawPolicyBundle,
+    /// Which preset this document was created from, when any. Preset
+    /// contents evolve; the recorded version is what drift reports
+    /// compare against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<PresetRef>,
+    /// Mutation counter: 1 for the first write, plus one per mutation.
+    /// `netd` and the insertion gate treat it as the policy epoch.
+    pub generation: u64,
+}
+
+/// What the apply path last installed for a workspace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppliedPolicy {
+    pub generation: u64,
+    /// Digest of the bundle that produced this application.
+    pub bundle_digest: String,
+    /// Digest of the installed nft script (`legacy` on old backends).
+    pub ruleset_digest: String,
+    /// Rule ids in generator order (denies first); the insertion gate
+    /// maps `netd`'s rule attribution to per-rule sets through this.
+    pub rule_ids: Vec<String>,
+    /// Allow-list ids (`list:<reference>`) in generator order; the
+    /// gate maps list admissions to per-list sets through this.
+    /// Defaults empty for older applied files.
+    #[serde(default)]
+    pub list_ids: Vec<String>,
+    pub mode: Mode,
+    pub backend: AppliedBackend,
+    pub applied_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppliedBackend {
+    Nft,
+    Legacy,
+}
+
+fn doc_path(workspace_path: &Path) -> PathBuf {
+    workspace_path.join("netpolicy.json")
+}
+
+fn applied_path(workspace_path: &Path) -> PathBuf {
+    workspace_path.join("netpolicy-applied.json")
+}
+
+pub(crate) fn lock_path(workspace_path: &Path) -> PathBuf {
+    workspace_path.join("netpolicy.lock")
+}
+
+/// Read the workspace document, or `None` when the old model owns it.
+pub fn read_doc(workspace_path: &Path) -> Result<Option<PolicyDocument>> {
+    let path = doc_path(workspace_path);
+    match std::fs::read(&path) {
+        Ok(raw) => {
+            let doc: PolicyDocument = serde_json::from_slice(&raw)
+                .with_context(|| format!("failed to parse {}", path.display()))?;
+            Ok(Some(doc))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+    }
+}
+
+/// Explicit-proxy environment for a workspace: upper- and lowercase
+/// `HTTP_PROXY`/`HTTPS_PROXY` pointing at the in-netns listener, plus
+/// loopback `NO_PROXY`s. Empty unless the document enables
+/// `tls.explicit_proxy` on the nft backend (legacy has no listener).
+/// Unreadable documents inject nothing; a concurrent apply racing an
+/// exec fails that exec's tools closed (refused) until the push lands.
+pub fn explicit_proxy_env(workspace_path: &Path) -> Vec<(String, String)> {
+    explicit_proxy_env_with(workspace_path, crate::network::nft::available())
+}
+
+/// [`explicit_proxy_env`] with the backend probe injected, so tests do
+/// not depend on the host's nftables.
+pub(crate) fn explicit_proxy_env_with(
+    workspace_path: &Path,
+    nft_available: bool,
+) -> Vec<(String, String)> {
+    let doc = match read_doc(workspace_path) {
+        Ok(Some(doc)) => doc,
+        _ => return Vec::new(),
+    };
+    if !doc.bundle.tls.explicit_proxy {
+        return Vec::new();
+    }
+    if !matches!(
+        select_backend_with(nft_available, &doc.bundle),
+        Ok(AppliedBackend::Nft)
+    ) {
+        return Vec::new();
+    }
+    let proxy = format!("http://127.0.0.1:{}", crate::network::ipam::NETD_PROXY_PORT);
+    let no_proxy = "localhost,127.0.0.1,::1".to_string();
+    vec![
+        ("HTTP_PROXY".to_string(), proxy.clone()),
+        ("HTTPS_PROXY".to_string(), proxy.clone()),
+        ("http_proxy".to_string(), proxy.clone()),
+        ("https_proxy".to_string(), proxy),
+        ("NO_PROXY".to_string(), no_proxy.clone()),
+        ("no_proxy".to_string(), no_proxy),
+    ]
+}
+
+/// Read the last applied state, or `None` when nothing applied yet.
+pub fn read_applied(workspace_path: &Path) -> Result<Option<AppliedPolicy>> {
+    let path = applied_path(workspace_path);
+    match std::fs::read(&path) {
+        Ok(raw) => {
+            let applied: AppliedPolicy = serde_json::from_slice(&raw)
+                .with_context(|| format!("failed to parse {}", path.display()))?;
+            Ok(Some(applied))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+    }
+}
+
+pub fn write_applied(workspace_path: &Path, applied: &AppliedPolicy) -> Result<()> {
+    let path = applied_path(workspace_path);
+    crate::fsutil::write_file_atomic(&path, &serde_json::to_vec_pretty(applied)?, 0o600)
+        .with_context(|| format!("failed to write {}", path.display()))
+}
+
+/// Store a new document generation under a workspace lock, so concurrent
+/// mutations serialize instead of losing each other's generation bump.
+/// Returns the stored document.
+pub fn store_doc(
+    state_dir: &Path,
+    workspace_path: &Path,
+    bundle: RawPolicyBundle,
+    preset: Option<PresetRef>,
+    admin: AdminFlags,
+) -> Result<PolicyDocument> {
+    validate_candidate(state_dir, workspace_path, &bundle, admin)?;
+    crate::fsutil::with_file_lock(&lock_path(workspace_path), || {
+        let generation = read_doc(workspace_path)?
+            .map(|doc| doc.generation.saturating_add(1))
+            .unwrap_or(1)
+            .max(1);
+        let doc = PolicyDocument {
+            bundle,
+            preset,
+            generation,
+        };
+        let path = doc_path(workspace_path);
+        crate::fsutil::write_file_atomic(&path, &serde_json::to_vec_pretty(&doc)?, 0o600)
+            .with_context(|| format!("failed to write {}", path.display()))?;
+        Ok(doc)
+    })
+}
+
+/// Remove the document and its applied state, returning the document that
+/// was there. The caller stops enforcement (revert to the old model).
+pub fn clear_doc(workspace_path: &Path) -> Result<Option<PolicyDocument>> {
+    crate::fsutil::with_file_lock(&lock_path(workspace_path), || {
+        let doc = read_doc(workspace_path)?;
+        for path in [doc_path(workspace_path), applied_path(workspace_path)] {
+            match std::fs::remove_file(&path) {
+                Ok(()) | Err(_) => {}
+            }
+        }
+        Ok(doc)
+    })
+}
+
+/// Pick the enforcement backend: nft whenever the host offers it,
+/// otherwise the legacy translation for CIDRs-only policies and a loud
+/// refusal for anything needing dynamic sets.
+pub fn select_backend(bundle: &RawPolicyBundle) -> Result<AppliedBackend> {
+    select_backend_with(crate::network::nft::available(), bundle)
+}
+
+pub(crate) fn select_backend_with(
+    nft_available: bool,
+    bundle: &RawPolicyBundle,
+) -> Result<AppliedBackend> {
+    if nft_available {
+        return Ok(AppliedBackend::Nft);
+    }
+    if needs_dynamic_sets(bundle) {
+        return Err(crate::error::coded(
+            crate::error::ErrorCode::NetworkPolicyUnsupported,
+            "domains-based policy needs the nft backend; this host cannot provide dynamic IP sets",
+        ));
+    }
+    Ok(AppliedBackend::Legacy)
+}
+
+/// Whether the bundle names any domain or URL matcher (and therefore
+/// needs DNS-fed dynamic sets, which only the nft backend provides).
+/// List references always need them: allow-lists grant into per-list
+/// dynamic sets whatever their entries hold.
+pub fn needs_dynamic_sets(bundle: &RawPolicyBundle) -> bool {
+    bundle.layers.values().any(|layer| {
+        !layer.lists.is_empty()
+            || layer
+                .rules
+                .iter()
+                .any(|rule| !rule.domains.is_empty() || !rule.urls.is_empty())
+    })
+}

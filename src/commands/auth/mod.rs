@@ -8,6 +8,8 @@
 mod list;
 mod login;
 mod logout;
+mod remote;
+mod rewrap;
 mod store;
 mod token_input;
 
@@ -34,6 +36,11 @@ pub(crate) fn run_auth_command(command: AuthCommands) -> Result<()> {
             let manager = AuthManager::new(args.state.state_dir.clone());
             logout::run(&manager, args)
         }
+        AuthCommands::Rewrap(args) => {
+            let manager = AuthManager::new(args.state.state_dir.clone());
+            rewrap::run(&manager, &args)
+        }
+        AuthCommands::Token { command } => remote::run(command),
     }
 }
 

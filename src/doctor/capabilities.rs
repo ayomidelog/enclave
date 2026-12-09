@@ -86,12 +86,93 @@ fn capabilities() -> Vec<Capability> {
             detail: None,
         },
         Capability {
+            name: "network_policy",
+            available: crate::network::nft::available(),
+            missing: "domain-aware network policy is unavailable; cidrs-only policies still apply",
+            detail: None,
+        },
+        Capability {
+            name: "network_dns",
+            available: network_dns_available(),
+            missing:
+                "policy DNS enforcement is unavailable; workspaces fall back to the host resolver",
+            detail: None,
+        },
+        Capability {
+            name: "network_sni",
+            available: netd_proxy_available(),
+            missing:
+                "SNI/Host connection enforcement is unavailable; `sni` policies enforce T1/T2 only",
+            detail: None,
+        },
+        Capability {
+            name: "network_explicit_proxy",
+            available: netd_proxy_available(),
+            missing:
+                "explicit proxy mode is unavailable; direct dials to the proxy listener refuse",
+            detail: None,
+        },
+        Capability {
+            name: "network_lists",
+            available: netd_proxy_available(),
+            missing: "list references are unavailable; policies using lists fail closed at apply",
+            detail: None,
+        },
+        Capability {
+            name: "network_ingress",
+            available: crate::network::nft::available(),
+            missing: "source-restricted published ports are unavailable",
+            detail: None,
+        },
+        Capability {
+            name: "network_ipv6",
+            available: kernel_has_ipv6(),
+            missing: "IPv6 policy rules are not evaluated; AAAA answers are suppressed",
+            detail: None,
+        },
+        Capability {
             name: "user_namespaces",
             available: crate::workspace::session::detect_user_namespace_mode().is_ok(),
             missing: "workspace runtimes launch without a user namespace",
             detail: None,
         },
     ]
+}
+
+pub(crate) fn overlay_available() -> bool {
+    kernel_supports_filesystem("overlay")
+}
+
+pub(crate) fn idmapped_mounts_available() -> bool {
+    kernel_version().is_some_and(|version| version >= IDMAP_MINIMUM_KERNEL)
+}
+
+pub(crate) fn cgroup_v2_available() -> bool {
+    cgroup::is_cgroup_v2_available()
+}
+
+pub(crate) fn disk_backend_available() -> bool {
+    crate::workspace::disk_backend_available().is_ok()
+}
+
+pub(crate) fn iptables_available() -> bool {
+    crate::network::iptables_binary().is_ok()
+}
+
+/// Policy DNS needs the nft backend (for the port-53 redirect and the
+/// DNS-fed IP sets) and a resolvable `enclave-netd` binary to serve them.
+fn network_dns_available() -> bool {
+    netd_proxy_available()
+}
+
+/// The transparent and explicit proxies ride the same machinery: nft
+/// for REDIRECT plus the filter accept, and the `enclave-netd` binary.
+fn netd_proxy_available() -> bool {
+    crate::network::nft::available() && crate::network::netd::netd_binary().is_file()
+}
+
+fn kernel_has_ipv6() -> bool {
+    std::path::Path::new("/proc/sys/net/ipv6").exists()
 }
 
 /// Report every capability the lifecycle depends on, and what each missing one costs.

@@ -17,6 +17,7 @@ pub(crate) struct TestDaemon {
     socket: PathBuf,
     pid_file: PathBuf,
     running: bool,
+    pid: Option<u32>,
 }
 
 impl TestDaemon {
@@ -27,6 +28,7 @@ impl TestDaemon {
             socket: socket_dir.join("manager.sock"),
             pid_file: socket_dir.join("manager.pid"),
             running: false,
+            pid: None,
         }
     }
 
@@ -67,7 +69,20 @@ impl TestDaemon {
 
     /// Start the daemon and wait for it to answer.
     pub(crate) fn start(&mut self) {
+        self.start_with_args(&[]);
+    }
+
+    pub(crate) fn start_with_args(&mut self, extra: &[&str]) {
+        self.start_with(&[], extra);
+    }
+
+    pub(crate) fn start_with_env(&mut self, env: &[(&str, &str)], extra: &[&str]) {
+        self.start_with(env, extra);
+    }
+
+    fn start_with(&mut self, env: &[(&str, &str)], extra: &[&str]) {
         let output = Command::new(&self.binary)
+            .envs(env.iter().copied())
             .args(["--socket"])
             .arg(&self.socket)
             .args(["daemon", "start", "--state-dir"])
@@ -75,6 +90,7 @@ impl TestDaemon {
             .args(["--pid-file"])
             .arg(&self.pid_file)
             .args(["--wait-secs", "20"])
+            .args(extra)
             .output()
             .expect("start the daemon");
         assert!(
@@ -84,6 +100,9 @@ impl TestDaemon {
             String::from_utf8_lossy(&output.stderr)
         );
         self.running = true;
+        self.pid = fs::read_to_string(&self.pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok());
     }
 
     pub(crate) fn pid(&self) -> u32 {
@@ -177,10 +196,54 @@ impl TestDaemon {
 
 impl Drop for TestDaemon {
     fn drop(&mut self) {
-        if self.running {
-            let _ = self.cli(&["daemon", "stop"]);
+        if !self.running {
+            return;
+        }
+        // Tests remove the socket directory before this runs, so a stop over
+        // the socket usually fails; fall back to the recorded pid instead of
+        // leaking the daemon. The cmdline check keeps a recycled pid safe.
+        let _ = self.cli(&["daemon", "stop"]);
+        let Some(pid) = self.pid else { return };
+        if !is_our_daemon(pid, &self.socket) {
+            return;
+        }
+        unsafe {
+            libc::kill(pid as i32, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while is_our_daemon(pid, &self.socket) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if is_our_daemon(pid, &self.socket) {
+            unsafe {
+                libc::kill(pid as i32, libc::SIGKILL);
+            }
+            // A SIGKILLed daemon still holds the state directory as its
+            // working directory until it exits; tests remove that directory
+            // next, so wait it out instead of racing rmdir.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while is_our_daemon(pid, &self.socket) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        // The daemon is dead, so nothing can recreate or mutate the
+        // directories underneath the removal anymore. Tests remove them
+        // first as a courtesy, but a live daemon racing that walk leaves
+        // shutdown files behind; this second pass is the backstop. A
+        // panicking test keeps its state for debugging.
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.state_dir);
+            if let Some(socket_dir) = self.socket.parent() {
+                let _ = std::fs::remove_dir_all(socket_dir);
+            }
         }
     }
+}
+
+fn is_our_daemon(pid: u32, socket: &Path) -> bool {
+    let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let cmdline = String::from_utf8_lossy(&cmdline);
+    cmdline.contains("enclave") && cmdline.contains(&socket.display().to_string())
 }
 
 pub(crate) fn enclave_binary() -> PathBuf {

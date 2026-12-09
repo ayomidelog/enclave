@@ -11,9 +11,12 @@
 //!
 //! - `start` spawns the daemon, prepares its directories, and rotates its log.
 //! - `autostart` decides whether a command may start a daemon by itself.
+//! - `stop` asks it to shut down, waits for the exit, and escalates to
+//!   signals under `--force` when the daemon does not go on its own.
 
 mod autostart;
 mod start;
+mod stop;
 
 use std::path::Path;
 
@@ -44,40 +47,49 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
             }
             run_daemon(DaemonConfig {
                 socket_path: socket.to_path_buf(),
-                state_dir: args.state_dir,
-                pid_file: args.pid_file,
-                debootstrap_binary: args.debootstrap_binary,
-                workspace_apparmor_profile: args.workspace_apparmor_profile,
-                workspace_selinux_label: args.workspace_selinux_label,
-                idle_stop_after_secs: args.idle_stop_after_secs,
-                destroy_after_secs: args.destroy_after_secs,
-                default_workspace_cpu_percent: args.default_workspace_cpu_percent,
-                default_workspace_max_processes: args.default_workspace_max_processes,
-                task_count_threshold: args.task_count_threshold,
-                detached_process_threshold: args.detached_process_threshold,
-                max_running_workspaces: args.max_running_workspaces,
-                sweep_interval_secs: args.sweep_interval_secs,
-                sweep_enabled: args.sweep_enabled,
-                evict_idle: args.evict_idle,
+                state_dir: args.launch.state_dir,
+                pid_file: args.launch.pid_file,
+                debootstrap_binary: args.launch.debootstrap_binary,
+                workspace_apparmor_profile: args.launch.workspace_apparmor_profile,
+                workspace_selinux_label: args.launch.workspace_selinux_label,
+                idle_stop_after_secs: args.launch.idle_stop_after_secs,
+                destroy_after_secs: args.launch.destroy_after_secs,
+                default_workspace_cpu_percent: args.launch.default_workspace_cpu_percent,
+                default_workspace_max_processes: args.launch.default_workspace_max_processes,
+                task_count_threshold: args.launch.task_count_threshold,
+                detached_process_threshold: args.launch.detached_process_threshold,
+                max_running_workspaces: args.launch.max_running_workspaces,
+                sweep_interval_secs: args.launch.sweep_interval_secs,
+                sweep_enabled: args.launch.sweep_enabled,
+                evict_idle: args.launch.evict_idle,
+                ephemeral: args.launch.ephemeral,
+                socket_group: args.launch.socket_group,
+                metrics_enabled: args.launch.metrics_enabled,
+                audit_max_bytes: args.launch.audit_max_bytes,
+                audit_retain_files: args.launch.audit_retain_files,
+                snapshot_high_water_percent: args.launch.snapshot_high_water_percent.min(100),
+                allow_host_local: args.launch.allow_host_local,
+                tls: tls_config(&args.launch.tls)?,
             })
         }
         DaemonCommands::Start(args) => start::start_daemon(socket, args),
-        DaemonCommands::Stop => {
-            match send(socket, "shutdown", json!({})) {
-                Ok(_) => {
-                    println!("daemon stop signal sent");
-                }
-                Err(err) => {
-                    // "Nothing is listening" is the outcome the operator wanted,
-                    // so it is a success here rather than an error. Any other
-                    // failure is real and has to reach the caller.
-                    if crate::client::is_daemon_unreachable(&err) {
-                        println!("daemon is not running");
-                    } else {
-                        return Err(err);
-                    }
-                }
+        DaemonCommands::Stop(args) => stop::run_stop(socket, args.force),
+        DaemonCommands::Drain(args) => {
+            let client = enclave_client::Client::new(socket.to_path_buf());
+            let response = client.post(
+                "/v1/daemon/drain",
+                Some(&json!({
+                    "timeout_ms": args.timeout_ms.clamp(1, 300_000),
+                    "cancel": args.cancel,
+                })),
+            )?;
+            if crate::commands::is_json() {
+                return crate::commands::emit_json(response);
             }
+            println!(
+                "daemon draining; {} operation(s) still running",
+                response["remaining"].as_array().map(Vec::len).unwrap_or(0)
+            );
             Ok(())
         }
         DaemonCommands::Status => {
@@ -85,6 +97,14 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
                 .with_context(|| format!("daemon is not running on {}", socket.display()))?;
             let sandboxes_value = send(socket, "sandbox.list", json!({}))?;
             let workspaces_value = send(socket, "workspace.list", json!({}))?;
+            if crate::commands::is_json() {
+                return crate::commands::emit_json(json!({
+                    "socket": socket,
+                    "health": health,
+                    "sandboxes": sandboxes_value,
+                    "workspaces": workspaces_value,
+                }));
+            }
             let sandboxes: Vec<SandboxListItem> = serde_json::from_value(sandboxes_value)?;
             let workspaces: Vec<WorkspaceMetadata> = serde_json::from_value(workspaces_value)?;
             println!(
@@ -107,6 +127,41 @@ pub(crate) fn run_daemon_command(socket: &Path, command: DaemonCommands) -> Resu
 /// took longer) without the cause. Only the overrides are printed, because the
 /// defaults are the documented behaviour and printing every one of them on each
 /// status call would bury the one that changed.
+fn tls_config(args: &crate::cli::TlsServerArgs) -> Result<Option<crate::daemon::tls::TlsConfig>> {
+    let Some(bind) = args.tls_bind.clone() else {
+        return Ok(None);
+    };
+    let Some(cert) = args.tls_cert.clone() else {
+        bail!("--tls-cert is required with --tls-bind");
+    };
+    let Some(key) = args.tls_key.clone() else {
+        bail!("--tls-key is required with --tls-bind");
+    };
+    let client_ca = args.tls_client_ca.clone();
+    let mut principals = std::collections::BTreeMap::new();
+    for entry in &args.tls_principal {
+        let (name, uid) = entry
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("--tls-principal must be CN=UID"))?;
+        if name.trim().is_empty() {
+            bail!("--tls-principal must name a non-empty common name");
+        }
+        let uid = uid
+            .parse::<u32>()
+            .with_context(|| format!("invalid UID in --tls-principal '{entry}'"))?;
+        if principals.insert(name.trim().to_string(), uid).is_some() {
+            bail!("duplicate TLS principal for common name '{}'", name.trim());
+        }
+    }
+    Ok(Some(crate::daemon::tls::TlsConfig {
+        bind,
+        cert,
+        key,
+        client_ca,
+        principals,
+    }))
+}
+
 fn report_deadline_overrides(health: &Value) {
     let Some(deadlines) = health.get("deadlines").and_then(Value::as_array) else {
         return;

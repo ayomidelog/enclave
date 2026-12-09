@@ -69,7 +69,6 @@ pub(crate) fn check_sandbox_rootfs_mounts(state_dir: &Path) -> DoctorCheck {
 
 pub(crate) fn check_orphaned_mounts(state_dir: &Path) -> DoctorCheck {
     let name = "orphaned_mounts";
-    let sandboxes_dir = state_dir.join("sandboxes");
     let snapshot = match crate::fsutil::MountInfoSnapshot::load() {
         Ok(snapshot) => snapshot,
         Err(error) => {
@@ -79,19 +78,33 @@ pub(crate) fn check_orphaned_mounts(state_dir: &Path) -> DoctorCheck {
             )
         }
     };
-    if snapshot.at_or_below_entries(&sandboxes_dir).is_empty() {
+    let active_roots = active_mount_roots(state_dir);
+    let roots = match crate::project::sandbox_roots(state_dir) {
+        Ok(roots) => roots,
+        Err(error) => {
+            return DoctorCheck::warn(
+                name,
+                &format!("failed to enumerate project sandbox roots: {error:#}"),
+            )
+        }
+    };
+    let mut total = 0usize;
+    let mut orphaned = Vec::new();
+    let mut foreign = Vec::new();
+    for (_, sandboxes_dir) in roots {
+        total += snapshot.at_or_below_entries(&sandboxes_dir).len();
+        let (root_orphaned, root_foreign) =
+            classify_sandbox_mounts(&snapshot, &sandboxes_dir, &active_roots);
+        orphaned.extend(root_orphaned);
+        foreign.extend(root_foreign);
+    }
+    if total == 0 {
         return DoctorCheck::ok(name, "no enclave-related mounts found");
     }
-
-    let active_roots = active_mount_roots(state_dir);
-    let (orphaned, foreign) = classify_sandbox_mounts(&snapshot, &sandboxes_dir, &active_roots);
     if orphaned.is_empty() && foreign.is_empty() {
         return DoctorCheck::ok(
             name,
-            &format!(
-                "{} active enclave mount(s), all accounted for",
-                snapshot.at_or_below_entries(&sandboxes_dir).len()
-            ),
+            &format!("{total} active enclave mount(s), all accounted for"),
         );
     }
 

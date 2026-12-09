@@ -5,7 +5,23 @@ use std::path::{Path, PathBuf};
 #[path = "../../src/network/dns.rs"]
 mod dns_impl;
 
-fn temp_rootfs(name: &str) -> PathBuf {
+struct TempRootfs(PathBuf);
+
+impl std::ops::Deref for TempRootfs {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for TempRootfs {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_rootfs(name: &str) -> TempRootfs {
     let dir = std::env::temp_dir().join(format!("enclave-test-{}-{}", name, std::process::id()));
     if let Err(err) = fs::remove_dir_all(&dir) {
         if err.kind() != std::io::ErrorKind::NotFound {
@@ -13,7 +29,7 @@ fn temp_rootfs(name: &str) -> PathBuf {
         }
     }
     fs::create_dir_all(&dir).expect("create temp rootfs");
-    dir
+    TempRootfs(dir)
 }
 
 #[test]
@@ -28,6 +44,28 @@ fn provision_resolv_conf_writes_managed_file() {
         "resolv.conf should include managed header"
     );
     assert!(!resolv.trim().is_empty(), "resolv.conf should not be empty");
+}
+
+#[test]
+fn provision_proxy_resolv_conf_points_at_the_gateway() {
+    let rootfs = temp_rootfs("dns-proxy");
+    dns_impl::provision_proxy_resolv_conf(&rootfs, "10.200.0.1").expect("provision proxy dns");
+
+    let resolv = fs::read_to_string(rootfs.join("etc").join("resolv.conf"))
+        .expect("read provisioned resolv.conf");
+    assert!(resolv.contains("policy DNS proxy"), "{resolv}");
+    assert!(resolv.contains("nameserver 10.200.0.1"), "{resolv}");
+}
+
+#[test]
+fn provision_netd_resolv_conf_points_at_the_monitor() {
+    let rootfs = temp_rootfs("dns-netd");
+    dns_impl::provision_netd_resolv_conf(&rootfs, "10.200.0.2").expect("provision netd dns");
+
+    let resolv = fs::read_to_string(rootfs.join("etc").join("resolv.conf"))
+        .expect("read provisioned resolv.conf");
+    assert!(resolv.contains("monitor DNS (enclave-netd)"), "{resolv}");
+    assert!(resolv.contains("nameserver 10.200.0.2"), "{resolv}");
 }
 
 #[test]

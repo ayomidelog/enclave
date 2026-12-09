@@ -5,6 +5,7 @@ pub fn update_sandbox_limits(
     selector: &str,
     limits: &SandboxLimitsUpdate,
 ) -> Result<SandboxMetadata> {
+    crate::operation::check_cancelled()?;
     with_registry_mut(state_dir, |registry| {
         let sandbox_id = resolve_sandbox_id(registry, selector)?;
         let entry = registry
@@ -29,14 +30,27 @@ pub fn update_sandbox_limits(
 }
 
 pub(crate) fn persist_sandbox_metadata(metadata: &SandboxMetadata) -> Result<()> {
+    persist_sandbox_metadata_with(metadata, crate::fsutil::Durability::Required)
+}
+
+/// Persist with explicit durability. BestEffort suits transitional marks
+/// whose durable evidence is the registry save in the same mutation.
+pub(crate) fn persist_sandbox_metadata_with(
+    metadata: &SandboxMetadata,
+    durability: crate::fsutil::Durability,
+) -> Result<()> {
     let metadata_path = PathBuf::from(&metadata.sandbox_path).join("sandbox.json");
     let metadata_json = serde_json::to_string_pretty(metadata)?;
-    crate::fsutil::write_file_atomic(&metadata_path, metadata_json.as_bytes(), 0o600).with_context(
-        || {
-            format!(
-                "failed to write sandbox metadata {}",
-                metadata_path.display()
-            )
-        },
+    crate::fsutil::write_file_atomic_with(
+        &metadata_path,
+        metadata_json.as_bytes(),
+        0o600,
+        durability,
     )
+    .with_context(|| {
+        format!(
+            "failed to write sandbox metadata {}",
+            metadata_path.display()
+        )
+    })
 }

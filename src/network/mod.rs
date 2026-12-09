@@ -1,9 +1,25 @@
 pub mod bridge;
+pub mod ca;
 mod cleanup;
+pub mod decision_log;
 pub mod dns;
+pub mod dns_proxy;
+pub mod feeds;
+pub(crate) mod fqdn;
 pub mod ipam;
+pub mod layers;
+pub mod learn;
+pub mod lists;
+pub(crate) mod mesh;
 pub mod nat;
+pub mod netd;
+pub mod nft;
+pub mod nftgen;
+pub mod policy;
+pub mod policy_doc;
+pub mod profiles;
 pub mod publish;
+pub mod revoke;
 pub mod teardown;
 pub mod veth;
 
@@ -16,6 +32,31 @@ use anyhow::{bail, Context, Result};
 
 static HOST_NETWORKING_READY: AtomicBool = AtomicBool::new(false);
 static HOST_NETWORKING_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static ALLOW_HOST_LOCAL: AtomicBool = AtomicBool::new(false);
+static EVENT_BROKER: OnceLock<std::sync::Arc<crate::daemon::events::EventBroker>> = OnceLock::new();
+
+/// Hand the network layer the daemon's event broker. Called once at
+/// daemon startup; CLI and test paths never set it, and emission
+/// without it is a silent no-op.
+pub fn set_event_broker(broker: std::sync::Arc<crate::daemon::events::EventBroker>) {
+    let _ = EVENT_BROKER.set(broker);
+}
+
+pub(crate) fn event_broker() -> Option<std::sync::Arc<crate::daemon::events::EventBroker>> {
+    EVENT_BROKER.get().cloned()
+}
+
+/// Let workspaces reach host-local addresses and the metadata endpoint.
+///
+/// Set once from the daemon configuration at startup; the bridge keeps the
+/// protections installed otherwise, regardless of workspace policy.
+pub fn set_allow_host_local(allow: bool) {
+    ALLOW_HOST_LOCAL.store(allow, Ordering::SeqCst);
+}
+
+pub(crate) fn allow_host_local() -> bool {
+    ALLOW_HOST_LOCAL.load(Ordering::SeqCst)
+}
 
 /// Where the kernel exposes one directory per network interface.
 ///
@@ -59,11 +100,17 @@ pub fn ensure_host_networking() -> Result<()> {
 /// cannot both take the first free one. The address is validated against the
 /// Enclave subnet here because it comes from persisted state rather than from
 /// this call.
+#[allow(clippy::too_many_arguments)]
 pub fn setup_reserved_workspace_network(
+    state_dir: &Path,
     pid: u32,
     reserved_ip: &str,
     workspace_rootfs: &Path,
     workspace_id: &str,
+    workspace_name: &str,
+    workspace_path: &Path,
+    policy: &policy::WorkspaceNetworkPolicy,
+    skip_anti_spoof: bool,
 ) -> Result<String> {
     // The bridge and the NAT rules are shared by every workspace, so this is a
     // no-op after the first start. It is timed because it is on the critical path
@@ -77,15 +124,31 @@ pub fn setup_reserved_workspace_network(
             ipam::SUBNET_CIDR
         );
     }
-    attach_workspace_network(pid, reserved_ip, workspace_rootfs, workspace_id)?;
+    attach_workspace_network(
+        state_dir,
+        pid,
+        reserved_ip,
+        workspace_rootfs,
+        workspace_id,
+        workspace_name,
+        workspace_path,
+        policy,
+        skip_anti_spoof,
+    )?;
     Ok(reserved_ip.to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attach_workspace_network(
+    state_dir: &Path,
     pid: u32,
     ip: &str,
     workspace_rootfs: &Path,
     workspace_id: &str,
+    workspace_name: &str,
+    workspace_path: &Path,
+    policy: &policy::WorkspaceNetworkPolicy,
+    skip_anti_spoof: bool,
 ) -> Result<()> {
     let host_octet = ipam::parse_host_octet(ip).expect("allocate_ip returned invalid IP");
     let (veth_host, veth_peer) = veth::veth_names(host_octet, workspace_id);
@@ -96,14 +159,73 @@ fn attach_workspace_network(
             .with_context(|| format!("failed to set up networking for workspace (ip={ip})"))?;
         drop(veth);
 
-        let rules = crate::perf::Timer::new("network.rules");
-        nat::ensure_workspace_anti_spoofing(&veth_host, ip, workspace_id)
-            .with_context(|| format!("failed to install anti-spoofing rules for {}", veth_host))?;
-        drop(rules);
+        // A new-model document owns enforcement and DNS outright; the
+        // legacy policy beside it must be non-enforcing (mutual exclusion
+        // is checked at write time, and re-checked here so a hand-edited
+        // pairing fails loud instead of stacking silently).
+        let doc = policy_doc::read_doc(workspace_path)?;
+        if let Some(doc) = &doc {
+            if policy.requires_rules() {
+                bail!(
+                    "workspace has both a new-model policy and an enforcing legacy policy; \
+                     remove one before starting"
+                );
+            }
+            let policy_timer = crate::perf::Timer::new("network.policy");
+            crate::workspace::apply_netpolicy_to_target(
+                state_dir,
+                crate::workspace::ApplyTarget {
+                    workspace_path: workspace_path.to_path_buf(),
+                    workspace_name: workspace_name.to_string(),
+                    pid: Some(pid),
+                    runtime_starttime_ticks: None,
+                    assigned_ip: Some(ip.to_string()),
+                    running: true,
+                    fresh: true,
+                    rootfs_path: Some(workspace_rootfs.to_path_buf()),
+                },
+                doc,
+            )
+            .with_context(|| "failed to apply network policy for workspace")?;
+            drop(policy_timer);
+        } else {
+            let policy_timer = crate::perf::Timer::new("network.policy");
+            policy.apply(pid).with_context(|| {
+                format!("failed to apply network policy for workspace (ip={ip})")
+            })?;
+            if nft::available() && nft::requires_proxy(policy) {
+                dns_proxy::ensure_running(state_dir)
+                    .with_context(|| "failed to start the DNS proxy for workspace policy")?;
+            }
+            drop(policy_timer);
+        }
+
+        // The batch driver installs every target's rules in one combined pass
+        // before any interface exists, so the per-item install is skipped.
+        if !skip_anti_spoof {
+            let rules = crate::perf::Timer::new("network.rules");
+            nat::ensure_workspace_anti_spoofing(&veth_host, ip, workspace_id).with_context(
+                || format!("failed to install anti-spoofing rules for {}", veth_host),
+            )?;
+            drop(rules);
+        }
 
         let dns = crate::perf::Timer::new("network.dns");
-        dns::provision_resolv_conf(workspace_rootfs)
-            .with_context(|| "failed to provision DNS for workspace")?;
+        if doc.is_some() {
+            // The orchestrator provisioned the resolver through /proc; the
+            // same files the rootfs path would reach.
+        } else if nft::available() && nft::requires_proxy(policy) {
+            dns::provision_proxy_resolv_conf(workspace_rootfs, ipam::GATEWAY_IP)
+                .with_context(|| "failed to provision proxy DNS for workspace")?;
+        } else if crate::workspace::network_monitor_enabled(workspace_path) {
+            netd::ensure_running(state_dir)
+                .with_context(|| "failed to start monitor DNS for workspace")?;
+            dns::provision_netd_resolv_conf(workspace_rootfs, ipam::NETD_IP)
+                .with_context(|| "failed to provision monitor DNS for workspace")?;
+        } else {
+            dns::provision_resolv_conf(workspace_rootfs)
+                .with_context(|| "failed to provision DNS for workspace")?;
+        }
         dns::provision_etc_hosts(workspace_rootfs)
             .with_context(|| "failed to provision /etc/hosts for workspace")?;
         dns::provision_apt_sandbox_override(workspace_rootfs)
@@ -133,41 +255,12 @@ where
 
 /// The host octets that another daemon's Enclave workspaces are already using.
 ///
-/// The registry is not the only record of which addresses are taken. A second
-/// daemon with its own state directory allocates from its own empty pool, and both
-/// daemons attach to the same bridge, so the two can hand the same address to two
-/// workspaces without either registry disagreeing with the other. The address
-/// itself is inside a network namespace and invisible from the host, but the
-/// interface name is not: a host veth is named for the octet it carries, so an
-/// interface on the bridge names an octet that is in use, whoever created it.
-///
-/// The bridge membership is the part that makes this an answer rather than a guess.
-/// A named interface that is not on the bridge is not necessarily another daemon's
-/// workspace: it is also the shape of a leftover from a start that failed, which
-/// this daemon's own next start replaces rather than routes around. Only a member of
-/// the bridge is evidence of an address something else is holding.
-///
-/// An interface whose name carries one of `own_hashes` is this daemon's own, for the
-/// workspace that hash is derived from, because the hash is a function of the
-/// workspace id and of nothing else. When the registry does not currently expect it,
-/// it is a leftover: the address it was built for is not one any record names. That
-/// happens when a teardown was forced or a registry was repaired away, and the next
-/// start of that workspace replaces the interface rather than building its pair under
-/// a second name. Counting it would instead hand the workspace a different address
-/// and leave the leftover on the bridge forever, holding an octet that no record
-/// names and no command releases.
-///
-/// A workspace id ends in twelve random hex characters, so two daemons naming a
-/// workspace the same thing still produce different ids, and therefore different
-/// hashes. A hash in this daemon's registry is not another daemon's to produce.
-///
-/// A live workspace's address is in the registry, so excluding its interface here
-/// takes nothing away: the caller has already counted that octet. Only a leftover is
-/// freed by this, and only for the workspace that owns it.
-///
-/// Reading this is one directory listing, and it makes the allocator refuse an
-/// address another daemon's workspace is holding rather than trusting a registry
-/// that cannot see it.
+/// A second daemon allocates from its own empty pool, so the registry alone
+/// cannot see its addresses — but a host veth is named for the octet it
+/// carries, and only a member of the bridge counts as held (anything else
+/// is this daemon's own leftover, replaced rather than routed around).
+/// Names carrying one of `own_hashes` are this daemon's own and are
+/// skipped: counting one would strand its octet under a second name.
 pub fn host_veth_octets_held_by_others(own_hashes: &BTreeSet<String>) -> BTreeSet<u8> {
     let Ok(entries) = std::fs::read_dir(NET_CLASS_DIR) else {
         return BTreeSet::new();

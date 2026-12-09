@@ -17,44 +17,62 @@ pub(crate) fn check_operation_journal(
     running: &std::collections::BTreeSet<String>,
 ) -> DoctorCheck {
     let name = "operation_journal";
-    let root = state_dir.join("operations");
-    let entries = match fs::read_dir(&root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return DoctorCheck::ok(name, "no operation journal exists");
-        }
-        Err(error) => {
-            return DoctorCheck::warn(name, &format!("failed to read {}: {error}", root.display()))
-        }
-    };
     let mut unfinished = Vec::new();
     let mut malformed = 0usize;
-    for entry in entries.flatten() {
-        if entry
-            .path()
-            .extension()
-            .and_then(|extension| extension.to_str())
-            != Some("json")
-        {
-            continue;
+    let roots = match crate::project::operation_roots(state_dir) {
+        Ok(roots) => roots,
+        Err(error) => {
+            return DoctorCheck::warn(
+                name,
+                &format!("failed to enumerate operation journals: {error:#}"),
+            )
         }
-        match fs::read(entry.path())
-            .ok()
-            .and_then(|raw| serde_json::from_slice::<crate::operation::OperationRecord>(&raw).ok())
-        {
-            Some(record)
-                if matches!(
-                    record.status,
-                    OperationStatus::Planned | OperationStatus::Running
-                ) =>
-            {
-                if !running.contains(&record.id) {
-                    unfinished.push(format!("{} {} ({})", record.id, record.kind, record.target));
-                }
+    };
+    let mut found = false;
+    for root in roots {
+        let entries = match fs::read_dir(&root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return DoctorCheck::warn(
+                    name,
+                    &format!("failed to read {}: {error}", root.display()),
+                )
             }
-            Some(_) => {}
-            None => malformed += 1,
+        };
+        found = true;
+        for entry in entries.flatten() {
+            if entry
+                .path()
+                .extension()
+                .and_then(|extension| extension.to_str())
+                != Some("json")
+            {
+                continue;
+            }
+            match fs::read(entry.path()).ok().and_then(|raw| {
+                serde_json::from_slice::<crate::operation::OperationRecord>(&raw).ok()
+            }) {
+                Some(record)
+                    if matches!(
+                        record.status,
+                        OperationStatus::Planned
+                            | OperationStatus::Queued
+                            | OperationStatus::Running
+                    ) =>
+                {
+                    if !running.contains(&record.id) {
+                        unfinished
+                            .push(format!("{} {} ({})", record.id, record.kind, record.target));
+                    }
+                }
+                Some(_) => {}
+                None => malformed += 1,
+            }
         }
+    }
+    if !found {
+        return DoctorCheck::ok(name, "no operation journal exists");
     }
     if malformed > 0 || !unfinished.is_empty() {
         let mut details = Vec::new();

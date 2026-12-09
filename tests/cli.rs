@@ -6,7 +6,8 @@
 
 use clap::Parser;
 use enclave::cli::{
-    Cli, Commands, RootfsCommands, SnapshotCommands, WorkspaceCommands, WorkspacePortCommands,
+    Cli, Commands, ConfigCommands, RootfsCommands, SnapshotCommands, WorkspaceCommands,
+    WorkspacePortCommands,
 };
 
 // A test target whose root is this file resolves its submodules beside it, so the
@@ -16,6 +17,8 @@ use enclave::cli::{
 mod cp;
 #[path = "cli/inspect.rs"]
 mod inspect;
+#[path = "cli/network/mod.rs"]
+mod network;
 #[path = "cli/other.rs"]
 mod other;
 #[path = "cli/workspace.rs"]

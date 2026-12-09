@@ -1,0 +1,2 @@
+# Group for non-root clients of the Enclave daemon socket.
+g enclave -

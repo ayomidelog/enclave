@@ -1,0 +1,357 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "PublishedPortState": {
+      "enum": [
+        "configured",
+        "active",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "PublishedPortStatus": {
+      "properties": {
+        "error": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host_ip": {
+          "type": "string"
+        },
+        "host_port": {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/PublishedPortState"
+        },
+        "workspace_ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace_port": {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "host_ip",
+        "host_port",
+        "protocol",
+        "state",
+        "workspace_port"
+      ],
+      "type": "object"
+    },
+    "SandboxLimits": {
+      "properties": {
+        "cpu_percent": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "disk_bytes": {
+          "default": null,
+          "description": "The most workspace disk this sandbox's workspaces may allocate between them.\n\nThis is a budget rather than a size: a sandbox rootfs is a shared lower layer on the host filesystem, and what Enclave actually allocates per sandbox is the sum of its workspaces' quota images. Capping that sum is what makes a sandbox disk size something an operator can set, raise, and lower.\n\nIt is enforced where an allocation is granted — creating a workspace with `disk_mb`, and resizing one up — so a sandbox can never hold more than its budget, and lowering the budget below what is already allocated is refused rather than silently exceeded.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_processes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_running_workspaces": {
+          "default": null,
+          "description": "The most workspace runtimes this sandbox may have running at once.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TemplateRef": {
+      "description": "A template version recorded on the workspace it created.",
+      "properties": {
+        "digest": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "WorkspaceLimits": {
+      "properties": {
+        "cpu_percent": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cpu_seconds": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "disk_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_open_files": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_processes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkspaceStatus": {
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A runtime launch is in progress and the workspace is not usable yet.",
+          "enum": [
+            "starting"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The runtime is frozen and keeps its process state until resumed.",
+          "enum": [
+            "paused"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Teardown is in progress. The runtime may still exist until the transition to `Stopped` commits.",
+          "enum": [
+            "stopping"
+          ],
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "allocated_path": {
+      "type": "string"
+    },
+    "clear_tmp_on_restart": {
+      "default": false,
+      "type": "boolean"
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "destroy_after_secs": {
+      "default": null,
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "id": {
+      "type": "string"
+    },
+    "idle_stop_after_secs": {
+      "default": null,
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "keep_running": {
+      "default": false,
+      "type": "boolean"
+    },
+    "last_process_activity_at": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "last_request_at": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "last_stopped_at": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "limits": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/WorkspaceLimits"
+        }
+      ],
+      "default": {
+        "cpu_percent": null,
+        "cpu_seconds": null,
+        "disk_bytes": null,
+        "max_open_files": null,
+        "max_processes": null,
+        "memory_bytes": null
+      }
+    },
+    "name": {
+      "type": "string"
+    },
+    "process_count": {
+      "format": "uint",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "published_ports": {
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/PublishedPortStatus"
+      },
+      "type": "array"
+    },
+    "resource_usage": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sandbox_limits": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/SandboxLimits"
+        }
+      ],
+      "default": {
+        "cpu_percent": null,
+        "disk_bytes": null,
+        "max_processes": null,
+        "max_running_workspaces": null,
+        "memory_bytes": null
+      }
+    },
+    "status": {
+      "$ref": "#/definitions/WorkspaceStatus"
+    },
+    "task_count": {
+      "default": null,
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "template": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/TemplateRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The template version this workspace was instantiated from, if any."
+    },
+    "template_update": {
+      "description": "Newest semver-compatible template version when one is newer than used.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "allocated_path",
+    "created_at",
+    "id",
+    "name",
+    "process_count",
+    "status"
+  ],
+  "title": "WorkspaceStatusReport",
+  "type": "object"
+}

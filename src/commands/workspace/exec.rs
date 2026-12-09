@@ -25,6 +25,9 @@ pub(super) fn run_workspace_cancel(
             "workspace": args.workspace_id,
         }),
     )?;
+    if is_json() {
+        return emit_json(response);
+    }
     let cancelled = response
         .get("cancelled")
         .and_then(serde_json::Value::as_bool)
