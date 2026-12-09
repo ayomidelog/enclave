@@ -1,6 +1,8 @@
 # @enclave/sdk
 
-TypeScript client for the Enclave v1 control API.
+TypeScript client for the Enclave v1 control API. Ships dual ESM + CJS builds
+(`import` and `require` both work). See [CHANGELOG.md](CHANGELOG.md) for the
+compatibility policy: protocol v1, semver with the pre-1.0 minor-break rule.
 
 ```ts
 import { Enclave, SpawnedEnclave } from "@enclave/sdk";

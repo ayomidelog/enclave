@@ -146,7 +146,7 @@ export class Transport {
               reject(error);
             }
           });
-          response.on("error", (error) => {
+          response.on("error", (error: Error) => {
             agent.destroy();
             reject(new EnclaveConnectionError(peer, error));
           });
@@ -156,7 +156,7 @@ export class Transport {
         agent.destroy();
         request.destroy(new Error(`request timed out after ${this.timeoutMs} ms`));
       });
-      request.on("error", (error) => {
+      request.on("error", (error: Error) => {
         agent.destroy();
         reject(new EnclaveConnectionError(peer, error));
       });
@@ -187,7 +187,7 @@ export class Transport {
         },
         (response) => resolve(response),
       );
-      request.on("error", (error) =>
+      request.on("error", (error: Error) =>
         reject(new EnclaveConnectionError(peer, error)),
       );
       request.end();
@@ -222,7 +222,7 @@ export class Transport {
               body: Buffer.concat(chunks),
             }),
           );
-          response.on("error", (error) =>
+          response.on("error", (error: Error) =>
             reject(new EnclaveConnectionError(peer, error)),
           );
         },
@@ -230,7 +230,7 @@ export class Transport {
       request.setTimeout(this.timeoutMs, () => {
         request.destroy(new Error(`request timed out after ${this.timeoutMs} ms`));
       });
-      request.on("error", (error) =>
+      request.on("error", (error: Error) =>
         reject(new EnclaveConnectionError(peer, error)),
       );
       if (body !== undefined) {

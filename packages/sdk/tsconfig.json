@@ -6,7 +6,7 @@
     "lib": ["ES2022", "ESNext.Disposable"],
     "types": ["node"],
     "declaration": true,
-    "outDir": "dist",
+    "outDir": "dist/esm",
     "rootDir": "src",
     "strict": true,
     "noUncheckedIndexedAccess": true,

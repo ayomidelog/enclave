@@ -110,7 +110,7 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
     void this.result.catch(() => {});
     socket.on("data", (chunk: Buffer) => this.push(chunk));
     socket.on("close", () => this.failIfOpen(new EnclaveConnectionError(socketPath, "stream closed")));
-    socket.on("error", (error) => this.failIfOpen(new EnclaveConnectionError(socketPath, error)));
+    socket.on("error", (error: Error) => this.failIfOpen(new EnclaveConnectionError(socketPath, error)));
     if (this.buffer.length > 0) {
       const buffered = this.buffer;
       this.buffer = Buffer.alloc(0);
@@ -384,7 +384,7 @@ export function openExecStream(options: OpenOptions): Promise<ExecStream> {
             reject(new EnclaveProtocolError(`invalid upgrade error: ${String(error)}`));
           }
         });
-        response.on("error", (error) =>
+        response.on("error", (error: Error) =>
           reject(new EnclaveConnectionError(peer, error)),
         );
       },
@@ -402,7 +402,7 @@ export function openExecStream(options: OpenOptions): Promise<ExecStream> {
       options.signal?.addEventListener("abort", onAbort, { once: true });
       resolve(stream);
     });
-    request.on("error", (error) =>
+    request.on("error", (error: Error) =>
       reject(new EnclaveConnectionError(peer, error)),
     );
     if (options.signal !== undefined) {

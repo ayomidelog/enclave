@@ -15,7 +15,7 @@ import {
   SpawnedEnclave,
   withRetry,
   workspaceBundle,
-} from "../dist/index.js";
+} from "../dist/esm/index.js";
 
 async function mockDaemon(handler, upgrade) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-sdk-"));

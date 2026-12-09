@@ -15,7 +15,7 @@ import {
   SshTunnel,
   tlsEndpoint,
   Transport,
-} from "../dist/index.js";
+} from "../dist/esm/index.js";
 
 test("TLS addresses split host and port", () => {
   assert.deepEqual(parseTlsAddress("build-01:7443"), { host: "build-01", port: 7443 });

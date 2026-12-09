@@ -69,7 +69,7 @@ export class FrameStream implements AsyncIterable<FramedMessage> {
     socket.on("close", () =>
       this.failIfOpen(new EnclaveConnectionError(socketPath, "stream closed")),
     );
-    socket.on("error", (error) => this.failIfOpen(new EnclaveConnectionError(socketPath, error)));
+    socket.on("error", (error: Error) => this.failIfOpen(new EnclaveConnectionError(socketPath, error)));
     if (head.length > 0) {
       this.buffer = Buffer.alloc(0);
       this.push(head);
@@ -340,7 +340,7 @@ export function openFrameStream(options: OpenOptions): Promise<FrameStream> {
       options.signal?.addEventListener("abort", onAbort, { once: true });
       resolve(stream);
     });
-    request.on("error", (error) =>
+    request.on("error", (error: Error) =>
       reject(new EnclaveConnectionError(peer, error)),
     );
     if (options.signal !== undefined) {
