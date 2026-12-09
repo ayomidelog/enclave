@@ -13,3 +13,4 @@ __pycache__/
 .venv/
 *.egg-info/
 examples/typescript/node_modules/
+release.key
