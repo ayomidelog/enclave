@@ -155,7 +155,6 @@ jobs:
           # it for the release summary and the container job copies it into the
           # image. It is the first entry in the upload path below.
           cp "$binary" ${{ matrix.archive }}
-          chmod +x ${{ matrix.archive }}
 
       # The signature is what proves the archive came from this repository; the
       # checksum beside it only proves the download was intact. The secret key
@@ -325,6 +324,9 @@ jobs:
 
       - name: Summarize the release
         run: |
+          # Artifact upload/download does not preserve the executable bit, so
+          # restore it before running the bare binary staged by the build leg.
+          chmod +x ./enclave-linux-x86_64
           {
             echo '## Release archives'
             echo
