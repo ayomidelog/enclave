@@ -6,6 +6,45 @@
         "id": {
           "type": "string"
         },
+        "keep_running": {
+          "default": false,
+          "description": "`keep_running` workspaces are never eviction candidates.",
+          "type": "boolean"
+        },
+        "last_process_activity_at": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_request_at": {
+          "default": null,
+          "description": "Last client request against this workspace (capacity/eviction input).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_stopped_at": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lease_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leased": {
+          "default": false,
+          "description": "An unexpired lease currently targets this workspace (or its sandbox).",
+          "type": "boolean"
+        },
         "name": {
           "type": "string"
         },

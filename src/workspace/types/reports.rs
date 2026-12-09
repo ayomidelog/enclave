@@ -60,6 +60,21 @@ pub struct WorkspaceListItem {
     pub id: String,
     pub name: String,
     pub status: WorkspaceStatus,
+    /// Last client request against this workspace (capacity/eviction input).
+    #[serde(default)]
+    pub last_request_at: Option<String>,
+    #[serde(default)]
+    pub last_process_activity_at: Option<String>,
+    #[serde(default)]
+    pub last_stopped_at: Option<String>,
+    /// `keep_running` workspaces are never eviction candidates.
+    #[serde(default)]
+    pub keep_running: bool,
+    /// An unexpired lease currently targets this workspace (or its sandbox).
+    #[serde(default)]
+    pub leased: bool,
+    #[serde(default)]
+    pub lease_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

@@ -80,13 +80,26 @@ pub(super) fn upgrade(
         .unwrap_or(false);
     let rows = terminal_dimension(stream_request.body, "rows", 24);
     let cols = terminal_dimension(stream_request.body, "cols", 80);
+    // Same env/secret validation as buffered exec (shared parsers); the
+    // resolved secret values travel to the helper over a passed fd, never
+    // argv, and join the output scrub set in spawn.
+    let env = crate::workspace::parse_exec_env(stream_request.body)
+        .map_err(|error| ApiError::new(ErrorCode::InvalidArgument, format!("{error:#}")))?;
+    let secrets = crate::workspace::parse_exec_secrets(stream_request.body)
+        .map_err(|error| ApiError::new(ErrorCode::InvalidArgument, format!("{error:#}")))?;
     let mut command = spawn_streaming(
         &stream_request.config.state_dir,
         stream_request.sandbox,
         stream_request.workspace,
         cwd,
         &argv,
-        StreamingOptions { pty, rows, cols },
+        StreamingOptions {
+            pty,
+            rows,
+            cols,
+            env,
+            secrets,
+        },
     )
     .map_err(|error| {
         super::error::from_internal(

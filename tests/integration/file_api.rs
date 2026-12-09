@@ -41,7 +41,10 @@ fn file_stat_mkdir_remove_rename_copy_checksum_and_ranges() {
 
     // mkdir (nested with parents) + stat of the leaf.
     let created = client
-        .post(&format!("{ws}/files/mkdir?path=/home/sub/dir&parents=true"), Some(&json!({})))
+        .post(
+            &format!("{ws}/files/mkdir?path=/home/sub/dir&parents=true"),
+            Some(&json!({})),
+        )
         .expect("mkdir parents");
     assert_eq!(created["path"], "/home/sub/dir");
     let stat = client
@@ -61,7 +64,9 @@ fn file_stat_mkdir_remove_rename_copy_checksum_and_ranges() {
 
     // ranged read returns exactly the slice.
     let range = client
-        .get_bytes(&format!("{ws}/files?path=/home/sub/data.txt&offset=6&length=5"))
+        .get_bytes(&format!(
+            "{ws}/files?path=/home/sub/data.txt&offset=6&length=5"
+        ))
         .expect("ranged read");
     assert_eq!(range, b"world");
 
@@ -89,11 +94,17 @@ fn file_stat_mkdir_remove_rename_copy_checksum_and_ranges() {
         &format!("{ws}/files/rename"),
         Some(&json!({ "from": "/home/sub/moved.txt", "to": "/home/sub/data.txt" })),
     );
-    assert!(refused.is_err(), "rename over existing must fail: {refused:?}");
+    assert!(
+        refused.is_err(),
+        "rename over existing must fail: {refused:?}"
+    );
 
     // remove: bare directory refused, recursive removes the tree.
     let refused = client.delete(&format!("{ws}/files?path=/home/sub"));
-    assert!(refused.is_err(), "bare directory remove must fail: {refused:?}");
+    assert!(
+        refused.is_err(),
+        "bare directory remove must fail: {refused:?}"
+    );
     client
         .delete(&format!("{ws}/files?path=/home/sub&recursive=true"))
         .expect("recursive remove");
@@ -170,8 +181,7 @@ fn framed_upload_publishes_atomically_and_verifies_size() {
         .expect("decode reply")
         .expect("reply frame");
     assert_eq!(reply.frame_type, FrameType::Meta);
-    let summary: serde_json::Value =
-        serde_json::from_slice(&reply.payload).expect("summary json");
+    let summary: serde_json::Value = serde_json::from_slice(&reply.payload).expect("summary json");
     assert_eq!(summary["bytes_written"], payload.len());
     assert_eq!(summary["sha256"], sha256_hex(payload));
     drop(stream);

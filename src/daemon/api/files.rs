@@ -506,7 +506,9 @@ fn resolve_for_create(root: &Path, path: &str) -> Result<PathBuf, ApiError> {
             None => break,
         }
     }
-    let canonical_existing = existing.canonicalize().map_err(|error| io_error(path, error))?;
+    let canonical_existing = existing
+        .canonicalize()
+        .map_err(|error| io_error(path, error))?;
     let canonical_root = root.canonicalize().map_err(|error| io_error(path, error))?;
     if !canonical_existing.starts_with(&canonical_root) {
         return Err(ApiError::new(
@@ -840,7 +842,7 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<u64> {
         }
         return Ok(total);
     }
-    Ok(fs::copy(source, destination)?)
+    fs::copy(source, destination)
 }
 
 fn tree_bytes(path: &Path) -> std::io::Result<u64> {

@@ -13,6 +13,36 @@ pub(crate) fn run_workspace_command(args: WorkspaceCommandInternalArgs) -> Resul
 
     attach_helper_to_workspace_cgroup(&args.cgroup_path)?;
 
+    // Extra environment (incl. resolved per-command secrets) arrives as
+    // JSON on a passed fd, read to EOF here in the parent helper before
+    // either fork so both children inherit the same parsed set.
+    let extra_env: Vec<(String, String)> = match args.env_fd {
+        None => Vec::new(),
+        Some(fd) => {
+            use std::io::Read as _;
+            let mut file = unsafe { File::from_raw_fd(fd) };
+            let mut raw = String::new();
+            file.read_to_string(&mut raw)
+                .context("failed to read env descriptor")?;
+            let parsed: serde_json::Value =
+                serde_json::from_str(&raw).context("env descriptor is not valid JSON")?;
+            let mut env = Vec::new();
+            if let Some(items) = parsed.get("env").and_then(serde_json::Value::as_array) {
+                for item in items {
+                    if let Some(pair) = item.as_array() {
+                        if let (Some(name), Some(value)) = (
+                            pair.first().and_then(serde_json::Value::as_str),
+                            pair.get(1).and_then(serde_json::Value::as_str),
+                        ) {
+                            env.push((name.to_string(), value.to_string()));
+                        }
+                    }
+                }
+            }
+            env
+        }
+    };
+
     let namespaces = NamespaceHandles::from_optional_fds(
         args.runtime_pid,
         [
@@ -67,7 +97,7 @@ pub(crate) fn run_workspace_command(args: WorkspaceCommandInternalArgs) -> Resul
                     &args.workspace_id,
                     &args.command,
                     None,
-                    &[],
+                    &extra_env,
                 ) {
                     eprintln!("enclave: {err:#}");
                     std::process::exit(1);
@@ -104,7 +134,7 @@ pub(crate) fn run_workspace_command(args: WorkspaceCommandInternalArgs) -> Resul
                 &args.workspace_id,
                 &args.command,
                 None,
-                &[],
+                &extra_env,
             ) {
                 eprintln!("enclave: {err:#}");
                 std::process::exit(1);

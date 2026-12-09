@@ -197,8 +197,8 @@ pub(crate) use create::{commit_prepared_creates, prepare_workspace_create_resolv
 pub use create::{create_workspace, create_workspace_with_options, WorkspaceCreateOptions};
 pub(crate) use exec::spawn_workspace_command_detached;
 pub(crate) use exec::{
-    attach_slave, cancel_group, resize_pty, spawn_streaming, stream_secrets, RotatingScrubber,
-    StreamInput, StreamingOptions,
+    attach_slave, cancel_group, parse_exec_env, parse_exec_secrets, resize_pty, spawn_streaming,
+    stream_secrets, RotatingScrubber, StreamInput, StreamingOptions,
 };
 pub use exec::{
     exec_workspace_command, exec_workspace_command_with_options, WorkspaceExecOptions,

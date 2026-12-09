@@ -206,7 +206,9 @@ pub(crate) fn dispatch(
             )?;
             Ok(serde_json::to_value(stats)?)
         }
-        Action::WorkspaceList => dispatch_workspace_list(&request.params, config),
+        Action::WorkspaceList => {
+            dispatch_workspace_list(&request.params, config, &services.lease_manager)
+        }
         Action::WorkspaceRemove => {
             dispatch_workspace_target(&request.params, config, "remove", port_publisher, services)
         }

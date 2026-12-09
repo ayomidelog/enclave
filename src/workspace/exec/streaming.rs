@@ -19,12 +19,18 @@ pub struct StreamingOptions {
     pub pty: bool,
     pub rows: u16,
     pub cols: u16,
+    /// Caller-supplied environment for the command (validated like buffered exec).
+    pub env: Vec<(String, String)>,
+    /// Per-command secret references, resolved at spawn like buffered exec.
+    pub secrets: Vec<super::WorkspaceExecSecret>,
 }
 
 impl Default for StreamingOptions {
     fn default() -> Self {
         Self {
             pty: false,
+            env: Vec::new(),
+            secrets: Vec::new(),
             rows: 24,
             cols: 80,
         }
@@ -109,11 +115,30 @@ pub fn spawn(
     let runtime = workspace_runtime_info(state_dir, sandbox_selector, workspace_selector)?;
     let injected = super::credentials::refresh(state_dir, &workspace, runtime.runtime_pid)?;
     super::credentials::record_injection(state_dir, &workspace, &injected);
-    let secrets: Vec<String> = injected
+    let mut secrets: Vec<String> = injected
         .into_iter()
         .map(|credential| credential.token)
         .filter(|token| !token.is_empty())
         .collect();
+    // Per-command secrets/env (stream parity with buffered exec): resolved
+    // values join the scrub set and ride to the helper over a passed fd,
+    // never argv (cmdline is readable by same-uid processes).
+    let resolved_secrets =
+        super::credentials::resolve_exec_secrets(state_dir, &workspace, &options.secrets)?;
+    let mut helper_env: Vec<(String, String)> = options.env.clone();
+    for secret in &resolved_secrets {
+        if !secret.token.is_empty() {
+            secrets.push(secret.token.clone());
+        }
+        if !helper_env.iter().any(|(name, _)| name == &secret.env_var) {
+            helper_env.push((secret.env_var.clone(), secret.token.clone()));
+        }
+    }
+    for (_, value) in &options.env {
+        if !value.is_empty() {
+            secrets.push(value.clone());
+        }
+    }
     let effective_cwd = crate::workspace::sanitize_workspace_cwd(cwd);
 
     let logged_command: Vec<String> = command
@@ -149,10 +174,38 @@ pub fn spawn(
         None
     };
     let ready_fd = ready.as_ref().map(|(_, writer)| writer.as_raw_fd());
+    // Env/secrets channel: a socketpair whose read end the helper inherits
+    // as --env-fd. The JSON payload is written after spawn (the helper
+    // reads it to EOF before exec'ing the command).
+    let (env_reader, env_writer) = if helper_env.is_empty() {
+        (None, None)
+    } else {
+        let (reader, writer) =
+            UnixStream::pair().context("failed to create the stream env channel")?;
+        use std::os::fd::AsRawFd;
+        let fd = reader.as_raw_fd();
+        // Survive the helper exec: clear CLOEXEC on the read end.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+        }
+        (Some(reader), Some(writer))
+    };
+    let env_fd = env_reader.as_ref().map(|reader| {
+        use std::os::fd::AsRawFd;
+        reader.as_raw_fd()
+    });
     let exe = std::env::current_exe().context("failed to resolve the enclave executable")?;
     let mut process = Command::new(exe);
     process
-        .args(args(&runtime, &effective_cwd, command, slave_fd, ready_fd))
+        .args(args(
+            &runtime,
+            &effective_cwd,
+            command,
+            slave_fd,
+            ready_fd,
+            env_fd,
+        ))
         .stderr(Stdio::piped())
         .stdin(if pty.is_some() {
             Stdio::null()
@@ -173,7 +226,14 @@ pub fn spawn(
             }
         });
     }
-    let mut child = match process.spawn() {
+    let spawn_result = process.spawn();
+    if let Some(mut writer) = env_writer {
+        use std::io::Write as _;
+        let payload = serde_json::json!({ "env": helper_env });
+        let _ = writeln!(writer, "{payload}");
+        drop(writer);
+    }
+    let mut child = match spawn_result {
         Ok(child) => child,
         Err(error) => {
             job.status = jobs::JobStatus::Failed;
@@ -368,6 +428,7 @@ fn args(
     command: &[String],
     pty_slave_fd: Option<i32>,
     ready_fd: Option<i32>,
+    env_fd: Option<i32>,
 ) -> Vec<String> {
     let mut args = vec![
         "internal".to_string(),
@@ -393,6 +454,10 @@ fn args(
     }
     if let Some(fd) = ready_fd {
         args.push("--ready-fd".to_string());
+        args.push(fd.to_string());
+    }
+    if let Some(fd) = env_fd {
+        args.push("--env-fd".to_string());
         args.push(fd.to_string());
     }
     args.extend(command.iter().cloned());

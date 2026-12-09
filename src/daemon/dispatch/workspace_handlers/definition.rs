@@ -5,10 +5,32 @@ use super::*;
 pub(in crate::daemon::dispatch) fn dispatch_workspace_list(
     params: &Value,
     config: &DaemonConfig,
+    lease_manager: &crate::daemon::lease_manager::LeaseManager,
 ) -> Result<Value> {
+    let project = crate::project::current();
+    let leases = lease_manager.list_for(&project);
+    let mark_leased = |items: &mut [workspace::WorkspaceListItem], sandbox_id: Option<&str>| {
+        for item in items.iter_mut() {
+            let matching = leases.iter().find(|lease| {
+                lease.target.workspace.as_deref() == Some(item.id.as_str())
+                    || (sandbox_id.is_some() && lease.target.sandbox.as_deref() == sandbox_id)
+            });
+            if let Some(lease) = matching {
+                item.leased = true;
+                item.lease_id = Some(lease.lease_id.clone());
+            }
+        }
+    };
     let sandbox_id = params.get("sandbox_id").and_then(Value::as_str);
     if let Some(selector) = sandbox_id {
-        let items = workspace::list_workspace_items(&config.state_dir, selector)?;
+        let mut items = workspace::list_workspace_items(&config.state_dir, selector)?;
+        // Lease targets carry canonical ids; resolve the selector once so
+        // sandbox-wide leases match too.
+        let resolved = crate::registry::with_registry(&config.state_dir, |registry| {
+            crate::sandbox::resolve_sandbox_id(registry, selector)
+        })
+        .ok();
+        mark_leased(&mut items, resolved.as_deref().or(Some(selector)));
         return Ok(serde_json::to_value(items)?);
     }
     let workspaces = workspace::list_workspaces(&config.state_dir, None)?;

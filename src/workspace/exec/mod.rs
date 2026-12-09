@@ -14,6 +14,7 @@ mod detached;
 mod pty;
 mod streaming;
 
+use serde_json::Value;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -38,6 +39,86 @@ pub(crate) use credentials::{stream_secrets, RotatingScrubber};
 pub(crate) use detached::spawn_workspace_command_detached;
 pub(crate) use pty::{attach_slave, resize as resize_pty};
 pub(crate) use streaming::{cancel_group, spawn as spawn_streaming, StreamInput, StreamingOptions};
+
+pub(crate) fn parse_exec_env(params: &Value) -> Result<Vec<(String, String)>> {
+    let invalid =
+        |message: String| crate::error::coded(crate::error::ErrorCode::InvalidRequest, message);
+    let Some(value) = params.get("env") else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid("env must be an object of string values".to_string()))?;
+    if object.len() > 64 {
+        return Err(invalid("env may contain at most 64 entries".to_string()));
+    }
+    let mut env = Vec::with_capacity(object.len());
+    let mut total = 0usize;
+    for (name, value) in object {
+        let value = value
+            .as_str()
+            .ok_or_else(|| invalid(format!("environment value for {name} must be a string")))?;
+        let mut chars = name.chars();
+        let Some(first) = chars.next() else {
+            return Err(invalid(
+                "environment variable names must not be empty".to_string(),
+            ));
+        };
+        if !(first.is_ascii_alphabetic() || first == '_')
+            || !chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
+        {
+            return Err(invalid(format!(
+                "invalid environment variable name '{name}'"
+            )));
+        }
+        if name.contains('\0') || value.contains('\0') {
+            return Err(invalid(
+                "environment entries must not contain NUL bytes".to_string(),
+            ));
+        }
+        total = total.saturating_add(name.len()).saturating_add(value.len());
+        if total > 16 * 1024 {
+            return Err(invalid("environment entries exceed 16 KiB".to_string()));
+        }
+        env.push((name.clone(), value.to_string()));
+    }
+    Ok(env)
+}
+
+pub(crate) fn parse_exec_secrets(params: &Value) -> Result<Vec<super::WorkspaceExecSecret>> {
+    let Some(value) = params.get("secrets") else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("secrets must be an array"))?;
+    if items.len() > 32 {
+        bail!("at most 32 per-command secrets may be requested");
+    }
+    items
+        .iter()
+        .map(|item| {
+            let name = item
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("each secret requires a string 'name'"))?;
+            let source = item
+                .get("source")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("each secret requires a string 'source'"))?;
+            Ok(super::WorkspaceExecSecret {
+                name: name.to_string(),
+                source: source.to_string(),
+            })
+        })
+        .collect()
+}
 
 /// One credential a caller asks for on a single command.
 ///

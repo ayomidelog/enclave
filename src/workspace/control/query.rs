@@ -49,6 +49,12 @@ pub fn list_workspace_items(
                 id: workspace.id.clone(),
                 name: workspace.name.clone(),
                 status: workspace.status.clone(),
+                last_request_at: workspace.last_request_at.clone(),
+                last_process_activity_at: workspace.last_process_activity_at.clone(),
+                last_stopped_at: workspace.last_stopped_at.clone(),
+                keep_running: workspace.keep_running,
+                leased: false,
+                lease_id: None,
             });
         }
         items.sort_by(|a, b| a.id.cmp(&b.id));

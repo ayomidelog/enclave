@@ -106,8 +106,8 @@ pub(in crate::daemon::dispatch) fn dispatch_workspace_exec(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let stdin = parse_exec_stdin(params)?;
-    let secrets = parse_exec_secrets(params)?;
-    let env = parse_exec_env(params)?;
+    let secrets = workspace::parse_exec_secrets(params)?;
+    let env = workspace::parse_exec_env(params)?;
     if background && stdin.is_some() {
         bail!("background exec does not support stdin");
     }
@@ -208,86 +208,6 @@ fn check_legacy_exec_cwd(
         }
     }
     Ok(())
-}
-
-fn parse_exec_env(params: &Value) -> Result<Vec<(String, String)>> {
-    let invalid =
-        |message: String| crate::error::coded(crate::error::ErrorCode::InvalidRequest, message);
-    let Some(value) = params.get("env") else {
-        return Ok(Vec::new());
-    };
-    if value.is_null() {
-        return Ok(Vec::new());
-    }
-    let object = value
-        .as_object()
-        .ok_or_else(|| invalid("env must be an object of string values".to_string()))?;
-    if object.len() > 64 {
-        return Err(invalid("env may contain at most 64 entries".to_string()));
-    }
-    let mut env = Vec::with_capacity(object.len());
-    let mut total = 0usize;
-    for (name, value) in object {
-        let value = value
-            .as_str()
-            .ok_or_else(|| invalid(format!("environment value for {name} must be a string")))?;
-        let mut chars = name.chars();
-        let Some(first) = chars.next() else {
-            return Err(invalid(
-                "environment variable names must not be empty".to_string(),
-            ));
-        };
-        if !(first.is_ascii_alphabetic() || first == '_')
-            || !chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
-        {
-            return Err(invalid(format!(
-                "invalid environment variable name '{name}'"
-            )));
-        }
-        if name.contains('\0') || value.contains('\0') {
-            return Err(invalid(
-                "environment entries must not contain NUL bytes".to_string(),
-            ));
-        }
-        total = total.saturating_add(name.len()).saturating_add(value.len());
-        if total > 16 * 1024 {
-            return Err(invalid("environment entries exceed 16 KiB".to_string()));
-        }
-        env.push((name.clone(), value.to_string()));
-    }
-    Ok(env)
-}
-
-fn parse_exec_secrets(params: &Value) -> Result<Vec<workspace::WorkspaceExecSecret>> {
-    let Some(value) = params.get("secrets") else {
-        return Ok(Vec::new());
-    };
-    if value.is_null() {
-        return Ok(Vec::new());
-    }
-    let items = value
-        .as_array()
-        .ok_or_else(|| anyhow::anyhow!("secrets must be an array"))?;
-    if items.len() > 32 {
-        bail!("at most 32 per-command secrets may be requested");
-    }
-    items
-        .iter()
-        .map(|item| {
-            let name = item
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| anyhow::anyhow!("each secret requires a string 'name'"))?;
-            let source = item
-                .get("source")
-                .and_then(Value::as_str)
-                .ok_or_else(|| anyhow::anyhow!("each secret requires a string 'source'"))?;
-            Ok(workspace::WorkspaceExecSecret {
-                name: name.to_string(),
-                source: source.to_string(),
-            })
-        })
-        .collect()
 }
 
 fn parse_exec_stdin(params: &Value) -> Result<Option<Vec<u8>>> {

@@ -199,6 +199,11 @@ pub struct WorkspaceCommandInternalArgs {
     /// Report the pty command's host pid on this descriptor after forking.
     #[arg(long)]
     pub ready_fd: Option<i32>,
+    /// Read a JSON `{"env":[[k,v],...]}` document of extra environment to
+    /// EOF from this descriptor before exec (never argv: values may be
+    /// secrets and cmdline is same-uid readable).
+    #[arg(long)]
+    pub env_fd: Option<i32>,
     #[arg(long)]
     pub root_fd: Option<i32>,
     #[arg(long)]
@@ -231,6 +236,11 @@ pub struct WorkspaceFileReceiveArgs {
     /// Report the pty command's host pid on this descriptor after forking.
     #[arg(long)]
     pub ready_fd: Option<i32>,
+    /// Read a JSON `{"env":[[k,v],...]}` document of extra environment to
+    /// EOF from this descriptor before exec (never argv: values may be
+    /// secrets and cmdline is same-uid readable).
+    #[arg(long)]
+    pub env_fd: Option<i32>,
     #[arg(long)]
     pub root_fd: Option<i32>,
     #[arg(long)]
