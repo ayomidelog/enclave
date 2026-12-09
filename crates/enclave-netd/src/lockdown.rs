@@ -165,7 +165,7 @@ fn install_seccomp_filter() -> Result<()> {
 /// break every spawn. Unprivileged `clone3` cannot create
 /// namespaces without capabilities we already dropped.
 fn denied_syscalls() -> Vec<u32> {
-    vec![
+    let mut syscalls = vec![
         libc::SYS_acct as u32,
         libc::SYS_add_key as u32,
         libc::SYS_bpf as u32,
@@ -182,7 +182,6 @@ fn denied_syscalls() -> Vec<u32> {
         libc::SYS_kexec_file_load as u32,
         libc::SYS_kexec_load as u32,
         libc::SYS_keyctl as u32,
-        libc::SYS_mknod as u32,
         libc::SYS_mknodat as u32,
         libc::SYS_mount as u32,
         libc::SYS_mount_setattr as u32,
@@ -206,7 +205,11 @@ fn denied_syscalls() -> Vec<u32> {
         libc::SYS_umount2 as u32,
         libc::SYS_unshare as u32,
         libc::SYS_userfaultfd as u32,
-    ]
+    ];
+    // aarch64 has no mknod syscall (asm-generic provides mknodat only).
+    #[cfg(not(target_arch = "aarch64"))]
+    syscalls.push(libc::SYS_mknod as u32);
+    syscalls
 }
 
 fn stmt(code: u16, k: u32) -> libc::sock_filter {

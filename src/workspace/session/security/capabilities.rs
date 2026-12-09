@@ -295,7 +295,6 @@ pub(super) fn denied_syscalls(allow_clone3: bool, deny_signals_and_ns_clone: boo
         libc::SYS_kexec_file_load as u32,
         libc::SYS_kexec_load as u32,
         libc::SYS_keyctl as u32,
-        libc::SYS_mknod as u32,
         libc::SYS_mknodat as u32,
         libc::SYS_mount as u32,
         libc::SYS_mount_setattr as u32,
@@ -331,6 +330,9 @@ pub(super) fn denied_syscalls(allow_clone3: bool, deny_signals_and_ns_clone: boo
         syscalls.push(libc::SYS_tkill as u32);
         syscalls.push(libc::SYS_tgkill as u32);
     }
+    // aarch64 has no mknod syscall (asm-generic provides mknodat only).
+    #[cfg(not(target_arch = "aarch64"))]
+    syscalls.push(libc::SYS_mknod as u32);
     syscalls
 }
 
