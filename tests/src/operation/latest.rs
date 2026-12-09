@@ -14,6 +14,17 @@ fn the_latest_operation_is_the_most_recently_updated_one() {
     let first_id = first.id().to_string();
     let first = first.succeed().expect("finish first");
 
+    // Backdate the first record. Journal timestamps have millisecond
+    // resolution, and on a fast runner both operations can finish inside
+    // the same millisecond; the ordering under test must not depend on
+    // the filesystem returning the records in creation order.
+    let first_path = state.join("operations").join(format!("{first_id}.json"));
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&first_path).expect("read first record"))
+            .expect("parse first record");
+    raw["updated_at"] = serde_json::json!("2000-01-01T00:00:00.000Z");
+    fs::write(&first_path, raw.to_string()).expect("backdate first record");
+
     let second = Journal::begin(&state, "workspace.stop", "sb/two").expect("begin second");
     let second_id = second.id().to_string();
     let second = second.fail("veth still exists").expect("fail second");

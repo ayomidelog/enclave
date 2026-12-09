@@ -172,7 +172,15 @@ pub fn list(state_dir: &Path, limit: usize) -> Result<Vec<OperationRecord>> {
         };
         records.push(record);
     }
-    records.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    // Millisecond timestamps can tie; fall back to started_at and then id so
+    // the order does not depend on the order read_dir returned the files.
+    records.sort_by(|left, right| {
+        right
+            .updated_at
+            .cmp(&left.updated_at)
+            .then_with(|| right.started_at.cmp(&left.started_at))
+            .then_with(|| right.id.cmp(&left.id))
+    });
     records.truncate(limit);
     Ok(records)
 }
@@ -348,9 +356,21 @@ fn latest_in(state_dir: &Path, project: Option<&str>) -> Result<Option<Operation
         if project.is_some_and(|project| record.project != project) {
             continue;
         }
-        let newer = latest
-            .as_ref()
-            .is_none_or(|current| record.updated_at > current.updated_at);
+        // Millisecond timestamps can tie when two operations finish inside
+        // the same millisecond. Fall back to started_at and then id so the
+        // answer is the same whichever order read_dir returns the files in,
+        // rather than whichever record happened to be scanned first.
+        let newer = latest.as_ref().is_none_or(|current| {
+            (
+                record.updated_at.as_str(),
+                record.started_at.as_str(),
+                record.id.as_str(),
+            ) > (
+                current.updated_at.as_str(),
+                current.started_at.as_str(),
+                current.id.as_str(),
+            )
+        });
         if newer {
             latest = Some(record);
         }
