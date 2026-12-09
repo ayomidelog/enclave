@@ -167,6 +167,7 @@ pub(super) fn execute(
         | Route::Doctor) => daemon::execute(r, request, body, env),
         r @ (Route::ExecStream(_, _)
         | Route::FileStream(_, _)
+        | Route::FileUploadStream(_, _)
         | Route::LogStream(_, _)
         | Route::StatsStream(_, _)
         | Route::WorkspaceNetworkLogStream(_, _)

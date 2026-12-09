@@ -114,3 +114,21 @@ console.log(await enc.network.summary({ workspace: "app" }));
 ## Troubleshooting
 
 Every failure is an `EnclaveError` with a stable `code`. Look the code up in [docs/errors.md](../../docs/errors.md) for its cause and fix, and pass the `operationId` to `enclave trace` for the phases, logs, and audit entries behind it.
+
+## Unprivileged access
+
+You do not need root to use the SDK against a daemon you can reach. Two
+supported paths:
+
+- **Socket group.** Point the daemon at a group with `--socket-group <name>`
+  (the socket is then `0660` owned by that group). Add your user to the
+  group, then `Enclave.connect({ socketPath })` as that user — no sudo, no
+  CLI shell-outs.
+- **TLS + token.** Enable the daemon's mTLS listener and pass
+  `remote: { address, ca, cert, key, token }` (or the `ENCLAVE_TLS_*` /
+  `ENCLAVE_TOKEN` environment variables). The token travels as a bearer
+  token and can be scoped by the daemon's policy templates.
+
+Discover what a given daemon supports with `await enc.capabilities()` —
+feature flags for streaming, leases, templates, network policy depth,
+mTLS, and more — before calling APIs that depend on them.

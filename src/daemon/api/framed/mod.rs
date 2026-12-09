@@ -1,6 +1,7 @@
 //! One-way framed streams for files, logs, and resource stats.
 
 mod file;
+mod file_upload;
 mod logs;
 mod network_log;
 mod snapshot;
@@ -25,6 +26,17 @@ pub(super) fn file(
     workspace: &str,
 ) -> Result<(), ApiError> {
     file::run(stream, request, config, operation_id, sandbox, workspace)
+}
+
+pub(super) fn file_upload(
+    stream: &mut UnixStream,
+    request: &HttpRequest,
+    config: &DaemonConfig,
+    operation_id: &str,
+    sandbox: &str,
+    workspace: &str,
+) -> Result<(), ApiError> {
+    file_upload::run(stream, request, config, operation_id, sandbox, workspace)
 }
 
 pub(super) fn logs(

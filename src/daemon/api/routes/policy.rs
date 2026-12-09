@@ -99,6 +99,7 @@ impl Route {
             }
             Self::ExecStream(_, _) => "workspace.exec",
             Self::FileStream(_, _) => "workspace.cp",
+            Self::FileUploadStream(_, _) => "workspace.cp",
             Self::LogStream(_, _) => "workspace.logs",
             Self::StatsStream(_, _) => "workspace.status",
             Self::WorkspaceNetworkGet(_, _)
@@ -184,6 +185,12 @@ impl Route {
                 WorkspaceAction::Keep => "workspace.update",
                 WorkspaceAction::Files => "workspace.cp",
                 WorkspaceAction::Ls => "workspace.status",
+                WorkspaceAction::FileStat
+                | WorkspaceAction::FileMkdir
+                | WorkspaceAction::FileRemove
+                | WorkspaceAction::FileRename
+                | WorkspaceAction::FileCopy
+                | WorkspaceAction::FileChecksum => "workspace.cp",
                 WorkspaceAction::Remove => "workspace.remove",
                 WorkspaceAction::CommandBegin => "workspace.command.begin",
                 WorkspaceAction::CommandEnd => "workspace.command.end",

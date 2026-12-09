@@ -328,7 +328,7 @@ setup = ["printf scoped > /home/scoped-marker"]
         "template",
         "fetch",
         "--git",
-        repo.to_str().expect("repo path"),
+        &format!("file://{}", repo.display()),
     ]);
     client
         .get("/v1/templates/child/1.1.0")

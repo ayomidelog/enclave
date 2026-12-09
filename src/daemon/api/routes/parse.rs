@@ -410,6 +410,51 @@ impl Route {
             (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "ls"]) => Ok(
                 Self::WorkspaceAction(decode(sandbox), decode(workspace), WorkspaceAction::Ls),
             ),
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "files", "stat"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::FileStat,
+                ))
+            }
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "files", "mkdir"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::FileMkdir,
+                ))
+            }
+            (Method::Delete, ["sandboxes", sandbox, "workspaces", workspace, "files"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::FileRemove,
+                ))
+            }
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "files", "rename"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::FileRename,
+                ))
+            }
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "files", "copy"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::FileCopy,
+                ))
+            }
+            (Method::Get, ["sandboxes", sandbox, "workspaces", workspace, "files", "checksum"]) => {
+                Ok(Self::WorkspaceAction(
+                    decode(sandbox),
+                    decode(workspace),
+                    WorkspaceAction::FileChecksum,
+                ))
+            }
+            (Method::Post, ["sandboxes", sandbox, "workspaces", workspace, "files", "stream"]) => {
+                Ok(Self::FileUploadStream(decode(sandbox), decode(workspace)))
+            }
             (Method::Post, ["network", "validate"]) => Ok(Self::NetworkValidate),
             (Method::Post, ["network", "lists"]) => Ok(Self::NetworkListCreate),
             (Method::Post, ["network", "lists", "refresh"]) => Ok(Self::NetworkListRefresh),

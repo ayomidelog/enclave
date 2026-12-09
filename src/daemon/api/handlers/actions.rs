@@ -326,5 +326,23 @@ pub(super) fn workspace_action(
         ),
         WorkspaceAction::Files => super::super::files::write_file(request, sandbox, workspace, env),
         WorkspaceAction::Ls => super::super::files::list(request, sandbox, workspace, env),
+        WorkspaceAction::FileStat => {
+            super::super::files::stat_file(request, sandbox, workspace, env)
+        }
+        WorkspaceAction::FileMkdir => {
+            super::super::files::mkdir(request, sandbox, workspace, env)
+        }
+        WorkspaceAction::FileRemove => {
+            super::super::files::remove_file(request, sandbox, workspace, env)
+        }
+        WorkspaceAction::FileRename => {
+            super::super::files::rename_file(request, body, sandbox, workspace, env)
+        }
+        WorkspaceAction::FileCopy => {
+            super::super::files::copy_file(request, body, sandbox, workspace, env)
+        }
+        WorkspaceAction::FileChecksum => {
+            super::super::files::checksum(request, sandbox, workspace, env)
+        }
     }
 }

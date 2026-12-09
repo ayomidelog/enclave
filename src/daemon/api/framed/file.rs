@@ -59,6 +59,17 @@ pub(super) fn run(
             )
         })?,
     };
+    // Optional length cap: ranged reads of one file without holding the
+    // whole follow loop open for the rest of the file.
+    let length = match request.query.get("length") {
+        None => None,
+        Some(raw) => Some(raw.parse::<u64>().map_err(|_| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("length must be a non-negative integer, got '{raw}'"),
+            )
+        })?),
+    };
     let mut file = File::open(&target)
         .map_err(|error| ApiError::new(ErrorCode::PathNotFound, format!("{path}: {error}")))?;
     if offset > 0 {
@@ -78,17 +89,29 @@ pub(super) fn run(
         crate::workspace::RotatingScrubber::new(&config.state_dir, workspace_metadata, &secrets);
     let mut buffer = vec![0_u8; CHUNK];
     let mut complete = false;
+    let mut remaining = length;
     loop {
         if upgrade.cancelled() {
             break;
         }
-        match file.read(&mut buffer) {
+        if remaining == Some(0) {
+            complete = true;
+            break;
+        }
+        let want = match remaining {
+            Some(left) => buffer.len().min(left as usize),
+            None => buffer.len(),
+        };
+        match file.read(&mut buffer[..want]) {
             Ok(0) if follow => upgrade.sleep(FOLLOW_POLL),
             Ok(0) => {
                 complete = true;
                 break;
             }
             Ok(read) => {
+                if let Some(left) = remaining.as_mut() {
+                    *left = left.saturating_sub(read as u64);
+                }
                 let clean = scrubber.push(&buffer[..read]);
                 if !clean.is_empty() && writer.send_data(&flow, FrameType::Stdout, &clean).is_err()
                 {

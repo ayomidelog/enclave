@@ -249,8 +249,15 @@ fn ensure_start_capacity(
     Ok(())
 }
 
-/// Roll a failed launch back to `Stopped`, tearing down anything the partial
-/// launch left behind (workspace storage mounts, cgroups, network, `/tmp`).
+/// Roll a failed launch's record back to `Stopped`.
+///
+/// Record-only on purpose: the post-launch rollback paths
+/// (`rollback_uncommitted_start` / `rollback_commit_failed_start`) already
+/// tore the host state down before calling this, and the pre-launch
+/// failure path (e.g. a foreign interface holding the veth name) must not
+/// let a teardown refusal - deleting that foreign interface is exactly
+/// what must not happen - strand the record in `Starting`, or no later
+/// start could ever be attempted again.
 pub(crate) fn mark_workspace_start_failed(
     state_dir: &std::path::Path,
     sandbox_id: &str,
@@ -261,7 +268,7 @@ pub(crate) fn mark_workspace_start_failed(
             .sandboxes
             .get_mut(sandbox_id)
             .ok_or_else(|| anyhow!("sandbox '{}' not found", sandbox_id))?;
-        set_workspace_stopped(sandbox, workspace_id).map(|_| ())
+        mark_workspace_stopped(sandbox, workspace_id).map(|_| ())
     })
 }
 

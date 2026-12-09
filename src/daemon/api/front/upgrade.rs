@@ -12,6 +12,14 @@ pub(crate) fn serve_stream(
     peer_uid: u32,
 ) -> Option<Processed> {
     let streamed = match &route {
+        routes::Route::FileUploadStream(sandbox, workspace) => Some(framed::file_upload(
+            stream,
+            request,
+            config,
+            operation_id,
+            sandbox,
+            workspace,
+        )),
         routes::Route::FileStream(sandbox, workspace) => Some(framed::file(
             stream,
             request,
