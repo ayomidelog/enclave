@@ -1256,7 +1256,7 @@ test("reads project usage and history", async () => {
 });
 
 test("reads connection files for zero-config connect", async () => {
-  const { parseConnectionFile, readConnectionFile } = await import("../dist/connection-file.js");
+  const { parseConnectionFile, readConnectionFile } = await import("../dist/esm/connection-file.js");
   const parsed = parseConnectionFile(`
 # a comment
 [connection]

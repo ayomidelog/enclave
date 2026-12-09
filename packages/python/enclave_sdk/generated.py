@@ -313,6 +313,12 @@ class WorkspaceListItem:
     id: str
     name: str
     status: WorkspaceStatus
+    keep_running: bool | None = None
+    last_process_activity_at: str | None = None
+    last_request_at: str | None = None
+    last_stopped_at: str | None = None
+    lease_id: str | None = None
+    leased: bool | None = None
 
 WorkspaceStatus = Literal['running', 'stopped'] | Literal['starting'] | Literal['paused'] | Literal['stopping']
 
