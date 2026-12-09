@@ -204,7 +204,7 @@ jobs:
           sha256sum -c ${{ matrix.archive }}.tar.gz.sha256
           work=$(mktemp -d)
           tar -xzf ${{ matrix.archive }}.tar.gz -C "$work"
-          "$work/${{ matrix.archive }}" --version
+          "$work/enclave" --version
 
       - name: Upload the archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
