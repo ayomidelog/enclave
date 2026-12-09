@@ -31,12 +31,12 @@ pub(super) fn authorize(auth: &AuthContext<'_>) -> Result<u32, HttpResponse> {
         peer_uid,
         client,
     } = *auth;
-    if !services.rate_limiter.allow(peer_uid) {
+    if !services.rate_limiter.allow(peer_uid, project) {
         return Err(failure(
             operation_id.to_string(),
             ApiError::new(
                 ErrorCode::RateLimited,
-                format!("request rate exceeded for uid {peer_uid}"),
+                format!("request rate exceeded for uid {peer_uid} in project {project}"),
             )
             .with_retry_after_ms(1_000),
         ));

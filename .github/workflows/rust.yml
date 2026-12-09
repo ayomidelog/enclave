@@ -256,7 +256,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar \
-            openssl openssh-client openssh-server musl-tools
+            openssl openssh-client openssh-server musl-tools minisign
 
       - name: Build the test binaries
         run: |
@@ -324,7 +324,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar \
-            openssl openssh-client openssh-server musl-tools
+            openssl openssh-client openssh-server musl-tools minisign
 
       - name: Build the test binaries
         run: |

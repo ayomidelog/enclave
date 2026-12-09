@@ -137,7 +137,16 @@ def pull(image, path):
                 target = os.path.realpath(os.path.join(path, member.name))
                 if os.path.commonpath([target, os.path.realpath(path)]) != os.path.realpath(path):
                     raise RuntimeError(f"layer escapes rootfs: {member.name}")
-            archive.extractall(path)
+            # Real images carry absolute symlinks (/bin/arch ->
+            # /usr/bin/arch) and device nodes; Python 3.14's default
+            # "data" filter rejects both. The daemon validates and
+            # rewrites the extracted tree before installing it, and the
+            # member-name escape check above bounds extraction, so trust
+            # the archive here. Older Pythons lack the filter parameter.
+            try:
+                archive.extractall(path, filter="fully_trusted")
+            except TypeError:
+                archive.extractall(path)
 
 
 def main():

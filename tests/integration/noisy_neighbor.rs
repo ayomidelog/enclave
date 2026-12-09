@@ -161,14 +161,23 @@ fn is_timeout(error: &enclave_client::ClientError) -> bool {
 
 fn ensure_quiet(socket: &std::path::Path) -> Duration {
     let started = Instant::now();
-    Client::new(socket)
-        .with_project("quiet")
-        .put(
+    // The shared global rate cap can still refuse a quiet ensure under
+    // flood; that refusal is retryable by contract, so retry briefly
+    // instead of failing the sample. Latency stays honest: backoff is
+    // inside the measured window.
+    for attempt in 0..20 {
+        match Client::new(socket).with_project("quiet").put(
             "/v1/sandboxes/quiet-box/workspaces/app",
             Some(&json!({ "start": true })),
-        )
-        .expect("quiet ensure");
-    started.elapsed()
+        ) {
+            Ok(_) => return started.elapsed(),
+            Err(error) if is_retryable(&error) && attempt + 1 < 20 => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => panic!("quiet ensure: {error}"),
+        }
+    }
+    unreachable!("retry loop always returns or panics")
 }
 
 fn sample_ensure_p95(socket: &std::path::Path) -> Duration {

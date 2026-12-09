@@ -81,6 +81,9 @@ fi
 
 # The lease SIGKILL test holds a bound lease from a child process it then kills,
 # and a short inline script is the only holder a test can SIGKILL by pid.
+if ! command -v minisign >/dev/null 2>&1; then
+  missing+=("minisign (the template signing tests) - install minisign")
+fi
 if ! command -v python3 >/dev/null 2>&1; then
   missing+=("python3 (the lease-holder probe) - install python3")
 fi

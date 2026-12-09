@@ -25,23 +25,24 @@ pub(crate) fn interface_is_workspace_veth(veth_host: &str) -> bool {
 
 pub fn remove_veth(veth_host: &str, workspace_id: &str) -> Result<()> {
     const MAX_ATTEMPTS: usize = 3;
-    // Ours for deletion: the enclave naming scheme, the hash of THIS
-    // workspace's id encoded in the name, and either bridge membership or
-    // a missing bridge (membership is unanswerable once the bridge itself
-    // is gone, e.g. mid-destroy ordering). An interface with our name
-    // shape that fails the hash check is left alone: the name is
-    // derivable, so holding it is not evidence of ownership.
+    // Ours for deletion: the hash of THIS workspace's id encoded in the
+    // name. Cleanup derives the name from (address, workspace_id), so a
+    // hash match attributes the interface to this workspace. Bridge
+    // membership is deliberately not required: deleting and recreating
+    // the shared bridge (idle cleanup by any daemon on the host) detaches
+    // legitimately-owned veths without deleting them, and refusing then
+    // bricks every later destroy of that workspace. The residual risk is
+    // a same-named foreign interface planted by host root, which already
+    // owns the host. An interface whose hash does not match is left
+    // alone: the name shape alone is not evidence of ownership.
     let ours = super::veth::hash_from_name(veth_host)
-        .is_some_and(|hash| hash == super::veth::workspace_hash(workspace_id))
-        && (super::bridge::is_bridge_member(veth_host)
-            || !super::veth::interface_exists(super::bridge::BRIDGE_NAME).unwrap_or(false));
+        .is_some_and(|hash| hash == super::veth::workspace_hash(workspace_id));
     if !ours {
         if veth_is_present(veth_host) {
             // Not absent: reporting Ok here let cleanup mark veth_absent
             // (and is_complete pass) while the interface still exists.
             anyhow::bail!(
-                "refusing to delete interface {veth_host}: it is not a workspace veth attached to {}",
-                super::bridge::BRIDGE_NAME
+                "refusing to delete interface {veth_host}: it is not this workspace's veth"
             );
         }
         return Ok(());

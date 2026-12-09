@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 pub(crate) struct RateLimiter {
     window: Duration,
     max_requests: usize,
-    per_uid: Mutex<HashMap<u32, RateLimitState>>,
+    per_uid: Mutex<HashMap<(u32, String), RateLimitState>>,
     global: Mutex<RateLimitState>,
     global_max_requests: usize,
 }
@@ -47,18 +47,23 @@ impl RateLimiter {
     /// Checking (and consuming) global first let per-uid-rejected
     /// requests burn the shared global budget, so one abusive uid could
     /// drain it for everyone.
-    pub(crate) fn allow(&self, uid: u32) -> bool {
-        if !self.try_consume_per_uid(uid) {
+    /// Budgets are per (uid, project): the project is the tenancy unit
+    /// everywhere else (quotas, policy scope), so one project's flood must
+    /// not spend another project's budget when both arrive under one uid
+    /// (root-run tooling). A uid can still multiply its allowance by
+    /// creating projects, which is why the shared global cap stays.
+    pub(crate) fn allow(&self, uid: u32, project: &str) -> bool {
+        if !self.try_consume_per_uid(uid, project) {
             return false;
         }
         if !self.try_consume_global() {
-            self.rollback_per_uid(uid);
+            self.rollback_per_uid(uid, project);
             return false;
         }
         true
     }
 
-    fn try_consume_per_uid(&self, uid: u32) -> bool {
+    fn try_consume_per_uid(&self, uid: u32, project: &str) -> bool {
         let now = Instant::now();
         let mut map = self.lock_per_uid();
         // Bound growth: prune expired zero-count entries once the map is
@@ -68,10 +73,12 @@ impl RateLimiter {
                 entry.count > 0 || now.duration_since(entry.window_started) < self.window
             });
         }
-        let entry = map.entry(uid).or_insert_with(|| RateLimitState {
-            window_started: now,
-            count: 0,
-        });
+        let entry = map
+            .entry((uid, project.to_string()))
+            .or_insert_with(|| RateLimitState {
+                window_started: now,
+                count: 0,
+            });
         if now.duration_since(entry.window_started) >= self.window {
             entry.window_started = now;
             entry.count = 0;
@@ -83,9 +90,9 @@ impl RateLimiter {
         true
     }
 
-    fn rollback_per_uid(&self, uid: u32) {
+    fn rollback_per_uid(&self, uid: u32, project: &str) {
         let mut map = self.lock_per_uid();
-        if let Some(entry) = map.get_mut(&uid) {
+        if let Some(entry) = map.get_mut(&(uid, project.to_string())) {
             entry.count = entry.count.saturating_sub(1);
         }
     }
@@ -116,7 +123,7 @@ impl RateLimiter {
 
     fn lock_per_uid(
         &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<u32, RateLimitState>> {
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<(u32, String), RateLimitState>> {
         match self.per_uid.lock() {
             Ok(map) => map,
             Err(poisoned) => {
