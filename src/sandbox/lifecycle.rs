@@ -195,10 +195,11 @@ fn reconcile_workspace_states(state_dir: &Path) -> Result<usize> {
             }
         }
     });
-    let repaired: Vec<(
-        (String, Option<u32>, Option<u64>, WorkspaceStatus),
-        WorkspaceMetadata,
-    )> = outcomes.into_iter().flatten().flatten().collect();
+    // Snapshot identity of a repaired record: (workspace id, pid,
+    // starttime, pre-repair status) rechecked at commit time.
+    type ReconciledSnapshot = (String, Option<u32>, Option<u64>, WorkspaceStatus);
+    let repaired: Vec<(ReconciledSnapshot, WorkspaceMetadata)> =
+        outcomes.into_iter().flatten().flatten().collect();
     if repaired.is_empty() {
         return Ok(0);
     }
