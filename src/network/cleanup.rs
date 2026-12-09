@@ -85,7 +85,7 @@ pub fn teardown_workspace_network(assigned_ip: &str, workspace_id: &str) -> Netw
             message: format!("{error:#}"),
         }),
     }
-    match teardown::remove_veth(&veth_host) {
+    match teardown::remove_veth(&veth_host, workspace_id) {
         Ok(()) => report.veth_absent = true,
         Err(error) => report.failures.push(NetworkCleanupFailure {
             resource: "veth".to_string(),
@@ -122,7 +122,7 @@ pub(in crate::network) fn teardown_workspace_network_rules_removed(
     };
     let (veth_host, _) = veth::veth_names(host_octet, workspace_id);
     report.veth_host = Some(veth_host.clone());
-    match teardown::remove_veth(&veth_host) {
+    match teardown::remove_veth(&veth_host, workspace_id) {
         Ok(()) => report.veth_absent = true,
         Err(error) => report.failures.push(NetworkCleanupFailure {
             resource: "veth".to_string(),

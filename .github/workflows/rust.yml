@@ -168,6 +168,19 @@ jobs:
         run: |
           npm run generate
           git diff --exit-code -- src/generated.ts
+      # Local file: dependencies (@enclave/sdk, adapter-kit) are unpublished,
+      # so their dist/ must be built from this checkout first - they are
+      # built, never fetched. ai-tools additionally needs adapter-kit.
+      - name: Build workspace dependencies
+        run: |
+          package="${{ matrix.package }}"
+          if [[ "$package" != "sdk" ]]; then
+            (cd ../sdk && npm ci --ignore-scripts && npm run build)
+          fi
+          if [[ "$package" == "ai-tools" ]]; then
+            (cd ../adapter-kit && npm ci --ignore-scripts && npm run build)
+          fi
+
       - name: Build and test
         run: npm test
 
@@ -243,10 +256,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar \
-            openssl openssh-client openssh-server
+            openssl openssh-client openssh-server musl-tools
 
       - name: Build the test binaries
-        run: cargo build --tests --locked
+        run: |
+          cargo build --tests --locked
+          # Netpolicy tests need the static (musl) tlsprobe inside the
+          # fixture rootfs; the suite runs privileged where the invoking
+          # toolchain may not exist, so build it here unprivileged first
+          # (fixtures.rs prefers the prebuilt binary when present).
+          rustup target add x86_64-unknown-linux-musl
+          cargo build -p enclave-tlsprobe --target x86_64-unknown-linux-musl --locked
 
       - name: Run the privileged lifecycle suite
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" bash tools/ci/privileged-suite.sh
@@ -304,10 +324,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             busybox-static iproute2 iptables util-linux coreutils e2fsprogs tar \
-            openssl openssh-client openssh-server
+            openssl openssh-client openssh-server musl-tools
 
       - name: Build the test binaries
-        run: cargo build --tests --locked
+        run: |
+          cargo build --tests --locked
+          # Netpolicy tests need the static (musl) tlsprobe inside the
+          # fixture rootfs; the suite runs privileged where the invoking
+          # toolchain may not exist, so build it here unprivileged first
+          # (fixtures.rs prefers the prebuilt binary when present).
+          rustup target add x86_64-unknown-linux-musl
+          cargo build -p enclave-tlsprobe --target x86_64-unknown-linux-musl --locked
 
       - name: Run the stress suite
         run: |

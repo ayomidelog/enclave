@@ -5,6 +5,7 @@ all-features = true
 version = 2
 yanked = "deny"
 ignore = [
+    { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile is unmaintained (no vulnerability; no maintained drop-in for PEM cert parsing yet - migration tracked in the limitations notes)" },
     { id = "RUSTSEC-2026-0009", reason = "time is reached through x509-parser ASN.1 date handling; the RFC 2822 parser named by the advisory is not used" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is used for daemon-controlled timestamp formatting and parsing; migration is tracked in the limitations notes" },
 ]

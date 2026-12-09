@@ -129,7 +129,8 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add ${{ matrix.target }}
-          if [[ "${{ matrix.target }}" == *-musl ]]; then
+          target="${{ matrix.target }}"
+          if [[ "$target" == *-musl ]]; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends musl-tools
           fi
@@ -401,7 +402,8 @@ jobs:
       - name: Build the image
         run: |
           set -euo pipefail
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          ref="${{ github.ref }}"
+          if [[ "$ref" == refs/tags/v* ]]; then
             version="${{ github.ref_name }}"
             version="${version#v}"
           else

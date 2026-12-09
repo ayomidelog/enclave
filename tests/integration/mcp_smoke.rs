@@ -20,6 +20,25 @@ fn mcp_entry() -> PathBuf {
     if entry.is_file() && !sources_newer_than(&package.join("src"), &entry) {
         return entry;
     }
+    // The SDK is unpublished: mcp's file: dependency needs its dist/
+    // built from this checkout first (the sdk CI leg does the same).
+    let sdk = package.join("../sdk");
+    if !sdk.join("dist/index.js").is_file() {
+        if !sdk.join("node_modules").is_dir() {
+            let status = Command::new("npm")
+                .args(["ci", "--ignore-scripts"])
+                .current_dir(&sdk)
+                .status()
+                .expect("run npm ci for @enclave/sdk");
+            assert!(status.success(), "npm ci failed for @enclave/sdk");
+        }
+        let status = Command::new("npm")
+            .args(["run", "build"])
+            .current_dir(&sdk)
+            .status()
+            .expect("build @enclave/sdk");
+        assert!(status.success(), "npm run build failed for @enclave/sdk");
+    }
     if !package.join("node_modules").is_dir() {
         let status = Command::new("npm")
             .args(["ci", "--ignore-scripts"])

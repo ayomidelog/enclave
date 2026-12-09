@@ -67,7 +67,7 @@ audit entries behind it.
 | `NETWORK_POLICY_INVALID` | 400 | false | 2 | A rule failed validation; the error names the rule index. Fix the rule; the old ruleset stays in force. |
 | `NETWORK_POLICY_UNSUPPORTED` | 501 | false | 1 | The host lacks the firewall backend the policy needs. Use a simpler preset or a host with nftables. |
 | `NETWORK_POLICY_APPLY_FAILED` | 500 | false | 1 | The compiled ruleset did not apply; the previous ruleset is still in force and nothing partially applied. Fix the cause in `details` and retry. |
-| `NETWORK_CEILING_EXCEEDED` | 400 | false | 2 | The change crosses an allow-ceiling a higher layer set. Narrow the domains or CIDRs to fit, or have the ceiling owner widen it. |
+| `NETWORK_CEILING_EXCEEDED` | 403 | false | 2 | The change crosses an allow-ceiling a higher layer set. Narrow the domains or CIDRs to fit, or have the ceiling owner widen it. |
 | `NETWORK_LIST_NOT_FOUND` | 404 | false | 4 | No list with that name exists in this project. List names with `network list` to confirm the spelling. |
 | `NETWORK_LIST_FETCH_FAILED` | 502 | true | 3 | The feed fetch failed upstream; last-good stays installed. Retry once the feed recovers; sustained failures mean the URL or network needs attention. |
 | `NETWORK_LIST_DIGEST_MISMATCH` | 422 | false | 2 | Fetched content did not match the pinned digest; last-good stays installed. Re-pin with the feed's published digest after verifying it out of band. |

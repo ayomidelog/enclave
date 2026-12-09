@@ -157,9 +157,12 @@ pub fn stop_workspace_with_certificate(
     }
     drop(stop_runtime);
 
+    // No rollback from here on: the runtime is already stopped, so the
+    // pre-stop status would be a lie. A cleanup failure leaves the record
+    // `Stopping` as recovery evidence (the journal names why), which the
+    // next stop attempt or a repair resolves - see rollback_workspace_stopping.
     if let Err(error) = journal.phase("cleanup_resources") {
         let _ = journal.fail(format!("{error:#}"));
-        rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
         return Err(error);
     }
     let cleanup_phase = crate::perf::Timer::new("workspace.stop.cleanup");
@@ -180,7 +183,6 @@ pub fn stop_workspace_with_certificate(
         Err(error) => {
             drop(cleanup_phase);
             let _ = journal.fail(format!("{error:#}"));
-            rollback_workspace_stopping(state_dir, &sandbox_id, &workspace_id, &current.status);
             return Err(error);
         }
     };

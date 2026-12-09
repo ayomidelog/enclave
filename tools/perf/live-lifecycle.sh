@@ -101,13 +101,26 @@ cp "$fixture" "$work_dir/Enclavefile"
   --suite bookworm --bootstrap-method cached_rootfs >/dev/null
 
 cd "$work_dir"
+# Report values are committed to the repo: print repo-relative paths, never
+# absolute host paths (a home-directory checkout would otherwise leak the
+# operator's username into docs/lifecycle-report.md).
+repo_relative() {
+  case "$1" in
+    "$repo_dir"/*) printf '%s' "${1#"$repo_dir"/}" ;;
+    "$HOME"/*) printf '%s' "${1#"$HOME"/}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+binary_display=$(repo_relative "$binary")
+fixture_display=$(repo_relative "$fixture")
+rootfs_display=$(repo_relative "$rootfs_source")
 printf 'binary=%s workers=%s cleanup_workers=%s fixture=%s rootfs_source=%s\n' \
-  "$binary" "$workers" "$cleanup_workers" "$fixture" "$rootfs_source"
+  "$binary_display" "$workers" "$cleanup_workers" "$fixture_display" "$rootfs_display"
 # The host the numbers came from, so a saved result can be compared with
 # another one rather than only read.
 host_metadata
 printf 'binary=%s workers=%s cleanup_workers=%s fixture=%s iterations=%s rootfs_source=%s\n' \
-  "$binary" "$workers" "$cleanup_workers" "$fixture" "$iterations" "$rootfs_source"
+  "$binary_display" "$workers" "$cleanup_workers" "$fixture_display" "$iterations" "$rootfs_display"
 
 # The p-th percentile of the samples given, by the nearest-rank method.
 sample_percentile() {

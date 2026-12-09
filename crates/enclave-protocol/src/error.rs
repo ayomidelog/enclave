@@ -120,7 +120,7 @@ error_codes! {
     NetworkPolicyInvalid => ("NETWORK_POLICY_INVALID", 400, false, 2, Network),
     NetworkPolicyUnsupported => ("NETWORK_POLICY_UNSUPPORTED", 501, false, 1, Network),
     NetworkPolicyApplyFailed => ("NETWORK_POLICY_APPLY_FAILED", 500, false, 1, Network),
-    NetworkCeilingExceeded => ("NETWORK_CEILING_EXCEEDED", 400, false, 2, Network),
+    NetworkCeilingExceeded => ("NETWORK_CEILING_EXCEEDED", 403, false, 2, Network),
     NetworkListNotFound => ("NETWORK_LIST_NOT_FOUND", 404, false, 4, Network),
     NetworkListFetchFailed => ("NETWORK_LIST_FETCH_FAILED", 502, true, 3, Network),
     NetworkListDigestMismatch => ("NETWORK_LIST_DIGEST_MISMATCH", 422, false, 2, Network),

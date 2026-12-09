@@ -104,7 +104,8 @@ fn resolve_code(error: &Error) -> ErrorCode {
         crate::error::ErrorCode::NetworkPolicyInvalid => ErrorCode::NetworkPolicyInvalid,
         crate::error::ErrorCode::NetworkPolicyUnsupported => ErrorCode::NetworkPolicyUnsupported,
         crate::error::ErrorCode::NetworkPolicyApplyFailed => ErrorCode::NetworkPolicyApplyFailed,
-        crate::error::ErrorCode::NetworkCeilingExceeded => ErrorCode::NetworkCeilingExceeded,
+        // Mirrors the API mapping: ceiling breaches present as POLICY_DENIED.
+        crate::error::ErrorCode::NetworkCeilingExceeded => ErrorCode::PolicyDenied,
         crate::error::ErrorCode::NetworkListNotFound => ErrorCode::NetworkListNotFound,
         crate::error::ErrorCode::NetworkListFetchFailed => ErrorCode::NetworkListFetchFailed,
         crate::error::ErrorCode::NetworkListDigestMismatch => ErrorCode::NetworkListDigestMismatch,

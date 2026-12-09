@@ -24,6 +24,8 @@ step 'formatting' cargo fmt --all -- --check
 
 step 'protocol schemas' bash -c 'make schemas && git diff --exit-code -- schemas'
 
+step 'error catalogue' bash -c 'make errors && git diff --exit-code -- docs/errors.md'
+
 # `check` before `clippy` on purpose: a type error reported by rustc is easier to
 # read than the same error reported through a lint, and the second command is
 # cheap once the first has built the crate.

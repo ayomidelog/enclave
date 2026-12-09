@@ -24,6 +24,10 @@ pub(crate) struct PluginSandbox {
     /// Prebuilt `cgroup.procs` path for the child's own pre-exec join:
     /// building it there would allocate between fork and exec.
     cgroup_procs: Option<std::ffi::CString>,
+    /// Effective RLIMIT_NPROC for the no-cgroup path, computed at prepare
+    /// time. `None` when a cgroup bounds the plugin (pids.max applies
+    /// from exec because the child self-places pre-exec).
+    nproc_limit: Option<u64>,
 }
 
 impl PluginSandbox {
@@ -77,6 +81,20 @@ impl PluginSandbox {
                     .context("plugin cgroup path is not NUL-free")
             })
             .transpose()?;
+        // RLIMIT_NPROC counts tasks for the whole uid, not per plugin, so
+        // the raw permission value (max 256) refuses forks on any busy
+        // shared host. With a cgroup, pids.max is exact and the rlimit is
+        // redundant. Without one, translate the permission into the
+        // kernel's terms: however many tasks the target uid already has,
+        // plus the plugin's own budget.
+        let nproc_limit = if cgroup.is_none() {
+            let target_uid = run_as
+                .map(|(uid, _)| uid)
+                .unwrap_or_else(|| unsafe { libc::geteuid() });
+            Some(current_uid_tasks(target_uid).saturating_add(permissions.max_processes))
+        } else {
+            None
+        };
         Ok(Self {
             permissions,
             filesystem,
@@ -84,6 +102,7 @@ impl PluginSandbox {
             run_as,
             cgroup,
             cgroup_procs,
+            nproc_limit,
         })
     }
 
@@ -175,7 +194,9 @@ impl PluginSandbox {
         if self.permissions.max_cpu_seconds > 0 {
             set_limit(libc::RLIMIT_CPU, self.permissions.max_cpu_seconds)?;
         }
-        set_limit(libc::RLIMIT_NPROC, self.permissions.max_processes)?;
+        if let Some(limit) = self.nproc_limit {
+            set_limit(libc::RLIMIT_NPROC, limit)?;
+        }
         set_limit(libc::RLIMIT_NOFILE, self.permissions.max_open_files)?;
         self.filesystem.apply()
     }
@@ -212,6 +233,38 @@ fn make_readable(root: &Path) -> std::io::Result<()> {
 type RlimitResource = libc::__rlimit_resource_t;
 #[cfg(target_env = "musl")]
 type RlimitResource = libc::c_int;
+
+/// Tasks currently owned by `uid`, counted from /proc. Prepare-time only
+/// (file reads are forbidden in the pre-exec hook that consumes this).
+fn current_uid_tasks(uid: u32) -> u64 {
+    let mut count = 0u64;
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.parse::<u32>().is_err() {
+            continue;
+        }
+        let Ok(status) = std::fs::read_to_string(entry.path().join("status")) else {
+            continue;
+        };
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("Uid:") {
+                if rest
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| first.parse::<u32>().is_ok_and(|owner| owner == uid))
+                {
+                    count += 1;
+                }
+                break;
+            }
+        }
+    }
+    count
+}
 
 fn set_limit(resource: RlimitResource, value: u64) -> std::io::Result<()> {
     let limit = libc::rlimit {

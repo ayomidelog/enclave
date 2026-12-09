@@ -89,7 +89,11 @@ fn error_code(error: &Error, context: &Context<'_>) -> ErrorCode {
         crate::error::ErrorCode::NetworkPolicyInvalid => ErrorCode::NetworkPolicyInvalid,
         crate::error::ErrorCode::NetworkPolicyUnsupported => ErrorCode::NetworkPolicyUnsupported,
         crate::error::ErrorCode::NetworkPolicyApplyFailed => ErrorCode::NetworkPolicyApplyFailed,
-        crate::error::ErrorCode::NetworkCeilingExceeded => ErrorCode::NetworkCeilingExceeded,
+        // The API surface presents every policy refusal - ceiling breaches
+        // included - as POLICY_DENIED (403): the conformance fixture and
+        // SDKs key on that single code. The internal code keeps the
+        // specific ceiling reason for logs and policy unit tests.
+        crate::error::ErrorCode::NetworkCeilingExceeded => ErrorCode::PolicyDenied,
         crate::error::ErrorCode::NetworkListNotFound => ErrorCode::NetworkListNotFound,
         crate::error::ErrorCode::NetworkListFetchFailed => ErrorCode::NetworkListFetchFailed,
         crate::error::ErrorCode::NetworkListDigestMismatch => ErrorCode::NetworkListDigestMismatch,

@@ -23,11 +23,19 @@ pub(crate) fn interface_is_workspace_veth(veth_host: &str) -> bool {
     super::veth::is_enclave_veth_name(veth_host) && super::bridge::is_bridge_member(veth_host)
 }
 
-pub fn remove_veth(veth_host: &str) -> Result<()> {
+pub fn remove_veth(veth_host: &str, workspace_id: &str) -> Result<()> {
     const MAX_ATTEMPTS: usize = 3;
-    // An interface with this name that Enclave did not create is left alone rather than
-    // deleted: the name is derivable, so holding it is not evidence of ownership.
-    if !interface_is_workspace_veth(veth_host) {
+    // Ours for deletion: the enclave naming scheme, the hash of THIS
+    // workspace's id encoded in the name, and either bridge membership or
+    // a missing bridge (membership is unanswerable once the bridge itself
+    // is gone, e.g. mid-destroy ordering). An interface with our name
+    // shape that fails the hash check is left alone: the name is
+    // derivable, so holding it is not evidence of ownership.
+    let ours = super::veth::hash_from_name(veth_host)
+        .is_some_and(|hash| hash == super::veth::workspace_hash(workspace_id))
+        && (super::bridge::is_bridge_member(veth_host)
+            || !super::veth::interface_exists(super::bridge::BRIDGE_NAME).unwrap_or(false));
+    if !ours {
         if veth_is_present(veth_host) {
             // Not absent: reporting Ok here let cleanup mark veth_absent
             // (and is_complete pass) while the interface still exists.
