@@ -1,6 +1,6 @@
 {
   "name": "@enclave/testcontainers",
-  "version": "3.0.0-pre",
+  "version": "3.0.0",
   "description": "Testcontainers-style wrapper over an Enclave workspace",
   "license": "MIT",
   "type": "module",

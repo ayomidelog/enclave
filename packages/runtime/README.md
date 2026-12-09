@@ -5,7 +5,7 @@ Runtime installer for Enclave: download, verify, and manage side-by-side binarie
 ```ts
 import { install, doctor, binaryPath, resolvePaths } from "@enclave/runtime";
 
-await install({ version: "3.0.0-pre" }); // or { channel: "stable" }
+await install({ version: "3.0.0" }); // or { channel: "stable" }
 const paths = resolvePaths();
 console.log(await binaryPath(paths));
 console.log(await doctor());
@@ -16,14 +16,14 @@ GitHub downloads are verified against the pinned release key before extraction; 
 ## CLI
 
 ```bash
-enclave-runtime install --version 3.0.0-pre
+enclave-runtime install --version 3.0.0
 enclave-runtime install --channel stable
 enclave-runtime list
-enclave-runtime use 3.0.0-pre
+enclave-runtime use 3.0.0
 enclave-runtime verify
 enclave-runtime path
 enclave-runtime doctor
-enclave-runtime remove 3.0.0-pre
+enclave-runtime remove 3.0.0
 ```
 
 Set `ENCLAVE_AUTO_INSTALL=1` (plus `ENCLAVE_VERSION`) to fetch a runtime as a postinstall step. It never fails the install.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "enclave-sdk"
-version = "3.0.0-pre"
+version = "3.0.0"
 description = "Python client for the Enclave control API"
 readme = "README.md"
 requires-python = ">=3.10"

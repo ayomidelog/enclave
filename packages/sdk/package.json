@@ -1,6 +1,6 @@
 {
   "name": "@enclave/sdk",
-  "version": "3.0.0-pre",
+  "version": "3.0.0",
   "description": "TypeScript client for the Enclave control API",
   "license": "MIT",
   "type": "module",

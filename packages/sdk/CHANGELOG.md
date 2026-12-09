@@ -21,7 +21,7 @@ pre-1.0 rule below.
 
 ## [Unreleased]
 
-## [3.0.0-pre]
+## [3.0.0]
 
 ### Added
 

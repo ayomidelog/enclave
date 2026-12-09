@@ -22,11 +22,11 @@ with SpawnedEnclave.spawn() as spawned:
 `python -m enclave.runtime` downloads, verifies, and manages side-by-side binaries in the same prefix layout the CLI uses:
 
 ```bash
-python -m enclave.runtime install --version 3.0.0-pre
+python -m enclave.runtime install --version 3.0.0
 python -m enclave.runtime install --channel stable
 python -m enclave.runtime list
-python -m enclave.runtime use 3.0.0-pre
-python -m enclave.runtime remove 3.0.0-pre
+python -m enclave.runtime use 3.0.0
+python -m enclave.runtime remove 3.0.0
 python -m enclave.runtime verify
 python -m enclave.runtime path
 python -m enclave.runtime doctor

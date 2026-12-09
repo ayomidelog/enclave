@@ -1,6 +1,6 @@
 {
   "name": "@enclave/ai-tools",
-  "version": "3.0.0-pre",
+  "version": "3.0.0",
   "description": "Agent-framework tool definitions over Enclave workspaces",
   "license": "MIT",
   "type": "module",

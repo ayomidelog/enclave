@@ -5,15 +5,15 @@
 Enclave can install itself side by side under a prefix (default `$ENCLAVE_RUNTIME_PREFIX` or `~/.enclave`):
 
 ```bash
-enclave runtime install --version 3.0.0-pre
+enclave runtime install --version 3.0.0
 enclave runtime install --channel next
-enclave runtime install --from ./enclave-linux-x86_64.tar.gz --version 3.0.0-pre
+enclave runtime install --from ./enclave-linux-x86_64.tar.gz --version 3.0.0
 enclave runtime list
-enclave runtime use 3.0.0-pre
+enclave runtime use 3.0.0
 enclave runtime path
 enclave runtime verify
 enclave runtime upgrade --dry-run
-enclave runtime remove 3.0.0-pre
+enclave runtime remove 3.0.0
 ```
 
 Release downloads use GitHub Releases and verify the published SHA-256 before extracting the enclave binary (and `enclave-netd` when the archive carries it). Installs are staged and renamed into place, and each version keeps a manifest with its hash and source. A local archive may carry a `<archive>.sha256` sidecar; without one, the local file is trusted and its binary hash is recorded for later `verify`.
