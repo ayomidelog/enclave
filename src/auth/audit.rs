@@ -33,6 +33,8 @@ pub enum AuditAction {
     Inject,
     /// A plugin call was refused at the permission boundary.
     Deny,
+    /// A token was re-sealed under the current key version.
+    Rewrap,
 }
 
 /// One audit line.

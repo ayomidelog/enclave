@@ -51,6 +51,28 @@ impl AuthManager {
         Ok(outcome)
     }
 
+    /// Re-seal every stored token under the current key version.
+    ///
+    /// Resumable: already-current tokens are skipped and failures are
+    /// reported per token, so fixing a key problem and rerunning finishes
+    /// exactly the remainder. Each re-sealed token is audited.
+    pub fn rewrap_tokens(&self) -> Result<Vec<storage::RewrapEntry>> {
+        let outcomes = storage::rewrap_all_tokens(&self.state_dir)?;
+        for entry in &outcomes {
+            if entry.outcome == storage::RewrapOutcome::Rewrapped {
+                audit::record(
+                    &self.state_dir,
+                    &AuditEvent::for_namespace(
+                        AuditAction::Rewrap,
+                        entry.scope.user_id(),
+                        &entry.name,
+                    ),
+                )?;
+            }
+        }
+        Ok(outcomes)
+    }
+
     pub fn list_tokens(&self, scope: &TokenScope) -> Result<Vec<StoredToken>> {
         storage::list_tokens(&self.state_dir, scope)
     }

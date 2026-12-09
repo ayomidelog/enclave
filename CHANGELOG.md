@@ -46,6 +46,7 @@
 - Complete daemon file API: stat, mkdir, remove, rename/move, copy, checksums, ranged reads, framed streaming upload; SDKs expose the full surface.
 - Framed archive upload/download for files (`archive` meta extracts tar/tar.gz into a directory; `?archive=` renders one), plus sandbox `execSetup` (daemon setup cache included) and host-local rootfs cache fetch/import/export in both SDKs.
 - Typed SDK returns for status, stats (aggregate and per-workspace), daemon health, doctor/startup reports, replacing `Record<string, unknown>` there.
+- Auth tokens envelope-encrypted at rest (per-token DEK wrapped by a versioned KEK keyring outside the state dir; namespace/name bound as AEAD associated data, so moved/renamed token files fail to decrypt). Legacy plaintext upgrades on load; `enclave auth rewrap` re-seals under the current key version, resumably. Injection/scrubbing behavior unchanged.
 - SDK parity: daemon lifecycle (ensure/start/stop/drain/log-level/doctor) without shelling to the CLI, typed `capabilities()`, workspace pause/resume, sandbox templates and `rebuild()`, exec env/secrets/stdin/background-job adoption, lease renew/reacquire, transport pooling with retry, eviction candidates, network decision-log streaming. TypeScript SDK ships dual ESM+CJS builds.
 
 ### Changed

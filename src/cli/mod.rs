@@ -34,7 +34,7 @@ pub use admin::{
 pub use audit::{AuditCommands, AuditExportArgs, AuditListArgs};
 pub use auth::{
     AuthListArgs, AuthStateArgs, AuthStoreArgs, AuthTokenArgs, AuthTokenCommands,
-    RemoteTokenCreateArgs, RemoteTokenListArgs, RemoteTokenRevokeArgs,
+    RemoteTokenCreateArgs, RemoteTokenListArgs, RemoteTokenRevokeArgs, RewrapArgs,
 };
 pub use common::{
     CreateArgs, DestroyArgs, DoctorArgs, PsArgs, RestartArgs, SandboxResizeArgs, TlsServerArgs,
@@ -433,6 +433,8 @@ pub enum PolicyCommands {
 
 #[derive(Subcommand, Debug)]
 pub enum AuthCommands {
+    /// Re-seal every stored token under the current auth key version.
+    Rewrap(RewrapArgs),
     Login(AuthTokenArgs),
     Store(AuthStoreArgs),
     List(AuthListArgs),

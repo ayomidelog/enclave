@@ -515,6 +515,7 @@ enclave auth login  [--state-dir PATH] [--user <user_id>] <name>
 enclave auth store  [--state-dir PATH] --user <user_id> --provider <name> [--force]
 enclave auth list   [--state-dir PATH] [--user <user_id>]
 enclave auth logout [--state-dir PATH] [--user <user_id>] <name>
+enclave auth rewrap [--state-dir PATH]
 enclave auth token create [--state-dir PATH] --user <user_id> [--name NAME] [--project PROJECT] [--ttl-secs SECONDS]
 enclave auth token list   [--state-dir PATH] --user <user_id>
 enclave auth token revoke [--state-dir PATH] --user <user_id> <id>
@@ -526,11 +527,14 @@ enclave auth token revoke [--state-dir PATH] --user <user_id> <id>
 | `auth store` | Read a token from stdin without prompting. For scripts. |
 | `auth list` | List stored names and when each was stored. Never the values. |
 | `auth logout` | Delete a stored token. |
+| `auth rewrap` | Re-seal every stored token under the current auth key version (resumable; already-current tokens are skipped). |
 | `auth token create` | Mint a remote bearer token. The value prints once. |
 | `auth token list` | List a UID's remote tokens. Never the values. |
 | `auth token revoke` | Revoke one remote token by id. |
 
 These commands act on a state directory rather than on a running daemon, so `--state-dir` names the one to use and defaults to the invoking user's. `login`/`store`/`list`/`logout` need no root; `auth token *` lets a non-root caller mint, list, and revoke their own UID's tokens.
+
+Token files are envelope-encrypted at rest (see [Security](security.md#provider-credentials)). The keyring is resolved from `ENCLAVE_AUTH_KEK`, a systemd credential (`auth-kek`), `ENCLAVE_AUTH_KEY_FILE`, or a generated key file beside the state directory; rotate by adding a `v<n>` key and moving `current`, then run `auth rewrap`.
 
 ### Token namespaces
 

@@ -73,6 +73,13 @@ pub struct AuthStateArgs {
     pub state_dir: PathBuf,
 }
 
+/// `auth rewrap` acts on every namespace, so it takes only the state dir.
+#[derive(Args, Debug)]
+pub struct RewrapArgs {
+    #[command(flatten)]
+    pub state: AuthStateArgs,
+}
+
 /// Login and logout name a stored token positionally, and optionally a namespace.
 #[derive(Args, Debug)]
 #[command(about = "Store a token interactively, or remove one")]
