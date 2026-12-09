@@ -8,10 +8,10 @@ that a lifecycle of this shape costs this much on a host like this one.
 
 | | |
 |---|---|
-| measured | 2026-12-08T22:09:35+00:00 |
+| measured | 2026-12-09T00:01:18+00:00 |
 | kernel | Linux 7.0.0-1020-azure x86_64 GNU/Linux |
 | cpu | AMD EPYC 7763 64-Core Processor |
-| load | 2.42/2 (1-minute average / CPUs) |
+| load | 4.05/2 (1-minute average / CPUs) |
 | filesystem | ext2/ext3 |
 | rust | rustc 1.85.0 (4d91de4e4 2025-02-17) |
 | binary | target/release/enclave |
@@ -30,23 +30,23 @@ would describe neither.
 
 | phase | p50 | p95 | p99 | max |
 |---|---|---|---|---|
-| workspace boot | 0.911s | 1.083s | 1.083s | 2.305s |
-| sandbox shutdown | 0.410s | 0.453s | 0.453s | 0.485s |
+| workspace boot | 0.958s | 1.120s | 1.120s | 4.755s |
+| sandbox shutdown | 0.419s | 0.489s | 0.489s | 0.524s |
 
 Cold tier, first cycle only:
 
 | phase | seconds |
 |---|---|
-| workspace boot | 1.249 |
-| sandbox shutdown | 0.479 |
+| workspace boot | 0.861 |
+| sandbox shutdown | 0.381 |
 
 ## Raw samples
 
 Every sample is kept so a percentile can be re-derived rather than only read.
 
 ```
-boot_seconds = 1.249 1.055 1.083 0.894 0.976 0.855 2.305 0.892 1.000 0.899 0.904 0.911
-shutdown_seconds = 0.479 0.453 0.336 0.449 0.343 0.443 0.357 0.410 0.404 0.347 0.412 0.485
+boot_seconds = 0.861 0.798 0.963 0.981 0.835 0.841 0.968 1.120 0.817 0.958 0.842 4.755
+shutdown_seconds = 0.381 0.419 0.420 0.404 0.381 0.408 0.431 0.382 0.429 0.489 0.399 0.524
 ```
 
 ## Reproducing
