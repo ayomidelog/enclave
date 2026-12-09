@@ -33,9 +33,11 @@ pub(super) fn run(
     let internal = |error: String| ApiError::new(ErrorCode::Internal, error);
     frame_stream::write_headers(stream, operation_id, None)
         .map_err(|error| internal(error.to_string()))?;
-    let writer = Arc::new(
-        FrameWriter::new(stream.try_clone().map_err(|error| internal(error.to_string()))?),
-    );
+    let writer = Arc::new(FrameWriter::new(
+        stream
+            .try_clone()
+            .map_err(|error| internal(error.to_string()))?,
+    ));
     let flow = Arc::new(FlowControl::new());
     let mut reader = stream
         .try_clone()
@@ -60,9 +62,7 @@ pub(super) fn run(
     let path = meta
         .get("path")
         .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| {
-            ApiError::new(ErrorCode::InvalidArgument, "upload metadata missing 'path'")
-        })?
+        .ok_or_else(|| ApiError::new(ErrorCode::InvalidArgument, "upload metadata missing 'path'"))?
         .to_string();
     let size = meta
         .get("size")
@@ -117,7 +117,10 @@ pub(super) fn run(
                 hasher.update(&frame.payload);
                 written += frame.payload.len() as u64;
                 if written > size {
-                    return Err(fail(&writer, format!("upload exceeds declared size {size}")));
+                    return Err(fail(
+                        &writer,
+                        format!("upload exceeds declared size {size}"),
+                    ));
                 }
                 if let Err(error) = file.write_all(&frame.payload) {
                     return Err(fail(
@@ -135,7 +138,10 @@ pub(super) fn run(
                 ));
             }
             Err(error) => {
-                return Err(fail(&writer, format!("upload frame decode failed: {error}")));
+                return Err(fail(
+                    &writer,
+                    format!("upload frame decode failed: {error}"),
+                ));
             }
         }
     }
@@ -145,16 +151,13 @@ pub(super) fn run(
             format!("upload size mismatch: declared {size}, received {written}"),
         ));
     }
-    file.sync_all().map_err(|error| {
-        fail(&writer, format!("failed to sync upload: {error}"))
-    })?;
+    file.sync_all()
+        .map_err(|error| fail(&writer, format!("failed to sync upload: {error}")))?;
     drop(file);
-    fs::set_permissions(&temp, fs::Permissions::from_mode(mode)).map_err(|error| {
-        fail(&writer, format!("failed to set mode on upload: {error}"))
-    })?;
-    fs::rename(&temp, &target).map_err(|error| {
-        fail(&writer, format!("failed to publish upload: {error}"))
-    })?;
+    fs::set_permissions(&temp, fs::Permissions::from_mode(mode))
+        .map_err(|error| fail(&writer, format!("failed to set mode on upload: {error}")))?;
+    fs::rename(&temp, &target)
+        .map_err(|error| fail(&writer, format!("failed to publish upload: {error}")))?;
     guard.1 = true;
     let summary = json!({
         "path": path,

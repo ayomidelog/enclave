@@ -329,9 +329,7 @@ pub(super) fn workspace_action(
         WorkspaceAction::FileStat => {
             super::super::files::stat_file(request, sandbox, workspace, env)
         }
-        WorkspaceAction::FileMkdir => {
-            super::super::files::mkdir(request, sandbox, workspace, env)
-        }
+        WorkspaceAction::FileMkdir => super::super::files::mkdir(request, sandbox, workspace, env),
         WorkspaceAction::FileRemove => {
             super::super::files::remove_file(request, sandbox, workspace, env)
         }

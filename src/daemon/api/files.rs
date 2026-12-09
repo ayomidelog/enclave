@@ -576,20 +576,18 @@ pub(super) fn upload_target(
     overwrite: bool,
     declared_size: u64,
 ) -> Result<(PathBuf, workspace::WorkspaceMetadata, PathBuf, u32), ApiError> {
-    let metadata = workspace::workspace_metadata(state_dir, sandbox, workspace).map_err(
-        |error| {
+    let metadata =
+        workspace::workspace_metadata(state_dir, sandbox, workspace).map_err(|error| {
             ApiError::new(
                 ErrorCode::WorkspaceNotFound,
                 format!("workspace {workspace} in sandbox {sandbox} was not found: {error:#}"),
             )
-        },
-    )?;
+        })?;
     let root = workspace_root_for(&metadata);
     let target = resolve(&root, path)?;
     let mut mode = 0o644u32;
     if target.exists() {
-        let existing =
-            fs::symlink_metadata(&target).map_err(|error| io_error(path, error))?;
+        let existing = fs::symlink_metadata(&target).map_err(|error| io_error(path, error))?;
         if existing.is_dir() {
             return Err(ApiError::new(
                 ErrorCode::PathNotAllowed,
@@ -628,7 +626,6 @@ pub(super) fn upload_target(
     }
     Ok((target, metadata, root, mode))
 }
-
 
 pub(super) fn stat_file(
     request: &HttpRequest,
@@ -699,10 +696,7 @@ pub(super) fn remove_file(
     Ok(json!({ "path": path, "removed": true }))
 }
 
-fn resolve_pair(
-    root: &Path,
-    body: &Value,
-) -> Result<(String, String, PathBuf, PathBuf), ApiError> {
+fn resolve_pair(root: &Path, body: &Value) -> Result<(String, String, PathBuf, PathBuf), ApiError> {
     let from = body_path(body, "from")?;
     let to = body_path(body, "to")?;
     Ok((
@@ -730,8 +724,7 @@ pub(super) fn rename_file(
             "refusing to rename the workspace root",
         ));
     }
-    let source_meta =
-        fs::symlink_metadata(&source).map_err(|error| io_error(&from, error))?;
+    let source_meta = fs::symlink_metadata(&source).map_err(|error| io_error(&from, error))?;
     if let Ok(dest_meta) = fs::symlink_metadata(&destination) {
         if !overwrite {
             return Err(
@@ -743,11 +736,10 @@ pub(super) fn rename_file(
             && !source_meta.is_dir()
             && dest_meta.file_type().is_symlink() == source_meta.file_type().is_symlink()
         {
-            return Err(ApiError::new(
-                ErrorCode::PathNotAllowed,
-                format!("{to} is a directory"),
-            )
-            .with_details(json!({ "path": to })));
+            return Err(
+                ApiError::new(ErrorCode::PathNotAllowed, format!("{to} is a directory"))
+                    .with_details(json!({ "path": to })),
+            );
         }
     }
     if let Some(parent) = destination.parent() {
@@ -818,8 +810,7 @@ pub(super) fn copy_file(
     let (from, to, source, destination) = resolve_pair(&root, body)?;
     let overwrite = body_bool(body, "overwrite", false);
     let recursive = body_bool(body, "recursive", false);
-    let source_meta =
-        fs::symlink_metadata(&source).map_err(|error| io_error(&from, error))?;
+    let source_meta = fs::symlink_metadata(&source).map_err(|error| io_error(&from, error))?;
     if source_meta.is_dir() && !recursive {
         return Err(ApiError::new(
             ErrorCode::InvalidArgument,
@@ -879,7 +870,9 @@ pub(super) fn checksum(
     let mut hasher = sha2::Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {
-        let read = file.read(&mut buffer).map_err(|error| io_error(&path, error))?;
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| io_error(&path, error))?;
         if read == 0 {
             break;
         }
