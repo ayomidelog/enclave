@@ -253,18 +253,45 @@ pub fn repair_doctor_with_policy(
         Ok((active_roots, stopped_workspaces))
     })?;
 
-    let mut reconciled_workspace_mounts = 0usize;
-    for workspace in stopped_workspaces {
-        crate::workspace::ensure_workspace_storage_unmounted(&workspace)?;
-        reconciled_workspace_mounts += 1;
-    }
+    // Per-workspace storage unmounts run in parallel and one failure skips
+    // only that workspace: a single stuck mount must not abort the whole
+    // repair (which is exactly the state repair exists to clear), nor
+    // serialize the run behind every workspace's retries.
+    let storage_workers = crate::parallel::worker_count(
+        "ENCLAVE_CLEANUP_WORKERS",
+        stopped_workspaces.len(),
+        crate::parallel::parallelism().clamp(1, 4),
+    );
+    let storage_outcomes =
+        crate::parallel::map_bounded(stopped_workspaces, storage_workers, |workspace| {
+            match crate::workspace::ensure_workspace_storage_unmounted(&workspace) {
+                Ok(()) => 1usize,
+                Err(error) => {
+                    tracing::warn!(
+                        "doctor repair could not unmount storage for workspace '{}': {error:#}",
+                        workspace.id
+                    );
+                    0usize
+                }
+            }
+        });
+    let reconciled_workspace_mounts: usize = storage_outcomes.into_iter().flatten().sum();
     let mut stale_mounts = 0usize;
     let mut foreign_mounts = Vec::new();
     for (_, sandboxes_dir) in crate::project::sandbox_roots(state_dir)? {
-        let report =
-            crate::workspace::unmount_mounts_at_or_below_excluding(&sandboxes_dir, &active_roots)?;
-        stale_mounts += report.unmounted;
-        foreign_mounts.extend(report.foreign);
+        match crate::workspace::unmount_mounts_at_or_below_excluding(&sandboxes_dir, &active_roots)
+        {
+            Ok(report) => {
+                stale_mounts += report.unmounted;
+                foreign_mounts.extend(report.foreign);
+            }
+            Err(error) => {
+                tracing::warn!(
+                    "doctor repair could not unmount stale mounts below {}: {error:#}",
+                    sandboxes_dir.display()
+                );
+            }
+        }
     }
     if !foreign_mounts.is_empty() {
         tracing::warn!(
@@ -273,9 +300,19 @@ pub fn repair_doctor_with_policy(
             foreign_mounts.join("; ")
         );
     }
-    let ownership = cgroups::cgroup_ownership(state_dir)?;
+    // Cgroup cleanup is best-effort drift removal: a read failure here
+    // must not abort the repairs that already succeeded.
     let removed_stale_workspace_cgroups =
-        cgroups::remove_empty_workspace_cgroups(Path::new(cgroups::CGROUP_ROOT), &ownership)?;
+        match cgroups::cgroup_ownership(state_dir).and_then(|ownership| {
+            cgroups::remove_empty_workspace_cgroups(Path::new(cgroups::CGROUP_ROOT), &ownership)
+                .map_err(anyhow::Error::from)
+        }) {
+            Ok(removed) => removed,
+            Err(error) => {
+                tracing::warn!("doctor repair skipped stale cgroup removal: {error:#}");
+                0
+            }
+        };
     // A rule scoped to an interface that no longer exists can never match again,
     // and the ownership comment is what proves Enclave installed it. Removing it
     // here is what lets an operator retire the leaks an older release left behind.
@@ -297,8 +334,20 @@ pub fn repair_doctor_with_policy(
     // when they run repair: make the records describe the host. Without it a
     // workspace left `starting` by an interrupted launch stays `starting`
     // forever, and the check that reports it names a problem repair cannot fix.
-    let reconciled_runtime_records = crate::sandbox::reconcile_runtime_state(state_dir)?;
-    let pruned_cleanup_entries = incomplete::prune_resolved(state_dir)?;
+    let reconciled_runtime_records = match crate::sandbox::reconcile_runtime_state(state_dir) {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::warn!("doctor repair could not reconcile runtime records: {error:#}");
+            0
+        }
+    };
+    let pruned_cleanup_entries = match incomplete::prune_resolved(state_dir) {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::warn!("doctor repair could not prune resolved cleanup entries: {error:#}");
+            0
+        }
+    };
 
     let stopped_idle_workspaces = if let Some(daemon) = daemon {
         let candidates = crate::workspace::activity_service::idle_candidates(

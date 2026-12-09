@@ -59,17 +59,17 @@ fn bind_remount_read_only(path: &Path) -> Result<()> {
     // Fast path for already-private mounts: remount in place. Some mounts
     // refuse it (/proc/sys is a proc subset mount and EINVALs a bare
     // remount); fall back to the bind-first sequence for those.
-    if mount_is_private(path) {
-        match mount(
+    if mount_is_private(path)
+        && mount(
             Option::<&str>::None,
             path,
             Option::<&str>::None,
             MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY | MsFlags::MS_REC,
             Option::<&str>::None,
-        ) {
-            Ok(()) => return Ok(()),
-            Err(_) => {}
-        }
+        )
+        .is_ok()
+    {
+        return Ok(());
     }
     mount(
         Some(path),

@@ -123,7 +123,16 @@ pub fn run_daemon(config: DaemonConfig) -> Result<()> {
     // and this one has not served a request yet, so nothing is in flight to roll
     // back. Every later `init_storage` call is a create, which must leave a
     // concurrent start alone.
-    crate::sandbox::reconcile_runtime_state(&config.state_dir)?;
+    // Never let startup reconciliation brick the daemon: a single stale
+    // workspace whose cleanup fails (full disk, stuck mount) must not
+    // prevent the socket from ever opening - that turns one wedged
+    // workspace into a host that can no longer start Enclave at all,
+    // with doctor unable to run because it needs the daemon. The repair
+    // is retried on the next boot and by `doctor --repair`; serving with
+    // a warning beats not serving.
+    if let Err(error) = crate::sandbox::reconcile_runtime_state(&config.state_dir) {
+        tracing::warn!("startup runtime-state reconciliation failed (continuing): {error:#}");
+    }
     // Adopted runtimes keep their old hosts files; rebuild discovery so names
     // of siblings that died while the daemon was down stop resolving.
     if let Err(error) = crate::workspace::services::refresh_all_services(&config.state_dir) {
