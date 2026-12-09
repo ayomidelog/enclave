@@ -151,6 +151,11 @@ jobs:
           cp "$netd" stage/enclave-netd
           tar -czf ${{ matrix.archive }}.tar.gz -C stage enclave enclave-netd
           sha256sum ${{ matrix.archive }}.tar.gz >${{ matrix.archive }}.tar.gz.sha256
+          # The bare binary rides along beside the archive: the publish job runs
+          # it for the release summary and the container job copies it into the
+          # image. It is the first entry in the upload path below.
+          cp "$binary" ${{ matrix.archive }}
+          chmod +x ${{ matrix.archive }}
 
       # The signature is what proves the archive came from this repository; the
       # checksum beside it only proves the download was intact. The secret key
@@ -402,8 +407,12 @@ jobs:
       - name: Assemble the build context
         run: |
           set -euo pipefail
+          # Unpacking the archive puts both binaries in the context: enclave,
+          # and enclave-netd, which the daemon looks for beside enclave.
+          tar -xzf image-context/enclave-linux-x86_64.tar.gz -C image-context
           cp packaging/Dockerfile image-context/Dockerfile
-          cp image-context/enclave-linux-x86_64 image-context/enclave
+          test -x image-context/enclave
+          test -x image-context/enclave-netd
 
       - name: Log in to ghcr
         if: startsWith(github.ref, 'refs/tags/v')
@@ -459,8 +468,13 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
-            echo '::error::NPM_TOKEN is not set; cannot publish to npm'
-            exit 1
+            # The packages are not on npm yet, so there is no token to publish
+            # with. Prove the packages still pack instead of failing a release
+            # whose binary channels are complete; set NPM_TOKEN when the scope
+            # exists and this step publishes for real.
+            echo '::warning::NPM_TOKEN is not set; skipping npm publish and dry-running instead'
+            bash tools/release/publish-npm.sh --dry-run
+            exit 0
           fi
           npm config set registry https://registry.npmjs.org/
           bash tools/release/publish-npm.sh
@@ -490,8 +504,24 @@ jobs:
           cd packages/python
           python3 -m build
 
+      # Trusted publishing needs the project to exist on PyPI with this
+      # repository registered as a publisher, which is account setup only the
+      # owner can do. Until it exists there is nowhere to publish to, so the
+      # distributions are still built rather than failing the
+      # release over a channel that is not configured yet.
+      - name: Check the PyPI project exists
+        id: pypi-project
+        run: |
+          set -euo pipefail
+          if curl -fsSf -o /dev/null https://pypi.org/pypi/enclave-sdk/json; then
+            echo 'exists=true' >>"$GITHUB_OUTPUT"
+          else
+            echo 'exists=false' >>"$GITHUB_OUTPUT"
+            echo '::warning::enclave-sdk does not exist on PyPI yet; skipping PyPI publish'
+          fi
+
       - name: Publish enclave-sdk to PyPI
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && steps.pypi-project.outputs.exists == 'true'
         uses: pypa/gh-action-pypi-publish@76edd2b212d1511bec315bd8a9cbf5c2f74d9f9 # v1.13.0
         with:
           packages-dir: packages/python/dist/

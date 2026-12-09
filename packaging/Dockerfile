@@ -12,6 +12,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY enclave /usr/local/bin/enclave
+COPY enclave-netd /usr/local/bin/enclave-netd
 
 ENTRYPOINT ["/usr/local/bin/enclave"]
 CMD ["daemon", "run", "--state-dir", "/var/lib/enclave"]
