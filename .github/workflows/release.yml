@@ -265,13 +265,13 @@ jobs:
           fetch-depth: 0
 
       - name: Download the archives
-        uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: archive-*
           merge-multiple: true
 
       - name: Download the packages
-        uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: packages-*
           merge-multiple: true
@@ -394,7 +394,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the x86_64 archive
-        uses: actions/download-artifact@37960b588b37a36c3e654d57e4bca1e91875f615 # v7.0.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: archive-linux-x86_64
           path: image-context
