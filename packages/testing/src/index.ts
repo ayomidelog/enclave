@@ -65,7 +65,10 @@ export async function skipIfUnsupported(
   capability: string,
 ): Promise<void> {
   const info = await client.info();
-  const capabilities = (info["capabilities"] ?? {}) as Record<string, unknown>;
+  const capabilities = (info["capabilities"] ?? {}) as unknown as Record<
+    string,
+    unknown
+  >;
   if (!capabilities[capability]) {
     const error = new Error(`enclave daemon does not support capability "${capability}"`);
     (error as NodeJS.ErrnoException).code = "ENCLAVE_TEST_SKIP";

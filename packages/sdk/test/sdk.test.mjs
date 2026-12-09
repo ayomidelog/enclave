@@ -1475,8 +1475,11 @@ test("framed upload streams frames and resolves the summary", async () => {
   const dir = mkdtempSync(`${tmpdir()}/enclave-upload-test-`);
   const socketPath = `${dir}/s.sock`;
   const received = [];
+  const sockets = new Set();
   let meta = null;
   const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
     let buffer = Buffer.alloc(0);
     let upgraded = false;
     socket.on("data", (chunk) => {
@@ -1545,7 +1548,10 @@ test("framed upload streams frames and resolves the summary", async () => {
     assert.deepEqual(meta, { path: "/hello.txt", overwrite: true, size: 5 });
     assert.equal(received.join(""), "hello");
   } finally {
-    server.close();
+    // Destroy live sockets (incl. the pooled keep-alive handshake
+    // connection): server.close() alone lets them hold the event loop.
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });
   }
 });
