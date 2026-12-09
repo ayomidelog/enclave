@@ -44,7 +44,7 @@ if [[ ! -x "$enclave_bin" ]]; then
   printf 'error: build the debug binary first (cargo build)\n' >&2
   exit 2
 fi
-if [[ ! -f packages/sdk/dist/transport.js ]]; then
+if [[ ! -f packages/sdk/dist/esm/transport.js ]]; then
   printf 'error: build the TypeScript SDK first (npm run build in packages/sdk)\n' >&2
   exit 2
 fi

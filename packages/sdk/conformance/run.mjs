@@ -5,7 +5,7 @@ import net from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { openExecStream } from "../dist/exec-stream.js";
+import { openExecStream } from "../dist/esm/exec-stream.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturesRoot = join(here, "..", "..", "..", "conformance", "v1");

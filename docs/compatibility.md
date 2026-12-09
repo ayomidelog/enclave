@@ -9,6 +9,4 @@ daemon, read the sandbox back).
 | Daemon | Builds | Conformance (current fixtures) | Upgrade to current |
 |---|---|---|---|
 | worktree | yes | pass | n/a |
-| v1.0.8 | yes | n/a | pass |
-| v2.3.2 | yes | n/a | pass |
-| v2.2.0 | yes | n/a | pass |
+| v2.4.2 | yes | n/a | pass |
