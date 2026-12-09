@@ -343,6 +343,8 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
+          # The packages artifact preserves its target/children layout, so the
+          # deb and rpm arrive under debian/ and generate-rpm/, not the root.
           files: |
             enclave-linux-x86_64.tar.gz
             enclave-linux-x86_64.tar.gz.sha256
@@ -358,8 +360,8 @@ jobs:
             enclave-linux-x86_64-musl.tar.gz.minisig.sha256
             enclave.sbom.cdx.json
             enclave.sbom.cdx.json.sha256
-            enclave_*.deb
-            enclave-*.rpm
+            debian/*.deb
+            generate-rpm/*.rpm
             lifecycle-report.md
           generate_release_notes: true
 
@@ -524,6 +526,6 @@ jobs:
 
       - name: Publish enclave-sdk to PyPI
         if: startsWith(github.ref, 'refs/tags/v') && steps.pypi-project.outputs.exists == 'true'
-        uses: pypa/gh-action-pypi-publish@76edd2b212d1511bec315bd8a9cbf5c2f74d9f9 # v1.13.0
+        uses: pypa/gh-action-pypi-publish@ed0c53931b1dc9bd32cbe73a98c7f6766f8a527e # v1.13.0
         with:
           packages-dir: packages/python/dist/
