@@ -29,6 +29,10 @@ export interface ExecStreamOptions {
   rows?: number;
   cols?: number;
   signal?: AbortSignal;
+  /** Environment for the command (daemon validates like buffered exec). */
+  env?: Record<string, string>;
+  /** Per-command secret references (name → source), scrubbed from output. */
+  secrets?: Record<string, string>;
 }
 
 export interface ExecStreamChunk {
@@ -73,6 +77,8 @@ interface OpenOptions {
   rows: number;
   cols: number;
   signal?: AbortSignal;
+  env?: Record<string, string>;
+  secrets?: Record<string, string>;
 }
 
 export class ExecStream implements AsyncIterable<ExecStreamChunk> {
@@ -317,6 +323,15 @@ export function openExecStream(options: OpenOptions): Promise<ExecStream> {
         pty: options.pty,
         rows: options.rows,
         cols: options.cols,
+        ...(options.env === undefined ? {} : { env: options.env }),
+        ...(options.secrets === undefined
+          ? {}
+          : {
+              secrets: Object.entries(options.secrets).map(([name, source]) => ({
+                name,
+                source,
+              })),
+            }),
       }),
     );
     const target = requestTarget(options.tls, options.socketPath);

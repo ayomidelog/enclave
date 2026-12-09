@@ -18,6 +18,12 @@ export interface TransportOptions {
   project?: string;
   tls?: TlsOptions;
   token?: string;
+  /** Pooled connections kept alive per transport (default 8). */
+  maxSockets?: number;
+  /** Retries for idempotent requests after a connection error (default 2). */
+  retries?: number;
+  /** Base retry delay in ms, doubled per attempt (default 100). */
+  retryDelayMs?: number;
 }
 
 export interface RawResponse {
@@ -33,6 +39,9 @@ export class Transport {
   readonly project: string | undefined;
   readonly tls: TlsOptions | undefined;
   readonly token: string | undefined;
+  readonly retries: number;
+  readonly retryDelayMs: number;
+  private readonly agent: http.Agent | https.Agent;
 
   constructor(options: TransportOptions) {
     this.socketPath = options.socketPath;
@@ -43,6 +52,20 @@ export class Transport {
     this.tls = options.tls ?? fromEnv?.tls;
     const token = options.token ?? fromEnv?.token ?? process.env["ENCLAVE_TOKEN"];
     this.token = token === undefined || token === "" ? undefined : token;
+    this.retries = options.retries ?? 2;
+    this.retryDelayMs = options.retryDelayMs ?? 100;
+    // One pooled agent for the transport's lifetime: every request used to
+    // pay a fresh connection (and a fresh TLS handshake when remote).
+    const maxSockets = options.maxSockets ?? 8;
+    this.agent =
+      this.tls === undefined
+        ? new http.Agent({ keepAlive: true, maxSockets })
+        : new https.Agent({ keepAlive: true, maxSockets });
+  }
+
+  /** Destroy pooled connections. Call when the client is discarded. */
+  close(): void {
+    this.agent.destroy();
   }
 
   /** Where reads fail from: the TLS address when remote, else the socket. */
@@ -65,14 +88,33 @@ export class Transport {
     idempotencyKey?: string,
     signal?: AbortSignal,
   ): Promise<T> {
-    const response = await this.raw(
-      method,
-      path,
-      body === undefined ? undefined : Buffer.from(JSON.stringify(body)),
-      idempotencyKey,
-      signal,
-    );
-    return parseEnvelope<T>(response);
+    // Retry only where replay is safe: idempotent methods, or any request
+    // carrying an idempotency key (the daemon dedupes by key). A fresh
+    // connection is made per attempt by the agent pool, so a dropped
+    // connection recovers transparently; application errors never retry.
+    const retryable =
+      method === "GET" || method === "HEAD" || idempotencyKey !== undefined;
+    let attempt = 0;
+    for (;;) {
+      try {
+        const response = await this.raw(
+          method,
+          path,
+          body === undefined ? undefined : Buffer.from(JSON.stringify(body)),
+          idempotencyKey,
+          signal,
+        );
+        return parseEnvelope<T>(response);
+      } catch (error) {
+        if (!retryable || !(error instanceof EnclaveConnectionError) || attempt >= this.retries) {
+          throw error;
+        }
+        attempt += 1;
+        await new Promise((resolve) =>
+          setTimeout(resolve, this.retryDelayMs * 2 ** (attempt - 1)),
+        );
+      }
+    }
   }
 
   async postBytes<T>(path: string, data: Uint8Array): Promise<T> {
@@ -184,12 +226,82 @@ export class Transport {
             Accept: "text/event-stream",
           }),
           signal,
+          agent: this.agent,
         },
         (response) => resolve(response),
       );
       request.on("error", (error: Error) =>
         reject(new EnclaveConnectionError(peer, error)),
       );
+      request.end();
+    });
+  }
+
+  /**
+   * Open a framed upgrade (101 Switching Protocols) and resolve with the
+   * raw socket plus any head bytes the server already sent. Used by the
+   * framed file upload; exec streams manage their own upgrade.
+   */
+  async upgrade(
+    path: string,
+    extraHeaders: Record<string, string> = {},
+  ): Promise<{ socket: import("node:net").Socket; head: Buffer; operationId: string | undefined }> {
+    const target = requestTarget(this.tls, this.socketPath);
+    const peer = this.peer();
+    return new Promise((resolve, reject) => {
+      const request = target.request(
+        {
+          ...target.options,
+          path,
+          method: "POST",
+          headers: this.headers({
+            "Enclave-Protocol": "1",
+            "Enclave-Client": this.clientName,
+            "Content-Length": "0",
+            Upgrade: "enclave-stream/1",
+            Connection: "Upgrade",
+            ...extraHeaders,
+          }),
+          agent: false,
+        },
+        (response) => {
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(chunk));
+          response.on("end", () => {
+            const payload = Buffer.concat(chunks);
+            let message = `daemon returned HTTP ${response.statusCode ?? 0} for a framed stream`;
+            try {
+              const envelope = JSON.parse(payload.toString("utf8")) as {
+                error?: { message?: string };
+              };
+              if (envelope.error?.message !== undefined) message = envelope.error.message;
+            } catch {
+              // keep the generic message
+            }
+            reject(new EnclaveProtocolError(message));
+          });
+          response.on("error", (error: Error) =>
+            reject(new EnclaveConnectionError(peer, error)),
+          );
+        },
+      );
+      request.on("upgrade", (response: IncomingMessage, socket: import("node:net").Socket, head: Buffer) => {
+        if (response.statusCode !== 101) {
+          socket.destroy();
+          reject(
+            new EnclaveProtocolError(
+              `daemon returned HTTP ${response.statusCode ?? 0} for a framed stream`,
+            ),
+          );
+          return;
+        }
+        resolve({
+          socket,
+          head,
+          operationId: response.headers["enclave-operation-id"] as string | undefined,
+        });
+      });
+      request.on("error", (error: Error) => reject(new EnclaveConnectionError(peer, error)));
       request.end();
     });
   }
@@ -211,6 +323,7 @@ export class Transport {
           method,
           headers,
           signal,
+          agent: this.agent,
         },
         (response) => {
           const chunks: Buffer[] = [];

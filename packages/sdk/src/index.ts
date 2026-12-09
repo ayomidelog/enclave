@@ -20,6 +20,7 @@ export {
   ProjectsResource,
 } from "./resources.js";
 export type { UsageHistoryOptions } from "./resources.js";
+export type { FileChecksum, FileUploadOptions, FileUploadResult } from "./resources/files.js";
 export {
   EnclaveError,
   EnclaveConnectionError,

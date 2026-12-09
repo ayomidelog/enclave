@@ -1,4 +1,8 @@
-export { SandboxesResource, SandboxResource } from "./resources/sandboxes.js";
+export {
+  SandboxesResource,
+  SandboxResource,
+  SandboxTemplatesResource,
+} from "./resources/sandboxes.js";
 export { WorkspacesResource, WorkspaceResource } from "./resources/workspaces.js";
 export { FilesResource } from "./resources/files.js";
 export { PortsResource } from "./resources/ports.js";

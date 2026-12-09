@@ -61,6 +61,40 @@ class Sandbox:
             changes=_changes(data),
         )
 
+    def rebuild(self, **spec: Any) -> EnsureResult:
+        """Rebuild from scratch: delete, then ensure from `spec` kwargs.
+
+        The explicit composition (rather than a daemon-side rebuild) keeps
+        the semantics visible: a rebuild is a destroy followed by a converge.
+        """
+        self.delete()
+        return self.ensure(**spec)
+
+    def eviction_candidates(self) -> list[dict[str, Any]]:
+        """Safe eviction candidates in LRU order (see TS SDK semantics).
+
+        Not leased, not keep_running, least-recent activity first.
+        """
+        items = self.transport.request_json(
+            "GET", f"/v1/sandboxes/{segment(self.name)}/workspaces"
+        )
+
+        def activity(item: dict[str, Any]) -> str:
+            return (
+                item.get("last_process_activity_at")
+                or item.get("last_request_at")
+                or item.get("last_stopped_at")
+                or ""
+            )
+
+        candidates = [
+            item
+            for item in items
+            if not item.get("leased") and not item.get("keep_running")
+        ]
+        candidates.sort(key=activity)
+        return candidates
+
     def delete(self, wait_for_leases_ms: int | None = None) -> dict[str, Any]:
         """Delete the sandbox and its workspaces."""
         body = (
@@ -161,3 +195,26 @@ class Sandbox:
                 _idempotency_key(),
             )
         ]
+
+
+class SandboxTemplates:
+    """Sandbox templates: named, reusable sandbox definitions."""
+
+    def __init__(self, transport: Transport):
+        self.transport = transport
+
+    def list(self) -> list[dict[str, Any]]:
+        """List sandbox templates."""
+        return self.transport.request_json("GET", "/v1/sandbox-templates")
+
+    def build(self, sandbox: str, name: str) -> dict[str, Any]:
+        """Build (or rebuild) a template named `name` from sandbox `sandbox`."""
+        return self.transport.request_json(
+            "POST", "/v1/sandbox-templates", {"sandbox": sandbox, "name": name}
+        )
+
+    def remove(self, name: str) -> dict[str, Any]:
+        """Remove a sandbox template by name."""
+        return self.transport.request_json(
+            "DELETE", f"/v1/sandbox-templates/{segment(name)}"
+        )

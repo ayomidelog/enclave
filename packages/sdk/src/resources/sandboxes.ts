@@ -109,6 +109,16 @@ export class SandboxResource {
     return { value: data.sandbox, changed: data.changed, changes: data.changes };
   }
 
+  /**
+   * Rebuild from scratch: delete, then ensure from `spec`. The explicit
+   * composition (rather than a daemon-side rebuild) keeps the semantics
+   * visible: a rebuild is a destroy followed by a converge.
+   */
+  async rebuild(spec: SandboxSpec = {}): Promise<EnsureResult<SandboxStatusReport>> {
+    await this.delete();
+    return this.ensure(spec);
+  }
+
   /** Delete the sandbox and its workspaces. */
   async delete(options: { waitForLeasesMs?: number } = {}): Promise<{ changed: boolean }> {
     const body =
@@ -165,6 +175,36 @@ export class SandboxResource {
       `/v1/sandboxes/${segment(this.name)}/${action}`,
       body,
       newIdempotencyKey(),
+    );
+  }
+}
+
+
+/** Sandbox templates: named, reusable sandbox definitions built from a live sandbox. */
+export class SandboxTemplatesResource {
+  constructor(private readonly transport: Transport) {}
+
+  /** List sandbox templates. */
+  async list(): Promise<Record<string, unknown>[]> {
+    return this.transport.request<Record<string, unknown>[]>(
+      "GET",
+      "/v1/sandbox-templates",
+    );
+  }
+
+  /** Build (or rebuild) a template named `name` from sandbox `sandbox`. */
+  async build(sandbox: string, name: string): Promise<unknown> {
+    return this.transport.request("POST", "/v1/sandbox-templates", {
+      sandbox,
+      name,
+    });
+  }
+
+  /** Remove a sandbox template by name. */
+  async remove(name: string): Promise<unknown> {
+    return this.transport.request(
+      "DELETE",
+      `/v1/sandbox-templates/${segment(name)}`,
     );
   }
 }

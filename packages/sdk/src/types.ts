@@ -151,6 +151,20 @@ export interface ExecOptions {
   env?: Record<string, string>;
   timeoutMs?: number;
   maxOutputBytes?: number;
+  /** Run detached and return the job id immediately (no env/secrets/stdin). */
+  background?: boolean;
+  /** Background only: keep the job's process group after its leader exits. */
+  keepRunning?: boolean;
+  /** Background only: seconds before the job is reaped (default is the daemon's). */
+  ttlSecs?: number;
+  /** Foreground only: bytes fed to the command's stdin. */
+  stdin?: string | Uint8Array;
+  /**
+   * Per-command secrets as name → source references (`provider:<name>` or
+   * `env:<name>`), resolved daemon-side, injected as env, and scrubbed
+   * from output. Foreground only.
+   */
+  secrets?: Record<string, string>;
   /** Reject an unreachable cwd instead of rewriting it. Defaults to true. */
   strictCwd?: boolean;
   scrub?: boolean;
@@ -167,6 +181,10 @@ export interface ExecResult {
   durationMs: number;
   effectiveCwd: string;
   jobId?: string | undefined;
+  /** True when the command was started detached (`background: true`). */
+  background?: boolean;
+  /** Detached job's process-group leader pid, when backgrounded. */
+  pid?: number | undefined;
 }
 
 export interface EventFilter {

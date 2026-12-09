@@ -18,7 +18,7 @@ from .leases import Leases
 from .network import Network
 from .operations import Operations
 from .projects import Projects
-from .sandbox import Sandbox
+from .sandbox import Sandbox, SandboxTemplates
 from .templates import Templates
 
 def _default_socket_path() -> str:
@@ -77,6 +77,7 @@ class Enclave:
         self.operations = Operations(transport)
         self.leases = Leases(transport)
         self.templates = Templates(transport)
+        self.sandbox_templates = SandboxTemplates(transport)
         self.network = Network(transport)
         self.projects = Projects(transport)
 
@@ -122,6 +123,90 @@ class Enclave:
     def info(self) -> dict[str, Any]:
         """Daemon version, protocol range, and capabilities."""
         return self.transport.request_json("GET", "/v1/daemon")
+
+    def capabilities(self) -> dict[str, Any]:
+        """The daemon's advertised capability set (capability discovery)."""
+        return self.info().get("capabilities", {})
+
+    def stop_daemon(self) -> dict[str, Any]:
+        """Ask the daemon to shut down; resolves once it acknowledges."""
+        return self.transport.request_json("POST", "/v1/daemon/stop", {})
+
+    def drain_daemon(
+        self, timeout_ms: int = 30_000, cancel: bool = False
+    ) -> dict[str, Any]:
+        """Begin draining: reject new work and wait out in-flight operations."""
+        return self.transport.request_json(
+            "POST",
+            "/v1/daemon/drain",
+            {"timeout_ms": timeout_ms, "cancel": cancel},
+        )
+
+    def set_log_level(self, filter: str) -> dict[str, Any]:
+        """Change the daemon's log filter (tracing EnvFilter syntax)."""
+        return self.transport.request_json(
+            "POST", "/v1/daemon/log-level", {"filter": filter}
+        )
+
+    def startup_report(self) -> dict[str, Any]:
+        """The report of what startup reconciliation did and left degraded."""
+        return self.transport.request_json("GET", "/v1/daemon/startup-report")
+
+    def doctor(self, repair: bool = False) -> dict[str, Any]:
+        """Daemon diagnostics; with `repair=True`, island-cleanup repair runs."""
+        return self.transport.request_json("POST", "/v1/doctor", {"repair": repair})
+
+    @classmethod
+    def ensure_daemon(
+        cls,
+        socket_path: str | None = None,
+        timeout: float = 300.0,
+        client_name: str | None = None,
+        project: str | None = None,
+        remote: RemoteOptions | None = None,
+        binary: str | None = None,
+        sudo: bool | None = None,
+        state_dir: str | None = None,
+        pid_file: str | None = None,
+        wait_secs: int = 20,
+    ) -> "Enclave":
+        """Connect, spawning the daemon first when nothing answers.
+
+        The SDK equivalent of the CLI's implicit daemon start: only the
+        initial spawn shells out (`enclave daemon start`); requests after
+        that go through the transport like any other connection.
+        """
+        import os
+        import subprocess
+
+        try:
+            return cls.connect(
+                socket_path=socket_path,
+                timeout=timeout,
+                client_name=client_name,
+                project=project,
+                remote=remote,
+            )
+        except EnclaveConnectionError:
+            pass
+        path = socket_path or os.environ.get("ENCLAVE_SOCKET") or _default_socket_path()
+        exe = binary or os.environ.get("ENCLAVE_BIN") or "enclave"
+        args = ["--socket", path, "daemon", "start"]
+        if state_dir is not None:
+            args += ["--state-dir", state_dir]
+        if pid_file is not None:
+            args += ["--pid-file", pid_file]
+        args += ["--wait-secs", str(wait_secs)]
+        use_sudo = sudo if sudo is not None else not (hasattr(os, "geteuid") and os.geteuid() == 0)
+        command = ["sudo", "-E", exe, *args] if use_sudo else [exe, *args]
+        subprocess.run(command, check=True, env=dict(os.environ))
+        return cls.connect(
+            socket_path=socket_path,
+            timeout=timeout,
+            client_name=client_name,
+            project=project,
+            remote=remote,
+        )
 
     def wait_ready(self, timeout: float = 30.0) -> None:
         """Block until the daemon answers, or raise on timeout."""

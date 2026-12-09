@@ -1423,3 +1423,129 @@ test("daemon lifecycle: capabilities, drain, stop, log-level, doctor", async () 
     await daemon.close();
   }
 });
+
+test("file mutations: stat, mkdir, remove, rename, copy, checksum, range", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    const payload = await body({ req: request });
+    seen.push(`${request.method} ${request.url}`);
+    if (request.url.includes("/files/stat")) {
+      envelope({ res: response }, 200, { name: "x.txt", path: "/x.txt", kind: "file", size: 3 });
+      return;
+    }
+    if (request.url.includes("offset=")) {
+      // ranged read: raw bytes, not an envelope
+      response.writeHead(200, { "Content-Type": "application/octet-stream" });
+      response.end(Buffer.from("ell"));
+      return;
+    }
+    envelope({ res: response }, 200, { ok: true });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const ws = enc.sandbox("sb").workspace("app");
+    await ws.files.stat("/x.txt");
+    await ws.files.mkdir("/sub/dir", { parents: true });
+    await ws.files.remove("/x.txt");
+    await ws.files.remove("/sub", { recursive: true });
+    await ws.files.rename("/a.txt", "/b.txt", { overwrite: true });
+    await ws.files.copy("/b.txt", "/c.txt");
+    await ws.files.checksum("/c.txt");
+    const range = await ws.files.readRange("/hello.txt", 1, 3);
+    assert.equal(range.toString(), "ell");
+    await ws.pause();
+    await ws.resume();
+    assert.ok(seen.some((l) => l.startsWith("GET /v1/sandboxes/sb/workspaces/app/files/stat")));
+    assert.ok(seen.some((l) => l.startsWith("POST /v1/sandboxes/sb/workspaces/app/files/mkdir")));
+    assert.ok(seen.some((l) => l.startsWith("DELETE /v1/sandboxes/sb/workspaces/app/files")));
+    assert.ok(seen.some((l) => l.startsWith("POST /v1/sandboxes/sb/workspaces/app/files/rename")));
+    assert.ok(seen.some((l) => l.startsWith("POST /v1/sandboxes/sb/workspaces/app/files/copy")));
+    assert.ok(seen.some((l) => l.startsWith("GET /v1/sandboxes/sb/workspaces/app/files/checksum")));
+    assert.ok(seen.some((l) => l.startsWith("POST /v1/sandboxes/sb/workspaces/app/pause")));
+    assert.ok(seen.some((l) => l.startsWith("POST /v1/sandboxes/sb/workspaces/app/resume")));
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("framed upload streams frames and resolves the summary", async () => {
+  const { createServer } = await import("node:net");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(`${tmpdir()}/enclave-upload-test-`);
+  const socketPath = `${dir}/s.sock`;
+  const received = [];
+  let meta = null;
+  const server = createServer((socket) => {
+    let buffer = Buffer.alloc(0);
+    let upgraded = false;
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (!upgraded) {
+        const headerEnd = buffer.indexOf("\r\n\r\n");
+        if (headerEnd === -1) return;
+        const head = buffer.subarray(0, headerEnd).toString();
+        buffer = buffer.subarray(headerEnd + 4);
+        if (head.startsWith("GET /v1/daemon")) {
+          // Answer connect()'s info handshake with a success envelope.
+          const body = Buffer.from(
+            JSON.stringify({
+              schema_version: 1,
+              ok: true,
+              data: {
+                daemon_version: "0.0.0-test",
+                protocol: { min: 1, max: 1 },
+                capabilities: { streaming: true },
+                host: { kernel: "test" },
+                uptime_secs: 0,
+                stop_budget_ms: 1000,
+              },
+            }),
+          );
+          socket.write(
+            `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n`,
+          );
+          socket.write(body);
+          return;
+        }
+        assert.match(head, /POST \/v1\/sandboxes\/sb\/workspaces\/app\/files\/stream/);
+        upgraded = true;
+        socket.write(
+          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: enclave-stream/1\r\nConnection: Upgrade\r\n\r\n",
+        );
+      }
+      for (;;) {
+        if (buffer.length < 5) return;
+        const type = buffer.readUInt8(0);
+        const length = buffer.readUInt32BE(1);
+        if (buffer.length < 5 + length) return;
+        const payload = buffer.subarray(5, 5 + length);
+        buffer = buffer.subarray(5 + length);
+        if (type === 0x0a) meta = JSON.parse(payload.toString());
+        if (type === 0x03) received.push(payload.toString());
+        if (type === 0x04) {
+          const reply = Buffer.from(JSON.stringify({ path: meta.path, bytes_written: 5, sha256: "abc" }));
+          const header = Buffer.alloc(5);
+          header.writeUInt8(0x0a, 0);
+          header.writeUInt32BE(reply.length, 1);
+          socket.write(Buffer.concat([header, reply]));
+        }
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  try {
+    const enc = await Enclave.connect({ socketPath });
+    const result = await enc.sandbox("sb").workspace("app").files.writeStream(
+      "/hello.txt",
+      Buffer.from("hello"),
+    );
+    assert.equal(result.bytes_written, 5);
+    assert.equal(result.sha256, "abc");
+    assert.deepEqual(meta, { path: "/hello.txt", overwrite: true, size: 5 });
+    assert.equal(received.join(""), "hello");
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

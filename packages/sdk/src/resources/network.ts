@@ -1,3 +1,4 @@
+import { openFrameStream, type FrameStream } from "../frame-stream.js";
 import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
 import type { Template } from "../types.js";
 
@@ -282,6 +283,33 @@ export class NetworkResource {
   }
 
   /** Aggregate decision counts. */
+  /** Stream decision-log entries (framed) instead of polling `logs`. */
+  streamLog(
+    options: {
+      verdict?: "allow" | "deny" | "would_deny";
+      name?: string;
+      since?: string;
+      sinceSeq?: number;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<FrameStream> {
+    const suffix = query({
+      verdict: options.verdict,
+      name: options.name,
+      since: options.since,
+      since_seq: options.sinceSeq,
+    });
+    return openFrameStream({
+      socketPath: this.transport.socketPath,
+      clientName: this.transport.clientName,
+      ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
+      ...(this.transport.tls === undefined ? {} : { tls: this.transport.tls }),
+      ...(this.transport.token === undefined ? {} : { token: this.transport.token }),
+      path: `/v1/network/log/stream${suffix}`,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+  }
+
   async summary(options: { sandbox?: string; workspace?: string; top?: number } = {}): Promise<Record<string, unknown>> {
     return this.transport.request<Record<string, unknown>>(
       "GET",

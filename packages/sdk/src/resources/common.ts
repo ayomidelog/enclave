@@ -64,6 +64,8 @@ export function decodeExec(data: Record<string, unknown>): ExecResult {
     durationMs: Number(data["duration_ms"] ?? 0),
     effectiveCwd: String(data["effective_cwd"] ?? "/home"),
     jobId: typeof data["job_id"] === "string" ? data["job_id"] : undefined,
+    background: data["status"] !== undefined && data["exit_code"] === undefined,
+    pid: typeof data["pid"] === "number" ? data["pid"] : undefined,
   };
 }
 

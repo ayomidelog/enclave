@@ -302,6 +302,12 @@ export interface SandboxStatusReport {
 
 export interface WorkspaceListItem {
   id: string;
+  keep_running?: boolean;
+  last_process_activity_at?: string | null;
+  last_request_at?: string | null;
+  last_stopped_at?: string | null;
+  lease_id?: string | null;
+  leased?: boolean;
   name: string;
   status: WorkspaceStatus;
 }

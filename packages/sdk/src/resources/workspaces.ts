@@ -12,6 +12,7 @@ import type {
   Lifecycle,
   Limits,
   WorkspaceListItem,
+  WorkspaceNetworkPolicy,
   WorkspaceSpec,
   WorkspaceStatusReport,
 } from "../types.js";
@@ -33,6 +34,22 @@ export class WorkspacesResource {
       "GET",
       `/v1/sandboxes/${segment(this.sandboxName)}/workspaces`,
     );
+  }
+
+  /**
+   * Safe eviction candidates in LRU order: not leased, not keep_running,
+   * least-recent activity first (process activity, then request activity,
+   * then last stop). Running workspaces with no recent activity are
+   * included - evicting one means stopping it, which the capacity path
+   * already does with WORKSPACE_AT_CAPACITY as the refusal signal.
+   */
+  async evictionCandidates(): Promise<WorkspaceListItem[]> {
+    const items = await this.list();
+    const activity = (item: WorkspaceListItem): string =>
+      item.last_process_activity_at ?? item.last_request_at ?? item.last_stopped_at ?? "";
+    return items
+      .filter((item) => !item.leased && !item.keep_running)
+      .sort((a, b) => activity(a).localeCompare(activity(b)));
   }
 
   /** A handle for one workspace. */
@@ -146,6 +163,16 @@ export class WorkspaceResource {
     return this.action("stop");
   }
 
+  /** Freeze the runtime in place, keeping its processes and memory. */
+  async pause(): Promise<unknown> {
+    return this.action("pause");
+  }
+
+  /** Resume a paused workspace exactly where it froze. */
+  async resume(): Promise<unknown> {
+    return this.action("resume");
+  }
+
   /** Change limits; `allowRestart` permits a restart when needed. */
   async resize(limits: Limits, allowRestart = false): Promise<unknown> {
     return this.action("resize", { ...limitsBody(limits), allow_restart: allowRestart });
@@ -157,11 +184,38 @@ export class WorkspaceResource {
   }
 
   /** Read the workspace network policy. */
-  async network(): Promise<Record<string, unknown>> {
-    return this.transport.request<Record<string, unknown>>(
+  async network(): Promise<WorkspaceNetworkPolicy> {
+    return this.transport.request<WorkspaceNetworkPolicy>(
       "GET",
       `${this.base}/network`,
     );
+  }
+
+  /** Stream decision-log entries (framed) instead of polling `networkLog`. */
+  streamNetworkLog(
+    options: {
+      verdict?: "allow" | "deny" | "would_deny";
+      name?: string;
+      since?: string;
+      sinceSeq?: number;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<FrameStream> {
+    const suffix = query({
+      verdict: options.verdict,
+      name: options.name,
+      since: options.since,
+      since_seq: options.sinceSeq,
+    });
+    return openFrameStream({
+      socketPath: this.transport.socketPath,
+      clientName: this.transport.clientName,
+      ...(this.transport.project === undefined ? {} : { project: this.transport.project }),
+      ...(this.transport.tls === undefined ? {} : { tls: this.transport.tls }),
+      ...(this.transport.token === undefined ? {} : { token: this.transport.token }),
+      path: `${workspaceStreamPath(this.sandboxName, this.name)}/network/log/stream${suffix}`,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
   }
 
   /** Replace the workspace network policy live. */
@@ -419,6 +473,8 @@ export class WorkspaceResource {
       rows: options.rows ?? 24,
       cols: options.cols ?? 80,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.env === undefined ? {} : { env: options.env }),
+      ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
     });
   }
 
@@ -431,6 +487,18 @@ export class WorkspaceResource {
     if (options.maxOutputBytes !== undefined) body["max_output_bytes"] = options.maxOutputBytes;
     if (options.strictCwd !== undefined) body["strict_cwd"] = options.strictCwd;
     if (options.scrub !== undefined) body["scrub"] = options.scrub;
+    if (options.background !== undefined) body["background"] = options.background;
+    if (options.keepRunning !== undefined) body["keep_running"] = options.keepRunning;
+    if (options.ttlSecs !== undefined) body["ttl_secs"] = options.ttlSecs;
+    if (options.stdin !== undefined) {
+      body["stdin_base64"] = Buffer.from(options.stdin).toString("base64");
+    }
+    if (options.secrets !== undefined) {
+      body["secrets"] = Object.entries(options.secrets).map(([name, source]) => ({
+        name,
+        source,
+      }));
+    }
     const data = await this.transport.request<Record<string, unknown>>(
       "POST",
       `${this.base}/exec`,
@@ -493,6 +561,43 @@ export class WorkspaceResource {
       "GET",
       `${this.base}/jobs`,
     );
+  }
+
+  /**
+   * Adopt one job by id from the workspace's job list (reconnect after a
+   * dropped connection: the daemon keeps the durable job records).
+   */
+  async job(jobId: string): Promise<Record<string, unknown> | undefined> {
+    const jobs = await this.jobs();
+    return jobs.find((job) => job["id"] === jobId);
+  }
+
+  /** Poll a job until it reaches a terminal status or the deadline passes. */
+  async waitForJob(
+    jobId: string,
+    options: { timeoutMs?: number; pollMs?: number; signal?: AbortSignal } = {},
+  ): Promise<Record<string, unknown>> {
+    const deadline = Date.now() + (options.timeoutMs ?? 30_000);
+    for (;;) {
+      const job = await this.job(jobId);
+      if (job === undefined) {
+        throw new Error(`job ${jobId} not found`);
+      }
+      const status = String(job["status"] ?? "");
+      if (status !== "running") return job;
+      if (Date.now() >= deadline) return job;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, options.pollMs ?? 250);
+        options.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(options.signal?.reason ?? new Error("waitForJob aborted"));
+          },
+          { once: true },
+        );
+      });
+    }
   }
 
   /** Cancel one job. */

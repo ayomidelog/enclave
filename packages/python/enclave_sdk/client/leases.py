@@ -63,6 +63,14 @@ class Leases:
             )
         )
 
+    def reacquire(self, lease_id: str, ttl_ms: int = 60_000) -> Lease:
+        """Reattach to an existing lease after reconnecting (renews it by id).
+
+        Throws the daemon's 404 if the lease is already gone - acquire a
+        fresh one instead in that case.
+        """
+        return self.renew(lease_id, ttl_ms)
+
     def release(self, lease_id: str) -> LeaseReleaseOutcome:
         """Release a lease, applying its `on_release` policy."""
         return _lease_release_outcome(
@@ -109,6 +117,19 @@ class BoundLease:
     def lease_id(self) -> str:
         """This lease's id."""
         return self.lease.lease_id
+
+    def renew(self, ttl_ms: int = 60_000) -> Lease:
+        """Extend this lease (same connection binding retained)."""
+        renewed = _lease(
+            self.transport.request_json(
+                "POST",
+                f"/v1/leases/{segment(self.lease.lease_id)}/renew",
+                {"ttl_ms": ttl_ms},
+                _idempotency_key(),
+            )
+        )
+        self.lease = renewed
+        return renewed
 
     def release(self) -> LeaseReleaseOutcome:
         """Release the bound lease explicitly."""

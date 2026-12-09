@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from ..frame_stream import FrameStream
 from ..transport import Transport, query, segment
 from typing import Any
 
@@ -210,6 +211,16 @@ class Network:
             {"sandbox": sandbox, "workspace": workspace},
             _idempotency_key(),
         )
+
+    def stream_log(
+        self, sandbox: str | None = None, workspace: str | None = None
+    ) -> FrameStream:
+        """Stream framed network decision-log frames (daemon-wide or scoped)."""
+        path = "/v1/network/log/stream" + query(
+            {"sandbox": sandbox, "workspace": workspace}
+        )
+        sock, head, _ = self.transport.upgrade(path, method="GET")
+        return FrameStream(sock, head, self.transport.peer)
 
     def stats(self) -> dict[str, Any]:
         """Daemon-wide network counters."""

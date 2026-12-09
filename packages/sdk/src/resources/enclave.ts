@@ -26,7 +26,7 @@ import { LeasesResource } from "./leases.js";
 import { NetworkResource } from "./network.js";
 import { OperationsResource } from "./operations.js";
 import { ProjectsResource } from "./projects.js";
-import { SandboxResource, SandboxesResource } from "./sandboxes.js";
+import { SandboxResource, SandboxesResource, SandboxTemplatesResource } from "./sandboxes.js";
 import { TemplatesResource } from "./templates.js";
 
 export interface ConnectOptions {
@@ -158,6 +158,7 @@ export class Enclave {
   readonly operations: OperationsResource;
   readonly leases: LeasesResource;
   readonly templates: TemplatesResource;
+  readonly sandboxTemplates: SandboxTemplatesResource;
   readonly network: NetworkResource;
   readonly projects: ProjectsResource;
   readonly transport: Transport;
@@ -168,6 +169,7 @@ export class Enclave {
     this.operations = new OperationsResource(transport);
     this.leases = new LeasesResource(transport);
     this.templates = new TemplatesResource(transport);
+    this.sandboxTemplates = new SandboxTemplatesResource(transport);
     this.network = new NetworkResource(transport);
     this.projects = new ProjectsResource(transport);
   }

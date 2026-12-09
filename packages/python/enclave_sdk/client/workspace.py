@@ -117,6 +117,14 @@ class Workspace:
         """Stop a running workspace."""
         return self.transport.request_json("POST", f"{self.base}/stop", {}, _idempotency_key())
 
+    def pause(self) -> dict[str, Any]:
+        """Freeze the runtime in place, keeping processes and memory."""
+        return self.transport.request_json("POST", f"{self.base}/pause", {}, _idempotency_key())
+
+    def resume(self) -> dict[str, Any]:
+        """Resume a paused workspace exactly where it froze."""
+        return self.transport.request_json("POST", f"{self.base}/resume", {}, _idempotency_key())
+
     def stream_file(
         self, path: str, follow: bool = False, offset: int = 0
     ) -> FrameStream:
@@ -154,21 +162,27 @@ class Workspace:
         pty: bool = False,
         rows: int = 24,
         cols: int = 80,
+        env: dict[str, str] | None = None,
+        secrets: dict[str, str] | None = None,
     ) -> ExecStream:
         """Run a command with streaming output, stdin, and cancel."""
         if not argv:
             raise ValueError("streaming exec requires a command")
         path = f"{self.base}/exec/stream"
-        sock, head, headers = self.transport.upgrade(
-            path,
-            {
-                "argv": argv,
-                "cwd": cwd,
-                "pty": pty,
-                "rows": rows,
-                "cols": cols,
-            },
-        )
+        body: dict[str, Any] = {
+            "argv": argv,
+            "cwd": cwd,
+            "pty": pty,
+            "rows": rows,
+            "cols": cols,
+        }
+        if env is not None:
+            body["env"] = env
+        if secrets is not None:
+            body["secrets"] = [
+                {"name": name, "source": source} for name, source in secrets.items()
+            ]
+        sock, head, headers = self.transport.upgrade(path, body)
         return ExecStream(
             sock, head, headers.get("enclave-job-id", ""), self.transport.peer
         )
@@ -183,6 +197,11 @@ class Workspace:
         strict_cwd: bool = True,
         scrub: bool = True,
         idempotency_key: str | None = None,
+        background: bool = False,
+        keep_running: bool = False,
+        ttl_secs: int | None = None,
+        stdin: bytes | str | None = None,
+        secrets: dict[str, str] | None = None,
     ) -> ExecResult:
         """Run a command buffered and return the scrubbed result."""
         body = {
@@ -193,7 +212,17 @@ class Workspace:
             "max_output_bytes": max_output_bytes,
             "strict_cwd": strict_cwd,
             "scrub": scrub,
+            "background": background,
+            "keep_running": keep_running,
+            "ttl_secs": ttl_secs,
         }
+        if stdin is not None:
+            raw = stdin.encode() if isinstance(stdin, str) else stdin
+            body["stdin_base64"] = base64.b64encode(raw).decode()
+        if secrets is not None:
+            body["secrets"] = [
+                {"name": name, "source": source} for name, source in secrets.items()
+            ]
         data = self.transport.request_json(
             "POST",
             f"{self.base}/exec",
@@ -327,6 +356,25 @@ class Workspace:
             {"grace_ms": grace_ms},
             _idempotency_key(),
         )
+
+    def job(self, job_id: str) -> dict[str, Any] | None:
+        """Adopt one job by id from this workspace's job list."""
+        return next((j for j in self.jobs() if j.get("id") == job_id), None)
+
+    def wait_for_job(
+        self, job_id: str, timeout_ms: int = 30_000, poll_ms: int = 250
+    ) -> dict[str, Any]:
+        """Poll a job until it reaches a terminal status or the deadline."""
+        import time
+
+        deadline = time.monotonic() + timeout_ms / 1000
+        while True:
+            job = self.job(job_id)
+            if job is None:
+                raise ValueError(f"job {job_id} not found")
+            if str(job.get("status", "")) != "running" or time.monotonic() >= deadline:
+                return job
+            time.sleep(poll_ms / 1000)
 
     def jobs(self) -> list[dict[str, Any]]:
         """List durable jobs."""
