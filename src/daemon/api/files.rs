@@ -459,6 +459,69 @@ fn resolve(root: &Path, path: &str) -> Result<PathBuf, ApiError> {
     })
 }
 
+/// Resolve a to-be-created path: lexically clean `..`/`.` first, then
+/// canonicalize the nearest existing ancestor and require it inside the
+/// root, then append the not-yet-existing suffix. Same /home confinement
+/// as `resolve`, for paths whose parents are about to be created.
+fn resolve_for_create(root: &Path, path: &str) -> Result<PathBuf, ApiError> {
+    if !path.starts_with('/') {
+        return Err(
+            ApiError::new(ErrorCode::InvalidArgument, "file path must be absolute")
+                .with_details(json!({ "path": path })),
+        );
+    }
+    let relative = if path == "/home" {
+        ""
+    } else {
+        path.strip_prefix("/home/").ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::PathNotAllowed,
+                "the file API exposes /home inside a workspace",
+            )
+            .with_details(json!({ "path": path }))
+        })?
+    };
+    let mut cleaned = PathBuf::new();
+    for component in Path::new(relative).components() {
+        match component {
+            std::path::Component::Normal(part) => cleaned.push(part),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !cleaned.pop() {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let candidate = root.join(&cleaned);
+    let mut existing = candidate.clone();
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        match existing.file_name() {
+            Some(name) => {
+                suffix.push(name.to_os_string());
+                existing.pop();
+            }
+            None => break,
+        }
+    }
+    let canonical_existing = existing.canonicalize().map_err(|error| io_error(path, error))?;
+    let canonical_root = root.canonicalize().map_err(|error| io_error(path, error))?;
+    if !canonical_existing.starts_with(&canonical_root) {
+        return Err(ApiError::new(
+            ErrorCode::PathNotAllowed,
+            format!("path {path} is outside the workspace"),
+        )
+        .with_details(json!({ "path": path })));
+    }
+    let mut out = canonical_existing;
+    for part in suffix.iter().rev() {
+        out.push(part);
+    }
+    Ok(out)
+}
+
 fn io_error(path: &str, error: std::io::Error) -> ApiError {
     let code = match error.kind() {
         std::io::ErrorKind::NotFound => ErrorCode::PathNotFound,
@@ -651,7 +714,13 @@ pub(super) fn mkdir(
     let path = required_path(request)?;
     let parents = query_bool(request, "parents")?;
     let root = workspace_root(&env.config.state_dir, sandbox, workspace)?;
-    let target = resolve(&root, &path)?;
+    // With parents, the intermediate directories do not exist yet, so the
+    // strict resolver (which canonicalizes the parent) cannot be used.
+    let target = if parents {
+        resolve_for_create(&root, &path)?
+    } else {
+        resolve(&root, &path)?
+    };
     let result = if parents {
         fs::create_dir_all(&target)
     } else {

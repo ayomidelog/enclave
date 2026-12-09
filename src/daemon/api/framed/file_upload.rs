@@ -64,12 +64,9 @@ pub(super) fn run(
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| ApiError::new(ErrorCode::InvalidArgument, "upload metadata missing 'path'"))?
         .to_string();
-    let size = meta
-        .get("size")
-        .and_then(serde_json::Value::as_u64)
-        .ok_or_else(|| {
-            ApiError::new(ErrorCode::InvalidArgument, "upload metadata missing 'size'")
-        })?;
+    // Size is declared when the caller knows it (buffer/known-length
+    // sources); streaming sources may omit it and are counted as they go.
+    let size = meta.get("size").and_then(serde_json::Value::as_u64);
     let overwrite = meta
         .get("overwrite")
         .and_then(serde_json::Value::as_bool)
@@ -85,7 +82,7 @@ pub(super) fn run(
         workspace,
         &path,
         overwrite,
-        size,
+        size.unwrap_or(0),
     )?;
     let mode = declared_mode.unwrap_or(existing_mode);
 
@@ -116,10 +113,10 @@ pub(super) fn run(
             Ok(Some(frame)) if frame.frame_type == FrameType::Stdin => {
                 hasher.update(&frame.payload);
                 written += frame.payload.len() as u64;
-                if written > size {
+                if size.is_some_and(|declared| written > declared) {
                     return Err(fail(
                         &writer,
-                        format!("upload exceeds declared size {size}"),
+                        format!("upload exceeds declared size {}", size.unwrap_or_default()),
                     ));
                 }
                 if let Err(error) = file.write_all(&frame.payload) {
@@ -145,10 +142,13 @@ pub(super) fn run(
             }
         }
     }
-    if written != size {
+    if size.is_some_and(|declared| written != declared) {
         return Err(fail(
             &writer,
-            format!("upload size mismatch: declared {size}, received {written}"),
+            format!(
+                "upload size mismatch: declared {}, received {written}",
+                size.unwrap_or_default()
+            ),
         ));
     }
     file.sync_all()

@@ -26,6 +26,7 @@ mod ensure;
 mod ephemeral;
 mod event_resume;
 mod exec_stream;
+mod file_api;
 mod framed_streams;
 mod interrupted_launch;
 mod lifecycle;
