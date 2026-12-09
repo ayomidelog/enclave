@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: build test test-unit test-integration test-stress check schemas check-schemas errors check-errors sdk-test clippy install update uninstall uninstall-purge
+.PHONY: build test test-unit test-integration test-stress check schemas check-schemas errors check-errors sdk-test clippy install update uninstall uninstall-purge clean-debug
 
 build:
 	cargo build --release -p enclave
@@ -58,3 +58,10 @@ uninstall:
 
 uninstall-purge:
 	./scripts/uninstall.sh --purge-data
+
+# Reclaim disk from debug build artifacts without touching release:
+# incremental-compilation caches and oversized test/deps binaries are
+# what filled the disk at 100% twice during development.
+clean-debug:
+	rm -rf target/debug/incremental
+	find target/debug/deps -type f -size +30M -delete

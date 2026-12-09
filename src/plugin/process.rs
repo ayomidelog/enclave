@@ -102,8 +102,7 @@ pub(crate) fn call_oneshot(
     unsafe {
         command.pre_exec(move || sandbox.apply());
     }
-    let mut child = command
-        .spawn()
+    let mut child = spawn_with_retry(&mut command)
         .with_context(|| format!("failed to start plugin {}", plugin.name))?;
     if let Some(cgroup) = cgroup.as_deref() {
         if let Err(error) = super::cgroup::place_in_cgroup(cgroup, child.id()) {
@@ -239,8 +238,7 @@ impl LongLivedProcess {
         unsafe {
             command.pre_exec(move || sandbox.apply());
         }
-        let mut child = command
-            .spawn()
+        let mut child = spawn_with_retry(&mut command)
             .with_context(|| format!("failed to start plugin {}", plugin.name))?;
         if let Some(cgroup) = cgroup.as_deref() {
             if let Err(error) = super::cgroup::place_in_cgroup(cgroup, child.id()) {
@@ -585,6 +583,25 @@ fn drain(
         }
     }
     Ok(())
+}
+
+/// Spawn with bounded retries on EAGAIN: on a busy host the per-uid task
+/// limit (RLIMIT_NPROC enforced by the plugin sandbox itself) can refuse
+/// a fork transiently while other tenants' processes churn. A few
+/// escalating retries ride out the spike instead of failing the call.
+fn spawn_with_retry(command: &mut Command) -> std::io::Result<Child> {
+    let mut delay = Duration::from_millis(25);
+    for _ in 0..5 {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(delay);
+                delay *= 2;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    command.spawn()
 }
 
 fn kill_group(child: &mut Child) {

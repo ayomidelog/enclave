@@ -64,7 +64,18 @@ run() { "${runner[@]}" "$binary" --socket "$socket_path" "$@"; }
 # processes behind that outlive the daemon. They are all in the sandbox cgroup,
 # which is named after the sandbox, so they can be found and killed without
 # touching any other sandbox on the host.
+# The fixture's `setsid -f yes` spinners escape process-group teardown
+# and survive `down` as host orphans. Snapshot pre-existing yes pids so
+# cleanup can kill only the ones this run spawned.
+pre_existing_yes=$(ps -eo pid=,comm= 2>/dev/null | awk '$2=="yes"{printf "%s ", $1}')
+
 cleanup() {
+  for pid in $(ps -eo pid=,comm= 2>/dev/null | awk '$2=="yes"{print $1}'); do
+    case " $pre_existing_yes " in
+      *" $pid "*) ;;
+      *) "${runner[@]}" kill -9 "$pid" >/dev/null 2>&1 || true ;;
+    esac
+  done
   run down >/dev/null 2>&1 || true
   run destroy --force "$sandbox_name" >/dev/null 2>&1 || true
   run daemon stop >/dev/null 2>&1 || true

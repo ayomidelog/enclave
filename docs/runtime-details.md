@@ -151,12 +151,14 @@ ENCLAVE_UP_WORKERS=1 ENCLAVE_CLEANUP_WORKERS=4 \
 
 It reuses a local cached rootfs, applies an eight-workspace memory/CPU/process budget, and excludes rootfs preparation from lifecycle timings.
 
-On the current bounded eight-workspace cached-rootfs validation, the medians of seven consecutive runs at a one-minute load average of 3.0 on four CPUs are:
+On the current bounded eight-workspace cached-rootfs validation (twelve cycles at one up worker on a shared two-CPU host, load 4.05/2; see the committed report for the full distribution):
 
-- cold workspace boot: `2.14s` (2.14–4.13s)
-- cold shutdown: `1.52s` (0.70–1.52s)
-- warm workspace boot: `1.95s` (1.63–2.16s)
-- warm shutdown: `0.75s` (0.70–0.93s)
+- cold workspace boot: `0.86s`
+- cold shutdown: `0.38s`
+- warm workspace boot: `0.96s` p50 (0.80–1.12s, plus one 4.76s load-spike outlier)
+- warm shutdown: `0.42s` p50 (0.38–0.52s)
+
+At eight up workers the same fixture's cold boot measures 0.53–0.66s and cold shutdown 0.34–0.48s across repeated runs; daemon-side phase timing puts the batch start itself at a 412ms median. Cold boot has not been measured under 500ms end-to-end on this two-CPU host (best sample 0.526s), while cold shutdown is consistently under 500ms.
 
 The validation host is shared with other work, which is what widens the ranges; the warm-boot outlier above was measured while the host was busier than the rest of the run. The median is the number to compare and the range is what a shared host does to it. These measurements are host-dependent, so use the repository benchmark to compare changes on the same machine rather than across machines, and compare the host metadata in `docs/lifecycle-report.md` before comparing two releases.
 

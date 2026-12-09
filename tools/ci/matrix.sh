@@ -64,7 +64,8 @@ build_cell() { # <version> -> prints binary path or fails
     echo "$repo_dir/target/debug/enclave"
     return 0
   fi
-  local dir="$matrix_root/build-$(echo "$version" | tr '/' '_')"
+  local dir
+  dir="$matrix_root/build-$(echo "$version" | tr '/' '_')"
   git worktree add --detach --force "$dir" "$version" >/dev/null 2>&1 || return 1
   (cd "$dir" && cargo build --locked --bin enclave >/dev/null 2>&1) || return 1
   echo "$dir/target/debug/enclave"

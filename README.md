@@ -512,16 +512,16 @@ That lets you move a workspace snapshot between hosts or keep an archive copy wi
 
 ## Latest Verified Lifecycle Timing
 
-On the bounded eight-workspace cached-rootfs benchmark (bootstrap preparation excluded), as the median of seven consecutive runs taken with the release binary at a one-minute load average of 3.0 on four CPUs:
+On the bounded eight-workspace cached-rootfs benchmark (bootstrap preparation excluded), measured with the release binary on a shared two-CPU host (AMD EPYC 7763, load 4.05/2 for the committed-report run):
 
-- cold workspace boot: `2.14s`
-- cold shutdown: `1.52s`
-- warm workspace boot: `1.95s`
-- warm shutdown: `0.75s`
+- cold workspace boot: `0.86s` at one up worker, `0.53–0.66s` at eight
+- cold shutdown: `0.38s` at one up worker, `0.34–0.48s` at eight
+- warm workspace boot: `0.96s` p50 at one worker, `~0.6s` median at eight
+- warm shutdown: `0.42s` p50 at one worker, `~0.40s` median at eight
 
-Each release carries a full p50/p95/p99 report taken with the binary it ships, along with the host it was measured on, in [docs/lifecycle-report.md](docs/lifecycle-report.md). Regenerate it with `ENCLAVE_LIVE_ITERATIONS=12 ./tools/perf/lifecycle-report.sh`, which needs a privileged host and a cached rootfs. The committed report agrees with the medians above: warm boot p50 `1.92s` and warm shutdown p50 `0.73s` over twelve cycles.
+Each release carries a full p50/p95/p99 report taken with the binary it ships, along with the host it was measured on, in [docs/lifecycle-report.md](docs/lifecycle-report.md). Regenerate it with `ENCLAVE_LIVE_ITERATIONS=12 ./tools/perf/lifecycle-report.sh`, which needs a privileged host and a cached rootfs. The committed report (twelve cycles at one worker) agrees with the medians above: warm boot p50 `0.96s` and warm shutdown p50 `0.42s`; its cold tier measured boot `0.86s` and shutdown `0.38s`.
 
-The validation host is shared with other work, so the spread is wide and the load matters more than the tree does. The report records the load average and the CPU count it was taken under for exactly that reason. On the seven-run measurement the warm boot ranged 1.63–4.13s and warm shutdown 0.70–0.93s; the medians are the number to compare, and the range is what a shared host does to them. Reproduce them with:
+The validation host is shared with other work, so the spread is wide and the load matters more than the tree does. The report records the load average and the CPU count it was taken under for exactly that reason. In the committed-report run the eleven warm boots ranged 0.80–1.12s (one 4.76s outlier under a load spike) and warm shutdowns 0.38–0.52s; the medians are the number to compare, and the range is what a shared host does to them. Reproduce them with:
 
 ```bash
 ENCLAVE_UP_WORKERS=1 ENCLAVE_CLEANUP_WORKERS=4 ./tools/perf/live-lifecycle.sh
@@ -529,7 +529,7 @@ ENCLAVE_UP_WORKERS=1 ENCLAVE_CLEANUP_WORKERS=4 ./tools/perf/live-lifecycle.sh
 
 The benchmark reuses a local cached rootfs and does not download bootstrap packages.
 
-The run pins one up worker so its numbers are comparable between releases. The daemon's own default is one start per core, so a plain `enclave up` on this host is faster than the number above: the pinned run is a floor, and it is the one the range describes. A sweep of the worker count found no reason to change that default. On this four-CPU host the eight-workspace fixture booted in 1.54s at four workers, 1.40s at eight, and 1.65s at sixteen, each the median of three runs, which is inside the spread of the fixture itself.
+The report run pins one up worker so its numbers are comparable between releases. The daemon's own default is one start per core, so a plain `enclave up` on a larger host is faster than the pinned number: the pinned run is a floor. On this two-CPU host the eight-workspace fixture's cold boot measured 0.86s at one worker and 0.53–0.66s at eight workers across repeated December 2026 runs at load averages between 0.3 and 10; daemon-side phase timing (`ENCLAVE_PERF=1`, see [tools/perf/phases.sh](tools/perf/phases.sh)) puts the batch start itself at a 412ms median at eight workers, the remainder being sandbox start, client startup, and host contention. Cold boot has not been measured under 500ms end-to-end on this two-CPU host — the best sample recorded is 0.526s — while cold shutdown is consistently under 500ms.
 
 These numbers are all for the stop-and-start tier. Pausing a running sandbox is the fast tier, and it keeps the processes and their memory; see the lifecycle tiers section above.
 
