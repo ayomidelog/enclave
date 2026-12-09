@@ -160,8 +160,20 @@ jobs:
       - name: Install minisign
         run: |
           set -euo pipefail
+          # Ubuntu 22.04 (the x86_64 legs' runner) has no minisign package;
+          # fall back to the upstream static binary there.
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends minisign
+          if sudo apt-get install -y --no-install-recommends minisign; then
+            :
+          else
+            arch=$(uname -m)
+            tmp=$(mktemp -d)
+            curl -fsSL -o "$tmp/minisign.tar.gz" \
+              https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+            tar -xzf "$tmp/minisign.tar.gz" -C "$tmp"
+            sudo install -m 0755 "$tmp/minisign-linux/$arch/minisign" /usr/local/bin/minisign
+          fi
+          minisign -v
 
       - name: Sign the archive
         env:
