@@ -229,6 +229,7 @@ jobs:
           set -euo pipefail
           mkdir -p target/release
           cp target/${{ matrix.target }}/release/enclave target/release/enclave
+          cp target/${{ matrix.target }}/release/enclave-netd target/release/enclave-netd
           cargo +stable install cargo-deb --version 3.8.0 --locked
           cargo +stable install cargo-generate-rpm --version 0.21.1 --locked
           cargo deb --no-build
