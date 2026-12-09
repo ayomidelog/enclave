@@ -77,7 +77,7 @@ pub fn send_fd(stream: &UnixStream, fd: std::os::fd::RawFd) -> io::Result<()> {
         }
         (*control).cmsg_level = libc::SOL_SOCKET;
         (*control).cmsg_type = libc::SCM_RIGHTS;
-        (*control).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as usize;
+        (*control).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as _;
         std::ptr::write(libc::CMSG_DATA(control) as *mut libc::c_int, fd);
         if libc::sendmsg(stream.as_raw_fd(), &header, 0) < 0 {
             return Err(io::Error::last_os_error());
@@ -112,8 +112,9 @@ pub fn recv_fd(stream: &mut UnixStream) -> io::Result<OwnedFd> {
         while !control.is_null() {
             if (*control).cmsg_level == libc::SOL_SOCKET && (*control).cmsg_type == libc::SCM_RIGHTS
             {
-                let count = (*control)
-                    .cmsg_len
+                // cmsg_len/CMSG_LEN are usize on glibc and u32 on musl;
+                // normalize to usize for the arithmetic.
+                let count = ((*control).cmsg_len as usize)
                     .saturating_sub(libc::CMSG_LEN(0) as usize)
                     / std::mem::size_of::<libc::c_int>();
                 let data = libc::CMSG_DATA(control) as *const libc::c_int;

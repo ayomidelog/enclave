@@ -165,6 +165,8 @@ fn install_seccomp_filter() -> Result<()> {
 /// break every spawn. Unprivileged `clone3` cannot create
 /// namespaces without capabilities we already dropped.
 fn denied_syscalls() -> Vec<u32> {
+    // On aarch64 the conditional push below compiles out, leaving nothing mutable.
+    #[allow(unused_mut)]
     let mut syscalls = vec![
         libc::SYS_acct as u32,
         libc::SYS_add_key as u32,
