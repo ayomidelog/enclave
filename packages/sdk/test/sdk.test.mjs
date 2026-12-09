@@ -1382,3 +1382,44 @@ test("manages sandbox mesh links", async () => {
     await daemon.close();
   }
 });
+
+test("daemon lifecycle: capabilities, drain, stop, log-level, doctor", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (request, response) => {
+    const payload = await body({ req: request });
+    seen.push(`${request.method} ${request.url} ${payload.toString()}`);
+    if (request.url === "/v1/daemon") {
+      envelope({ res: response }, 200, {
+        daemon_version: "9.9.9",
+        protocol: { min: 1, max: 1 },
+        capabilities: { streaming: true, leases: true },
+        host: { kernel: "test", distro_agnostic: true },
+        uptime_secs: 3,
+        stop_budget_ms: 1000,
+      });
+      return;
+    }
+    envelope({ res: response }, 200, { ok: true });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const caps = await enc.capabilities();
+    assert.equal(caps.streaming, true);
+    assert.equal(caps.leases, true);
+    await enc.drainDaemon({ timeoutMs: 5000, cancel: true });
+    await enc.setLogLevel("debug");
+    await enc.doctor({ repair: true });
+    await enc.startupReport();
+    await enc.stopDaemon();
+    assert.ok(seen.some((line) => line.startsWith("POST /v1/daemon/drain")));
+    assert.ok(seen.some((line) => line.includes('"timeout_ms":5000')));
+    assert.ok(seen.some((line) => line.startsWith("POST /v1/daemon/log-level")));
+    assert.ok(seen.some((line) => line.includes('"filter":"debug"')));
+    assert.ok(seen.some((line) => line.startsWith("POST /v1/doctor")));
+    assert.ok(seen.some((line) => line.includes('"repair":true')));
+    assert.ok(seen.some((line) => line.startsWith("GET /v1/daemon/startup-report")));
+    assert.ok(seen.some((line) => line.startsWith("POST /v1/daemon/stop")));
+  } finally {
+    await daemon.close();
+  }
+});

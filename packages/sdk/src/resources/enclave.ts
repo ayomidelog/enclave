@@ -1,7 +1,11 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
 import { EnclaveConnectionError, EnclaveError } from "../errors.js";
 import type { RemoteOptions } from "../remote.js";
 import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
 import type {
+  Capabilities,
   DaemonInfo,
   EnsureResult,
   Event,
@@ -118,6 +122,38 @@ export class Enclave {
     return enclave;
   }
 
+  /**
+   * Connect, spawning the daemon first when nothing answers on the socket.
+   * This is the SDK equivalent of the CLI's implicit daemon start: it never
+   * shells out per-request, only to launch `enclave daemon start` once when
+   * the socket is dead, then waits for readiness like the CLI does.
+   */
+  static async ensureDaemon(
+    options: ConnectOptions & {
+      binary?: string;
+      sudo?: boolean;
+      stateDir?: string;
+      pidFile?: string;
+      waitSecs?: number;
+    } = {},
+  ): Promise<Enclave> {
+    try {
+      return await Enclave.connect(options);
+    } catch (error) {
+      if (!(error instanceof EnclaveConnectionError)) throw error;
+    }
+    const binary = options.binary ?? process.env["ENCLAVE_BIN"] ?? "enclave";
+    const socketPath = options.socketPath ?? defaultSocketPath();
+    const args: string[] = ["--socket", socketPath, "daemon", "start"];
+    if (options.stateDir !== undefined) args.push("--state-dir", options.stateDir);
+    if (options.pidFile !== undefined) args.push("--pid-file", options.pidFile);
+    args.push("--wait-secs", String(options.waitSecs ?? 20));
+    const needsSudo = options.sudo ?? !(typeof process.getuid === "function" && process.getuid() === 0);
+    const [command, argv] = needsSudo ? ["sudo", ["-E", binary, ...args]] : [binary, args];
+    await promisify(execFile)(command, argv, { env: { ...process.env } });
+    return Enclave.connect(options);
+  }
+
   readonly sandboxes: SandboxesResource;
   readonly operations: OperationsResource;
   readonly leases: LeasesResource;
@@ -141,9 +177,48 @@ export class Enclave {
     return this.sandboxes.sandbox(name);
   }
 
-  /** Daemon version, protocol range, and capabilities. */
-  async info(): Promise<Record<string, unknown>> {
-    return this.transport.request<Record<string, unknown>>("GET", "/v1/daemon");
+  /** Daemon version, protocol range, host info, and capabilities. */
+  async info(): Promise<DaemonInfo> {
+    return this.transport.request<DaemonInfo>("GET", "/v1/daemon");
+  }
+
+  /** The daemon's advertised capability set (capability discovery). */
+  async capabilities(): Promise<Capabilities> {
+    return (await this.info()).capabilities;
+  }
+
+  /** Ask the daemon to shut down; resolves once it acknowledges. */
+  async stopDaemon(): Promise<{ status: string }> {
+    return this.transport.request("POST", "/v1/daemon/stop", {});
+  }
+
+  /** Begin draining: reject new work and wait out in-flight operations. */
+  async drainDaemon(options: { timeoutMs?: number; cancel?: boolean } = {}): Promise<{
+    draining: boolean;
+    timeout_ms: number;
+    remaining: unknown[];
+  }> {
+    return this.transport.request("POST", "/v1/daemon/drain", {
+      timeout_ms: options.timeoutMs ?? 30_000,
+      cancel: options.cancel ?? false,
+    });
+  }
+
+  /** Change the daemon's log filter (tracing EnvFilter syntax). */
+  async setLogLevel(filter: string): Promise<{ filter: string }> {
+    return this.transport.request("POST", "/v1/daemon/log-level", { filter });
+  }
+
+  /** The report of what startup reconciliation did and left degraded. */
+  async startupReport(): Promise<Record<string, unknown>> {
+    return this.transport.request("GET", "/v1/daemon/startup-report");
+  }
+
+  /** Daemon diagnostics; with `repair: true`, island-cleanup repair runs. */
+  async doctor(options: { repair?: boolean } = {}): Promise<Record<string, unknown>> {
+    return this.transport.request("POST", "/v1/doctor", {
+      repair: options.repair ?? false,
+    });
   }
 
   /** Resolve once the daemon answers, or reject on timeout. */
