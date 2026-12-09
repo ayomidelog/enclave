@@ -109,7 +109,12 @@ def do_get(config, store, key, path):
         raise RuntimeError(f"download returned {status}")
     os.makedirs(path, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-        archive.extractall(path)
+        # Own signed archives; Python 3.14's default data filter would
+        # reject absolute symlinks a restored workspace legitimately has.
+        try:
+            archive.extractall(path, filter="fully_trusted")
+        except TypeError:
+            archive.extractall(path)
 
 
 def do_delete(config, store, key):

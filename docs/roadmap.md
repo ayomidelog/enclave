@@ -2,24 +2,15 @@
 
 This roadmap focuses on the next practical steps for making Enclave more useful for day-to-day development without changing its core model of one shared sandbox rootfs with many isolated workspaces.
 
-## Open items
+## Status
 
-Still open from the target design:
+Everything from the target design is implemented: template inheritance, semver ranges, TOML builds, published-port source filtering, the gateway DNS proxy, wildcard FQDN rules, auto-snapshot policies, reflink clone copies with cgroup-freeze snapshots, service discovery (`<workspace>.<sandbox>.enclave` names plus the services listing), snapshot hardlinking with read-only sealing and copy-on-restore, plugin key removal, remote/archive installation, the sink/lifecycle hook families, per-plugin UID/cgroup/seccomp isolation, remote token and SSH-tunnel modes, and the chaos/soak/fuzz suites. There is no open near-term list; new work lands as issues, not as roadmap promises.
 
-- Template inheritance, semver ranges, TOML builds, published-port source filtering, the gateway DNS proxy, wildcard FQDN rules, auto-snapshot policies, reflink clone copies with cgroup-freeze snapshots, and the chaos/soak/fuzz suites are implemented. Cross-version matrices are out: this tree keeps no backward-compatibility window, so N/N-1 testing would assert promises the project refuses to make.
-- Plugin key removal, remote/archive installation, the sink/lifecycle hook families, per-plugin UID/cgroup/seccomp isolation, and configurable weighted fair shares are implemented, as are remote token and SSH-tunnel modes; the rootless profile verdict is no-go (see Limitations).
+Two design lines are settled rather than pending:
 
-## Near term
+- Cross-version matrices are out: this tree keeps no backward-compatibility window, so N/N-1 testing would assert promises the project refuses to make.
+- The rootless profile verdict is no-go (see [Limitations](limitations.md)).
 
-No open items: service discovery (`<workspace>.<sandbox>.enclave` names plus the services listing) is implemented.
+## Not planned
 
-## After that
-
-No open items: snapshots hardlink unchanged files against the previous snapshot (after reflink and server-side copy), with read-only sealing and copy-on-restore.
-
-## Not planned for v1.0
-
-- Rootless daemon / CLI operation
-- VM-style or hardware-backed isolation guarantees
-- Cross-platform support beyond Linux kernel primitives
-
+Rootless daemon/CLI operation, VM-style or hardware-backed isolation guarantees, and cross-platform support beyond Linux kernel primitives are not planned. See [Limitations](limitations.md).

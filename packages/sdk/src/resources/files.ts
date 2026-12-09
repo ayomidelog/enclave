@@ -27,12 +27,16 @@ export interface FileChecksum {
 export interface FileUploadOptions {
   overwrite?: boolean;
   mode?: number;
+  /** Extract the uploaded tar/tar.gz into the directory at `path`. */
+  archive?: boolean;
 }
 
 export interface FileUploadResult {
   path: string;
   bytes_written: number;
   sha256: string;
+  /** Archive uploads only: entries extracted into `path`. */
+  extracted_entries?: number;
 }
 
 /** File reads, writes, listings, and mutations inside one workspace. */
@@ -71,6 +75,33 @@ export class FilesResource {
     return response.body;
   }
 
+  /** Download directory `path` as a tar archive (daemon-rendered). */
+  async readArchive(path: string, format: "tar" | "tar.gz" = "tar.gz"): Promise<Buffer> {
+    const response = await this.transport.raw(
+      "GET",
+      `${this.base}/files${query({ path, archive: format })}`,
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw errorFromResponse(response.status, response.body);
+    }
+    return response.body;
+  }
+
+  /**
+   * Upload a tar/tar.gz archive, extracted into directory `path`.
+   * The daemon accepts regular files/directories only; symlink, hardlink,
+   * and device entries are refused. Resolves with the upload summary
+   * including `extracted_entries`.
+   */
+  async uploadArchive(
+    path: string,
+    archive: Uint8Array,
+  ): Promise<FileUploadResult & { extracted_entries: number }> {
+    return (await this.writeStream(path, archive, {
+      archive: true,
+    })) as FileUploadResult & { extracted_entries: number };
+  }
+
   /** Write bytes to `path`, overwriting unless told otherwise. */
   async write(path: string, bytes: Uint8Array, overwrite = true): Promise<unknown> {
     const response = await this.transport.raw(
@@ -105,6 +136,7 @@ export class FilesResource {
         overwrite: options.overwrite ?? true,
         ...(knownSize === undefined ? {} : { size: knownSize }),
         ...(options.mode === undefined ? {} : { mode: options.mode }),
+        ...(options.archive === undefined ? {} : { archive: options.archive }),
       };
       socket.write(encodeFrame(FRAME_META, Buffer.from(JSON.stringify(meta))));
       const send = (chunk: Uint8Array) =>

@@ -10,7 +10,7 @@ Ecosystem integrations (auth providers, policy hooks, storage, sinks) would othe
 
 ## Decision
 
-Daemon plugins are separate executables speaking versioned JSON-RPC 2.0 over a Unix socket or stdio, declared by a `plugin.toml` manifest and granted permissions by the administrator. The daemon supervises them (health checks, backoff restarts, per-call deadlines, circuit breaker) and enforces permissions at the RPC boundary. Policy hooks fail closed by default. In-process native plugins are explicitly out of scope; a WASM hook runtime stays a future option, not a commitment.
+Daemon plugins are separate executables speaking versioned JSON-RPC 2.0 over stdio pipes, declared by a `plugin.toml` manifest and granted permissions by the administrator. The daemon supervises them (health checks, backoff restarts, per-call deadlines, circuit breaker) and enforces permissions at the RPC boundary. Policy hooks fail closed by default. In-process native plugins are explicitly out of scope; a WASM hook runtime stays a future option, not a commitment.
 
 ## Consequences
 

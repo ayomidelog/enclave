@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.0.0-pre
+
 ### Added
 
 - v1 HTTP/JSON control API on the daemon socket: typed envelopes, capability discovery, lifecycle, `ensure`, buffered exec, operations, idempotency, events, files, project `up`/`down`, daemon stop/drain.
@@ -41,6 +43,10 @@
 - Sibling service discovery: `<workspace>.<sandbox>.enclave` names, `services` API/CLI/SDKs.
 - Snapshot storage dedup: unchanged files hardlinked against the previous snapshot, read-only sealing, copy-on-restore.
 - Sandbox mesh links: selective workspace-to-workspace flows (nftables bridge table plus port isolation), `network mesh` CLI, mesh API, SDK methods.
+- Complete daemon file API: stat, mkdir, remove, rename/move, copy, checksums, ranged reads, framed streaming upload; SDKs expose the full surface.
+- Framed archive upload/download for files (`archive` meta extracts tar/tar.gz into a directory; `?archive=` renders one), plus sandbox `execSetup` (daemon setup cache included) and host-local rootfs cache fetch/import/export in both SDKs.
+- Typed SDK returns for status, stats (aggregate and per-workspace), daemon health, doctor/startup reports, replacing `Record<string, unknown>` there.
+- SDK parity: daemon lifecycle (ensure/start/stop/drain/log-level/doctor) without shelling to the CLI, typed `capabilities()`, workspace pause/resume, sandbox templates and `rebuild()`, exec env/secrets/stdin/background-job adoption, lease renew/reacquire, transport pooling with retry, eviction candidates, network decision-log streaming. TypeScript SDK ships dual ESM+CJS builds.
 
 ### Changed
 
@@ -54,6 +60,8 @@
 - Snapshot import stages with a backup of replaced snapshots.
 - `daemon stop` waits for real exit and escalates past stuck daemons; the daemon protects itself in its own cgroup under workload pressure.
 - Finished job records are purged past retention instead of accumulating forever; release checksum lines must name the archive.
+- Startup reconciliation no longer bricks daemon boot on one broken workspace record; per-item repair is parallel and best-effort with degraded state reported by `doctor`. Sandbox destroy no longer strands usable state or leaks the shared bridge.
+- Rate limiting is per (uid, project) under the shared global cap, so one project's flood cannot starve a sibling project's ensures.
 
 ## 2.4.2 - 2026-10-24
 

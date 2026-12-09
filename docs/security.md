@@ -10,7 +10,7 @@ The control-plane, plugin, supply-chain, and remote-access boundaries are summar
 
 - Workspace runtimes execute inside dedicated user, PID, mount, network, and UTS namespaces.
 - Workspace processes cannot see or signal processes in other workspaces (PID namespace).
-- Workspace runtimes do not execute as host kernel root; user-namespace mappings place workspace root on subordinate host IDs.
+- Workspace runtimes do not execute as host kernel root; user-namespace mappings place workspace root on subordinate host IDs. (A root-launched session with no usable subordinate plan runs without a user namespace instead; see Limitations.)
 - Workspace filesystem writes are isolated to the workspace overlay or configured workspace source mount; the shared rootfs is not modified (OverlayFS upper/lower split).
 - Workspace runtime mounts remount `/proc/sys` read-only after bootstrap and attempt to remount `/sys` read-only when the kernel allows it in the workspace's namespace model.
 - Workspace runtime masks selected proc/sys paths that expose kernel-global information (`/proc/kallsyms`, `/proc/modules`, `/sys/module`, and similar paths).
@@ -32,7 +32,7 @@ The control-plane, plugin, supply-chain, and remote-access boundaries are summar
 
 ## Privilege Model
 
-Most Enclave operations require root. The main exceptions are `help`, `--help`, `--version`, and `init`. The daemon authenticates connecting clients by reading the peer UID from the Unix socket using `SO_PEERCRED`. This means:
+Operations that touch host state require root (`Internal`, `Auth`, `Rootfs`, `Service`, most of `Project`, and `Daemon` except `Status`). Other daemon-client commands work for non-root callers over a group socket with policy allowances; `help`, `--help`, `--version`, and `init` need neither. The daemon authenticates connecting clients by reading the peer UID from the Unix socket using `SO_PEERCRED`. This means:
 
 - The daemon knows which user is making each request.
 - UID-based policy rules can restrict what each user is allowed to do.
@@ -48,7 +48,7 @@ The policy engine evaluates authorization rules before every daemon action.
 - The default policy (allow or deny) applies when no rules match.
 - Rules can be **scoped** to sandboxes (`--sandbox`, repeatable, id or name) and workspaces (`--workspace`, repeatable, id, name, or `sandbox/workspace`). A scoped rule matches only requests for those resources, so one UID can manage one sandbox without broad access; scoped rules never match requests that name no sandbox.
 
-**The policy is edited only by root.** `policy allow`, `policy deny`, `policy clear`, and `policy default` are restricted to uid 0 whatever the rules say, because authorizing them against the policy they edit is circular: a rule that allowed `policy.allow` would let its holder grant itself every other action. Reading the policy (`policy show`) is not restricted. The socket is the outer boundary — it is created `0600` and owned by root, so a non-root process cannot connect at all — and this is the check that keeps the policy file from being the way around itself if that ever changes.
+**The policy is edited only by root.** `policy allow`, `policy deny`, `policy clear`, and `policy default` are restricted to uid 0 whatever the rules say, because authorizing them against the policy they edit is circular: a rule that allowed `policy.allow` would let its holder grant itself every other action. Reading the policy (`policy show`) is not restricted. The socket is the outer boundary — created `0600` owned by root by default, or `0660` with `--socket-group <group>`/`socket_group` for unprivileged client access under policy — and policy editing stays uid-0-only regardless, so the policy file is never the way around itself.
 
 ```bash
 # Set default policy
@@ -141,7 +141,7 @@ A provider token is a credential Enclave holds on a user's behalf, so where it l
 
 **A token value is only ever read from standard input.** `auth store` takes no flag for it, because an argument is visible in the process list to every user on the host and so is the environment of a running process. `auth list` prints provider names and dates and never a value.
 
-**A token is scrubbed out of captured command output.** `workspace exec` returns the output of a command that may print a credential it holds — `env`, a failing request that echoes its headers, a script that logs what it was given. The daemon replaces every occurrence of each injected value with `[REDACTED]` before it returns that output, because the output travels further than the workspace does: into a terminal, a log, a CI job, a bug report. `--no-scrub` turns this off for debugging and is recorded in the daemon log. An interactive `workspace enter` session is not captured by anything that could scrub it, so it is not covered; neither is a command run with `--no-scrub`.
+**A token is scrubbed out of captured command output.** `workspace exec` returns the output of a command that may print a credential it holds — `env`, a failing request that echoes its headers, a script that logs what it was given. The daemon replaces every occurrence of each injected value with `[REDACTED]` before it returns that output, because the output travels further than the workspace does: into a terminal, a log, a CI job, a bug report. `--no-scrub` turns this off for debugging; the CLI warns on stderr when it is used on the direct (non-JSON) path. An interactive `workspace enter` session is not captured by anything that could scrub it, so it is not covered; neither is a command run with `--no-scrub`.
 
 **The workspace's own command log is scrubbed whatever the caller asked for.** `workspace exec` appends the command, its exit status, and its output to the workspace's runtime log file. That copy is always redacted, including for a command run with `--no-scrub`, because a token written there would outlive the command and sit on disk in a file nothing scrubs later. `--no-scrub` therefore decides only what the caller is shown, not what is written down.
 
@@ -151,8 +151,7 @@ A provider token is a credential Enclave holds on a user's behalf, so where it l
 
 ## Request Limits
 
-- **Per-UID rate limiting**: the daemon enforces per-UID request rate limiting to prevent a single user from monopolizing the daemon.
-- **Global rate limiting**: a separate global rate limit caps total requests across all UIDs within a time window, preventing distributed abuse from multiple users.
+- **Per-project rate limiting**: request budgets are per (UID, project), so one project's flood cannot spend a sibling project's budget when both arrive under one UID. A separate global limit caps total requests across all callers, bounding abuse from any single UID creating many projects.
 - **Maximum request size**: incoming JSON requests are limited in size to prevent memory exhaustion.
 
 ## Workspace Filesystem Exposure
@@ -193,7 +192,7 @@ Enclave is designed for local Linux development isolation. It is not intended to
 - Grant specific actions to specific UIDs as needed.
 - Use `enclave registry repair --strict` periodically to clean up stale state.
 - Keep the host kernel and `debootstrap` packages up to date.
-- Ensure `/etc/subuid` and `/etc/subgid` are configured for the account that launches workspace sessions. When Enclave launches a workspace session as `root` (for example via `sudo enclave ...`), it now prefers configured subordinate ID ranges and falls back to a direct single-ID root mapping only when no usable subordinate ranges are available.
+- Ensure `/etc/subuid` and `/etc/subgid` are configured for the account that launches workspace sessions. When Enclave launches a workspace session as `root` (for example via `sudo enclave ...`), it prefers configured subordinate ID ranges; with no usable root-owned subordinate plan it launches without a user namespace rather than mapping root onto a single host ID.
 - Use a host `mount` implementation that supports `X-mount.idmap` for workspace `/home` mounts.
 - Verify that host networking allows Enclave to install its bridge firewall rules (host-local blocking, metadata blocking, and anti-spoofing checks).
 - Only use trusted setup commands in Enclavefiles.
@@ -203,7 +202,7 @@ Enclave is designed for local Linux development isolation. It is not intended to
 
 ## Remote mTLS
 
-The optional TLS listener authenticates clients with X.509 certificates signed by the configured client CA. Only TLS 1.3 is accepted, and a client certificate is mandatory. The certificate common name must be mapped to a UID with `--tls-principal CN=UID`; the daemon then applies the same project roles and UID policy as for a local Unix-socket caller. There is no token or password fallback and no certificate revocation list yet; rotate the client CA or principal map to retire a certificate.
+The optional TLS listener accepts TLS 1.3 only and authenticates clients by X.509 certificate (CN mapped to a UID with `--tls-principal CN=UID`), by bearer token (`ENCLAVE_TOKEN`), or either; with no client CA configured, token-only is the mode. The daemon then applies the same project roles and UID policy as for a local Unix-socket caller. There is no certificate revocation list yet; rotate the client CA, principal map, or token to retire a credential.
 
 The TLS relay is byte-transparent after the handshake, so frame streams, event streams, and connection-bound leases are available over TLS. Handshakes are accepted serially with a bounded handshake timeout; a stalled TLS client can delay the next TLS connection until that timeout. Interactive `workspace enter` sessions remain Unix-socket only.
 

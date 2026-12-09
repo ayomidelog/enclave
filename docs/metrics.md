@@ -7,14 +7,14 @@ sudo enclave daemon start --metrics-enabled
 curl --unix-socket /run/enclave/manager.sock http://enclave/v1/metrics
 ```
 
-When disabled, the endpoint returns `PATH_NOT_FOUND` with a hint naming the switch. When enabled, it uses the same socket policy as other read-only daemon requests: the caller needs socket access and a policy grant for `daemon.health`.
+When disabled, the endpoint returns `PATH_NOT_FOUND` with a hint naming the switch. When enabled, it requires the `plugin.list` policy action and is only available in the default project; other projects get `PROJECT_FORBIDDEN`.
 
 ## Metric names
 
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
 | `enclave_up` | gauge | | Always `1` while the endpoint is served. |
-| `enclave_active_workspaces` | gauge | | Workspaces in `starting` or `running` state. |
+| `enclave_active_workspaces` | gauge | | Workspaces in `starting`, `running`, or `paused` state. |
 | `enclave_operations_in_flight` | gauge | | Mutating control operations running now. |
 | `enclave_queue_depth` | gauge | `class="control"\|"transfer"\|"exec"` | Requests waiting in each worker queue. |
 | `enclave_queue_capacity` | gauge | `class="control"\|"transfer"\|"exec"` | Worker queue slots by class. |
@@ -27,7 +27,7 @@ When disabled, the endpoint returns `PATH_NOT_FOUND` with a hint naming the swit
 | `enclave_disk_free_bytes` | gauge | | Free bytes on the state-dir filesystem; only when the stat succeeds. |
 | `enclave_operations_total` | counter | `kind`, `result="succeeded"\|"failed"\|"cancelled"` | Completed mutating control operations. |
 | `enclave_operation_duration_seconds` | histogram | `kind`, `le` | Operation latency in seconds. |
-| `enclave_plugin_calls_total` | counter | `plugin`, `outcome="allow"\|"deny"\|"error"\|"open"\|"cancelled"` | Policy plugin calls. |
+| `enclave_plugin_calls_total` | counter | `plugin`, `outcome="allow"\|"deny"\|"error"\|"open"\|"cancelled"\|"post"\|"sink"` | Policy plugin calls. |
 | `enclave_plugin_call_duration_seconds` | summary (`_sum`, `_count`) | `plugin` | Policy plugin call latency. |
 | `enclave_lease_events_total` | counter | `event` | Lease lifecycle events; only after the first event. |
 | `enclave_network_decisions_total` | counter | `project`, `workspace`, `tier`, `verdict`, `reason` | Policy decisions; only once decisions exist. |

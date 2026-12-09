@@ -187,3 +187,191 @@ def _lease_release_outcome(data: dict[str, Any]) -> LeaseReleaseOutcome:
         if_last_error=data.get("if_last_error"),
         if_last_warning=data.get("if_last_warning"),
     )
+
+
+def _typed(cls, data: Any, nested: dict[str, Any] | None = None) -> Any:
+    """Build a dataclass from a wire dict, converting mapped nested fields.
+
+    Unknown keys are ignored and missing keys fall back to dataclass
+    defaults (constructed types here all carry defaults or are fed by
+    handlers that always emit the required fields).
+    """
+    if not isinstance(data, dict):
+        return data
+    nested = nested or {}
+    kwargs: dict[str, Any] = {}
+    for field in _dataclass_fields(cls):
+        if field.name not in data:
+            continue
+        value = data[field.name]
+        converter = nested.get(field.name)
+        if converter is not None and value is not None:
+            value = converter(value)
+        kwargs[field.name] = value
+    return cls(**kwargs)
+
+
+def _dataclass_fields(cls) -> tuple:
+    from dataclasses import fields
+
+    return fields(cls)
+
+
+def _workspace_stats(data: dict[str, Any]):
+    from ..models import (
+        CpuStats,
+        DiskStats,
+        IoStats,
+        LifecycleStats,
+        MemoryStats,
+        NetworkStats,
+        PidsStats,
+        WorkspaceStatsReport,
+    )
+
+    return _typed(
+        WorkspaceStatsReport,
+        data,
+        {
+            "cpu": lambda v: _typed(CpuStats, v),
+            "memory": lambda v: _typed(MemoryStats, v),
+            "disk": lambda v: _typed(DiskStats, v),
+            "pids": lambda v: _typed(PidsStats, v),
+            "io": lambda v: _typed(IoStats, v),
+            "network": lambda v: _typed(NetworkStats, v),
+            "lifecycle": lambda v: _typed(LifecycleStats, v),
+        },
+    )
+
+
+def _missing_stats(data: dict[str, Any]):
+    from ..models import MissingStats
+
+    return _typed(MissingStats, data)
+
+
+def _stats_collection(data: dict[str, Any]):
+    from ..models import StatsCollection
+
+    return StatsCollection(
+        reports=[_workspace_stats(item) for item in data.get("reports", [])],
+        missing=[_missing_stats(item) for item in data.get("missing", [])],
+    )
+
+
+def _aggregate_stats(data: dict[str, Any]):
+    from ..models import AggregateStats
+
+    return AggregateStats(
+        at=str(data.get("at", "")),
+        count=int(data.get("count", 0)),
+        running=int(data.get("running", 0)),
+        paused=int(data.get("paused", 0)),
+        pids=data.get("pids", {}),
+        cpu=data.get("cpu", {}),
+        memory=data.get("memory", {}),
+        disk=data.get("disk", {}),
+        network=data.get("network", {}),
+        io=data.get("io", {}),
+        items=[_workspace_stats(item) for item in data.get("items", [])],
+        missing=[_missing_stats(item) for item in data.get("missing", [])],
+    )
+
+
+def _health_report(data: dict[str, Any]):
+    from ..models import (
+        ActiveOperationInfo,
+        DaemonHealthReport,
+        HealthCheck,
+        QueueClassStats,
+    )
+
+    return DaemonHealthReport(
+        state=str(data.get("state", "")),
+        checks=[
+            HealthCheck(
+                name=str(check.get("name", "")),
+                status=str(check.get("status", "")),
+                data=check,
+            )
+            for check in data.get("checks", [])
+        ],
+        queues={
+            name: _typed(QueueClassStats, stats)
+            for name, stats in data.get("queues", {}).items()
+        },
+        active_operations=[
+            _typed(ActiveOperationInfo, op) for op in data.get("active_operations", [])
+        ],
+        last_progress_at=data.get("last_progress_at"),
+        wedge_detector=data.get("wedge_detector", {}),
+        state_dir=str(data.get("state_dir", "")),
+        socket_path=str(data.get("socket_path", "")),
+    )
+
+
+def _doctor_report(data: dict[str, Any]):
+    from ..models import (
+        DoctorCheck,
+        DoctorRepairReport,
+        DoctorReport,
+        MetadataDisagreement,
+        RegistryRepairReport,
+        RetainedOrphan,
+    )
+
+    if "checks" in data:
+        return DoctorReport(
+            status=str(data.get("status", "")),
+            checks=[_typed(DoctorCheck, check) for check in data.get("checks", [])],
+        )
+    registry = data.get("registry", {})
+    return DoctorRepairReport(
+        registry=RegistryRepairReport(
+            added_sandboxes=int(registry.get("added_sandboxes", 0)),
+            removed_sandboxes=int(registry.get("removed_sandboxes", 0)),
+            added_workspaces=int(registry.get("added_workspaces", 0)),
+            removed_workspaces=int(registry.get("removed_workspaces", 0)),
+            reconciled_runtime_records=int(registry.get("reconciled_runtime_records", 0)),
+            migrated_registry_from_version=registry.get("migrated_registry_from_version"),
+            retained_orphans=tuple(
+                _typed(RetainedOrphan, item) for item in registry.get("retained_orphans", [])
+            ),
+            metadata_disagreements=tuple(
+                _typed(MetadataDisagreement, item)
+                for item in registry.get("metadata_disagreements", [])
+            ),
+        ),
+        unmounted_stale_mounts=int(data.get("unmounted_stale_mounts", 0)),
+        foreign_stale_mounts=list(data.get("foreign_stale_mounts", [])),
+        reconciled_workspace_mounts=int(data.get("reconciled_workspace_mounts", 0)),
+        reconciled_runtime_records=int(data.get("reconciled_runtime_records", 0)),
+        removed_stale_workspace_cgroups=int(data.get("removed_stale_workspace_cgroups", 0)),
+        removed_stale_firewall_rules=int(data.get("removed_stale_firewall_rules", 0)),
+        stopped_idle_workspaces=int(data.get("stopped_idle_workspaces", 0)),
+        pruned_cleanup_entries=int(data.get("pruned_cleanup_entries", 0)),
+        daemon_state_consistent=bool(data.get("daemon_state_consistent", False)),
+    )
+
+
+def _startup_report(data: dict[str, Any]):
+    from ..models import RepairSummary, StartupReport
+
+    repairs = data.get("repairs")
+    return StartupReport(
+        previous_exit_clean=bool(data.get("previous_exit_clean", False)),
+        journals_closed=int(data.get("journals_closed", 0)),
+        repaired_at=data.get("repaired_at"),
+        repairs=_typed(RepairSummary, repairs) if isinstance(repairs, dict) else None,
+    )
+
+
+def _setup_result(data: dict[str, Any]):
+    from ..models import SetupCommandResult
+
+    return _typed(SetupCommandResult, data)
+
+
+def _status_report(cls, data: dict[str, Any]) -> Any:
+    """Generated status-report dataclasses keep nested wire values as-is."""
+    return _typed(cls, data)

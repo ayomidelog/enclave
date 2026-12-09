@@ -5,18 +5,18 @@
 Enclave can install itself side by side under a prefix (default `$ENCLAVE_RUNTIME_PREFIX` or `~/.enclave`):
 
 ```bash
-enclave runtime install --version 2.5.0
+enclave runtime install --version 3.0.0-pre
 enclave runtime install --channel next
-enclave runtime install --from ./enclave-linux-x86_64.tar.gz --version 2.5.0
+enclave runtime install --from ./enclave-linux-x86_64.tar.gz --version 3.0.0-pre
 enclave runtime list
-enclave runtime use 2.5.0
+enclave runtime use 3.0.0-pre
 enclave runtime path
 enclave runtime verify
 enclave runtime upgrade --dry-run
-enclave runtime remove 2.5.0
+enclave runtime remove 3.0.0-pre
 ```
 
-Release downloads use GitHub Releases and verify the published SHA-256 before extracting only the enclave binary. Installs are staged and renamed into place, and each version keeps a manifest with its hash and source. A local archive may carry a `<archive>.sha256` sidecar; without one, the local file is trusted and its binary hash is recorded for later `verify`.
+Release downloads use GitHub Releases and verify the published SHA-256 before extracting the enclave binary (and `enclave-netd` when the archive carries it). Installs are staged and renamed into place, and each version keeps a manifest with its hash and source. A local archive may carry a `<archive>.sha256` sidecar; without one, the local file is trusted and its binary hash is recorded for later `verify`.
 
 Release installs always verify the detached `<archive>.minisig` sidecar before extraction: against `<prefix>/trust/release.pub` when an operator pins a key there (a private mirror pins its own), otherwise against the release key embedded in the binary. A missing signature, wrong key, or tampered archive aborts with `RUNTIME_VERIFICATION_FAILED`. A local file install verifies only when a `.minisig` sits beside the archive; without one the file is trusted as an explicit operator action.
 
@@ -59,7 +59,7 @@ The unit runs `Type=notify`; the daemon sends `READY=1` after the socket listens
 
 With `service install --socket-activation`, systemd owns the socket and starts the daemon on the first client connection; the daemon adopts the passed descriptor instead of binding. The socket unit is also shipped for packages at `packaging/enclave.socket`.
 
-Without systemd, `enclave daemon start --detach` backgrounds the daemon with the same readiness wait. OpenRC and runit hosts can supervise that command directly; the daemon needs no notification support to be supervised, only a supervisor that restarts it and a stop timeout that fits teardown.
+Without systemd, `enclave daemon start` backgrounds the daemon by design (there is no `--detach` flag) with the same readiness wait via `--wait-secs`. OpenRC and runit hosts can supervise that command directly; the daemon needs no notification support to be supervised, only a supervisor that restarts it and a stop timeout that fits teardown.
 
 ## Ephemeral daemons
 

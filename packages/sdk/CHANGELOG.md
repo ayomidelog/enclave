@@ -15,16 +15,38 @@ pre-1.0 rule below.
   public APIs.
 - At 1.0.0: public APIs break only on major versions. Deprecated APIs stay
   for at least one minor version and are marked `@deprecated` in the types.
-- Generated types (`src/generated.ts`, `src/types.ts` enums) track the
+- Generated types (`src/generated.ts`; `src/types.ts` imports its enums from there) track the
   daemon's `schemas/v1` surface; regenerating is part of the build, and CI
   fails on drift.
 
 ## [Unreleased]
 
+## [3.0.0-pre]
+
 ### Added
 
 - Dual ESM + CJS builds (`dist/esm`, `dist/cjs`) with a conditional `exports`
   map, so both `import` and `require` (and bundlers) resolve this package.
+- Daemon lifecycle without shelling to the CLI: `ensureDaemon()` bootstrap
+  (spawns the daemon when nothing answers) plus `stopDaemon`/`drainDaemon`/
+  `setLogLevel`/`doctor`/`startupReport`, and typed `capabilities()`
+  discovery.
+- Complete file API: `stat`, `mkdir`, `remove`, `rename`, `copy`, `checksum`,
+  ranged `readRange`, and framed streaming `writeStream`.
+- Workspace `pause()`/`resume()`, `streamNetworkLog()` (per-workspace and
+  daemon-wide), `evictionCandidates()`, sandbox templates resource and
+  `rebuild()`, lease `renew()`/`reacquire()`.
+- Exec parity: background jobs with adoption (`waitForJob`), buffered stdin,
+  env/secrets on buffered and streaming exec, output caps.
+- Resilient transport: keep-alive connection pooling, retry on connection
+  errors with idempotency keys, `upgrade()` teardown.
+- `sandbox.execSetup()` / `execSetupCommands()` over the daemon exec-setup
+  route, with setup-cache keying (`cacheSetup`, command list, index).
+- `enclave.rootfs()` local cache maintenance: `fetch`/`import`/`export`
+  of rootfs-cache tar archives (system `tar`/`curl`, mirroring the CLI).
+- Files `readArchive()` download and `uploadArchive()` extraction upload.
+- Typed returns: workspace `status()`/`stats()`, sandbox `status()`/`stats()`,
+  `health()`, `doctor()`, `startupReport()`, aggregate/full `stats()`.
 
 ## [0.1.0]
 

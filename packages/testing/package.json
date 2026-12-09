@@ -1,6 +1,6 @@
 {
   "name": "@enclave/testing",
-  "version": "0.1.0",
+  "version": "3.0.0-pre",
   "description": "Ephemeral Enclave fixtures for Node test runners",
   "license": "MIT",
   "type": "module",

@@ -75,16 +75,28 @@ pub(super) fn run(
         .get("mode")
         .and_then(serde_json::Value::as_u64)
         .map(|mode| mode as u32 & 0o777);
+    // Archive uploads stream a tar/tar.gz whose entries are extracted into
+    // the directory at `path` instead of publishing one file at it.
+    let archive_upload = meta
+        .get("archive")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
 
-    let (target, _workspace, _root, existing_mode) = super::super::files::upload_target(
-        &config.state_dir,
-        sandbox,
-        workspace,
-        &path,
-        overwrite,
-        size.unwrap_or(0),
-    )?;
-    let mode = declared_mode.unwrap_or(existing_mode);
+    let (target, mode) = if archive_upload {
+        let dir =
+            super::super::files::archive_target(&config.state_dir, sandbox, workspace, &path)?;
+        (dir, 0o644)
+    } else {
+        let (target, _workspace, _root, existing_mode) = super::super::files::upload_target(
+            &config.state_dir,
+            sandbox,
+            workspace,
+            &path,
+            overwrite,
+            size.unwrap_or(0),
+        )?;
+        (target, declared_mode.unwrap_or(existing_mode))
+    };
 
     let temp = fsutil::temporary_path_for(&target);
     struct TempGuard(std::path::PathBuf, bool);
@@ -154,19 +166,91 @@ pub(super) fn run(
     file.sync_all()
         .map_err(|error| fail(&writer, format!("failed to sync upload: {error}")))?;
     drop(file);
-    fs::set_permissions(&temp, fs::Permissions::from_mode(mode))
-        .map_err(|error| fail(&writer, format!("failed to set mode on upload: {error}")))?;
-    fs::rename(&temp, &target)
-        .map_err(|error| fail(&writer, format!("failed to publish upload: {error}")))?;
-    guard.1 = true;
-    let summary = json!({
+    let mut summary = json!({
         "path": path,
         "bytes_written": written,
         "sha256": format!("{:x}", hasher.finalize()),
     });
+    if archive_upload {
+        let entries = extract_archive_upload(&temp, &target).map_err(|error| {
+            fail(
+                &writer,
+                format!("failed to extract archive upload: {error}"),
+            )
+        })?;
+        summary["extracted_entries"] = json!(entries);
+        let _ = fs::remove_file(&temp);
+        guard.1 = true;
+    } else {
+        fs::set_permissions(&temp, fs::Permissions::from_mode(mode))
+            .map_err(|error| fail(&writer, format!("failed to set mode on upload: {error}")))?;
+        fs::rename(&temp, &target)
+            .map_err(|error| fail(&writer, format!("failed to publish upload: {error}")))?;
+        guard.1 = true;
+    }
     writer
         .send_json(FrameType::Meta, &summary)
         .map_err(|error| internal(error.to_string()))?;
     let _ = flow;
     Ok(())
+}
+
+/// Extract a staged tar/tar.gz upload into `target`. Only regular files
+/// and directories are accepted — symlinks, hardlinks, and device entries
+/// are refused outright rather than validated, because an upload archive
+/// has no legitimate need for them and each is a write-through escape
+/// hatch. Every entry path must be relative with no `..` component.
+fn extract_archive_upload(
+    archive_path: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<u64, String> {
+    use std::io::Read;
+
+    let mut probe = File::open(archive_path).map_err(|error| error.to_string())?;
+    let mut magic = [0u8; 2];
+    let gzipped = probe.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b];
+    drop(probe);
+    let file = File::open(archive_path).map_err(|error| error.to_string())?;
+    let reader: Box<dyn Read> = if gzipped {
+        Box::new(flate2::read::GzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    let mut archive = tar::Archive::new(reader);
+    let mut entries = 0u64;
+    for entry in archive
+        .entries()
+        .map_err(|error| format!("failed to read archive entries: {error}"))?
+    {
+        let mut entry = entry.map_err(|error| format!("failed to read archive entry: {error}"))?;
+        let entry_type = entry.header().entry_type();
+        if !(entry_type.is_file() || entry_type.is_dir()) {
+            return Err(format!(
+                "archive entry '{}' is not a regular file or directory",
+                entry
+                    .path()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            ));
+        }
+        let path = entry
+            .path()
+            .map_err(|error| format!("archive entry has an invalid path: {error}"))?
+            .into_owned();
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(format!(
+                "archive entry '{}' escapes the extraction directory",
+                path.display()
+            ));
+        }
+        entry
+            .unpack_in(target)
+            .map_err(|error| format!("failed to extract '{}': {error}", path.display()))?;
+        entries += 1;
+    }
+    Ok(entries)
 }

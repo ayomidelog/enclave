@@ -9,6 +9,9 @@ import time
 from ..connection_file import ConnectionFile, read_connection_file
 from ..errors import EnclaveConnectionError, EnclaveError
 from ..models import Event, PreflightCheck, SandboxInfo
+from ..models import DaemonHealthReport, DoctorRepairReport, DoctorReport, StartupReport
+from ._helpers import _aggregate_stats, _doctor_report, _health_report, _startup_report, _stats_collection
+from .rootfs import RootfsResource
 from ..remote import RemoteOptions
 from ..transport import Transport, query
 from typing import Any, Iterator
@@ -148,13 +151,21 @@ class Enclave:
             "POST", "/v1/daemon/log-level", {"filter": filter}
         )
 
-    def startup_report(self) -> dict[str, Any]:
+    def startup_report(self) -> StartupReport:
         """The report of what startup reconciliation did and left degraded."""
-        return self.transport.request_json("GET", "/v1/daemon/startup-report")
+        return _startup_report(
+            self.transport.request_json("GET", "/v1/daemon/startup-report")
+        )
 
-    def doctor(self, repair: bool = False) -> dict[str, Any]:
+    def doctor(self, repair: bool = False) -> DoctorReport | DoctorRepairReport:
         """Daemon diagnostics; with `repair=True`, island-cleanup repair runs."""
-        return self.transport.request_json("POST", "/v1/doctor", {"repair": repair})
+        return _doctor_report(
+            self.transport.request_json("POST", "/v1/doctor", {"repair": repair})
+        )
+
+    def rootfs(self, state_dir: str | None = None) -> RootfsResource:
+        """Local rootfs-cache maintenance (`fetch`/`import`/`export`)."""
+        return RootfsResource(state_dir)
 
     @classmethod
     def ensure_daemon(
@@ -231,13 +242,20 @@ class Enclave:
                 )
             time.sleep(0.1)
 
-    def health(self) -> dict[str, Any]:
+    def health(self) -> DaemonHealthReport:
         """Daemon health checks and active-operation detail."""
-        return self.transport.request_json("GET", "/v1/daemon/health")
+        return _health_report(self.transport.request_json("GET", "/v1/daemon/health"))
 
-    def stats(self) -> dict[str, Any]:
-        """Aggregate snapshot of visible running workspaces."""
-        return self.transport.request_json("GET", "/v1/stats")
+    def stats(self, detail: bool = False) -> AggregateStats | StatsCollection:
+        """Aggregate snapshot of visible running workspaces.
+
+        With `detail=True`, returns the full per-workspace collection.
+        """
+        if detail:
+            return _stats_collection(
+                self.transport.request_json("GET", "/v1/stats?detail=full")
+            )
+        return _aggregate_stats(self.transport.request_json("GET", "/v1/stats"))
 
     def shutdown_project(
         self,

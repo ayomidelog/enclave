@@ -1,6 +1,6 @@
 {
   "name": "@enclave/mcp",
-  "version": "0.1.0",
+  "version": "3.0.0-pre",
   "description": "MCP stdio server exposing Enclave workspaces as tools",
   "license": "MIT",
   "type": "module",

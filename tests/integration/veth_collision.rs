@@ -81,51 +81,98 @@ fn a_foreign_interface_with_the_workspace_name_is_never_deleted() {
         .expect("the assigned address ends in an octet");
     stop_workspace(&state, &sandbox.id, &workspace.id).expect("stop workspace");
 
-    let foreign = host_veth_name(octet, &workspace.id);
-    // A dummy interface rather than a veth, so the name is held by something that is
-    // unmistakably not a workspace pair, and a marker address that a deletion would take
-    // with it.
-    let created = ip(&["link", "add", &foreign, "type", "dummy"]);
+    // Plant a dummy under the name the next start would want, then start.
+    // Allocation is lowest-free against the host's current bridge members,
+    // so on a shared host the octet can shift between attempts (another
+    // daemon's workspace appearing/disappearing). Each attempt either
+    // refuses on the planted name (the assertion this test exists for) or
+    // starts on a different octet with every planted dummy untouched; on
+    // the latter, stop and plant for the new octet and try again. The
+    // member set settles within a few attempts on any real host.
+    let mut foreigns: Vec<String> = Vec::new();
+    let mut octet = octet;
+    let mut refused = false;
+    for _attempt in 0..8 {
+        let foreign = host_veth_name(octet, &workspace.id);
+        // A dummy interface rather than a veth, so the name is held by something that is
+        // unmistakably not a workspace pair, and a marker address that a deletion would take
+        // with it.
+        let created = ip(&["link", "add", &foreign, "type", "dummy"]);
+        assert!(
+            created.status.success(),
+            "failed to seed the foreign interface {foreign}: {}",
+            String::from_utf8_lossy(&created.stderr)
+        );
+        let marked = ip(&["addr", "add", "192.0.2.77/32", "dev", &foreign]);
+        assert!(
+            marked.status.success(),
+            "failed to mark the foreign interface"
+        );
+        foreigns.push(foreign.clone());
+
+        match start_workspace(&state, &sandbox.id, &workspace.id) {
+            Err(error) => {
+                // The start has to refuse: the name is taken by something Enclave did
+                // not create, so it cannot build its pair under it.
+                let message = format!("{error:#}");
+                assert!(
+                    message.contains(&foreign),
+                    "the failure must name the interface it could not create: {message}"
+                );
+                refused = true;
+                break;
+            }
+            Ok(started) => {
+                // Allocation moved: every planted interface must still be
+                // untouched, then replant for the octet actually given.
+                for name in &foreigns {
+                    assert!(
+                        interface_exists(name),
+                        "a start deleted the foreign interface {name}"
+                    );
+                }
+                let assigned = started
+                    .assigned_ip
+                    .clone()
+                    .expect("a started workspace holds an address");
+                octet = assigned
+                    .rsplit('.')
+                    .next()
+                    .and_then(|last| last.parse::<u8>().ok())
+                    .expect("the assigned address ends in an octet");
+                stop_workspace(&state, &sandbox.id, &workspace.id).expect("stop workspace");
+            }
+        }
+    }
     assert!(
-        created.status.success(),
-        "failed to seed the foreign interface {foreign}: {}",
-        String::from_utf8_lossy(&created.stderr)
-    );
-    let marked = ip(&["addr", "add", "192.0.2.77/32", "dev", &foreign]);
-    assert!(
-        marked.status.success(),
-        "failed to mark the foreign interface"
+        refused,
+        "no start ever refused on a planted foreign interface: {foreigns:?}"
     );
 
-    // The start has to refuse: the name is taken by something Enclave did not create, so
-    // it cannot build its pair under it.
-    let error = start_workspace(&state, &sandbox.id, &workspace.id)
-        .expect_err("a start whose interface name is taken must fail");
-    let message = format!("{error:#}");
-    assert!(
-        message.contains(&foreign),
-        "the failure must name the interface it could not create: {message}"
-    );
+    // And the foreign interfaces are untouched: still present, still holding
+    // their marker addresses.
+    for foreign in &foreigns {
+        assert!(
+            interface_exists(foreign),
+            "the failed start deleted the foreign interface {foreign}"
+        );
+        let addresses = ip(&["-o", "addr", "show", "dev", foreign]);
+        assert!(
+            String::from_utf8_lossy(&addresses.stdout).contains("192.0.2.77"),
+            "the failed start removed the foreign interface address: {}",
+            String::from_utf8_lossy(&addresses.stdout)
+        );
+    }
 
-    // And the foreign interface is untouched: still present, still holding its address.
-    assert!(
-        interface_exists(&foreign),
-        "the failed start deleted the foreign interface {foreign}"
-    );
-    let addresses = ip(&["-o", "addr", "show", "dev", &foreign]);
-    assert!(
-        String::from_utf8_lossy(&addresses.stdout).contains("192.0.2.77"),
-        "the failed start removed the foreign interface address: {}",
-        String::from_utf8_lossy(&addresses.stdout)
-    );
-
-    // The workspace is usable once the name is free, which is what makes the refusal a
+    // The workspace is usable once the names are free, which is what makes the refusal a
     // refusal rather than a break.
-    let removed = ip(&["link", "del", &foreign]);
-    assert!(
-        removed.status.success(),
-        "failed to remove the foreign interface"
-    );
+    for foreign in &foreigns {
+        let removed = ip(&["link", "del", foreign]);
+        assert!(
+            removed.status.success(),
+            "failed to remove the foreign interface {foreign}"
+        );
+    }
     let restarted = start_workspace(&state, &sandbox.id, &workspace.id)
         .expect("the workspace must start once the name is free");
     assert!(restarted.runtime_pid.is_some());

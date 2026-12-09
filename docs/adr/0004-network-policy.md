@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted.
+Accepted for the legacy per-workspace model. Amended in practice: workspaces carrying a domain-policy document (`netpolicy.json`) are enforced by the netd domain model instead (see [protocol index](../protocol/index.md)); workspaces without a document keep this legacy model unchanged.
 
 ## Context
 

@@ -38,7 +38,7 @@ Each workspace runs in its own network namespace with full port isolation and ou
 - **Collision-resistant interface names**: Host-side veth names include the workspace identity, and temporary peer names stay within Linux's 15-character interface-name limit.
 - **Compact IPAM**: The daemon reconciles the registry-facing used-IP set into a bounded bitmap for constant-time first-free allocation and restart-safe reconstruction.
 - **Runtime metrics**: `daemon.health` includes request, transfer, file, cache, namespace-cache, helper-process, mount, unmount, cleanup-retry, and bounded request, per-phase, and registry-lock-wait latency histograms; detailed phase logs remain opt-in through `ENCLAVE_PERF=1`.
-- **Host capabilities**: `enclave doctor` reports every capability the lifecycle depends on, with what each missing one costs. The rows are cgroup v2 and the controllers it exposes, OverlayFS, idmapped mounts, the ext4 tools a disk quota needs, iptables, and user namespaces. Every one is optional: a host without overlay still runs, it copies the cached rootfs instead of sharing it. Naming them together is what lets an operator see the whole answer at once rather than discovering one missing piece per failed start. Each is a property of the running kernel or of the installed programs, so the probes cache their answers and none is on a request path.
+- **Host capabilities**: `enclave doctor` reports every capability the lifecycle depends on, with what each missing one costs. The rows are cgroup v2 and the controllers it exposes, OverlayFS, idmapped mounts, the ext4 tools a disk quota needs, iptables, user namespaces, and the network-policy capabilities (`network_policy`, DNS/SNI/proxy/lists/ingress/IPv6) the enforcement paths report. Every one is optional: a host without overlay still runs, it copies the cached rootfs instead of sharing it. Naming them together is what lets an operator see the whole answer at once rather than discovering one missing piece per failed start. Each is a property of the running kernel or of the installed programs, so the probes cache their answers and none is on a request path.
 - **Cleanup retries**: the retryable kernel states a teardown can meet are counted as attempts, as the total delay they cost, and as the attempts that ran out without recovering. The last errno the kernel gave is reported alongside them, so a busy cgroup can be told apart from one that had already gone. Only the paths that read an errno report one: a retry decided from the text of an `ip` failure leaves it at zero rather than claiming a value the kernel never returned.
 - **Registry lock budget**: the registry lock is held only for the mutations themselves, never across the host work a lifecycle operation does, so the wait on it is the latency one request adds to every other one. `daemon.health` reports that wait as a p99 with a documented budget of 50 ms and a boolean saying whether the observed p99 is inside it. A p99 above the budget means a holder is doing something inside the lock that belongs outside it. Measure it with `./tools/perf/bench.sh lock-wait`.
 
@@ -108,10 +108,15 @@ What the phase does have is a fixed 5 s readiness deadline (`ENCLAVE_SESSION_REA
 
 | Variable | Default | Effect |
 |---|---|---|
-| `ENCLAVE_PERF` | unset | Emit phase timings to stderr and the log, and enable the health counters. |
+| `ENCLAVE_PERF` | unset | Emit phase timings to stderr and the log. (Counters and histograms are always collected; this only turns on the diagnostic lines.) |
 | `ENCLAVE_LOG` | info | Tracing filter for the daemon and CLI. |
 | `ENCLAVE_UP_WORKERS` | available parallelism | Concurrency for a batch workspace start, capped at the number of workspaces. |
-| `ENCLAVE_CLEANUP_WORKERS` | available parallelism, capped at 4 | Concurrency for a batch workspace teardown. |
+| `ENCLAVE_CLEANUP_WORKERS` | 4 | Concurrency for a batch workspace teardown, clamped to 1-64. |
+| `ENCLAVE_CANCEL_TERM_GRACE_MS` | see `daemon.health` | Grace before a cancelled command's process group is SIGKILLed. |
+| `ENCLAVE_WEDGE_QUIET_SECS` | 30 | Quiet window for the progress-based wedge signal. |
+| `ENCLAVE_RECONCILE_INTERVAL_SECS` | see `daemon.health` | Host-state reconcile interval. |
+| `ENCLAVE_LEASE_HANDOFF_MS` | see `daemon.health` | Window a bound lease stays reacquirable after its connection drops. |
+| `ENCLAVE_PS_WORKERS` / `ENCLAVE_STATS_WORKERS` | available parallelism | Concurrency for process listing and stats sampling. |
 | `ENCLAVE_CONTROL_WORKERS` | 6 | Daemon workers serving lifecycle and read requests. |
 | `ENCLAVE_TRANSFER_WORKERS` | 2 | Daemon workers serving transfers. |
 | `ENCLAVE_EXEC_WORKERS` | 16 | Daemon workers serving caller-supplied commands. This is the daemon-wide command capacity bound. |
@@ -125,7 +130,7 @@ What the phase does have is a fixed 5 s readiness deadline (`ENCLAVE_SESSION_REA
 | `ENCLAVE_LOOP_DETACH_MS` | 2000 | How long a workspace image's loop device gets to detach after its mount is released. Accepted in the range 1 to 60000. |
 | `ENCLAVE_HELPER_START_MS` | 5000 | How long the persistent command helper gets to accept a connection. Accepted in the range 1 to 60000. |
 | `ENCLAVE_HELPER_RESPONSE_TIMEOUT_SECS` | 3600 | How long the daemon waits for a persistent helper to answer one command. A foreground exec's client timeout is derived from this value plus a short response margin, and a client disconnect cancels the command. On timeout the helper and its verified process group are killed and the cache entry is evicted. Accepted in the range 1 to 86400. |
-| `ENCLAVE_DAEMON_CGROUP` | unset (protection on) | Set to `off` to leave the daemon in its launch cgroup instead of moving it into the protected `enclave-daemon` cgroup. Read once at startup. |
+| `ENCLAVE_DAEMON_CGROUP` | unset (protection on) | Set to `off` or `0` to leave the daemon in its launch cgroup instead of moving it into the protected `enclave-daemon` cgroup. Read once at startup. |
 | `ENCLAVE_JOB_RETENTION_SECS` | 86400 | How long a finished job record stays on disk before the sweep purges it. Unparseable and non-positive values fall back to the default. Read on every sweep. |
 | `ENCLAVE_JOB_RETENTION_COUNT` | 200 | How many finished job records per workspace the sweep keeps, newest first. `0` keeps running jobs only; an unparseable value falls back to the default. Read on every sweep. |
 | `ENCLAVE_USAGE_HISTORY_DAYS` | 30 | How many days of per-sweep usage samples are kept for `project usage --history`. Older day files are deleted when a sample is recorded. Unparseable and non-positive values fall back to the default. |
@@ -151,16 +156,7 @@ ENCLAVE_UP_WORKERS=1 ENCLAVE_CLEANUP_WORKERS=4 \
 
 It reuses a local cached rootfs, applies an eight-workspace memory/CPU/process budget, and excludes rootfs preparation from lifecycle timings.
 
-On the current bounded eight-workspace cached-rootfs validation (twelve cycles at one up worker on a shared two-CPU host, load 4.05/2; see the committed report for the full distribution):
-
-- cold workspace boot: `0.86s`
-- cold shutdown: `0.38s`
-- warm workspace boot: `0.96s` p50 (0.80–1.12s, plus one 4.76s load-spike outlier)
-- warm shutdown: `0.42s` p50 (0.38–0.52s)
-
-At eight up workers the same fixture's cold boot measures 0.53–0.66s and cold shutdown 0.34–0.48s across repeated runs; daemon-side phase timing puts the batch start itself at a 412ms median. Cold boot has not been measured under 500ms end-to-end on this two-CPU host (best sample 0.526s), while cold shutdown is consistently under 500ms.
-
-The validation host is shared with other work, which is what widens the ranges; the warm-boot outlier above was measured while the host was busier than the rest of the run. The median is the number to compare and the range is what a shared host does to it. These measurements are host-dependent, so use the repository benchmark to compare changes on the same machine rather than across machines, and compare the host metadata in `docs/lifecycle-report.md` before comparing two releases.
+Measured lifecycle numbers (cold/warm boot and shutdown distributions on the validation host) live in the generated [lifecycle report](lifecycle-report.md); the README's Performance section summarizes the latest run. These measurements are host-dependent, so compare changes on the same machine via the repository benchmark rather than across machines.
 
 ### Daemon self-protection and job retention
 
@@ -179,7 +175,7 @@ Every exec writes a job record, and the sweep used to parse all of them on every
 - **Process termination**: Workspace runtimes use dedicated cgroups when cgroup v2 is available. Shutdown allows a short graceful interval, then uses `cgroup.kill` with identity-checked signal fallback so detached workspace commands cannot survive normal cleanup.
 - **Foreground and background commands**: Every command creates a durable job record. A foreground command holds a lease for the request and terminates descendants left in the helper process group when the direct child exits. A background command is returned immediately, remains tracked after the CLI exits, and is kept beyond its command only through the explicit `workspace exec --background` mode. Enclavefile `run` commands are background jobs inside the workspace runtime cgroup; `enclave up` reports launch failures but does not wait for long-running services to exit.
 - **Idle lifecycle**: The daemon records durable activity timestamps for real requests and job progress. Status and stats reads are not activity. A running workspace is stopped through the verified stop path after `idle_stop_after_secs` without a command lease, live published-port connection, foreground job, or explicit `keep_running` pin. Stopping preserves the files; `destroy_after_secs` is a separate retention window for stopped workspaces. See [Configuration](configuration.md#workspace-lifecycle-policy) for daemon defaults and per-workspace overrides.
-- **Capacity**: A sandbox and the daemon can each cap running or starting workspace runtimes. Capacity is reserved under the registry lock when a start commits. At capacity the request fails with a conflict. A `keep_running` pin protects a workspace from idle stop and destroy-after retention deletion, not from a start request that finds the cap full.
+- **Capacity**: A sandbox and the daemon can each cap running or starting workspace runtimes. Capacity is reserved under the registry lock at the `Starting` transition, counting `Starting`, `Running`, and `Paused` workspaces. At capacity the request fails with a conflict. A `keep_running` pin protects a workspace from idle stop and destroy-after retention deletion, not from a start request that finds the cap full.
 - **Mount cleanup**: Cleanup loads one mountinfo snapshot per cleanup transaction, unmounts nested workspace mounts deepest-first, and retries with a lazy unmount when the runtime owner is gone; failed resources report the mount target, errno, and namespace holders while independent cleanup continues.
 - **Overlay guarantees**: The shared rootfs is bind-mounted read-only under OverlayFS. Workspace writes go to the upper layer only. Stopping or destroying a workspace removes only the workspace-specific overlay data — the shared rootfs is never modified.
 - **Workspace source mounts**: `/home` is presented through an idmapped bind mount, whether the source is the Enclave-managed workspace directory or an explicit host `workspace_dir`.

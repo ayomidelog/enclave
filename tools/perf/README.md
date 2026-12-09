@@ -43,11 +43,11 @@ Use `enclave up --cache-setup` or `enclave restart --cache-setup` only when setu
   --src /path/to/5GiB.bin --dst ws:/home/5GiB.bin --iterations 3
 ```
 
-After generating fixtures, `--fixture-dir /tmp/enclave-fixtures` defaults the copy benchmark to the sparse 5 GiB host-to-workspace workload unless `--src` and `--dst` are supplied explicitly.
+After generating fixtures, `--fixture-dir /tmp/enclave-fixtures` defaults the copy benchmark to the sparse 5 GiB host-to-workspace workload unless `--src`/`--dst` are supplied (each defaults independently).
 
 Add `--progress` to `enclave workspace cp` for opt-in stderr progress updates; add `--gzip` for directory archive compression when CPU-for-bandwidth trade-offs are favorable; the JSON control response and normal stdout remain unchanged.
 
-Commands that require namespaces or root privileges report `SKIP` instead of silently producing an invalid number. Use `strace=1`, `perf=1`, or `pidstat=1` to enable optional tracing for a single command.
+Commands that require namespaces or root privileges report `SKIP` instead of silently producing an invalid number. `tools/perf/trace.sh` runs a command under `strace -f -c` for syscall-level diagnosis.
 
 Run the bounded eight-workspace lifecycle benchmark with an already-prepared cached rootfs:
 
@@ -72,7 +72,7 @@ Publish the lifecycle latency contract a release is measured against:
 ENCLAVE_LIVE_ITERATIONS=12 ./tools/perf/lifecycle-report.sh
 ```
 
-It runs `live-lifecycle.sh` and writes `docs/lifecycle-report.md`, which a release ships: the p50/p95/p99 of the warm tier, the cold cycle on its own, every raw sample, and the host the numbers were taken on. A lifecycle number without its host is not comparable to anything, so the report carries the kernel, the CPU, the filesystem, the CPU count, the one-minute load average, and the binary it measured, and it says so when the binary was older than the tree it was meant to describe. The report has to be taken on a privileged host, which a hosted CI runner is not, so the release workflow checks the committed report against the tree rather than regenerating it. Point it at a different output path to keep a run rather than replace the committed one.
+It runs `live-lifecycle.sh` and writes `docs/lifecycle-report.md`, which a release ships: the p50/p95/p99 of the warm tier, the cold cycle on its own, every raw sample, and the host the numbers were taken on. A lifecycle number without its host is not comparable to anything, so the report carries the kernel, the CPU, the filesystem, the CPU count, the one-minute load average, and the binary it measured, and it says so when the binary was older than the tree it was meant to describe. The report has to be taken on a privileged host, which a hosted CI runner is not, so the release workflow checks the committed report is not older than its generators (commit-time comparison) rather than regenerating it. Point it at a different output path to keep a run rather than replace the committed one.
 
 Run the privileged lifecycle suite the way CI does:
 

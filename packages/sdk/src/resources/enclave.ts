@@ -5,7 +5,11 @@ import { EnclaveConnectionError, EnclaveError } from "../errors.js";
 import type { RemoteOptions } from "../remote.js";
 import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
 import type {
+  AggregateStats,
   Capabilities,
+  DaemonHealthReport,
+  DoctorRepairReport,
+  DoctorReport,
   DaemonInfo,
   EnsureResult,
   Event,
@@ -17,11 +21,14 @@ import type {
   PreflightCheck,
   SandboxSpec,
   SandboxStatusReport,
+  StartupReport,
+  StatsCollection,
   WorkspaceSpec,
   WorkspaceStatusReport,
 } from "../types.js";
 import { errorFromResponse } from "./common.js";
 import { readConnectionFile } from "../connection-file.js";
+import { RootfsResource } from "./rootfs.js";
 import { LeasesResource } from "./leases.js";
 import { NetworkResource } from "./network.js";
 import { OperationsResource } from "./operations.js";
@@ -174,6 +181,11 @@ export class Enclave {
     this.projects = new ProjectsResource(transport);
   }
 
+  /** Local rootfs-cache maintenance (`fetch`/`import`/`export`) for this host's state directory. */
+  rootfs(options: { stateDir?: string } = {}): RootfsResource {
+    return new RootfsResource(options.stateDir);
+  }
+
   /** A handle for the named sandbox. */
   sandbox(name: string): SandboxResource {
     return this.sandboxes.sandbox(name);
@@ -212,13 +224,17 @@ export class Enclave {
   }
 
   /** The report of what startup reconciliation did and left degraded. */
-  async startupReport(): Promise<Record<string, unknown>> {
-    return this.transport.request("GET", "/v1/daemon/startup-report");
+  async startupReport(): Promise<StartupReport> {
+    return this.transport.request<StartupReport>("GET", "/v1/daemon/startup-report");
   }
 
   /** Daemon diagnostics; with `repair: true`, island-cleanup repair runs. */
-  async doctor(options: { repair?: boolean } = {}): Promise<Record<string, unknown>> {
-    return this.transport.request("POST", "/v1/doctor", {
+  async doctor(options?: { repair?: false }): Promise<DoctorReport>;
+  async doctor(options: { repair: true }): Promise<DoctorRepairReport>;
+  async doctor(
+    options: { repair?: boolean } = {},
+  ): Promise<DoctorReport | DoctorRepairReport> {
+    return this.transport.request<DoctorReport | DoctorRepairReport>("POST", "/v1/doctor", {
       repair: options.repair ?? false,
     });
   }
@@ -250,8 +266,8 @@ export class Enclave {
   }
 
   /** Daemon health checks and active-operation detail. */
-  async health(): Promise<Record<string, unknown>> {
-    return this.transport.request<Record<string, unknown>>("GET", "/v1/daemon/health");
+  async health(): Promise<DaemonHealthReport> {
+    return this.transport.request<DaemonHealthReport>("GET", "/v1/daemon/health");
   }
 
   /** Shut a project down to the requested scope. */
@@ -281,8 +297,13 @@ export class Enclave {
   }
 
   /** Aggregate snapshot of visible running workspaces. */
-  async stats(): Promise<Record<string, unknown>> {
-    return this.transport.request<Record<string, unknown>>("GET", "/v1/stats");
+  async stats(options: { detail: "full" }): Promise<StatsCollection>;
+  async stats(options?: { detail?: undefined }): Promise<AggregateStats>;
+  async stats(
+    options: { detail?: "full" | undefined } = {},
+  ): Promise<AggregateStats | StatsCollection> {
+    const path = options.detail === "full" ? "/v1/stats?detail=full" : "/v1/stats";
+    return this.transport.request<AggregateStats | StatsCollection>("GET", path);
   }
 
   /** Host capability checks with an overall verdict. */

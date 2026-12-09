@@ -1,6 +1,6 @@
 {
   "name": "@enclave/adapter-kit",
-  "version": "0.1.0",
+  "version": "3.0.0-pre",
   "description": "Shared primitives for Enclave client adapters: pooling, sessions, safety",
   "license": "MIT",
   "type": "module",

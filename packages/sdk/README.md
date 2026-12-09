@@ -65,6 +65,20 @@ console.log(exit.exitCode);
 
 Requirements: Node 18+, a running Enclave daemon, and access to its Unix socket. The SDK has no runtime dependencies.
 
+## Setup commands and rootfs cache
+
+`sandbox.execSetup(command, { cacheSetup, setupCommands, setupIndex })` runs one
+setup command in the sandbox rootfs daemon-side (the same path Enclavefile
+`setup` uses); `execSetupCommands([...])` runs a list in order. With
+`cacheSetup`, results are recorded under a daemon-computed key from the
+sandbox and the full command list, so repeats return `cached: true`.
+
+`enclave.rootfs()` is host-local cache maintenance mirroring `enclave rootfs`:
+`fetch({ url, suite })`, `import({ archive, suite })`, and
+`export({ suite, output })` over `<state-dir>/sandboxes/rootfs-cache`, using
+the system `tar`/`curl`. Import drops the cache index; the daemon rebuilds
+its fingerprints on next ensure.
+
 ## Remote daemons
 
 Pass `remote` to reach a daemon over TLS 1.3 instead of the Unix socket, with a client certificate, a bearer token, or both:

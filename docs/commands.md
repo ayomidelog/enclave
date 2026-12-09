@@ -18,10 +18,15 @@ The operation id ties the command to its journal record under `<state-dir>/opera
 ## Daemon
 
 ```bash
-enclave daemon run    [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH [--tls-client-ca PATH] [--tls-principal CN=UID]...]
-enclave daemon start  [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--wait-secs N] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH [--tls-client-ca PATH] [--tls-principal CN=UID]...]
+enclave daemon run    [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--ephemeral] [--snapshot-high-water-percent N] [--allow-host-local] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH [--tls-client-ca PATH] [--tls-principal CN=UID]...]
+enclave daemon start  [--state-dir PATH] [--pid-file PATH] [--debootstrap-binary BIN] [--workspace-apparmor-profile PROFILE] [--workspace-selinux-label LABEL] [--wait-secs N] [--idle-stop-after-secs N] [--destroy-after-secs N] [--max-running-workspaces N] [--default-workspace-cpu-percent N] [--default-workspace-max-processes N] [--sweep-interval-secs N] [--sweep-enabled BOOL] [--evict-idle BOOL] [--task-count-threshold N] [--detached-process-threshold N] [--socket-group GROUP] [--ephemeral] [--snapshot-high-water-percent N] [--allow-host-local] [--metrics-enabled] [--audit-max-bytes BYTES] [--audit-retain-files N] [--tls-bind HOST:PORT --tls-cert PATH --tls-key PATH [--tls-client-ca PATH] [--tls-principal CN=UID]...]
 enclave daemon status
 enclave daemon stop [--force]
+```
+
+Global flags (any command): `--json`/`--porcelain` for machine-readable output, `--non-interactive`/`-y`/`--yes` for automation, `--log-format json|text|auto`, `--verbose`, `--socket PATH`, `--config PATH`, `--state-dir PATH` where the command accepts one.
+
+```bash
 enclave daemon drain [--timeout-ms N] [--cancel]
 enclave ping
 enclave health
@@ -142,10 +147,15 @@ enclave template list
 enclave template show NAME [--version V]
 enclave template instantiate <sandbox> NAME [--version V] --as WORKSPACE
 enclave template remove NAME [--version V]
+enclave template export NAME --output PATH [--version V] [--scope project|user|system]
+enclave template import PATH [--scope project|user|system]
+enclave template fetch NAME [--version V] [--scope project|user|system]
 enclave sandbox-template build SANDBOX --name NAME
 enclave sandbox-template list
 enclave sandbox-template remove NAME
 ```
+
+Template commands also accept `--scope project|user|system` (default project; user templates live under `<state-dir>/users/<uid>/templates/`, system templates under `/etc/enclave/templates.d`) and file builds accept `--param key=value`.
 
 Sandbox templates capture a whole sandbox rather than one workspace. A file build parses the declarative TOML definition, resolves its `extends` range, runs `setup` in a scratch workspace with the declared env, optionally seeds from another template, and records the resolved definition and provenance. A template stores a workspace's snapshot plus its limits, auth providers, owner, env tokens, tmp policy, and lifecycle policy. Instantiation creates a workspace in any sandbox in the same project and seeds it from the stored snapshot. Host-mounted project directories and published ports are not inherited. The default project stores templates under `<state-dir>/templates/<name>/<version>/`; shared projects store them under `<state-dir>/projects/<project>/templates/<name>/<version>/`, and commands resolve the template in the selected project.
 
@@ -162,6 +172,8 @@ enclave network summary [workspace] [--sandbox S] [--top N]
 
 `validate` and `explain` work offline against a policy file: no daemon, no privileges. `monitor on` points one workspace's resolver at the monitor DNS forwarder, which relays every query untouched and logs the names it sees; `monitor off` restores the plain resolver. Nothing is ever blocked in monitor mode. `log` and `summary` read the decision log the forwarder feeds.
 
+The full `enclave network` surface also includes `stats`, `show`, `set`, `allow`, `deny`, `rule`, `mode`, `drift`, `preset`, `lists`, `learn`, `profiles`, `ca`, `layers`, `block`, `ceiling`, `feed`, `profile`, and `report`; `enclave network log` accepts `--since`/`--follow`, and `explain` has a live-workspace form with `--ip`/`--tier`. Per-workspace: `enclave workspace network summary|log <sandbox> <workspace>`.
+
 ## Workspace Network Policy
 
 ```bash
@@ -171,7 +183,7 @@ enclave workspace network set <sandbox> <workspace> --preset internet-no-lan
 enclave workspace network set <sandbox> <workspace> --policy-file policy.json
 ```
 
-Presets are `internet` (default), `none`, `loopback-only`, and `internet-no-lan`. A custom policy is a JSON object with `default` (`allow` or `deny`), `egress` rules containing `action` (`allow` or `deny`), `to` (IP/CIDR or FQDN list, wildcards included), and optional `ports` with `protocol` (`tcp` or `udp`), and `ingress` allow rules with `from` IP/CIDR sources and optional ports/protocol. Rules are enforced with nftables inside the workspace network namespace (iptables where nft is unavailable) and apply live. Allowed names resolve through the gateway DNS proxy, which installs the answers as TTL-bounded rules; without the proxy, FQDNs resolve through the host resolver when the policy is applied and refresh on the sweep.
+Presets are `internet` (default), `host-bridge`, `none`, `loopback-only`, `internet-no-lan`, and `package-registries`. A custom policy is a JSON object with `default` (`allow` or `deny`), `egress` rules containing `action` (`allow` or `deny`), `to` (IP/CIDR or FQDN list, wildcards included), and optional `ports` with `protocol` (`tcp` or `udp`), and `ingress` allow rules with `from` IP/CIDR sources and optional ports/protocol. Rules are enforced with nftables inside the workspace network namespace (iptables where nft is unavailable) and apply live. Allowed names resolve through the gateway DNS proxy, which installs the answers as TTL-bounded rules; without the proxy, FQDNs resolve through the host resolver when the policy is applied and refresh on the sweep.
 
 ## Service Mesh
 
@@ -251,6 +263,7 @@ Each worker pool reserves half of its workers for other projects: one project ca
 ## Plugins
 
 ```bash
+enclave plugin config NAME [FILE]
 enclave plugin install <path|archive>
 enclave plugin list
 enclave plugin enable <name>
@@ -318,26 +331,6 @@ enclave rootfs fetch  [--state-dir PATH] (--suite SUITE | --base) [--replace] UR
 | `restart` | Stop and restart the entire environment. |
 | `restart --rebuild` | Rebuild the sandbox from scratch on restart. |
 
-## Rootfs Cache
-
-```bash
-enclave rootfs export [--state-dir PATH] (--suite SUITE | --base) --output ARCHIVE
-enclave rootfs import [--state-dir PATH] (--suite SUITE | --base) [--replace] ARCHIVE
-enclave rootfs fetch  [--state-dir PATH] (--suite SUITE | --base) [--replace] URL
-```
-
-| Command | Description |
-|---------|-------------|
-| `rootfs export` | Package an existing cached rootfs into a tar or tar.gz archive suitable for sharing or publishing. |
-| `rootfs import` | Import a rootfs archive into Enclave's cached-rootfs store for later `cached_rootfs` startup. |
-| `rootfs fetch` | Download a published rootfs archive with `curl` and import it directly into the cache. |
-
-Example published asset:
-
-```bash
-enclave rootfs fetch --suite bookworm https://github.com/ayomidelog/enclave/releases/download/rootfs-bookworm-2026-06-07/bookworm-rootfs-clean-2026-06-07.tar.gz
-```
-
 ## Sandbox
 
 ```bash
@@ -391,46 +384,11 @@ The lifecycle commands are not interchangeable, and their costs differ by an ord
 
 `pause` is the fast path: it freezes the sandbox cgroup in place, so nothing is torn down or recreated. `stop` releases every host resource the workspace owned and reports a verified cleanup certificate, so it is the right choice when a workspace must not keep holding memory, mounts, or a loop device.
 
-### Measured latencies
-
-Medians of eight runs of each command against a cached 127 MB Debian bookworm rootfs (5237 files), one sandbox and one workspace, on the validation host:
-
-| Command | Median | Range |
-|---------|--------|-------|
-| `create` (sandbox, cached rootfs) | `0.11s` | 0.08–0.17s |
-| `workspace create` | `0.23s` | 0.20–0.76s |
-| `workspace start` | `0.19s` | 0.17–0.25s |
-| `workspace stop` | `0.12s` | 0.10–0.14s |
-| `workspace destroy` | `0.04s` | 0.03–0.06s |
-| `pause` | `0.12s` | 0.10–0.17s |
-| `resume` | `0.11s` | 0.10–0.13s |
-| `stop` (sandbox) | `0.21s` | 0.19–0.30s |
-| `start` (sandbox) | `0.22s` | 0.20–0.24s |
-
-Two things are worth reading off this table. A sandbox create is fast because a cached rootfs is mounted as a shared base layer rather than copied; the 127 MB tree is never written per sandbox. And `pause` is roughly half of `stop` on the way out and `resume` roughly half of `start` on the way back, because neither tears down or rebuilds the runtime, the mounts, or the filesystem. The absolute gap is a tenth of a second here; what `pause` preserves is the process state, which is what makes the difference matter for a workspace that took real work to get into its current state.
-
-These are single-workspace numbers. For the eight-workspace aggregate see the lifecycle timing section in [runtime-details.md](runtime-details.md).
+Measured lifecycle latencies live in the generated [lifecycle report](lifecycle-report.md) (summarized in the README's Performance section).
 
 ## Operation IDs
 
-Every daemon request runs as one operation with one id. Mutating commands print it on success:
-
-```console
-$ enclave workspace start mybox agent1
-started workspace
-operation 8f0c3a2e-6d1b-4c9a-9f4e-2b7d5a1c8e30
-```
-
-A failing command names it in the error, so a failure can be traced without reproducing it:
-
-```console
-$ enclave workspace start mybox missing
-error: workspace 'missing' not found in sandbox 'mybox-1a2b3c4d5e6f' (operation 7c6b...)
-```
-
-The same id names the lifecycle journal record under `<state_dir>/operations/` (or the selected project's `operations/` directory), the `lifecycle operation started` and `request failed` log lines, and the phase timings emitted with `--verbose` or `ENCLAVE_PERF=1`. `enclave daemon status` prints the operation running now and the last one that ran.
-
-Read-only requests such as `workspace status` are not journaled and print no id.
+Operation ids are covered under Lifecycle responses above.
 
 ## Workspace
 
@@ -449,11 +407,11 @@ enclave workspace status  <sandbox> <workspace>
 enclave workspace remove  <sandbox> <workspace>
 enclave workspace wipe
 enclave workspace enter   <sandbox> <workspace> [--cwd /home] [--shell /bin/bash]
-enclave workspace exec    <sandbox> <workspace> [--cwd /home] [--no-scrub] [--background] [--ttl-secs N] [--keep-running] -- <command...>
+enclave workspace exec    <sandbox> <workspace> [--cwd /home] [--no-scrub] [--background [--ttl-secs N] [--keep-running]] [--no-strict-cwd] -- <command...>
 enclave workspace cancel  <sandbox> <workspace>
 enclave workspace jobs    <sandbox> <workspace> [--job ID]
 enclave workspace keep    <sandbox> <workspace> (--keep-running | --no-keep-running | --idle-stop-after-secs N | --destroy-after-secs N)
-enclave workspace run     <sandbox> <workspace> [--cwd /home] [--no-scrub] [--background] [--ttl-secs N] [--keep-running] -- <command...>
+enclave workspace run     <sandbox> <workspace> [--cwd /home] [--no-scrub] [--background [--ttl-secs N] [--keep-running]] [--no-strict-cwd] -- <command...>
 enclave workspace port publish   <sandbox> <workspace> <127.0.0.1:HOST_PORT:WORKSPACE_PORT[/tcp]>
 enclave workspace port unpublish <sandbox> <workspace> <127.0.0.1:HOST_PORT[/tcp]>
 enclave workspace port list      <sandbox> <workspace>
@@ -572,7 +530,7 @@ enclave auth token revoke [--state-dir PATH] --user <user_id> <id>
 | `auth token list` | List a UID's remote tokens. Never the values. |
 | `auth token revoke` | Revoke one remote token by id. |
 
-These commands act on a state directory rather than on a running daemon, so `--state-dir` names the one to use and defaults to the invoking user's. They require root, like every command that touches host state.
+These commands act on a state directory rather than on a running daemon, so `--state-dir` names the one to use and defaults to the invoking user's. `login`/`store`/`list`/`logout` need no root; `auth token *` lets a non-root caller mint, list, and revoke their own UID's tokens.
 
 ### Token namespaces
 
@@ -583,7 +541,7 @@ A token belongs to a namespace. A workspace selects one with `owner`, and a work
 <state_dir>/auth/users/<user_id>/<name>.token   one user's namespace
 ```
 
-`--user` selects a namespace on `login`, `store`, `list`, and `logout`. Without it they act on the shared one. A user id may contain ASCII letters, digits, and `+`, `-`, `_`, `.`, because it becomes a single directory name; anything else is rejected.
+`--user` selects a namespace on `login`, `store`, `list`, and `logout`; it is required on `store`. Without it (where optional) they act on the shared namespace. A user id may contain ASCII letters, digits, and `+`, `-`, `_`, `.`, because it becomes a single directory name; anything else is rejected.
 
 ### Token names
 
@@ -616,9 +574,9 @@ An existing token is refused rather than replaced, so a re-run cannot silently c
 | Status | Meaning |
 |--------|---------|
 | `0` | Stored. |
-| `2` | A token is already stored; pass `--force` to replace it. |
-| `3` | The token name or the user id cannot be used, or the token read from stdin is empty. |
-| `4` | The token could not be read or written. |
+| `5` | A token is already stored; pass `--force` to replace it. |
+| `2` | The token name or the user id cannot be used, or the token read from stdin is empty. |
+| `1` | The token could not be read or written. |
 
 ### Moving a token into a namespace
 
@@ -646,32 +604,6 @@ Every store, revoke, and inject appends one JSON line to `<state_dir>/auth/audit
 For GitHub-authenticated workspaces (`auth = ["github"]`), both `gh` and HTTPS Git operations such as `git clone https://github.com/...` and `git push` work without manual login.
 
 An installed auth-provider plugin can source these credentials instead of the auth store. A plugin token takes precedence for its declared provider; a plugin failure or missing permission falls back to the stored token. See [plugins.md](plugins.md) for the handshake and `secrets_read` permission.
-
-### Resource Limits
-
-When creating a sandbox, you can set aggregate sandbox resource limits:
-
-| Flag | Description |
-|------|-------------|
-| `--cpu-percent N` | Maximum steady CPU share as a percentage of total machine CPU capacity. |
-| `--memory-mb N` | Maximum aggregate memory for all workspace processes in the sandbox (`memory.max`, cgroup v2). |
-| `--max-procs N` | Maximum aggregate process count for the sandbox (`pids.max`, cgroup v2). |
-| `--disk-mb N` | Total disk budget for the sandbox's workspaces. A sandbox rootfs is a shared lower layer rather than an image, so this caps the sum of its workspaces' `disk_mb` allocations and is enforced when a workspace is created or grown. Change it later with `enclave resize`. |
-
-When creating a workspace, you can set per-workspace resource limits:
-
-| Flag | Description |
-|------|-------------|
-| `--cpu-seconds N` | Maximum CPU time in seconds (`RLIMIT_CPU`). |
-| `--cpu-percent N` | Maximum steady CPU share as a percentage of total machine CPU capacity (`cpu.max`, cgroup v2). |
-| `--memory-mb N` | Maximum virtual memory in megabytes (`RLIMIT_AS`). |
-| `--max-procs N` | Maximum number of processes (`RLIMIT_NPROC` via `prlimit`). |
-| `--max-open-files N` | Maximum number of open file descriptors (`RLIMIT_NOFILE`). |
-| `--disk-mb N` | Maximum disk space for Enclave-managed workspace storage, including `/home`, workspace-private `/tmp`, and root OverlayFS writes such as `/opt`, `/var`, `/etc`, and `/root`. Not supported with host-mounted `workspace_dir` / `path`. |
-
-The Enclavefile-only `clear_tmp_on_restart = true` setting clears a managed workspace's `/tmp` after a successful workspace or sandbox stop. It is disabled by default and does not affect host-mounted workspace directories.
-
-Sandbox limits are aggregate caps across all running workspaces in that sandbox. Workspace limits apply to the individual workspace process tree.
 
 ## Leases
 
@@ -701,7 +633,7 @@ enclave workspace restore       <sandbox> <workspace> <snapshot-name>
 enclave workspace snapshot-gc   <sandbox> <workspace> [--keep N]
 ```
 
-A snapshot records a tree digest over `fs/` and `home-upper/`; `verify` recomputes it, and `diff` lists added, removed, and modified paths. Files unchanged since the previous snapshot are hardlinked instead of copied (after reflink and server-side copy are attempted), so repeated snapshots cost only their changed files on any filesystem; snapshot trees are sealed read-only, and restores always copy to fresh inodes so live edits can never corrupt a snapshot.
+A snapshot records a tree digest over `fs/` and `home-upper/`; `verify` recomputes it, and `diff` lists added, removed, and modified paths. Files unchanged since the previous snapshot are hardlinked instead of copied (hardlink first, then reflink, then server-side copy_range), so repeated snapshots cost only their changed files on any filesystem; snapshot trees are sealed read-only, and restores always copy to fresh inodes so live edits can never corrupt a snapshot.
 
 | Command | Description |
 |---------|-------------|
@@ -747,7 +679,7 @@ enclave registry repair [--strict]
 
  > **Destructive commands** (`wipe`, `workspace wipe`) require two-step confirmation before executing.
 
-The confirmation is read from standard input, so a destructive command with no terminal fails rather than doing nothing: it exits non-zero and reports that nothing was deleted. Answering a prompt with anything other than the required phrase aborts the command and exits zero. To run one from a script, supply the answers on standard input:
+The confirmation is read from standard input, so a destructive command with no terminal fails rather than doing nothing: it exits non-zero and reports that nothing was deleted. Answering a prompt with anything other than the required phrase aborts the command and exits 8 (`OPERATION_DECLINED`). Scripts can bypass prompts with `-y`/`--yes` or by supplying the answers on stdin. To run one from a script, supply the answers on standard input:
 
 ```bash
 printf 'y\ndelete all sandboxes\n' | enclave wipe --force

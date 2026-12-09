@@ -30,4 +30,4 @@ try {
 }
 ```
 
-`SessionMapper` binds a stable `session_id` to one workspace with idle expiry and resume. `workspaceTools` generates the exec/file/snapshot tool definitions with JSON Schemas from one source, shared by the MCP server and framework shims. `checkCommand`, `redactSecrets`, and `enforceOutputLimit` apply client-side safety as defense in depth behind daemon admission. `withAbort` bridges an `AbortSignal` onto operation cancellation, and `withLease` scopes work to a bound lease.
+`SessionMapper` binds a stable `session_id` to one workspace with idle expiry and resume. `workspaceTools` generates the exec/file/snapshot tool definitions with JSON Schemas from one source, shared by the framework shims (the MCP server hand-defines its own tool list). `checkCommand`, `redactSecrets`, and `enforceOutputLimit` apply client-side safety as defense in depth behind daemon admission. `withAbort` bridges an `AbortSignal` onto operation cancellation, and `withLease` scopes work to a bound lease.

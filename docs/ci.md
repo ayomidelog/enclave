@@ -51,7 +51,7 @@ With the default `upload-logs-on-failure: true` a failing job runs `enclave bug-
 
 ## Supply-chain gate
 
-The `supply-chain` CI job uses the pinned cargo-deny action for license, source, wildcard-dependency, and advisory policy, then runs cargo-audit against the RustSec database with a current toolchain. Both gates read the advisory exceptions in `deny.toml`; the reasons for each exception are recorded there and the control-plane model is in [threat-model.md](threat-model.md). Third-party workflow actions are pinned by commit, and checkout credentials are not persisted.
+The `supply-chain` CI job uses the pinned cargo-deny action for license, source, wildcard-dependency, and advisory policy, then runs cargo-audit against the RustSec database with a current toolchain. cargo-deny reads the advisory exceptions in `deny.toml` (reasons recorded there); cargo-audit ignores its subset via workflow flags, so the two exception lists are maintained separately. The control-plane model is in [threat-model.md](threat-model.md). Third-party workflow actions are pinned by commit, and checkout credentials are not persisted.
 
 Release tags additionally produce a CycloneDX SBOM from the locked dependency graph, checksum it, and attach it to the GitHub release. The archive and SBOM receive a GitHub build-provenance attestation, and the archive receives an SBOM attestation; `gh attestation verify` checks those statements without a key to distribute. Every archive also ships a minisign signature that `runtime install` verifies against the embedded release key; an operator trust file at `<prefix>/trust/release.pub` overrides the key for private mirrors.
 
@@ -81,4 +81,4 @@ await withEnclave(async ({ client }) => {
 }, { keepOnFailure: true });
 ```
 
-The fixture requires a Linux host with namespaces, OverlayFS, cgroup v2, and root or passwordless sudo. `ENCLAVE_BIN` overrides the binary lookup. Test runner adapters (Vitest, Jest, pytest) are built on the same harness.
+The fixture requires a Linux host with namespaces, OverlayFS, cgroup v2, and root or passwordless sudo. `ENCLAVE_BIN` overrides the binary lookup. Test runner adapters (Vitest, Jest, node:test from `@enclave/testing`; pytest from the Python SDK's pytest plugin) are built on the same harness.

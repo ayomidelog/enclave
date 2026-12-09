@@ -8,8 +8,8 @@ Enclave uses a client-daemon architecture where the CLI communicates with a back
 
 ```mermaid
 graph LR
-    CLI["CLI<br/><small>cli.rs · commands/* · client.rs</small>"]
-    Daemon["Daemon<br/><small>daemon/mod.rs · daemon submodules · registry.rs · policy/*</small>"]
+    CLI["CLI<br/><small>cli/ · commands/* · client.rs</small>"]
+    Daemon["Daemon<br/><small>daemon/mod.rs · daemon submodules · registry/ · policy/*</small>"]
 
     CLI -->|"JSON over Unix socket"| Daemon
 ```
@@ -28,7 +28,7 @@ graph LR
 - Enclavefile workspace startup uses one bounded `workspace.start_many` daemon request and returns structured per-workspace results; partial success is explicit so callers can report failed items without losing successful starts.
 - Sandbox pause/resume freezes the sandbox cgroup as one lifecycle boundary, preserves namespaces and mounts, and restores published ports best-effort without stopping workspaces when a host port is unavailable.
 - Sandbox shutdown sends process termination and starts independent network cleanup concurrently; storage unmounting waits for runtime termination and propagates cleanup failures for recovery.
-- Sandboxes created from a cached rootfs mount their rootfs as an OverlayFS over the shared cache directory, so no rootfs tree is copied per sandbox; the cache is a lower layer only and every sandbox keeps its own writable upper and work directories.
+- Sandboxes created from a cached rootfs mount their rootfs as an OverlayFS over the shared cache directory, so normally no rootfs tree is copied per sandbox (the tree is copied instead when the shared base is unavailable); the cache is a lower layer only and every sandbox keeps its own writable upper and work directories.
 - Managed workspaces with `disk_mb` mount a per-workspace OverlayFS root before `pivot_root`; the shared sandbox rootfs is the lower layer and the quota-backed workspace image stores the upper/work directories, making root-level copy-on-write data subject to the workspace quota.
 - The optional `clear_tmp_on_restart` workspace setting resets managed `/tmp` only after the runtime and its storage mounts are confirmed stopped; failed unmounts leave data intact.
 - Batch workspace wipe takes one registry snapshot, performs independent cleanup through the bounded cleanup pool, and commits each confirmed deletion separately so a later failure cannot retain already-cleaned records.
@@ -103,7 +103,7 @@ Capacity is checked under the registry lock when a workspace moves to `starting`
 
 Daemon defaults for workspace CPU share and process count are merged into the workspace record when it is created, before storage or runtime setup. The stored record and the cgroup therefore enforce the same effective values.
 
-Process accounting keeps two different measurements separate: `process_count` is the number of processes in the workspace PID namespace, while `task_count` is the cgroup task count and includes threads. `ps --processes` exposes per-process PID, PPID, PGID, command, age, CPU, RSS, thread count, detached state, and tracked job id.
+Process accounting keeps two different measurements separate: `process_count` is primarily the cgroup `cgroup.procs` count deduped by TGID (the PID-namespace count is only the fallback when cgroup reading fails), while `task_count` is the cgroup task count and includes threads. `ps --processes` exposes per-process PID, PPID, PGID, command, age, CPU, RSS, thread count, detached state, and tracked job id.
 
 `doctor` reports workspaces past their idle threshold, task-count threshold, or tracked detached-process threshold. `doctor --repair` rechecks an idle candidate under the workspace lifecycle lease before stopping it through the same verified path the sweeper uses.
 
@@ -118,9 +118,9 @@ The registry records transitional states so a crash is never ambiguous:
 | Resource | States |
 |---|---|
 | Sandbox | `starting`, `running`, `paused`, `stopping`, `stopped` |
-| Workspace | `starting`, `running`, `stopping`, `stopped` |
+| Workspace | `starting`, `running`, `paused`, `stopping`, `stopped` |
 
-A transitional state means an operation is in flight and the recorded runtime identity may not be final yet. Nothing else may start a competing operation on that resource, and a daemon that starts and finds one resolves it deterministically: an interrupted start is rolled back and an interrupted stop is completed. Neither is resumed, because resuming a half-started runtime would adopt a process whose identity the record does not prove.
+A transitional state means an operation is in flight and the recorded runtime identity may not be final yet. Nothing else may start a competing operation on that resource, and a daemon that starts and finds one resolves it deterministically: an interrupted start is rolled back and an interrupted stop is completed, except where the record proves the runtime's identity (the adoption case below), because resuming a half-started runtime would otherwise adopt a process whose identity the record does not prove.
 
 The one case that completes rather than rolls back is the one where the record does prove it. A launch writes the workspace's own record — status, runtime pid, start time, and namespace references — before it commits the registry, so a daemon killed between those two leaves the on-disk copy saying `running` while the registry still says `starting`. Repair adopts the on-disk copy, which is the precedence rule below, and the status is then no longer transitional, so recovery finds a runtime whose recorded identity matches and keeps it. The start is complete, not half-finished.
 
@@ -148,10 +148,9 @@ sequenceDiagram
 
     CLI->>Daemon: workspace.runtime request (JSON)
     Daemon-->>CLI: runtime pid + metadata
-    CLI->>Kernel: open /proc/‹pid›/ns/{user,mnt,pid,net,uts}
-    CLI->>Kernel: setns() per namespace fd
     CLI->>CLI: launch internal helper
-    CLI->>Workspace: chroot into /proc/‹pid›/root
+    CLI->>Kernel: helper setns() per namespace fd
+    CLI->>Workspace: helper chroots into /proc/‹pid›/root
     Workspace-->>CLI: interactive shell session
 ```
 
@@ -193,7 +192,7 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/daemon/leases.rs` | Per-sandbox lifecycle serialization |
 | `src/daemon/active_operations.rs` | The lifecycle operations in flight, named for shutdown reporting |
 | `src/daemon/state_lock.rs` | Exclusive state-directory daemon ownership lock and metadata record |
-| `src/daemon/rate_limiter.rs` | Per-UID request rate limiting |
+| `src/daemon/rate_limiter.rs` | Per-(UID, project) request rate limiting |
 | `src/project/` | Project scope, shared-project catalog, roles, quotas, per-project state paths, and usage history |
 | `src/plugin/` | Manifest discovery, JSON-RPC hooks, Landlock/seccomp/UID/cgroup sandbox, artifact signatures, and long-lived supervision |
 | `src/registry/` | Atomic JSON state persistence, file locking, schema migration, and repair |
@@ -226,4 +225,4 @@ For the on-disk layout of the state directory, rootfs cache, workspace overlay d
 | `src/paths.rs` | Default path helpers (socket, state dir, pid file) |
 | `src/logging/` | Tracing/tracing-subscriber setup (ENCLAVE_LOG env filter) |
 | `src/fsutil/` | Atomic writes, file locking, path validation, and mountinfo parsing |
-| `src/protocol.rs` | JSON request/response wire format |
+| `src/protocol.rs` | Internal daemon call shape (not a wire format; wire types live in the `enclave-protocol` crate) |

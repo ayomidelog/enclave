@@ -27,10 +27,8 @@ Do not open public issues for unpatched vulnerabilities.
 
 ## Security Scope
 
-The control-plane and plugin threat model is in [docs/threat-model.md](docs/threat-model.md). For workspace storage exposure, provider credential handling, setup-command caveats, and operational guidance, see [docs/security.md](docs/security.md).
+The control-plane and plugin threat model is in [docs/threat-model.md](docs/threat-model.md); workspace isolation, credential handling, and operational guidance are in [docs/security.md](docs/security.md); product constraints that affect deployment expectations are in [docs/limitations.md](docs/limitations.md).
 
-Provider tokens are stored in the state directory, scoped to a namespace, validated for ownership and mode before use, never accepted as a command-line argument, never written to a log, and scrubbed from the output of a captured `workspace exec` before it is returned. What that does and does not cover is in [docs/security.md](docs/security.md); what it does not do is in [docs/limitations.md](docs/limitations.md).
-
-For product constraints that affect deployment expectations, see [docs/limitations.md](docs/limitations.md).
+Provider tokens are stored in the state directory under the rules in [docs/security.md](docs/security.md) (namespace-scoped, ownership/mode validated, never argv, never logged, scrubbed from captured exec output) and inherit the limitations listed there.
 
 The current runtime hardening model includes user-namespace isolation, capability dropping, seccomp deny rules, read-only `/proc/sys` and `/sys` remounts, per-workspace network isolation, and optional AppArmor/SELinux integration hooks. Host policy definitions and setup-command trust remain operational concerns documented in [docs/security.md](docs/security.md).

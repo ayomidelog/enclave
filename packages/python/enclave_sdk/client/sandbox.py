@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
-from ..models import EnsureResult, MeshLink, SandboxInfo, ServiceEntry, WorkspaceInfo
+from ..generated import SandboxStatusReport
+from ..models import AggregateStats, EnsureResult, MeshLink, SandboxInfo, ServiceEntry, SetupCommandResult, WorkspaceInfo
 from ..transport import Transport, query, segment
 from typing import Any
 
-from ._helpers import _changes, _idempotency_key, _mesh_link, _sandbox, _service_entry, _without_none, _workspace
+from ._helpers import _aggregate_stats, _changes, _idempotency_key, _mesh_link, _sandbox, _service_entry, _setup_result, _status_report, _without_none, _workspace
 from .workspace import Workspace
 
 class Sandbox:
@@ -24,6 +25,59 @@ class Sandbox:
     def get(self) -> SandboxInfo:
         """Read the sandbox record."""
         return _sandbox(self.transport.request_json("GET", self.base))
+
+    def status(self) -> SandboxStatusReport:
+        """Sandbox status (same report as `get()`, fully typed)."""
+        return _status_report(
+            SandboxStatusReport, self.transport.request_json("GET", self.base)
+        )
+
+    def stats(self) -> AggregateStats:
+        """Aggregate stats over this sandbox's running workspaces."""
+        return _aggregate_stats(
+            self.transport.request_json("GET", f"{self.base}/stats")
+        )
+
+    def exec_setup(
+        self,
+        command: str,
+        cache_setup: bool = False,
+        setup_commands: list[str] | None = None,
+        setup_index: int | None = None,
+        setup_digest: str | None = None,
+    ) -> SetupCommandResult:
+        """Run one setup command in the sandbox rootfs, daemon-side.
+
+        With `cache_setup`, the daemon records the result under a key from
+        the sandbox and `setup_commands`; a repeat with the same list and
+        index returns `cached=True` without running.
+        """
+        body: dict[str, Any] = {"command": command, "cache_setup": cache_setup}
+        if setup_commands is not None:
+            body["setup_commands"] = setup_commands
+        if setup_index is not None:
+            body["setup_index"] = setup_index
+        if setup_digest is not None:
+            body["setup_digest"] = setup_digest
+        return _setup_result(
+            self.transport.request_json(
+                "POST", f"{self.base}/exec-setup", body, _idempotency_key()
+            )
+        )
+
+    def exec_setup_commands(
+        self, commands: list[str], cache_setup: bool = False
+    ) -> list[SetupCommandResult]:
+        """Run setup commands in order; see `exec_setup`."""
+        return [
+            self.exec_setup(
+                command,
+                cache_setup=cache_setup,
+                setup_commands=commands,
+                setup_index=index,
+            )
+            for index, command in enumerate(commands)
+        ]
 
     def ensure(
         self,

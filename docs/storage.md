@@ -19,7 +19,7 @@ Enclave keeps durable state under its configured `state_dir` and uses a small nu
 ├── policy.lock                  # Advisory file lock
 ├── jobs/                        # Durable command job records (terminal records purged past retention)
 ├── usage.json                   # Cumulative per-project usage totals
-├── usage-history/               # Per-day per-sweep usage samples (30-day retention)
+├── usage-history/               # Per-day per-sweep usage samples (30-day retention by default; `ENCLAVE_USAGE_HISTORY_DAYS`)
 ├── plugins/                     # State-local plugin artifacts
 ├── plugin-data/                 # Per-plugin writable data directories
 ├── plugin-keys/                 # Trusted Ed25519 plugin public keys
@@ -67,7 +67,7 @@ Older shared-project audit chains in `project-audit/<project>.log` are moved und
 
 When a sandbox is created from a cached rootfs, `rootfs/` is an OverlayFS mount whose lower layer is the cache directory and whose upper and work directories live in the sandbox directory. Nothing is copied, so creation cost does not scale with the number of files in the cached rootfs.
 
-The cache is only ever a lower layer, so writes made through a sandbox rootfs (setup commands, package installs, or anything else) land in that sandbox's `rootfs-upper/` and are invisible to every other sandbox and to the cache itself. `enclave sandbox status` reports the size of the sandbox's own writes.
+The cache is only ever a lower layer, so writes made through a sandbox rootfs (setup commands, package installs, or anything else) land in that sandbox's `rootfs-upper/` and are invisible to every other sandbox and to the cache itself. `enclave status <sandbox>` reports the size of the sandbox's own writes.
 
 The overlay is mounted for the sandbox's whole lifetime, running or not, and is remounted by the daemon on startup, so it survives a host reboot. If the mount cannot be created, sandbox creation falls back to copying the cached rootfs.
   - `rootfs-cache/index.json` records indexed cache entries, suite/source metadata, architecture, creation time, tool version, content digest, and required-directory fingerprints so bootstrap avoids repeated recursive discovery while still detecting stale cache roots.
@@ -129,7 +129,7 @@ Cleanup is the other half of a backend's behavior. A stop unmounts the image and
 ## Runtime and snapshot data
 
 - `workspaces/<workspace-id>/runtime/` stores runtime metadata such as PID, logs, and readiness markers. Persistent `workspace exec` diagnostics are appended to `session-helper.log`; the helper socket itself uses a short private path under `/run/enclave` and is removed when the runtime identity is invalidated.
-- `jobs/<job-id>.json` stores one durable record per command job, shared across sandboxes and filtered by sandbox and workspace id when listed. A record includes its job id, sandbox and workspace ids, command line, foreground/background mode, start and finish times, helper PID and start-time identity, process group, status, exit code, TTL, and keep-running policy. The daemon reconciles records against process identity on startup and before sweeping; terminal records remain available to `workspace jobs` within retention (24 hours or 200 per workspace, running jobs never purged).
+- `jobs/<job-id>.json` stores one durable record per command job, shared across sandboxes and filtered by sandbox and workspace id when listed. A record includes its job id, sandbox and workspace ids, command line, foreground/background mode, start and finish times, helper PID and start-time identity, process group, status, exit code, TTL, and keep-running policy. The daemon reconciles records against process identity on startup and before sweeping; terminal records remain available to `workspace jobs` within retention (24 hours / 200 per workspace by default via `ENCLAVE_JOB_RETENTION_SECS`/`ENCLAVE_JOB_RETENTION_COUNT`, running jobs never purged).
 - Workspace metadata records `last_request_at`, `last_process_activity_at`, and `last_stopped_at` alongside the runtime identity. Status and stats reads do not update activity. Idle stop uses the first two, while destroy-after measures the age of `last_stopped_at`.
 - `workspaces/<workspace-id>/ns/` stores mount and PID namespace references while a runtime is active. Enclave validates these references with the recorded runtime PID and start time before treating a workspace as active.
 - `daemon.lock` is held exclusively while the daemon owns the state directory. Its JSON record identifies the daemon PID, socket, binary version, binary path, and start time; the file is removed when the owning daemon exits normally.
@@ -148,11 +148,4 @@ Enclave unmounts only mounts it created, and it decides that from the mount itse
 
 ## Auth data
 
-- Provider tokens are stored on the host at `<state_dir>/auth/<provider>.token`, or, for a workspace with an `owner`, at `<state_dir>/auth/users/<owner>/<provider>.token`.
-- The file name is a provider name or the slot an environment token derives from its variable name (`NETFLIX_PASSWORD` reads `netflix-password`), so a credential Enclave has no provider for is stored and injected the same way one it does. A leading `_` in the variable name is kept in the slot, so a slot never begins with `-`.
-- A token file is only read after its ownership and mode are checked: a regular file, not a symlink, owned by the effective uid, mode `0600`. A user's namespace directory is additionally required to be `0700` before it is read from, so a directory anyone could have replaced is refused rather than trusted.
-- Every store, revoke, and inject appends one JSON line to `<state_dir>/auth/audit.log`. The event names the action, the namespace, the provider, and the workspace, and never the token value, so the log can be read and shipped without handling a secret.
-- When a workspace starts, Enclave copies only the declared providers into a namespace-private tmpfs mounted at `/run/enclave/auth` inside the workspace rootfs.
-- Declared `env_tokens` are copied into a separate namespace-private tmpfs mounted at `/run/enclave/env` inside the workspace rootfs.
-- Those files are rewritten from the store before every command the daemon runs, not only when the workspace starts, so a revoked token stops being exported on the next command.
-- This keeps the persisted host-side token store separate from the workspace runtime mount.
+Token namespaces, slot derivation, and the audit log are covered in [Command Reference](commands.md#auth); the on-disk shape is `<state_dir>/auth/<provider>.token` (shared) or `<state_dir>/auth/users/<owner>/<provider>.token`, mode `0600`, with `<state_dir>/auth/audit.log` recording store/revoke/inject without values.

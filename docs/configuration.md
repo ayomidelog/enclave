@@ -7,8 +7,8 @@ Enclave supports an optional TOML configuration file for setting defaults that a
 The configuration file is loaded from the first path that exists:
 
 1. Explicit path via `--config` flag: `enclave --config /path/to/config.toml ...`
-2. `$XDG_CONFIG_HOME/enclave/config.toml`
-3. `$HOME/.config/enclave/config.toml`
+2. `$XDG_CONFIG_HOME/enclave/config.toml` when `XDG_CONFIG_HOME` is set (no fallback to `$HOME/.config` when it is set but the file is absent)
+3. `$HOME/.config/enclave/config.toml` otherwise
 
 If no configuration file is found, Enclave uses built-in defaults.
 
@@ -24,7 +24,7 @@ socket = "/run/user/1000/enclave/manager.sock"
 name = "alpha"
 ```
 
-`connection.mode` is `system` (the default), `user`, or an SSH destination URL that makes every command in the project connect through a tunnel:
+`connection.mode` is `system` (the default), `user`, an SSH destination URL that makes every command in the project connect through a tunnel, or `ephemeral`/`remote` (both refused here with guidance: they are daemon/launch modes, not connection modes). Other fields: `connection.autostart`, `connection.runtime`, `connection.ssh_socket`, `project.id`, and `[defaults]` (`sandbox`, `template`):
 
 ```toml
 [connection]
@@ -35,7 +35,7 @@ ssh_options = ["ConnectTimeout=10"]
 
 The URL is `ssh://[user@]host[:port][/remote/socket]`; the remote socket defaults to the standard daemon path, and `ssh_socket` overrides the embedded path when set. An explicit `--socket` or `--tls-address` wins over the mode, and commands that never dial the daemon ignore it.
 
-Precedence is explicit command-line flags, then `ENCLAVE_SOCKET`, then the nearest `enclave.toml`, then the user configuration file, then built-in defaults. `enclave config show --effective` prints the resolved config paths, socket, project, and automatic start setting. The SDKs resolve the same way from their `connect()` options: explicit socket, then `ENCLAVE_SOCKET`, then the nearest `enclave.toml` socket and project, then the default. An SSH-tunnel mode is refused there with guidance, since only the CLI dials tunnels implicitly.
+Precedence is explicit command-line flags, then `ENCLAVE_SOCKET`, then the nearest `enclave.toml` (with `connection.mode = "user"` outranking the user config's socket), then the user configuration file, then built-in defaults. `enclave config show --effective` prints the resolved config paths, socket, project, and automatic start setting. The SDKs resolve the same way from their `connect()` options: explicit socket, then `ENCLAVE_SOCKET`, then the nearest `enclave.toml` socket and project, then the default. An SSH-tunnel mode is refused there with guidance, since only the CLI dials tunnels implicitly.
 
 ## Example
 
@@ -79,9 +79,9 @@ Since Enclave requires root privileges, the defaults below are the values used w
 
 | Key | Default (root) | Description |
 |-----|----------------|-------------|
-| `socket` | `/run/enclave/manager.sock` | Path to the daemon Unix socket. Non-root: `$XDG_RUNTIME_DIR/enclave/manager.sock`. |
+| `socket` | `/run/enclave/manager.sock` | Path to the daemon Unix socket. Non-root: `$XDG_RUNTIME_DIR/enclave/manager.sock`, or `/run/user/<uid>/enclave/manager.sock` when `XDG_RUNTIME_DIR` is unset. |
 | `state_dir` | `/root/.local/state/enclave` | Directory where Enclave stores all sandbox and workspace data. Non-root: `$XDG_STATE_HOME/enclave` or `$HOME/.local/state/enclave`. |
-| `pid_file` | `/run/enclave/manager.pid` | Path to the daemon PID file. Non-root: `$XDG_RUNTIME_DIR/enclave/manager.pid`. |
+| `pid_file` | `/run/enclave/manager.pid` | Path to the daemon PID file. Non-root: `$XDG_RUNTIME_DIR/enclave/manager.pid`, or `/run/user/<uid>/enclave/manager.pid` when unset. |
 | `debootstrap_binary` | `debootstrap` | Name or path of the `debootstrap` binary. Required only when creating a sandbox with the `debootstrap` bootstrap method. |
 | `workspace_apparmor_profile` | unset | Optional AppArmor profile name applied to workspace runtime helpers via `setpriv`. The profile must already exist on the host. |
 | `workspace_selinux_label` | unset | Optional SELinux label applied to workspace runtime helpers via `setpriv`. The label must already exist and be valid on the host. |
@@ -108,8 +108,7 @@ Since Enclave requires root privileges, the defaults below are the values used w
 
 ## Logging
 
-`ENCLAVE_LOG` sets the filter (default `info`). `--log-format json|text|auto`
-overrides the format for one invocation; `ENCLAVE_LOG_FORMAT` supplies the same choice for a process. When neither is set, a daemon whose stderr is not a terminal uses JSON and an interactive CLI uses compact text. The systemd unit sets `ENCLAVE_LOG_FORMAT=json`.
+`ENCLAVE_LOG` sets the filter (default `info`). `--log-format json|text|auto` selects the format for one invocation, but `ENCLAVE_LOG_FORMAT` is checked first, so the environment wins over the flag for a process. When neither is set, a daemon whose stderr is not a terminal uses JSON and an interactive CLI uses compact text. (The shipped systemd unit sets no log-format variable.)
 
 ## Runtime
 
@@ -151,16 +150,4 @@ enclave workspace keep mybox agent1 --idle-stop-after-secs 1800
 
 ## State Directory Layout
 
-The `state_dir` contains all Enclave state:
-
-```text
-<state_dir>/
-├── auth/              # Provider tokens and their audit log
-├── registry.json      # Sandbox & workspace metadata
-├── registry.lock      # Advisory file lock
-├── policy.json        # Authorization rules
-├── policy.lock        # Advisory file lock
-└── sandboxes/         # Sandbox data directories
-```
-
-See [Storage](storage.md) for the full state layout, including the per-user token namespaces under `auth/`, and [Architecture](architecture.md) for how the directories are used.
+See [Storage](storage.md) for the full state layout.

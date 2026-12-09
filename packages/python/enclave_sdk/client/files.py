@@ -124,12 +124,31 @@ class Files:
             raise _error_from(status, payload)
         return payload
 
+    def read_archive(self, path: str, format: str = "tar.gz") -> bytes:
+        """Download directory `path` as a tar archive (daemon-rendered)."""
+        status, payload = self.transport.raw(
+            "GET", f"{self.base}/files{query({'path': path, 'archive': format})}"
+        )
+        if status < 200 or status >= 300:
+            raise _error_from(status, payload)
+        return payload
+
+    def upload_archive(self, path: str, data: bytes) -> dict[str, Any]:
+        """Upload a tar/tar.gz archive, extracted into directory `path`.
+
+        The daemon accepts regular files/directories only; symlink,
+        hardlink, and device entries are refused. The summary carries
+        `extracted_entries`.
+        """
+        return self.write_stream(path, data, archive=True)
+
     def write_stream(
         self,
         path: str,
         data: bytes,
         overwrite: bool = True,
         mode: int | None = None,
+        archive: bool = False,
     ) -> dict[str, Any]:
         """Stream an upload over a framed connection (atomic publish)."""
         import struct as _struct
@@ -146,6 +165,8 @@ class Files:
             }
             if mode is not None:
                 meta["mode"] = mode
+            if archive:
+                meta["archive"] = True
             sock.sendall(frame(0x0A, json.dumps(meta).encode()))
             for start in range(0, len(data), 64 * 1024):
                 sock.sendall(frame(0x03, data[start : start + 64 * 1024]))

@@ -22,10 +22,11 @@ with SpawnedEnclave.spawn() as spawned:
 `python -m enclave.runtime` downloads, verifies, and manages side-by-side binaries in the same prefix layout the CLI uses:
 
 ```bash
-python -m enclave.runtime install --version 2.4.2
+python -m enclave.runtime install --version 3.0.0-pre
 python -m enclave.runtime install --channel stable
 python -m enclave.runtime list
-python -m enclave.runtime use 2.4.2
+python -m enclave.runtime use 3.0.0-pre
+python -m enclave.runtime remove 3.0.0-pre
 python -m enclave.runtime verify
 python -m enclave.runtime path
 python -m enclave.runtime doctor
@@ -73,6 +74,19 @@ print(stream.result.exit_code)
 `exec_stream` streams output while the command runs, accepts `stream.write_stdin(...)` and `stream.close_stdin()`, and supports `stream.cancel()`. Pass `pty=True` for an interactive shell or a command that needs a terminal; `stream.resize(cols, rows)` updates its window. `stream_file(path, follow=True)`, `stream_logs(follow=True)`, and `stream_stats(interval_ms=1000)` return framed streams with `meta`, `stdout`, `event`, and `exit` messages; data windows are replenished automatically as messages are consumed. Use `exec` for a buffered, scrubbed result.
 
 Requires Python 3.10+ and a running Enclave daemon. The client uses only the standard library and has no runtime dependencies.
+
+## Setup commands and rootfs cache
+
+`sandbox.exec_setup(command, cache_setup=True, setup_commands=[...], setup_index=0)`
+runs one setup command in the sandbox rootfs daemon-side (the same path
+Enclavefile `setup` uses); `exec_setup_commands([...])` runs a list in order.
+With `cache_setup`, results are recorded under a daemon-computed key.
+
+`enclave.rootfs()` is host-local cache maintenance mirroring `enclave rootfs`:
+`fetch(url, suite=...)`, `import_archive(archive, suite=...)`, and
+`export(output, suite=...)` over `<state-dir>/sandboxes/rootfs-cache`.
+Import drops the cache index; the daemon rebuilds its fingerprints on next
+ensure.
 
 ## Remote daemons
 

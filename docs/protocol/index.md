@@ -51,11 +51,11 @@ The closed error set is defined in `crates/enclave-protocol/src/error.rs`. Each 
 
 `POST /v1/daemon/log-level` accepts `{"filter":"..."}` and reloads the daemon's runtime tracing filter. `POST /v1/daemon/stop` requests shutdown. `POST /v1/daemon/drain` sets the daemon to `draining`. Reads and health checks continue, new mutations return `DAEMON_DRAINING` with a retry hint, and `timeout_ms` bounds the wait for in-flight lifecycle operations. `cancel: true` requests cancellation before waiting. Drain is one-way until the daemon restarts; `GET /v1/daemon/health` reports `state: "draining"`.
 
-The event stream publishes operation start, phase, and finish; sandbox and workspace state changes; workspace idle-stop and retention-destroy; port publish/close; cleanup incomplete; resource-limit-hit (memory OOM and pids for running workspaces, and disk quota failures); and stream-gap events. Network-denied events remain open.
+The event stream publishes operation start, phase, and finish; sandbox and workspace state changes; workspace idle-stop and retention-destroy; port publish/close; cleanup incomplete; resource-limit-hit (memory OOM and pids for running workspaces, and disk quota failures); and stream-gap events, plus network-policy applied/failed, mode-changed, flows-revoked, list-updated/failed/shrink-held, enforcer unhealthy/recovered, CA-rotated, and rule-expired events, lease acquired/released/expired events, startup-repair, and daemon-state-changed. Network-denied events are emitted when the domain enforcer denies a flow.
 
 ## Health
 
-`GET /v1/health` returns the daemon state and a typed checks list for the state lock, socket, cgroup v2, free disk space, and active operations. It also reports active operations, worker queue depth and capacity for the control, transfer, and exec classes, and a conservative operation-age wedge signal. `/v1/health/live` and `/v1/health/ready` are the lightweight probe endpoints.
+`GET /v1/health` returns the daemon state and a typed checks list for the state lock, socket, cgroup v2, free disk space, active operations, reconciler, and cgroup slice. It also reports active operations, worker queue depth and capacity for the control, transfer, and exec classes, and two wedge signals: operation age, and a progress-based quiet window (`wedge_quiet`, default 30s). `/v1/health/live` and `/v1/health/ready` are the lightweight probe endpoints.
 
 ## Stats
 

@@ -1555,3 +1555,174 @@ test("framed upload streams frames and resolves the summary", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("typed status/stats/health/doctor returns pass through daemon shapes", async () => {
+  const routes = [];
+  const daemon = await mockDaemon(async (req, res) => {
+    routes.push(`${req.method} ${req.url}`);
+    const reply = (data) => envelope({ res }, 200, data);
+    if (req.url === "/v1/daemon/health" || req.url === "/v1/daemon/startup-report" || req.url === "/v1/doctor") {
+      // handled by specific routes below
+    } else if (req.url.startsWith("/v1/daemon")) {
+      return reply({ daemon_version: "0.0.0-test", protocol: { min: 1, max: 1 }, capabilities: {}, host: {}, uptime_secs: 0, stop_budget_ms: 1 });
+    }
+    if (req.url === "/v1/sandboxes/sb/workspaces/app/status") {
+      return reply({ id: "app-1", name: "app", status: "running", process_count: 3, created_at: "2026-01-01T00:00:00Z", allocated_path: "/x" });
+    }
+    if (req.url === "/v1/sandboxes/sb/workspaces/app/stats") {
+      return reply({ id: "app-1", sandbox_id: "sb-1", name: "app", status: "running", pid: 42, cpu: { usage_usec: 1, percent: null, limit_percent: null, throttled_usec: null }, memory: {}, disk: {}, pids: { process_count: 3, task_count: null, limit: null }, io: {}, network: {}, lifecycle: { state: "running", keep_running: false } });
+    }
+    if (req.url === "/v1/stats") {
+      return reply({ at: "2026-01-01T00:00:00Z", count: 1, running: 1, paused: 0, pids: {}, cpu: {}, memory: {}, disk: {}, network: {}, io: {}, items: [], missing: [] });
+    }
+    if (req.url === "/v1/daemon/health") {
+      return reply({ state: "ready", checks: [], queues: {}, active_operations: [], last_progress_at: null, wedge_detector: { threshold_ms: 1, oldest_operation_age_ms: null, stalled: false, progress_wedge: false }, state_dir: "/s", socket_path: "/s.sock" });
+    }
+    if (req.url === "/v1/doctor") {
+      await body({ req });
+      return reply({ status: "ok", checks: [{ name: "cgroup_v2", status: "ok", detail: "" }] });
+    }
+    if (req.url === "/v1/daemon/startup-report") {
+      return reply({ previous_exit_clean: true, journals_closed: 2 });
+    }
+    return failure({ res }, 404, { code: "PATH_NOT_FOUND", message: "nope", retryable: false });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const ws = enc.sandbox("sb").workspace("app");
+    assert.equal((await ws.status()).process_count, 3);
+    assert.equal((await ws.stats()).cpu.usage_usec, 1);
+    assert.equal((await enc.stats()).count, 1);
+    assert.equal((await enc.health()).state, "ready");
+    const report = await enc.doctor();
+    assert.equal(report.checks[0].name, "cgroup_v2");
+    assert.equal((await enc.startupReport()).journals_closed, 2);
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("sandbox execSetup posts command and setup-cache fields", async () => {
+  const seen = [];
+  const daemon = await mockDaemon(async (req, res) => {
+    if (req.url.startsWith("/v1/daemon") && req.url === "/v1/daemon") {
+      return envelope({ res }, 200, { daemon_version: "0.0.0-test", protocol: { min: 1, max: 1 }, capabilities: {}, host: {}, uptime_secs: 0, stop_budget_ms: 1 });
+    }
+    const parsed = JSON.parse((await body({ req })).toString() || "{}");
+    seen.push({ method: req.method, url: req.url, body: parsed });
+    return envelope({ res }, 200, { exit_code: 0, stdout: "ok\n", stderr: "", cached: false, reason: "ran" });
+  });
+  try {
+    const enc = await Enclave.connect({ socketPath: daemon.socketPath });
+    const sandbox = enc.sandbox("sb");
+    const single = await sandbox.execSetup("apt-get update", { cacheSetup: true, setupCommands: ["apt-get update", "apt-get install -y jq"], setupIndex: 0 });
+    assert.equal(single.exit_code, 0);
+    assert.equal(single.cached, false);
+    const results = await sandbox.execSetupCommands(["echo a", "echo b"], { cacheSetup: true });
+    assert.equal(results.length, 2);
+    const posts = seen.filter((s) => s.url.includes("/exec-setup"));
+    assert.equal(posts.length, 3);
+    assert.equal(posts[0].body.command, "apt-get update");
+    assert.equal(posts[0].body.cache_setup, true);
+    assert.deepEqual(posts[1].body.setup_commands, ["echo a", "echo b"]);
+    assert.equal(posts[2].body.setup_index, 1);
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("files readArchive downloads and uploadArchive posts archive meta", async () => {
+  const { createServer } = await import("node:net");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-archive-"));
+  const socketPath = path.join(dir, "s.sock");
+  const sockets = new Set();
+  let uploadMeta = null;
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    let buffer = Buffer.alloc(0);
+    let upgraded = false;
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (!upgraded) {
+        const end = buffer.indexOf("\r\n\r\n");
+        if (end === -1) return;
+        const head = buffer.subarray(0, end).toString();
+        buffer = buffer.subarray(end + 4);
+        if (head.startsWith("GET /v1/daemon")) {
+          const payload = Buffer.from(JSON.stringify({ schema_version: 1, ok: true, data: { daemon_version: "0.0.0-test", protocol: { min: 1, max: 1 }, capabilities: {}, host: {}, uptime_secs: 0, stop_budget_ms: 1 } }));
+          socket.write(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${payload.length}\r\n\r\n`);
+          socket.write(payload);
+          return;
+        }
+        if (head.includes("archive=tar.gz")) {
+          const payload = Buffer.from("TARBYTES");
+          socket.write(`HTTP/1.1 200 OK\r\nContent-Type: application/gzip\r\nContent-Length: ${payload.length}\r\n\r\n`);
+          socket.write(payload);
+          return;
+        }
+        upgraded = true;
+        socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: enclave-stream/1\r\nConnection: Upgrade\r\n\r\n");
+      }
+      for (;;) {
+        if (buffer.length < 5) return;
+        const type = buffer.readUInt8(0);
+        const length = buffer.readUInt32BE(1);
+        if (buffer.length < 5 + length) return;
+        const payload = buffer.subarray(5, 5 + length);
+        buffer = buffer.subarray(5 + length);
+        if (type === 0x0a) uploadMeta = JSON.parse(payload.toString());
+        if (type === 0x04) {
+          const reply = Buffer.from(JSON.stringify({ path: uploadMeta.path, bytes_written: 4, sha256: "x", extracted_entries: 3 }));
+          const header = Buffer.alloc(5);
+          header.writeUInt8(0x0a, 0);
+          header.writeUInt32BE(reply.length, 1);
+          socket.write(Buffer.concat([header, reply]));
+        }
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  try {
+    const enc = await Enclave.connect({ socketPath });
+    const files = enc.sandbox("sb").workspace("app").files;
+    assert.equal((await files.readArchive("/data", "tar.gz")).toString(), "TARBYTES");
+    const summary = await files.uploadArchive("/data", Buffer.from("TARD"));
+    assert.equal(summary.extracted_entries, 3);
+    assert.equal(uploadMeta.archive, true);
+    assert.equal(uploadMeta.path, "/data");
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("rootfs export/import/fetch roundtrip on a local state dir", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "enclave-rootfs-"));
+  const stateDir = path.join(root, "state");
+  const otherState = path.join(root, "state2");
+  try {
+    for (const required of ["bin", "etc", "usr"]) {
+      await fs.mkdir(path.join(stateDir, "sandboxes", "rootfs-cache", "bookworm", required), { recursive: true });
+    }
+    await fs.writeFile(path.join(stateDir, "sandboxes", "rootfs-cache", "bookworm", "etc", "marker"), "hello-rootfs");
+    await fs.writeFile(path.join(stateDir, "sandboxes", "rootfs-cache", "index.json"), "{}");
+    const enc = await Enclave.connect({ socketPath: path.join(root, "unused.sock") }).catch(() => null);
+    assert.equal(enc, null);
+    const { RootfsResource } = await import("../dist/esm/index.js");
+    const rootfs = new RootfsResource(stateDir);
+    const archive = path.join(root, "bookworm.tar.gz");
+    const exported = await rootfs.export({ suite: "bookworm", output: archive });
+    assert.equal(exported.cache, "bookworm");
+    const other = new RootfsResource(otherState);
+    const imported = await other.import({ archive, suite: "bookworm" });
+    assert.equal(imported.action, "import");
+    assert.equal(await fs.readFile(path.join(otherState, "sandboxes", "rootfs-cache", "bookworm", "etc", "marker"), "utf8"), "hello-rootfs");
+    const fetched = await other.fetch({ url: `file://${archive}`, suite: "other", stateDir: otherState });
+    assert.equal(fetched.action, "fetch");
+    assert.equal(await fs.readFile(path.join(otherState, "sandboxes", "rootfs-cache", "other", "etc", "marker"), "utf8"), "hello-rootfs");
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

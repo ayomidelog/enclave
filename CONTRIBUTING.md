@@ -19,7 +19,7 @@ The toolchain is pinned in `rust-toolchain.toml` to Rust 1.85.0 with `clippy` an
 cargo build --release
 ```
 
-The tests that run without root need nothing else. The privileged suite drives a real daemon and real host resources, and it checks the host before it runs and names what is missing rather than failing partway through. Its requirements are `iproute2`, `iptables`, `util-linux`, `coreutils`, `e2fsprogs`, `tar`, and `busybox-static`, plus a kernel with namespaces, overlayfs, cgroup v2, loop devices, and network namespaces. Run it with the pinned toolchain visible, because `sudo` resets `PATH`:
+The tests that run without root need nothing else. The privileged suite drives a real daemon and real host resources, and it checks the host before it runs and names what is missing rather than failing partway through. Its requirements are `iproute2`, `iptables`, `util-linux`, `coreutils`, `e2fsprogs`, `tar`, `busybox-static`, `minisign`, `python3`, `openssl`, and `ssh`/`sshd`/`ssh-keygen`, plus a kernel with namespaces, overlayfs, cgroup v2, loop devices, and network namespaces. Run it with the pinned toolchain visible, because `sudo` resets `PATH`:
 
 ```bash
 sudo env "PATH=$PATH" "HOME=$HOME" bash tools/ci/privileged-suite.sh
@@ -33,7 +33,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" bash tools/ci/privileged-suite.sh --test-thre
 
 ## Running the tests
 
-There are four entry points, and which one a test belongs in is decided by what it needs rather than by what it covers.
+There are five entry points, and which one a test belongs in is decided by what it needs rather than by what it covers.
 
 | Command | What it runs | Needs root |
 |---|---|---|
@@ -41,6 +41,7 @@ There are four entry points, and which one a test belongs in is decided by what 
 | `cargo test --test unit_suite` | The unit suite alone | no |
 | `cargo test --test integration_suite -- --ignored` | The privileged lifecycle suite | yes |
 | `cargo test --test stress_suite -- --ignored` | The stress suite | yes |
+| `cargo test --test perf_suite -- --ignored` | The perf suite (via `tools/perf/bench.sh`) | yes |
 
 The `Makefile` wraps the common cases: `make test`, `make test-unit`, `make test-integration`, `make test-stress`, `make check`, and `make clippy`.
 
@@ -50,7 +51,7 @@ Before you push, run what CI runs. `tools/ci/verify.sh` is the unprivileged gate
 bash tools/ci/verify.sh
 ```
 
-It runs, in order: `cargo fmt --check`, `cargo check --all-targets --locked`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo doc` with `RUSTDOCFLAGS=-D warnings`, `shellcheck -x -S warning` over `scripts/`, `tools/ci/`, and `tools/perf/`, and the tests. The pull-request workflow runs the same commands as separate steps so a failure names the check that produced it; when you add one to either, add it to both.
+It runs, in order: `cargo fmt --check`, the protocol-schema and error-catalogue drift checks (`make schemas`/`make errors` must produce no diff), `cargo check --all-targets --locked`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo doc` with `RUSTDOCFLAGS=-D warnings`, `shellcheck -x -S warning` over `scripts/`, `tools/ci/`, and `tools/perf/`, the markdown-fence check, and the tests. The pull-request workflow runs the same commands as separate steps so a failure names the check that produced it; when you add one to either, add it to both.
 
 The rest of CI is the part that needs more than a compiler:
 
@@ -59,9 +60,9 @@ tools/perf/check-thresholds.sh
 tools/ci/check-lifecycle-report.sh
 ```
 
-`check-thresholds.sh` is the performance gate, and it fails on a regression rather than requiring an improvement. `check-lifecycle-report.sh` fails when the lifecycle report predates the script that generates it, since a hosted runner cannot take that measurement and a report nobody re-took should not ship. The privileged suite and the stress suite each get their own runner, because neither can share a host with anything else, and the workflows themselves are linted so a typo in one costs a ten-second job rather than a failed run.
+`check-thresholds.sh` is the performance gate, and it fails on a regression rather than requiring an improvement. `check-lifecycle-report.sh` fails when the lifecycle report's commit predates the report generators (`lifecycle-report.sh`, its template, `common.sh`), since a hosted runner cannot take that measurement and a report nobody re-took should not ship. The privileged suite and the stress suite each get their own runner, because neither can share a host with anything else, and the workflows themselves are linted so a typo in one costs a ten-second job rather than a failed run.
 
-The jobs are `workflows`, `checks`, `perf`, `privileged`, and `stress`, and a `summary` job reports all five. Point a branch protection rule at `summary`: it fails when any job fails or is cancelled, so a job that never ran cannot read as green, and adding a job does not need a change to the rule.
+The jobs are `workflows`, `checks`, `supply-chain`, `sdk`, `python-sdk`, `perf`, `privileged`, `stress`, and four `fuzz` targets, and a `summary` job needs them all. Point a branch protection rule at `summary`: it fails when any job fails or is cancelled, so a job that never ran cannot read as green, and adding a job does not need a change to the rule.
 
 When a privileged or stress job fails, CI collects the host state the run left behind and uploads it as an artifact: cgroups and what is in them, interfaces, firewall rules, mounts, loop devices, processes, and each daemon's log. A lifecycle failure is a statement about host state, and the runner is destroyed when the job ends, so that artifact is often the whole diagnosis. You can run the same collector locally with `bash tools/ci/collect-host-state.sh host-state`.
 
@@ -92,7 +93,7 @@ Add a test when it proves something a reader would otherwise have to take on tru
 
 ## Code
 
-The tree is organised by concern, and a module is named for the job it does. When a file approaches roughly 300 lines, split it by concern rather than by size: the largest file in `src/` is under that today, and the splits along the way were what kept the lifecycle readable. `src/workspace/control/` and `src/workspace/session/` are worth reading as examples of how the pieces are divided.
+The tree is organised by concern, and a module is named for the job it does. When a file grows large, split it by concern rather than by size: the splits along the way were what kept the lifecycle readable. `src/workspace/control/` and `src/workspace/session/` are worth reading as examples of how the pieces are divided.
 
 A few rules the code follows that are easy to miss:
 
@@ -152,7 +153,7 @@ For a lifecycle bug, the operation id printed by the failing command is the star
 
 ## Releases
 
-A release is a tag matching `v*`. `.github/workflows/release.yml` then re-runs `tools/ci/verify.sh` — the same gate a branch runs — plus the performance gate and the lifecycle report check, and builds the archive on Ubuntu 22.04 so it runs against the older glibc of the supported distributions. That is worth remembering if you touch the build. The archive is unpacked, checked against the checksum published beside it, and executed before it is attached, because the archive is what a user downloads rather than the binary in the build directory.
+A release is a tag matching `v*`. `.github/workflows/release.yml` then re-runs `tools/ci/verify.sh` — the same gate a branch runs — plus the performance gate and the lifecycle report check, and builds the x86_64 archive on Ubuntu 22.04 so it runs against the older glibc of the supported distributions (aarch64 builds on `ubuntu-24.04-arm`). That is worth remembering if you touch the build. The archive is unpacked, checked against the checksum published beside it, and executed before it is attached, because the archive is what a user downloads rather than the binary in the build directory.
 
 The release also attaches the committed lifecycle report to the GitHub release and keeps it as a run artifact, so the numbers a release claims travel with it.
 

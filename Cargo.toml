@@ -13,7 +13,7 @@ resolver = "3"
 
 [package]
 name = "enclave"
-version = "2.4.2"
+version = "3.0.0-pre"
 edition = "2021"
 rust-version = "1.85"
 description = "Enclave Linux workspace isolation platform"

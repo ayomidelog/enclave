@@ -12,3 +12,8 @@
 - Policy rules gain optional `sandboxes` and `workspaces` scope lists.
 - Plugin permissions gain `run_as_uid`, `run_as_gid`, `seccomp`, and `cpu_shares`.
 - `GET`, `POST`, and `DELETE /v1/sandboxes/{sandbox}/mesh/links`: same-sandbox mesh link management.
+- Daemon lifecycle: `POST /v1/daemon/stop`, `POST /v1/daemon/drain`, `POST /v1/daemon/log-level`, `GET /v1/daemon/startup-report`, `GET /v1/daemon/wait-ready` (additive).
+- `GET /v1/metrics`: opt-in Prometheus endpoint (additive).
+- Sandbox pause/resume and template export/import/fetch routes (additive).
+- Snapshot export/import archive and GC routes (additive).
+- `/v1/network/*` CA/list/layer surface and audit export (additive).

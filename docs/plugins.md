@@ -88,7 +88,7 @@ Other limits are applied before `exec`:
 | `max_cpu_seconds` | `30` | 1–300 | `RLIMIT_CPU` for one-shot plugins |
 | `max_processes` | `32` | 1–256 | `RLIMIT_NPROC` plus cgroup `pids.max` |
 | `max_open_files` | `64` | 16–4096 | `RLIMIT_NOFILE` |
-| `run_as_uid` / `run_as_gid` | daemon's | non-zero UID | `setuid`/`setgid` before `exec` |
+| `run_as_uid` / `run_as_gid` | daemon's (GID defaults to the UID when `run_as_uid` is set; `run_as_gid` without `run_as_uid` is rejected) | non-zero UID | `setuid`/`setgid` before `exec` |
 | `seccomp` | `true` | boolean | seccomp host-escape deny filter |
 | `cpu_shares` | `100` | 1–10000 | cgroup `cpu.weight` |
 
@@ -264,6 +264,7 @@ Multiple keys are tried in turn. `enclave plugin key list` shows each key's fing
 ## Commands
 
 ```bash
+enclave plugin config NAME [FILE]
 enclave plugin install ./my-plugin
 enclave plugin install https://example.com/plugins/deny-list.tar.gz#sha256=<digest>
 enclave plugin list
@@ -299,4 +300,4 @@ The executable must live inside the artifact (`commands/<name>` by default); it 
 
 ## MCP adapter
 
-`packages/mcp` exposes workspaces as MCP tools over stdio: `workspace_create`, `workspace_destroy`, `exec`, `read_file`, `write_file`, and `list_files`. See `packages/mcp/README.md` for the client configuration. It is an SDK-level adapter, not a daemon plugin.
+`packages/mcp` exposes workspaces as MCP tools over stdio: `workspace_create`, `workspace_destroy`, `exec`, `read_file`, `write_file`, `list_files`, `snapshot`, `restore`, `logs`, and `stats`. See `packages/mcp/README.md` for the client configuration. It is an SDK-level adapter, not a daemon plugin.

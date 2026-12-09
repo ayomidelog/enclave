@@ -99,8 +99,8 @@ appear in the shell history or in the process list:
 
   printf '%s' \"$TOKEN\" | enclave auth store --user alice --provider github
 
-Exit codes: 0 stored, 2 a token is already stored, 3 invalid provider or user, \
-4 I/O error."
+Exit codes: 0 stored, 5 a token is already stored, 2 invalid provider or user, \
+1 I/O error."
 )]
 pub struct AuthStoreArgs {
     #[command(flatten)]

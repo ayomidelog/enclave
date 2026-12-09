@@ -17,7 +17,7 @@ This document covers the Enclave control plane and its trust boundaries. It is s
 | Client to daemon | Unix socket peer credentials, TLS client certificate, or bearer token, then UID policy and project roles |
 | Daemon to workspace | Namespace helper, cgroup, mount, and network-policy enforcement |
 | Daemon to plugin | Out-of-process JSON-RPC, manifest permissions, Landlock, seccomp, cgroup, rlimits, optional UID, signatures |
-| Workspace to host network | Network namespace, iptables policy, published-port mapping |
+| Workspace to host network | Network namespace, iptables/nftables policy (domain policy and mesh require the nftables backend), published-port mapping |
 | Host administrator to trust store | Root-owned plugin key and plugin directories |
 
 The daemon is trusted with host root. A malicious host root or kernel is outside the model. Plugins run confined by default (seccomp deny filter, zeroed capabilities, own cgroup, Landlock, rlimits) and can opt into a separate UID; the remaining residual risks are documented in [limitations.md](limitations.md).
@@ -49,15 +49,15 @@ The daemon is trusted with host root. A malicious host root or kernel is outside
 
 - Workspaces use user, PID, mount, network, and UTS namespaces; reduced capabilities; seccomp deny rules; read-only proc/sys paths; and a private network namespace with default host-local and metadata blocks.
 - Storage is either a host-mounted directory or a quota-backed ext4 image. Snapshot and template writes are staged and committed atomically.
-- Published ports are bound on the host by the daemon, not by a workspace process. Policy source filtering is not implemented.
+- Published ports are bound on the host by the daemon, not by a workspace process. Published-port source filtering is enforced at the publish proxy in both policy models.
 - A kernel vulnerability or a host-root attacker can escape these boundaries; they are outside the product guarantee.
 
 ## Supply chain
 
-- CI workflows pin third-party actions by commit, use least-privilege permissions, and disable checkout credential persistence.
+- CI workflows pin third-party actions by commit (the actionlint container image is tag-pinned), use least-privilege permissions, and disable checkout credential persistence.
 - `cargo-deny` gates licenses, sources, wildcard dependencies, and advisories. `cargo-audit` runs against the RustSec database with the same explicitly documented advisory exceptions as `deny.toml`.
-- Plugin artifacts can be signed and verified. Runtime artifacts enforce their published SHA-256 and can verify a detached Ed25519 signature when a pinned key is installed.
-- Release tags publish a CycloneDX SBOM and GitHub build-provenance and SBOM attestations. Reproducible builds and signed release artifacts remain release-engineering work.
+- Plugin artifacts can be signed and verified. Runtime artifacts enforce their published SHA-256 and a detached Ed25519 signature: GitHub installs verify against the embedded release key (or an operator trust file) and refuse unsigned archives.
+- Release tags publish signed archives with a CycloneDX SBOM and GitHub build-provenance and SBOM attestations.
 
 ## Remote access
 

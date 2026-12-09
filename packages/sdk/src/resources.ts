@@ -14,4 +14,5 @@ export { TemplatesResource } from "./resources/templates.js";
 export { ProjectsResource } from "./resources/projects.js";
 export type { UsageHistoryOptions } from "./resources/projects.js";
 export { Enclave, defaultSocketPath } from "./resources/enclave.js";
+export { RootfsResource, defaultStateDir } from "./resources/rootfs.js";
 export type { ConnectOptions } from "./resources/enclave.js";

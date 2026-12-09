@@ -8,11 +8,12 @@ import json
 
 from ..exec_stream import ExecStream
 from ..frame_stream import FrameStream
-from ..models import EnsureResult, ExecResult, WorkspaceInfo
+from ..generated import WorkspaceStatusReport
+from ..models import EnsureResult, ExecResult, WorkspaceInfo, WorkspaceStatsReport
 from ..transport import Transport, query, segment
 from typing import Any
 
-from ._helpers import _changes, _error_from, _idempotency_key, _without_none, _workspace
+from ._helpers import _changes, _error_from, _idempotency_key, _status_report, _without_none, _workspace, _workspace_stats
 from .files import Files
 
 class Workspace:
@@ -34,13 +35,16 @@ class Workspace:
         """Read the workspace record."""
         return _workspace(self.transport.request_json("GET", self.base))
 
-    def status(self) -> dict[str, Any]:
+    def status(self) -> WorkspaceStatusReport:
         """Lifecycle status and runtime detail."""
-        return self.transport.request_json("GET", f"{self.base}/status")
+        return _status_report(
+            WorkspaceStatusReport,
+            self.transport.request_json("GET", f"{self.base}/status"),
+        )
 
-    def stats(self) -> dict[str, Any]:
+    def stats(self) -> WorkspaceStatsReport:
         """CPU, memory, process, network, and I/O counters."""
-        return self.transport.request_json("GET", f"{self.base}/stats")
+        return _workspace_stats(self.transport.request_json("GET", f"{self.base}/stats"))
 
     def ensure(
         self,

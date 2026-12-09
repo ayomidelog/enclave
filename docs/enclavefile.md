@@ -62,7 +62,7 @@ Because setup commands are re-run, they should be idempotent (for example `apt i
 
 ### Setup Cache
 
-By default every setup command runs on every `enclave up` and `enclave restart`. That is the always-run contract: setup is re-applied so Enclavefile changes reach an existing sandbox, and commands must stay idempotent.
+By default every setup command runs on every `enclave up` and `enclave restart` (the always-run contract above).
 
 Pass `--cache-setup` to skip a command whose result is already recorded for the sandbox. The cache key covers every input that can change what a command does:
 
@@ -145,7 +145,7 @@ The value comes from the store slot the variable name derives: the name lowercas
 | `_INTERNAL` | `_internal` (a leading `_` is kept) | `enclave auth store --user alice --provider _internal` |
 | `GITHUB_TOKEN` | `github` (the provider) | `enclave auth store --user alice --provider github` |
 
-The mapping is what lets a name the provider table has never heard of be stored and injected at all, and it is one to one: two environment tokens never read the same slot. The name is checked when the workspace is defined, so a name that could never be written into the workspace — `netflix_password`, `NETFLIX-PASSWORD`, `1TOKEN` — is refused rather than stored and silently never used. A leading `_` is kept in the slot rather than written as `-`, because a token file may not begin with `-`.
+The mapping is what lets a name the provider table has never heard of be stored and injected at all, and it is one to one: two environment tokens never read the same slot. The name is checked when the workspace is defined, so a name that could never be written into the workspace — `NETFLIX-PASSWORD`, `1TOKEN` — is refused rather than stored and silently never used. (Case is normalized, not refused: `netflix_password` declares the same slot as `NETFLIX_PASSWORD`.) A leading `_` is kept in the slot rather than written as `-`, because a token file may not begin with `-`.
 
 The variable is injected and scrubbed exactly like a provider token: it reaches the workspace only as a `0400` file under `/run/enclave/env/`, it is exported for the command being run, and its value is replaced with `[REDACTED]` in captured `workspace exec` output.
 
@@ -223,7 +223,7 @@ A workspace can declare a network preset:
 preset = "internet-no-lan"
 ```
 
-Presets are `internet` (default), `none`, `loopback-only`, and `internet-no-lan`. A custom egress policy uses `default` and ordered rules:
+Presets are `internet` (default), `host-bridge`, `none`, `loopback-only`, `internet-no-lan`, and `package-registries`. A custom egress policy uses `default` and ordered rules:
 
 ```toml
 [workspace.api.network]
@@ -239,7 +239,7 @@ action = "deny"
 to = ["198.51.100.0/24"]
 ```
 
-`to` accepts IP addresses or CIDRs. `ports` require `protocol = "tcp"` or `"udp"`. FQDN targets are not supported. Rules are enforced in the workspace network namespace and can be changed while it runs.
+`to` accepts IP addresses, CIDRs, and FQDNs (including `*.` wildcards, resolved through the gateway DNS proxy). `ports` require `protocol = "tcp"` or `"udp"`. A `[workspace.*.network]` section with a `mode` key is the newer domain-policy document instead of this legacy shape; see the network-policy docs. Rules are enforced in the workspace network namespace and can be changed while it runs.
 
 ### Workspace Names
 
@@ -250,14 +250,7 @@ Workspace names must:
 
 ## Lifecycle Commands
 
-| Command | Description |
-|---------|-------------|
-| `enclave init` | Scaffold a blank Enclavefile in the current directory. |
-| `enclave up` | Create sandbox, run setup, create and start all workspaces. |
-| `enclave up --rebuild` | Force sandbox recreation and rerun setup. |
-| `enclave down` | Stop all workspaces and the sandbox. |
-| `enclave restart` | Stop and restart the entire environment. |
-| `enclave restart --rebuild` | Rebuild from scratch on restart. |
+See the lifecycle commands in [Command Reference](commands.md) (`init`, `up`, `down`, `restart`), plus `enclave validate` for checking an Enclavefile without applying it and `enclave dev` for the development loop. `up`/`restart` also accept `--cache-setup`, `--sandbox-only`, `--workspaces`, and `--no-start-workspaces`.
 
 ## Behavior
 
@@ -272,6 +265,6 @@ Workspace names must:
 
 ## File Location
 
-The CLI looks for a file named `Enclavefile` in the current working directory. The file must be valid TOML.
+The CLI looks for a file named `Enclavefile` in the current working directory, walking up parent directories. The file must be valid TOML.
 
 `enclave init` creates a scaffold Enclavefile with commented examples to help you get started.

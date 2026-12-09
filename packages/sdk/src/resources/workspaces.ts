@@ -14,6 +14,7 @@ import type {
   WorkspaceListItem,
   WorkspaceNetworkPolicy,
   WorkspaceSpec,
+  WorkspaceStatsReport,
   WorkspaceStatusReport,
 } from "../types.js";
 import { decodeExec, errorFromResponse, lifecycleBody, limitsBody, WorkspaceEnsureData } from "./common.js";
@@ -92,13 +93,13 @@ export class WorkspaceResource {
   }
 
   /** Lifecycle status and runtime detail. */
-  async status(): Promise<Record<string, unknown>> {
-    return this.transport.request<Record<string, unknown>>("GET", `${this.base}/status`);
+  async status(): Promise<WorkspaceStatusReport> {
+    return this.transport.request<WorkspaceStatusReport>("GET", `${this.base}/status`);
   }
 
   /** CPU, memory, process, network, and I/O counters. */
-  async stats(): Promise<Record<string, unknown>> {
-    return this.transport.request<Record<string, unknown>>("GET", `${this.base}/stats`);
+  async stats(): Promise<WorkspaceStatsReport> {
+    return this.transport.request<WorkspaceStatsReport>("GET", `${this.base}/stats`);
   }
 
   /** Recent daemon-side log lines, optionally tailed. */

@@ -6,17 +6,42 @@ from .frame_stream import FrameStream, FramedMessage
 from .network import allow_rule, deny_rule, example_bundle, workspace_bundle
 from .spawn import SpawnedEnclave
 from .models import (
+    ActiveOperationInfo,
+    AggregateStats,
     Change,
+    CpuStats,
+    DaemonHealthReport,
+    DiskStats,
+    DoctorCheck,
+    DoctorRepairReport,
+    DoctorReport,
     Event,
     ExecResult,
     FileEntry,
+    HealthCheck,
+    IoStats,
     Lease,
     LeaseReleaseOutcome,
+    LifecycleStats,
+    MemoryStats,
+    MetadataDisagreement,
+    MissingStats,
+    NetworkStats,
     Operation,
+    PidsStats,
     PreflightCheck,
+    QueueClassStats,
+    RegistryRepairReport,
+    RepairSummary,
+    RetainedOrphan,
     SandboxInfo,
+    SetupCommandResult,
+    StartupReport,
+    StatsCollection,
     WorkspaceInfo,
+    WorkspaceStatsReport,
 )
+from .client.rootfs import RootfsExportResult, RootfsImportResult, RootfsResource
 from .transport import UnixHTTPConnection
 from .remote import RemoteOptions, TlsOptions, parse_tls_address, tls_from_env
 from .ssh import SshOptions, SshTunnel, SshUrl, parse_ssh_url, split_host_port, ssh_from_env

@@ -692,6 +692,34 @@ pub(super) fn upload_target(
     Ok((target, metadata, root, mode))
 }
 
+/// Resolve the extraction directory for a framed archive upload: the
+/// workspace-confined directory the archive's entries land in, created
+/// when missing. The target must be a directory (or absent), never a file.
+pub(super) fn archive_target(
+    state_dir: &Path,
+    sandbox: &str,
+    workspace: &str,
+    path: &str,
+) -> Result<PathBuf, ApiError> {
+    let metadata =
+        workspace::workspace_metadata(state_dir, sandbox, workspace).map_err(|error| {
+            ApiError::new(
+                ErrorCode::WorkspaceNotFound,
+                format!("workspace {workspace} in sandbox {sandbox} was not found: {error:#}"),
+            )
+        })?;
+    let root = workspace_root_for(&metadata);
+    let target = resolve_for_create(&root, path)?;
+    if target.exists() && !target.is_dir() {
+        return Err(ApiError::new(
+            ErrorCode::PathNotAllowed,
+            format!("{path} is not a directory"),
+        ));
+    }
+    fs::create_dir_all(&target).map_err(|error| io_error(path, error))?;
+    Ok(target)
+}
+
 pub(super) fn stat_file(
     request: &HttpRequest,
     sandbox: &str,

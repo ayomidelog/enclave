@@ -337,12 +337,17 @@ fn runtime_range_is_validated_and_enforced() {
     without_socket_env(|| {
         let current = env!("CARGO_PKG_VERSION");
         let major = current.split('.').next().unwrap_or("0");
-        let matching = project_config(&format!("[connection]\nruntime = \"^{major}\"\n"));
+        // A bare `^<major>` never matches a prerelease binary (semver
+        // excludes prereleases unless the comparator names one), so a
+        // `-pre` build must ask for its own tuple.
+        let matching_range = if current.contains('-') {
+            format!("^{current}")
+        } else {
+            format!("^{major}")
+        };
+        let matching = project_config(&format!("[connection]\nruntime = \"{matching_range}\"\n"));
         let resolved = resolve_connection(None, false, Some(&matching), None).expect("resolve");
-        assert_eq!(
-            resolved.runtime.as_deref(),
-            Some(format!("^{major}").as_str())
-        );
+        assert_eq!(resolved.runtime.as_deref(), Some(matching_range.as_str()));
 
         let reject = project_config("[connection]\nruntime = \">=9999\"\n");
         let error = resolve_connection(None, false, Some(&reject), None).expect_err("range");

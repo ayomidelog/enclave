@@ -1,5 +1,5 @@
 import { newIdempotencyKey, query, segment, Transport } from "../transport.js";
-import type { Change, EnsureResult, Limits, MeshLinks, SandboxListItem, SandboxSpec, SandboxStatusReport, Services } from "../types.js";
+import type { AggregateStats, Change, EnsureResult, ExecSetupOptions, Limits, MeshLinks, SandboxListItem, SandboxSpec, SandboxStatusReport, Services, SetupCommandResult } from "../types.js";
 import { limitsBody, SandboxEnsureData } from "./common.js";
 import { WorkspaceResource, WorkspacesResource } from "./workspaces.js";
 
@@ -39,6 +39,59 @@ export class SandboxResource {
       "GET",
       `/v1/sandboxes/${segment(this.name)}`,
     );
+  }
+
+  /** Sandbox status (same report as `get()`). */
+  async status(): Promise<SandboxStatusReport> {
+    return this.get();
+  }
+
+  /** Aggregate stats over this sandbox's running workspaces. */
+  async stats(): Promise<AggregateStats> {
+    return this.transport.request<AggregateStats>(
+      "GET",
+      `/v1/sandboxes/${segment(this.name)}/stats`,
+    );
+  }
+
+  /**
+   * Run one setup command in the sandbox rootfs (`chroot` + `/bin/sh -c`,
+   * daemon-side). With `cacheSetup`, the daemon records the result under
+   * a key computed from the sandbox and `setupCommands`; a repeat call
+   * with the same list and index returns `cached: true` without running.
+   */
+  async execSetup(
+    command: string,
+    options: ExecSetupOptions = {},
+  ): Promise<SetupCommandResult> {
+    const body: Record<string, unknown> = { command };
+    if (options.cacheSetup !== undefined) body["cache_setup"] = options.cacheSetup;
+    if (options.setupCommands !== undefined) body["setup_commands"] = options.setupCommands;
+    if (options.setupDigest !== undefined) body["setup_digest"] = options.setupDigest;
+    if (options.setupIndex !== undefined) body["setup_index"] = options.setupIndex;
+    return this.transport.request<SetupCommandResult>(
+      "POST",
+      `/v1/sandboxes/${segment(this.name)}/exec-setup`,
+      body,
+      newIdempotencyKey(),
+    );
+  }
+
+  /** Run setup commands in order; see `execSetup`. */
+  async execSetupCommands(
+    commands: string[],
+    options: { cacheSetup?: boolean } = {},
+  ): Promise<SetupCommandResult[]> {
+    const results: SetupCommandResult[] = [];
+    for (const [index, command] of commands.entries()) {
+      const callOptions: ExecSetupOptions = {
+        setupCommands: commands,
+        setupIndex: index,
+      };
+      if (options.cacheSetup !== undefined) callOptions.cacheSetup = options.cacheSetup;
+      results.push(await this.execSetup(command, callOptions));
+    }
+    return results;
   }
 
   /** List this sandbox's workspaces as discoverable services. */

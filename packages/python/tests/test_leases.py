@@ -9,7 +9,7 @@ class LeasesTest(SdkTestBase):
 
     def test_leases_and_templates(self):
         enc = Enclave.connect(self.socket_path)
-        self.assertEqual(enc.stats()["count"], 2)
+        self.assertEqual(enc.stats().count, 2)
         lease = enc.leases.acquire(
             target={"sandbox": "demo"}, holder="test", ttl_ms=5000
         )
