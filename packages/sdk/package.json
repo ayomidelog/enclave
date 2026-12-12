@@ -27,8 +27,8 @@
     "test": "npm run build && node --test test/*.test.mjs"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
-    "typescript": "^5.7.0"
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   },
   "module": "./dist/esm/index.js"
 }
