@@ -88,7 +88,11 @@ pub(crate) fn reconcile_once(
     config: &DaemonConfig,
     services: &DaemonServices,
 ) -> Result<RepairSummary> {
-    if !services.active_operations.in_flight().is_empty() {
+    // Streams do not count: an exec stream is in flight for as long as its
+    // command runs, which can be hours, and counting it here starved every
+    // tick for that long. The global lease below is the real exclusion
+    // during the repair run itself.
+    if services.active_operations.lifecycle_in_flight() {
         tracing::debug!("reconciler skipped a tick with lifecycle operations in flight");
         return Ok(RepairSummary::default());
     }

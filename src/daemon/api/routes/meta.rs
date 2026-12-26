@@ -106,6 +106,29 @@ impl Route {
         )
     }
 
+    /// Routes served by upgrading the connection to a framed stream rather
+    /// than answering it. A stream's operation lasts as long as its command
+    /// or transfer does, which is a different lifetime from a lifecycle
+    /// mutation: streams are registered as in-flight operations for
+    /// visibility and cancellation, but they must not block work that only
+    /// waits for lifecycle operations to finish, above all the reconciler,
+    /// whose whole job is to keep making progress while the daemon is busy.
+    pub(in crate::daemon::api) fn is_stream(&self) -> bool {
+        matches!(
+            self,
+            Self::ExecStream(_, _)
+                | Self::FileStream(_, _)
+                | Self::FileUploadStream(_, _)
+                | Self::LogStream(_, _)
+                | Self::StatsStream(_, _)
+                | Self::SnapshotArchiveStream(_, _, _)
+                | Self::SnapshotImportStream(_, _)
+                | Self::WorkspaceNetworkLogStream(_, _)
+                | Self::NetworkLogStream
+                | Self::Events
+        )
+    }
+
     /// Mutations that may run in the background after a 202 response.
     ///
     /// Streams and leases need the request connection, and cancellation needs

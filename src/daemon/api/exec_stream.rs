@@ -3,15 +3,20 @@
 //! The daemon starts the internal namespace helper with piped stdio, forwards
 //! stdout and stderr as frames, accepts stdin and control frames, and closes the
 //! stream with an exit frame. A write failure or a client disconnect cancels the
-//! command's process group.
+//! command's process group. A watchdog thread covers the cases the socket
+//! cannot report: a client that goes silent without closing, and an
+//! operation cancelled through the control API. The handler's joins on its
+//! pump threads are bounded, so a grandchild holding the command's pipes
+//! open cannot wedge the worker after the command itself has exited.
 
 use std::fs::File;
 use std::io::Read;
 
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use enclave_protocol::exec_stream::{
     ExecStreamControl, ExecStreamExit, ExecStreamMeta, UPGRADE_PROTOCOL,
@@ -162,9 +167,11 @@ pub(super) fn upgrade(
     let stdout_secrets = secrets.clone();
     let stdout_workspace = workspace.clone();
     let stdout_state = state_dir.clone();
+    let (stdout_done, stdout_rx) = mpsc::channel();
     let stdout_thread = stdout.map(|stdout| {
         let writer = Arc::clone(&writer);
         let flow = Arc::clone(&flow);
+        let tx = stdout_done.clone();
         std::thread::spawn(move || {
             let scrubber = RotatingScrubber::new(&stdout_state, stdout_workspace, &stdout_secrets);
             pump(
@@ -175,12 +182,15 @@ pub(super) fn upgrade(
                 pgid,
                 pty_input,
                 scrubber,
-            )
+            );
+            let _ = tx.send(());
         })
     });
+    let (stderr_done, stderr_rx) = mpsc::channel();
     let stderr_thread = stderr.map(|stderr| {
         let writer = Arc::clone(&writer);
         let flow = Arc::clone(&flow);
+        let tx = stderr_done.clone();
         std::thread::spawn(move || {
             let scrubber = RotatingScrubber::new(&state_dir, workspace, &secrets);
             pump(
@@ -191,9 +201,11 @@ pub(super) fn upgrade(
                 pgid,
                 false,
                 scrubber,
-            )
+            );
+            let _ = tx.send(());
         })
     });
+    let last_client_frame = Arc::new(AtomicU64::new(now_millis()));
     let input_thread = spawn_input(
         stream,
         stdin,
@@ -201,17 +213,49 @@ pub(super) fn upgrade(
         Arc::clone(&writer),
         Arc::clone(&flow),
         Arc::clone(&done),
+        Arc::clone(&last_client_frame),
         pgid,
     );
+    // Detached on purpose: the watchdog ends when `done` is set after the
+    // command exits, and a wedged socket write can only ever cost this
+    // thread, never the handler.
+    {
+        let writer = Arc::clone(&writer);
+        let flow = Arc::clone(&flow);
+        let done = Arc::clone(&done);
+        let last_client_frame = Arc::clone(&last_client_frame);
+        let services = stream_request.services.clone();
+        let operation_id = stream_request.operation_id.to_string();
+        std::thread::spawn(move || {
+            watchdog(
+                writer,
+                flow,
+                done,
+                last_client_frame,
+                services,
+                &operation_id,
+                pgid,
+            )
+        });
+    }
 
     let outcome = command.finish();
     done.store(true, Ordering::SeqCst);
     unsafe {
         libc::shutdown(stream.as_raw_fd(), libc::SHUT_RD);
     }
-    join(stdout_thread);
-    join(stderr_thread);
-    let _ = input_thread.join();
+    // The pumps read the command's pipes. A grandchild that inherited them
+    // and outlived its parent — a daemonized server is the common case —
+    // keeps a pump blocked in read long after the command exited, and
+    // joining unbounded would wedge this worker thread and the operation
+    // registration with it. Wait a grace period, then detach: the thread
+    // ends when the pipe closes or its next write fails, and the log says
+    // it was detached. The input reader is bounded the same way even
+    // though the shutdown above normally releases it at once.
+    let join_grace = Duration::from_secs(10);
+    join_bounded(stdout_thread.map(|_| stdout_rx), join_grace, "stdout pump");
+    join_bounded(stderr_thread.map(|_| stderr_rx), join_grace, "stderr pump");
+    join_bounded(Some(input_thread), join_grace, "input reader");
 
     let result = match outcome {
         Ok(exit) => {
@@ -355,47 +399,52 @@ fn spawn_input(
     writer: Arc<FrameWriter>,
     flow: Arc<FlowControl>,
     done: Arc<AtomicBool>,
+    last_client_frame: Arc<AtomicU64>,
     pgid: i32,
-) -> std::thread::JoinHandle<()> {
+) -> mpsc::Receiver<()> {
+    let (finished, receiver) = mpsc::channel();
     let mut reader = match stream.try_clone() {
         Ok(reader) => reader,
-        Err(_) => return std::thread::spawn(|| {}),
+        Err(_) => return receiver,
     };
     std::thread::spawn(move || {
         while !done.load(Ordering::SeqCst) {
             match Frame::decode(&mut reader) {
-                Ok(Some(frame)) => match frame.frame_type {
-                    FrameType::Stdin => {
-                        if frame.payload.is_empty() {
-                            stdin.take();
-                        } else if let Some(pipe) = stdin.as_mut() {
-                            if pipe
-                                .write_all(&frame.payload)
-                                .and_then(|_| pipe.flush())
-                                .is_err()
-                            {
+                Ok(Some(frame)) => {
+                    last_client_frame.store(now_millis(), Ordering::SeqCst);
+                    match frame.frame_type {
+                        FrameType::Stdin => {
+                            if frame.payload.is_empty() {
                                 stdin.take();
+                            } else if let Some(pipe) = stdin.as_mut() {
+                                if pipe
+                                    .write_all(&frame.payload)
+                                    .and_then(|_| pipe.flush())
+                                    .is_err()
+                                {
+                                    stdin.take();
+                                }
                             }
                         }
-                    }
-                    FrameType::Control => handle_control(
-                        &frame.payload,
-                        &mut stdin,
-                        pty.as_ref(),
-                        &writer,
-                        &flow,
-                        pgid,
-                    ),
-                    FrameType::Window => {
-                        if let Some(bytes) = parse_window(&frame.payload) {
-                            flow.grant(bytes);
+                        FrameType::Control => handle_control(
+                            &frame.payload,
+                            &mut stdin,
+                            pty.as_ref(),
+                            &writer,
+                            &flow,
+                            pgid,
+                        ),
+                        FrameType::Window => {
+                            if let Some(bytes) = parse_window(&frame.payload) {
+                                flow.grant(bytes);
+                            }
                         }
+                        FrameType::Ping => {
+                            let _ = writer.send(FrameType::Ping, &frame.payload);
+                        }
+                        _ => {}
                     }
-                    FrameType::Ping => {
-                        let _ = writer.send(FrameType::Ping, &frame.payload);
-                    }
-                    _ => {}
-                },
+                }
                 Ok(None) => {
                     flow.close();
                     if !done.load(Ordering::SeqCst) {
@@ -413,7 +462,9 @@ fn spawn_input(
             }
         }
         drop(stdin);
-    })
+        let _ = finished.send(());
+    });
+    receiver
 }
 
 fn handle_control(
@@ -479,10 +530,103 @@ fn parse_signal(raw: &str) -> Option<i32> {
     super::processes::signal_number(raw)
 }
 
-fn join(thread: Option<std::thread::JoinHandle<()>>) {
-    if let Some(thread) = thread {
-        let _ = thread.join();
+/// Wait for a stream thread to finish, but only for `grace`.
+///
+/// The threads this joins can block in places no shutdown signal reaches: a
+/// pump reading a pipe a daemonized grandchild still holds open, an input
+/// reader whose socket write is stuck behind a client that stopped reading.
+/// Joining those unbounded wedged the handler thread, and with it the
+/// worker and the in-flight operation registration, indefinitely. On
+/// timeout the thread is detached instead: it ends when its pipe closes or
+/// its next write fails, and the warning leaves a trace of why the handler
+/// stopped waiting.
+fn join_bounded(stream_thread: Option<mpsc::Receiver<()>>, grace: Duration, what: &str) {
+    let Some(receiver) = stream_thread else {
+        return;
+    };
+    match receiver.recv_timeout(grace) {
+        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {}
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            tracing::warn!(
+                what,
+                grace_ms = grace.as_millis() as u64,
+                "exec stream {what} did not exit after the command finished; detaching it"
+            );
+        }
     }
+}
+
+/// Bound the handler's wait on the threads that serve one stream, and reap
+/// the command when the client stops answering.
+///
+/// Three exits, checked several times a second: the handler is done (the
+/// command exited on its own), the operation was cancelled through the
+/// control API or a drain (the handler previously never looked, so a
+/// cancelled stream ran until its command felt like exiting), and the
+/// client went silent past the liveness deadline. Silence is measured in
+/// frames received, so a busy stream whose client keeps granting Window
+/// credit never trips it, while a socket kept open by a pool after its
+/// owner died — no EOF will ever arrive on that one — is cancelled and its
+/// process group reaped. The periodic Ping is what a healthy idle client
+/// answers; the stock clients reply to it from their read loops.
+#[allow(clippy::too_many_arguments)]
+fn watchdog(
+    writer: Arc<FrameWriter>,
+    flow: Arc<FlowControl>,
+    done: Arc<AtomicBool>,
+    last_client_frame: Arc<AtomicU64>,
+    services: DaemonServices,
+    operation_id: &str,
+    pgid: i32,
+) {
+    let liveness = crate::deadlines::stream_client_liveness().get();
+    let ping_interval = Duration::from_secs(30)
+        .min(liveness / 4)
+        .max(Duration::from_secs(1));
+    let mut last_ping = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        if done.load(Ordering::SeqCst) {
+            return;
+        }
+        if services
+            .active_operations
+            .get(operation_id)
+            .is_some_and(|operation| operation.cancel_requested())
+        {
+            tracing::info!(
+                operation_id,
+                "exec stream operation cancelled; cancelling its command"
+            );
+            flow.close();
+            crate::workspace::cancel_group(pgid);
+            return;
+        }
+        let silent_for = Duration::from_millis(
+            now_millis().saturating_sub(last_client_frame.load(Ordering::SeqCst)),
+        );
+        if silent_for > liveness {
+            tracing::warn!(
+                operation_id,
+                silent_ms = silent_for.as_millis() as u64,
+                "exec stream client silent past the liveness deadline; cancelling its command"
+            );
+            flow.close();
+            crate::workspace::cancel_group(pgid);
+            return;
+        }
+        if last_ping.elapsed() >= ping_interval {
+            last_ping = Instant::now();
+            let _ = writer.send(FrameType::Ping, &[]);
+        }
+    }
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

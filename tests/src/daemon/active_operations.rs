@@ -9,7 +9,7 @@ fn a_running_operation_is_reported_until_its_guard_drops() {
     let active = Arc::new(ActiveOperations::default());
     assert!(active.in_flight().is_empty());
 
-    let guard = active.begin("op-1", "workspace.start", "sb/ws", "default", 1000);
+    let guard = active.begin("op-1", "workspace.start", "sb/ws", "default", 1000, false);
     let in_flight = active.in_flight();
     assert_eq!(in_flight.len(), 1);
     assert_eq!(in_flight[0].id, "op-1");
@@ -37,7 +37,7 @@ fn draining_an_idle_registry_returns_at_once() {
 #[test]
 fn draining_reports_the_operations_that_outlive_the_grace_period() {
     let active = Arc::new(ActiveOperations::default());
-    let guard = active.begin("op-slow", "workspace.stop", "sb/ws", "default", 1000);
+    let guard = active.begin("op-slow", "workspace.stop", "sb/ws", "default", 1000, false);
 
     let started = std::time::Instant::now();
     let remaining = active.wait_for_drain(Duration::from_millis(50));
@@ -55,7 +55,14 @@ fn draining_reports_the_operations_that_outlive_the_grace_period() {
 #[test]
 fn draining_returns_as_soon_as_the_last_operation_finishes() {
     let active = Arc::new(ActiveOperations::default());
-    let guard = active.begin("op-quick", "workspace.start", "sb/ws", "default", 1000);
+    let guard = active.begin(
+        "op-quick",
+        "workspace.start",
+        "sb/ws",
+        "default",
+        1000,
+        false,
+    );
 
     let finisher = thread::spawn(move || {
         thread::sleep(Duration::from_millis(40));
@@ -77,7 +84,7 @@ fn draining_returns_as_soon_as_the_last_operation_finishes() {
 #[test]
 fn a_described_operation_carries_the_fields_a_report_needs() {
     let active = Arc::new(ActiveOperations::default());
-    let guard = active.begin("op-2", "sandbox.destroy", "sb", "default", 1000);
+    let guard = active.begin("op-2", "sandbox.destroy", "sb", "default", 1000, false);
     let described = active.in_flight()[0].describe();
     assert_eq!(described["operation_id"], "op-2");
     assert_eq!(described["action"], "sandbox.destroy");
@@ -88,9 +95,70 @@ fn a_described_operation_carries_the_fields_a_report_needs() {
 }
 
 #[test]
+fn streams_do_not_count_as_lifecycle_work_the_reconciler_waits_for() {
+    let active = Arc::new(ActiveOperations::default());
+    assert!(!active.lifecycle_in_flight());
+
+    // An exec stream is in flight for as long as its command runs. The
+    // reconciler used to skip every tick while one was registered, so a
+    // long-lived stream starved reconciliation indefinitely.
+    let stream = active.begin(
+        "op-stream",
+        "workspace.exec.stream",
+        "sb/ws",
+        "default",
+        1000,
+        true,
+    );
+    assert!(!active.lifecycle_in_flight());
+    assert!(active.in_flight()[0].is_stream());
+
+    let lifecycle = active.begin(
+        "op-start",
+        "workspace.start",
+        "sb/ws",
+        "default",
+        1000,
+        false,
+    );
+    assert!(active.lifecycle_in_flight());
+
+    drop(lifecycle);
+    assert!(!active.lifecycle_in_flight());
+    drop(stream);
+    assert!(active.in_flight().is_empty());
+}
+
+#[test]
+fn a_requested_cancel_is_visible_to_the_operations_watchers() {
+    let active = Arc::new(ActiveOperations::default());
+    let guard = active.begin(
+        "op-cancel",
+        "workspace.exec.stream",
+        "sb/ws",
+        "default",
+        1000,
+        true,
+    );
+    assert!(!active
+        .get("op-cancel")
+        .expect("registered")
+        .cancel_requested());
+    assert!(active.request_cancel("op-cancel"));
+    assert!(
+        active
+            .get("op-cancel")
+            .expect("registered")
+            .cancel_requested(),
+        "the exec stream watchdog polls this flag to cancel its command"
+    );
+    drop(guard);
+}
+
+#[test]
 fn removal_wait_wakes_on_completion_and_lapses_otherwise() {
     let active = Arc::new(ActiveOperations::default());
-    let guard = active.begin("op-w", "workspace.start", "ws", "default", 1000);
+    let guard = active.begin("op-w", "workspace.start", "ws", "default", 1000, false);
     let waiter = Arc::clone(&active);
     let woken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = std::sync::Arc::clone(&woken);

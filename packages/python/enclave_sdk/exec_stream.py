@@ -17,6 +17,7 @@ STDIN = 0x03
 EXIT = 0x04
 ERROR = 0x05
 CONTROL = 0x06
+PING = 0x07
 WINDOW = 0x09
 META = 0x0A
 
@@ -76,7 +77,15 @@ class ExecStream:
                 self._socket.close()
                 raise EnclaveProtocolError("exec stream closed before an exit frame")
             kind, payload = frame
-            if kind == META:
+            if kind == PING:
+                # The daemon cancels streams whose client goes silent past
+                # its liveness deadline; echoing its Ping (any frame counts
+                # as proof of life) keeps an idle-but-attached stream alive.
+                try:
+                    self._write_frame(PING, payload)
+                except (EnclaveConnectionError, OSError):
+                    pass
+            elif kind == META:
                 self.meta = _parse_frame_json(payload, "meta")
             elif kind in (STDOUT, STDERR):
                 self._grant(len(payload))

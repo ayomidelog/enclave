@@ -12,8 +12,12 @@ pub(super) fn health_report(env: &Env<'_>) -> Result<Value, ApiError> {
             project == crate::project::DEFAULT_PROJECT || operation.project == project
         })
         .collect::<Vec<_>>();
+    // The wedge signal is about operations that block reconciliation. A
+    // stream runs as long as its command does and no longer blocks the
+    // reconciler, so its age alone says nothing about a wedge.
     let oldest = active
         .iter()
+        .filter(|operation| !operation.is_stream())
         .map(crate::daemon::active_operations::ActiveOperation::elapsed)
         .max();
     let wedge_threshold = Duration::from_secs(30 * 60);

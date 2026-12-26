@@ -322,6 +322,27 @@ pub(crate) fn daemon_shutdown_grace() -> Deadline {
     )
 }
 
+/// How long an exec stream may hear nothing from its client before the
+/// daemon treats the client as gone and cancels the command.
+///
+/// A client that is still there answers the daemon's periodic Ping (any
+/// frame counts: Window grants from consumed output arrive constantly on a
+/// busy stream). A client that was killed closes its socket and the input
+/// reader cancels the command at once; this deadline covers the rest: a
+/// socket kept open by a pool or an inherited fd after the owning client
+/// task died, and a client frozen mid-stream. Without the bound such a
+/// stream holds its operation, its worker, and its process group alive
+/// indefinitely, long after anyone stopped listening.
+pub(crate) fn stream_client_liveness() -> Deadline {
+    Deadline::resolve(
+        "stream_client_liveness",
+        "ENCLAVE_STREAM_CLIENT_LIVENESS_SECS",
+        Unit::Seconds,
+        Duration::from_secs(300),
+        Duration::from_secs(3600),
+    )
+}
+
 /// Every deadline, for a status report that shows what is actually in force.
 pub(crate) fn describe_all() -> serde_json::Value {
     serde_json::Value::Array(
@@ -338,6 +359,7 @@ pub(crate) fn describe_all() -> serde_json::Value {
             cancel_term_grace(),
             reconcile_interval(),
             wedge_quiet(),
+            stream_client_liveness(),
         ]
         .iter()
         .map(|deadline| deadline.describe())

@@ -162,10 +162,18 @@ impl ExecStream {
     }
 
     /// Read the next frame, or `None` when the daemon closes the stream.
+    ///
+    /// A Ping from the daemon is answered with a Ping echo before the frame
+    /// is returned: the daemon treats any frame from the client as proof of
+    /// life and cancels streams whose client goes silent past its liveness
+    /// deadline, so an idle-but-attached stream must keep answering.
     pub fn read_frame(&mut self) -> Result<Option<Frame>, ClientError> {
         let frame = Frame::decode(&mut self.reader)
             .map_err(|error| ClientError::Protocol(error.to_string()))?;
         if let Some(frame) = &frame {
+            if frame.frame_type == FrameType::Ping {
+                let _ = self.write_frame(Frame::new(FrameType::Ping, frame.payload.clone()));
+            }
             if let Some(bytes) = flow::granted(frame) {
                 let _ = flow::send_window(self.reader.get_mut(), bytes);
             }

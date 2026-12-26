@@ -18,6 +18,11 @@ pub(crate) struct ActiveOperation {
     pub(crate) target: String,
     pub(crate) project: String,
     pub(crate) actor_uid: u32,
+    /// A framed stream (exec, logs, files) rather than a lifecycle mutation.
+    /// Streams register here so an operator can see and cancel them, but
+    /// their lifetime is their command's, so they never count as work that
+    /// other daemon machinery has to wait for.
+    stream: bool,
     started: Instant,
     pub(crate) started_at: String,
     cancel: Arc<AtomicBool>,
@@ -28,6 +33,16 @@ impl ActiveOperation {
         self.started.elapsed()
     }
 
+    /// Whether this is a framed stream rather than a lifecycle mutation.
+    pub(crate) fn is_stream(&self) -> bool {
+        self.stream
+    }
+
+    /// Whether cancellation was requested for this operation.
+    pub(crate) fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
     /// Render the operation for a status or health response.
     pub(crate) fn describe(&self) -> serde_json::Value {
         serde_json::json!({
@@ -36,6 +51,7 @@ impl ActiveOperation {
             "target": self.target,
             "project": self.project,
             "actor_uid": self.actor_uid,
+            "stream": self.stream,
             "elapsed_secs": self.elapsed().as_secs(),
         })
     }
@@ -59,6 +75,7 @@ impl ActiveOperations {
         target: &str,
         project: &str,
         actor_uid: u32,
+        stream: bool,
     ) -> ActiveOperationGuard {
         let cancel = Arc::new(AtomicBool::new(false));
         let operation = ActiveOperation {
@@ -67,6 +84,7 @@ impl ActiveOperations {
             target: target.to_string(),
             project: project.to_string(),
             actor_uid,
+            stream,
             started: Instant::now(),
             started_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             cancel: Arc::clone(&cancel),
@@ -123,6 +141,21 @@ impl ActiveOperations {
                 .unwrap_or_else(|error| error.into_inner());
             state = next;
         }
+    }
+
+    /// Whether any lifecycle (non-stream) operation is running now.
+    ///
+    /// This is the reconciler's gate: repair must not fight a lifecycle
+    /// mutation, but a framed exec stream can legitimately run for hours,
+    /// so counting it here starved reconciliation indefinitely while a
+    /// stream was attached — the lag the health report then showed as a
+    /// wedge. Streams hold no lifecycle lease, and the reconciler's own
+    /// global lease remains the real exclusion during a repair run.
+    pub(crate) fn lifecycle_in_flight(&self) -> bool {
+        self.lock()
+            .values()
+            .flat_map(|operations| operations.iter())
+            .any(|operation| !operation.stream)
     }
 
     /// The operations running now.

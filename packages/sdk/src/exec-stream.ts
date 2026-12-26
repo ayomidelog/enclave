@@ -19,6 +19,7 @@ const FRAME_STDIN = 0x03;
 const FRAME_EXIT = 0x04;
 const FRAME_ERROR = 0x05;
 const FRAME_CONTROL = 0x06;
+const FRAME_PING = 0x07;
 const FRAME_WINDOW = 0x09;
 const FRAME_META = 0x0a;
 const INITIAL_WINDOW_BYTES = 1024 * 1024;
@@ -210,6 +211,16 @@ export class ExecStream implements AsyncIterable<ExecStreamChunk> {
 
   private handleFrame(type: number, payload: Buffer): void {
     switch (type) {
+      case FRAME_PING:
+        // The daemon cancels streams whose client goes silent past its
+        // liveness deadline; answering its Ping (any frame counts as proof
+        // of life) keeps an idle-but-attached stream alive.
+        try {
+          this.writeFrame(FRAME_PING, Buffer.from(payload));
+        } catch {
+          // The stream is ending; the daemon sees the close anyway.
+        }
+        return;
       case FRAME_META:
         this.resolveMeta(JSON.parse(payload.toString("utf8")) as ExecStreamMeta);
         return;
