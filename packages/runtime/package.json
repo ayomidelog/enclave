@@ -1,6 +1,6 @@
 {
   "name": "@enclave/runtime",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "Runtime installer for Enclave: download, verify, and manage side-by-side binaries",
   "license": "MIT",
   "type": "module",
