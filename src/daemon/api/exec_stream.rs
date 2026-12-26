@@ -392,6 +392,7 @@ fn pump(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_input(
     stream: &UnixStream,
     mut stdin: Option<StreamInput>,
